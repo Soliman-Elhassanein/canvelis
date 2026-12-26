@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show listEquals, setEquals, visibleForTesting;
+import 'package:flutter/foundation.dart' show setEquals, visibleForTesting;
 import 'package:flutter/material.dart' show Colors, IconData, Icons;
 import 'package:flutter/rendering.dart';
 
@@ -18,47 +18,57 @@ import 'vello_tiles.dart';
 import 'vello_texture.dart' show DirectVelloTiles;
 import 'pinned_card.dart';
 import 'raised_cards.dart';
+import 'retained_ink.dart';
 import 'text_boxes.dart';
 import '../../settings.dart';
 import '../../src/rust/api.dart';
 import '../../src/rust/scene.dart' as core;
-import '../../src/rust/stroke.dart';
 import '../../theme/brand.dart';
 
 export 'highlighter.dart' show highlighterInk, highlighterStrength;
 export 'vello_tiles.dart' show Glow;
 export 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
 
-typedef _Inks = List<(core.Transform, _RetainedInk)>;
-
-typedef _Sheet = ({ui.Rect? page, bool dark, _Inks inks});
-
-typedef _Live = ({ui.Rect? page, bool dark, core.Transform transform, _RetainedInk ink});
-
 typedef _OnInk = void Function(ui.Canvas canvas, PageFrameOut page, List<core.VisibleTile> tiles, bool dark, {bool isDesk});
 
 typedef _ShownGlow = ({List<Glow> floating, InkPose pose, (double, double) stretch});
 
-class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
-  TilePictures({
-    EmbedImages? embeds,
-    this.vello,
-    this.composer,
-    this.onRetainedAcks,
-    ScreenUpload? screenUpload,
-  }) : _ownsEmbeds = embeds == null,
-       embeds = embeds ?? EmbedImages((id) => imageAssetBytes(assetId: id)),
-       screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false)) {
-    this.embeds.addListener(invalidateScreen);
-    if (onRetainedAcks != null) {
-      vello?.onRetainedLost = _onVelloRetainedLost;
+enum _FramePath {
+  ready, sync, upload;
+
+  static _FramePath choose(RetainedInk ink, List<core.VisibleTile> tiles, LiveInk? live, double ratio, bool aligned,
+      {required bool infinite, required bool covers, required bool floating, required bool raised,
+      required bool hasComposer, required bool livePages}) {
+    final cache = ink.vello;
+    final moving = cache?.moving ?? false;
+    bool cached(core.VisibleTile tile) => ink[tile.id] != null && cache?.canPaint(tile, ratio, interim: moving) == true;
+    if ((infinite || covers || floating || live == null && (!hasComposer || livePages)) &&
+        (!floating || cache?.canPaintFloating == true) && (aligned || cache?.directEligible != true) &&
+        tiles.every(cached) && (live == null || cache?.canPaint(live.tile, ratio) == true)) {
+      return ready;
     }
+    return infinite || covers || livePages || raised ? sync : upload;
+  }
+}
+
+class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
+  FlutterPresenter({
+    EmbedImages? embeds,
+    VelloTiles? vello,
+    this.composer,
+    void Function(List<RetainedTileAck>)? onRetainedAcks,
+    ScreenUpload? screenUpload,
+  }) : _ink = RetainedInk(vello, onRetainedAcks),
+       _ownsEmbeds = embeds == null,
+       embeds = embeds ?? EmbedImages((id) => imageAssetBytes(assetId: id), memory: composer?.memory ?? vello?.memory) {
+    this.screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false), memory: this.embeds.memory);
+    this.embeds.addListener(invalidateScreen);
   }
 
-  final VelloTiles? vello;
+  final RetainedInk _ink;
+  VelloTiles? get vello => _ink.vello;
   final VelloComposer? composer;
-  final ScreenUpload screenUpload;
-  final void Function(List<RetainedTileAck>)? onRetainedAcks;
+  late final ScreenUpload screenUpload;
   final EmbedImages embeds;
   final bool _ownsEmbeds;
   late final texts = TextBoxes(memory: embeds.memory);
@@ -67,14 +77,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   double pixelRatio = 1;
   bool _disposed = false;
 
-  final Map<BigInt, _RetainedInk> _pictures = {};
-  final _loose = Expando<_RetainedInk>();
   final _above = <void Function(ui.Canvas)>[];
   final _between = <void Function(ui.Canvas)>[];
   final _raised = RaisedCards();
   bool _raisedDeferred = false;
-  final _beforeAdded = Expando<_RetainedInk>();
-  Map<BigInt, _RetainedInk?> _pictureShows = const {};
+  Map<BigInt, TileInk?> _shownInk = const {};
   List<ui.Rect> _cardsPastEdges = const [];
   ui.Picture? _screenAbove;
   ui.Picture? _patchPicture;
@@ -151,47 +158,31 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (_lastInkPath != InkPresentationPath.unknown) _recordInkPath(hasInk: true);
   }
 
-  final Map<BigInt, ({BigInt generation, bool darkPaper, HighlighterOverlap overlap})> _retained = {};
-  final Map<BigInt, BigInt> _lastAcked = {};
-  bool _retainedDirty = false;
-  bool _inkLost = false;
-  int _picturesRecorded = 0;
-  int _liftedReused = 0;
-  int _clonedReused = 0;
-  int _lastChangedMeshTiles = 0;
-  bool _lastSelectionDropped = false;
-  _RetainedInk? _floatingMesh;
   ({String outline, double ratio, ui.Size viewport, ui.Rect rect, ui.Image image})? _outlineImage;
   final _damagedImages = <(double, double, double, bool), ui.Image>{};
-  final Map<
-    BigInt,
-    ({_RetainedInk picture, ({BigInt generation, bool darkPaper, HighlighterOverlap overlap})? retained})
-  >
-  _lifted = {};
-
   @visibleForTesting
-  int get debugPicturesRecorded => _picturesRecorded;
+  int get debugMeshUpdates => _ink.meshUpdates;
 
   @visibleForTesting
   int debugFaintLayers = 0;
 
   @visibleForTesting
-  int get debugLiftedReused => _liftedReused;
+  int get debugLiftedReused => _ink.liftedReused;
 
   @visibleForTesting
-  int get debugClonedReused => _clonedReused;
+  int get debugClonedReused => _ink.clonedReused;
 
   @visibleForTesting
-  int get debugLastChangedMeshTiles => _lastChangedMeshTiles;
+  int get debugLastChangedMeshTiles => _ink.lastChangedMeshTiles;
 
   @visibleForTesting
-  bool get debugLastSelectionDropped => _lastSelectionDropped;
+  bool get debugLastSelectionDropped => _ink.lastSelectionDropped;
 
   @visibleForTesting
-  int get debugRetainedCount => _retained.length;
+  int get debugGenerationCount => _ink.generationCount;
 
   @visibleForTesting
-  int get debugPicturesCount => _pictures.length;
+  int get debugInkTileCount => _ink.count;
 
   @visibleForTesting
   int get raisedGroups => _raised.lastGroups;
@@ -199,26 +190,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   @visibleForTesting
   int get raisedRecordings => _raised.recordings;
 
-  List<core.VisibleTile>? _pieces;
-
   bool roundEmbeds = true;
-
-  TilePictures createExportPresenter({EmbedImages? decoded}) {
-    final copy = TilePictures(embeds: decoded)
-      ..viewport = viewport
-      ..overlap = overlap
-      ..pixelRatio = pixelRatio
-      ..deskColor = deskColor
-      ..pageWidthMm = pageWidthMm
-      ..pageHeightMm = pageHeightMm
-      ..assets = assets;
-    copy._pictures.addAll(_pictures);
-    copy._retained.addAll(_retained);
-    copy._floatingMesh = _floatingMesh;
-    copy._pieces = _pieces?.toList();
-    copy._lifted.addAll(_lifted);
-    return copy;
-  }
 
   InkPresentationPath _lastInkPath = InkPresentationPath.unknown;
   CompositionPresentationPath _lastCompositionPath = CompositionPresentationPath.unknown;
@@ -230,17 +202,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   CompositionPresentationPath get lastCompositionPath => _lastCompositionPath;
 
-  HighlighterOverlap _overlap = HighlighterOverlap.blend;
-
-  HighlighterOverlap get overlap => _overlap;
-
+  HighlighterOverlap get overlap => _ink.overlap;
   @override
-  set overlap(HighlighterOverlap value) {
-    if (_overlap == value) return;
-    _overlap = value;
-    _retainedDirty = true;
-    _syncRetainedAcks();
-  }
+  set overlap(HighlighterOverlap value) => _ink.overlap = value;
 
   ui.Size get viewport => _viewport;
   @override
@@ -262,349 +226,100 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   @override
   Map<int, ui.Image> assets = const {};
 
-  bool _isFloatingDarkPaper(FrameOut frame) {
-    if (frame.spaceKind == SpaceKind.infinite) {
-      final paper = frame.infinitePaper;
-      return paper != null && isDarkPaper(paper.paperColor);
-    }
-    if (frame.pages.isEmpty) return false;
-    final idx = frame.activePageIndex.clamp(0, frame.pages.length - 1);
-    return isDarkPaper(frame.pages[idx].paper.paperColor);
-  }
-
-  void _recordTileList(List<core.VisibleTile> tiles, {required bool darkPaper}) {
+  void _paintTiles(ui.Canvas canvas, List<core.VisibleTile> tiles, bool dark, double ratio,
+      {ScreenInk? ink, bool rough = false}) {
+    final cache = vello;
+    final interim = rough || cache?.moving == true;
     for (final tile in tiles) {
-      final mesh = tile.changedMesh;
-      if (mesh == null) {
-        final sourceId = tile.clonedFrom;
-        final generation = tile.contentGeneration;
-        if (sourceId != null &&
-            generation != null &&
-            onRetainedAcks != null &&
-            _retained[tile.id]?.generation != generation) {
-          final source = _pictures[sourceId] ?? _lifted[sourceId]?.picture;
-          final sourceMeta = _retained[sourceId] ?? _lifted[sourceId]?.retained;
-          if (source != null &&
-              sourceMeta != null &&
-              sourceMeta.overlap == overlap &&
-              sourceMeta.darkPaper == darkPaper) {
-            _pictures[tile.id] = source;
-            _retained[tile.id] = (generation: generation, darkPaper: darkPaper, overlap: overlap);
-            _retainedDirty = true;
-            _clonedReused++;
-          }
-        }
-        if (generation != null && _retained[tile.id]?.generation != generation) {
-          _pictures.remove(tile.id);
-          if (_retained.remove(tile.id) != null) _retainedDirty = true;
-        }
+      if (canvas is! VelloCanvas && cache != null &&
+          (ink == null || !cache.coversCommittedWithTexture && cache.canPaint(tile, ratio, interim: interim))) {
+        ink?.flush(canvas);
+        _withTransform(canvas, tile.transform, () => cache.paint(canvas, tile, ratio, interim: interim));
         continue;
       }
-      if (tile.addedMesh case final added? when tile.addedAfter != 0) _beforeAdded[added] = _pictures[tile.id];
-      _pictures[tile.id] = _RetainedInk(mesh, tile.changedStyles, box: _ownBox(tile));
-      _picturesRecorded++;
-      if (tile.contentGeneration case final generation?) {
-        _retained[tile.id] = (generation: generation, darkPaper: darkPaper, overlap: overlap);
-      } else {
-        _retained.remove(tile.id);
-      }
-      _retainedDirty = true;
-    }
-  }
-
-  void _restoreRetainedLifted(FrameOut frame) {
-    if (onRetainedAcks == null || _lifted.isEmpty) return;
-    void restoreFrom(List<core.VisibleTile> tiles, bool darkPaper) {
-      for (final tile in tiles) {
-        final generation = tile.contentGeneration;
-        if (tile.changedMesh != null || generation == null) continue;
-        final saved = _lifted[tile.id];
-        final meta = saved?.retained;
-        if (saved == null ||
-            meta?.generation != generation ||
-            meta?.darkPaper != darkPaper ||
-            meta?.overlap != overlap) {
-          continue;
+      final picture = _ink[tile.id];
+      final content = picture?.inkFor(overlap, dark);
+      if (canvas is VelloCanvas) {
+        if (picture == null) {
+          if (tile.contentGeneration != null) canvas.refused ??= 'missing retained ink';
+        } else if (content == null) {
+          canvas.refused ??= 'ink Vello cannot draw';
+          return;
+        } else {
+          _withTransform(canvas, tile.transform, () => canvas.drawInk(content));
         }
-        _lifted.remove(tile.id);
-        _pictures[tile.id] = saved.picture;
-        _retained[tile.id] = meta!;
-        _retainedDirty = true;
-        _liftedReused++;
-      }
-    }
-
-    if (frame.spaceKind == SpaceKind.infinite) {
-      restoreFrom(frame.tiles, _isFloatingDarkPaper(frame));
-    } else {
-      for (final page in frame.pages) {
-        restoreFrom(page.tiles, isDarkPaper(page.paper.paperColor));
+      } else if (content != null) {
+        ink!.add(canvas, content, _placed(tile.transform, _still), marks: rough ? picture!.highlightersFor(overlap, dark) : null);
       }
     }
   }
 
-  void _onVelloRetainedLost() {
-    if (_disposed) return;
-    _inkLost = true;
-    _retainedDirty = true;
-    _syncRetainedAcks();
-  }
-
-  void _syncRetainedAcks() {
-    final cb = onRetainedAcks;
-    if (cb == null || !_retainedDirty) return;
-    _retainedDirty = false;
-    final current = <BigInt, BigInt>{};
-    final v = vello;
-    for (final entry in _retained.entries) {
-      final meta = entry.value;
-      if (meta.overlap == _overlap && _pictures[entry.key]?.inkFor(_overlap, meta.darkPaper) != null) {
-        current[entry.key] = meta.generation;
-      } else if (meta.overlap == _overlap &&
-          v?.hasRetainedGeneration(entry.key, meta.generation, overlap: _overlap, darkPaper: meta.darkPaper) == true) {
-        current[entry.key] = meta.generation;
-      }
-    }
-    for (final entry in _lifted.entries) {
-      final meta = entry.value.retained;
-      if (meta != null && meta.overlap == _overlap && entry.value.picture.inkFor(_overlap, meta.darkPaper) != null) {
-        current[entry.key] = meta.generation;
-      } else if (meta != null &&
-          meta.overlap == _overlap &&
-          (v == null ||
-              v.hasRetainedGeneration(entry.key, meta.generation, overlap: _overlap, darkPaper: meta.darkPaper))) {
-        current[entry.key] = meta.generation;
-      }
-    }
-    if (current.length == _lastAcked.length && current.entries.every((e) => _lastAcked[e.key] == e.value)) {
+  void _paintActive(ui.Canvas canvas, LiveInk? live, double ratio, bool aligned, ScreenInk? ink) {
+    if (live == null) return;
+    final tile = live.tile;
+    final cache = vello;
+    if (canvas is! VelloCanvas && cache != null && (ink == null || aligned && cache.canPaint(tile, ratio))) {
+      ink?.flush(canvas);
+      _withTransform(canvas, tile.transform, () => cache.paint(canvas, tile, ratio));
       return;
     }
-    _lastAcked
-      ..clear()
-      ..addAll(current);
-    cb([for (final entry in current.entries) RetainedTileAck(id: entry.key, generation: entry.value)]);
-  }
-
-  void _paintTiles(VelloCanvas canvas, List<core.VisibleTile> tiles, {required bool darkPaper}) {
-    for (final tile in tiles) {
-      final content = _pictures[tile.id];
+    final content = live.ink.inkFor(overlap, live.dark);
+    if (canvas is VelloCanvas) {
       if (content == null) {
-        if (tile.contentGeneration != null) canvas.refused ??= 'missing retained ink';
-        continue;
+        canvas.refused ??= 'live ink';
+      } else {
+        _withTransform(canvas, tile.transform, () => canvas.drawInk(content));
       }
-      final ink = content.inkFor(overlap, darkPaper);
-      if (ink == null) {
-        canvas.refused ??= 'ink Vello cannot draw';
-        return;
-      }
-      _withTransform(canvas, tile.transform, () => canvas.drawInk(ink));
+    } else if (content != null) {
+      ink!.add(canvas, content, _placed(tile.transform, _still));
     }
   }
 
-  void _paintActive(
-    VelloCanvas canvas,
-    Mesh mesh,
-    core.StyleRun? style,
-    core.Transform? transform, {
-    required bool darkPaper,
-  }) {
-    if (transform == null || (mesh.indices.isEmpty && mesh.outlineCounts.isEmpty)) return;
-    final ink = VelloInk.of(mesh, style == null ? null : [style], overlap: overlap, darkPaper: darkPaper, frame: true);
-    if (ink == null) {
-      canvas.refused ??= 'live ink';
-      return;
+  void _paintSheet(ui.Canvas canvas, FrameOut frame, PageFrameOut? page, List<core.VisibleTile> tiles,
+      bool dark, double ratio, LiveInk? live,
+      {bool isDesk = false, ScreenInk? ink, bool rough = false, bool aligned = true}) {
+    final cards = page?.pinnedEmbeds ?? frame.pinnedEmbeds;
+    if (canvas is VelloCanvas) {
+      _paintTiles(canvas, tiles, dark, ratio);
+    } else {
+      final raised = RaisedCards.hasRaisedIn(cards);
+      _aroundRaisedLive(canvas, cards, () {
+        _paintTiles(canvas, tiles, dark, ratio, ink: ink, rough: rough);
+        if (raised) ink?.flush(canvas);
+      });
+      if (isDesk) {
+        final past = _raisedPast(page!);
+        if (past.isNotEmpty) {
+          _paintRaisedSheet(canvas, -(page.pageId.toInt() + 1), past, page.tiles, dark, shadows: false, countGroups: false);
+        }
+      } else if (raised) {
+        if (page == null) {
+          _paintRaisedSheet(canvas, 0, cards, tiles, dark, shadows: true, countGroups: true, paintPaper: _infinitePaperOf(frame));
+        } else {
+          _paintRaisedSheet(canvas, page.pageId.toInt() + 1, cards, tiles, dark, shadows: true, countGroups: true,
+              clipTo: pageRect(page), paintPaper: (canvas) => _paintPagePaper(canvas, page));
+        }
+      }
     }
-    _withTransform(canvas, transform, () => canvas.drawInk(ink));
-  }
-
-  static final _noBounds = Float32List(4);
-  static const _identity = core.Transform(scale: 1, translateX: 0, translateY: 0);
-
-  List<(List<core.VisibleTile>, bool, ui.Rect?)> _sheets = [];
-  List<core.VisibleTile>? _lastPieces;
-  List<core.VisibleTile> _committed = const [];
-  List<PageGlow> _glow = const [];
-  VelloStyle? _style;
-  InkPages _places = noPages;
-  bool _floatingDark = false;
-
-  void _updateVello(VelloTiles vello, FrameOut frame, bool same) {
-    if (!same) {
-      _places = (
-        rects: [for (final page in frame.pages) _rectOf(page)],
-        of: {
-          for (final (i, page) in frame.pages.indexed)
-            for (final tile in page.tiles) tile.id: i,
-        },
-      );
-      final dark = <BigInt>{
-        for (final (tiles, tinted, _) in _sheets)
-          if (tinted) for (final tile in tiles) tile.id,
-        if (_floatingDark) for (final piece in _pieces ?? const <core.VisibleTile>[]) piece.id,
-      };
-      _style = VelloStyle(overlap: overlap, darkPaper: dark);
-      _committed = [
-        for (final (tiles, _, _) in _sheets)
-          for (final tile in tiles)
-            if (tile.changedMesh != null || tile.contentGeneration != null)
-              tile
-            else if (_pictures[tile.id] case final picture?
-                when !vello.hasRetainedInk(tile.id, overlap: overlap, darkPaper: dark.contains(tile.id)))
-              core.VisibleTile(
-                id: tile.id,
-                transform: tile.transform,
-                changedMesh: picture.mesh,
-                changedStyles: picture.styles,
-                bounds: tile.bounds,
-                contentGeneration: tile.contentGeneration,
-                clonedFrom: tile.clonedFrom,
-              )
-            else if (_pictures.containsKey(tile.id))
-              tile,
-      ];
-    }
-    final rested = frame.rested;
-    vello.showView(
-      frame.viewRevision,
-      rested: rested == null ? null : (rested.x, rested.y, rested.xx, rested.xy, rested.yx, rested.yy),
-      mark: frame.mark,
-      pages: _places,
-    );
-    final live = _liveOf(frame);
-    final stroke = live == null ? null : core.VisibleTile(
-      id: VelloTiles.liveId,
-      transform: live.transform,
-      changedMesh: live.ink.mesh,
-      changedStyles: live.ink.styles,
-      bounds: _noBounds,
-    );
-    final darkStroke = live?.dark == true;
-    if (vello is DirectVelloTiles) {
-      vello.changed = frame.changed;
-      vello.update(_committed, pixelRatio, style: _style!, stroke: stroke, darkStroke: darkStroke);
-      return;
-    }
-    final style = darkStroke
-        ? VelloStyle(overlap: overlap, darkPaper: {..._style!.darkPaper, VelloTiles.liveId})
-        : _style!;
-    vello.update(stroke == null ? _committed : [..._committed, stroke], pixelRatio, style: style);
+    if (page == null || page.activeTransform != null) _paintActive(canvas, live, ratio, aligned, ink);
+    ink?.flush(canvas);
   }
 
   @override
   void update(FrameOut frame) {
     _alive();
-    final lost = _inkLost;
-    _inkLost = false;
     _lastGlow = _shownGlow;
     _shownGlow = null;
     _lastInkPath = InkPresentationPath.unknown;
     _lastCompositionPath = CompositionPresentationPath.unknown;
-    final clean = _lastChangedMeshTiles == 0;
-    _lastChangedMeshTiles = 0;
-    final selection = frame.selection;
-    _lastSelectionDropped = selection == null || selection.pivot.isEmpty;
-    if (selection == null || selection.pivot.isEmpty || !selection.hasInk) {
-      _restoreRetainedLifted(frame);
-      _dropFloating();
-    } else if (selection.mesh case final mesh?) {
-      _dropFloating();
-      final content = _RetainedInk(mesh, selection.styles);
-      _floatingMesh = content;
-      _pieces = [
-        for (final (i, (piece, styles)) in VelloInk.split(mesh, selection.styles).indexed)
-          core.VisibleTile(
-            id: VelloTiles.floatingId - BigInt.from(i),
-            transform: _identity,
-            changedMesh: piece,
-            changedStyles: styles,
-            bounds: _noBounds,
-          ),
-      ];
-    } else if (selection.lifted case final lifted?) {
-      _lift(lifted, selection.pivot, darkPaper: _isFloatingDarkPaper(frame));
-    }
-    final sheets = [
-      if (frame.spaceKind == SpaceKind.infinite)
-        (frame.tiles, frame.infinitePaper != null && isDarkPaper(frame.infinitePaper!.paperColor), null),
-      for (final page in frame.pages) (page.tiles, isDarkPaper(page.paper.paperColor), _rectOf(page)),
-    ];
-    final floatingDark = _isFloatingDarkPaper(frame);
-    final retained = clean && !lost && (vello == null || _style != null) &&
-        identical(_pieces, _lastPieces) && _floatingDark == floatingDark && (_style?.overlap ?? overlap) == overlap;
-    final previous = _sheets;
-    final same = retained && listEquals(previous, sheets);
-    final changed = [
-      if (!same)
-        for (final (i, sheet) in sheets.indexed)
-          if (!retained || i >= previous.length || previous[i] != sheet) sheet,
-    ];
-    _sheets = sheets;
-    _floatingDark = floatingDark;
-    _lastPieces = _pieces;
-    for (final (tiles, _, _) in changed) {
-      for (final tile in tiles) {
-        if (tile.changedMesh != null) _lastChangedMeshTiles++;
-      }
-    }
     composer?.writing = frame.activeTransform != null || frame.pages.any((page) => page.activeTransform != null);
-    if (vello case final vello?) {
-      final pieces = _pieces;
-      if (selection != null && selection.hasInk && selection.bounds.length == 4) vello.prepareFloating();
-      vello.floating = pieces == null || selection == null || selection.pivot.length != 2 || selection.moved.length != 2
-          ? null
-          : _floatingOf(selection, pieces);
-      _updateVello(vello, frame, same);
-      if (_patchPicture != null && (_patch == null || frame.changed != null || _lastChangedMeshTiles != 0)) {
+    _ink.update(frame, pixelRatio);
+    if (vello != null) {
+      if (_patchPicture != null && (_patch == null || frame.changed != null || _ink.lastChangedMeshTiles != 0)) {
         _dropPatch();
       }
       if (frame.changed != null) _edges.clear();
-      if (pieces != null && pieces.any((piece) => piece.changedMesh != null)) {
-        _pieces = [
-          for (final piece in pieces)
-            core.VisibleTile(
-              id: piece.id,
-              transform: piece.transform,
-              bounds: piece.bounds,
-              contentGeneration: piece.contentGeneration,
-            ),
-        ];
-      }
     }
-    if (same) {
-      vello?.glow = _glow;
-      _syncRetainedAcks();
-      return;
-    }
-    for (final (tiles, dark, _) in changed) {
-      _recordTileList(tiles, darkPaper: dark);
-    }
-    if (vello != null) {
-      _glow = [for (final sheet in _sheetsOf(frame)) (sheet.page, _glowOf(sheet.inks, sheet.dark))];
-      vello?.glow = _glow;
-    }
-    var samePictures = frame.pages.isEmpty && _pictures.length == frame.tiles.length;
-    if (samePictures) {
-      for (final tile in frame.tiles) {
-        if (!_pictures.containsKey(tile.id)) {
-          samePictures = false;
-          break;
-        }
-      }
-    }
-    if (!samePictures) {
-      final visible = <BigInt>{
-        for (final tile in frame.tiles) tile.id,
-        for (final page in frame.pages)
-          for (final tile in page.tiles) tile.id,
-      };
-      for (final id in _pictures.keys.toList()) {
-        if (!visible.contains(id)) {
-          _pictures.remove(id);
-          if (_retained.remove(id) != null) _retainedDirty = true;
-        }
-      }
-    }
-    _syncRetainedAcks();
   }
 
   @override
@@ -642,29 +357,12 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     _paintVelloScreen(canvas, frame, pixelRatio, deviceAligned, selectionChrome: selectionChrome);
   }
 
-  void paintExportScreen(ui.Canvas canvas, FrameOut frame, {double pixelRatio = 2, bool selectionChrome = false}) {
-    _alive();
-    final outputPixels = (viewport.width * pixelRatio).ceil() * (viewport.height * pixelRatio).ceil();
-    final maxPixels = math.max(1 << 21, outputPixels * 16);
-    final painted = _paintSyncScreen(
-      canvas,
-      frame,
-      pixelRatio,
-      true,
-      keepUpload: false,
-      selectionChrome: selectionChrome,
-      maxPixels: maxPixels,
-      maxRuns: 1 << 22,
-    );
-    if (!painted) throw StateError('Could not paint the exact screen export');
-  }
-
   @override
   FrameOut? screenFrame;
 
   @override
   bool settled(FrameOut frame) =>
-      !_inkLost && !(vello?.moving ?? false) && (texts.sharp || !frame.pinned.any((embed) => embed.text));
+      !_ink.inkLost && !(vello?.moving ?? false) && (texts.sharp || !frame.pinned.any((embed) => embed.text));
 
   @override
   List<Object?> get ownInputs => [
@@ -702,18 +400,14 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (v case DirectVelloTiles(:final texture?)) texture.openings = _raisedLive(frame.pinned);
     final infinite = frame.spaceKind == SpaceKind.infinite;
     final floating = _hasFloatingInk(frame);
-    final live = _liveOf(frame);
-    final activeTile = live == null
-        ? null
-        : core.VisibleTile(id: VelloTiles.liveId, transform: live.transform, bounds: _noBounds);
+    final live = _ink.liveOf(frame);
     final committed = _tilesOf(frame);
     final covers = committed.isNotEmpty && v?.coversCommittedWithTexture == true;
-    final moving = v?.moving ?? false;
     final hasRaised = RaisedCards.hasRaised(frame);
     _raisedDeferred = false;
-    _pictureShows = {
+    _shownInk = {
       if (hasRaised && covers)
-        for (final piece in v!.addedInk.reversed) piece.id: _beforeAdded[piece.addedMesh!],
+        for (final piece in v!.addedInk.reversed) piece.id: _ink.before(piece.addedMesh!),
     };
     _raised.beginFrame(
       frame,
@@ -721,21 +415,18 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       textureMoved: v?.pictureMoved != null,
       hasAddedInk: v?.addedInk.isNotEmpty ?? false,
     );
-    bool ready(core.VisibleTile tile) =>
-        _pictures.containsKey(tile.id) && v?.canPaint(tile, ratio, interim: moving) == true;
-    if ((infinite || covers || floating || activeTile == null && (composer == null || livePages.isNotEmpty)) &&
-        (!floating || v?.canPaintFloating == true) &&
-        (deviceAligned || v?.directEligible != true) &&
-        committed.every(ready) &&
-        (activeTile == null || v?.canPaint(activeTile, ratio) == true)) {
+    final path = _FramePath.choose(_ink, committed, live, ratio, deviceAligned,
+        infinite: infinite, covers: covers, floating: floating, raised: hasRaised,
+        hasComposer: composer != null, livePages: livePages.isNotEmpty);
+    if (path == _FramePath.ready) {
       screenFrame = frame;
-      if (covers || floating) {
-        upload.invalidate();
-        _paintReadyScreen(canvas, frame, ratio, activeTile: activeTile, selectionChrome: selectionChrome);
+      final recorder = covers || floating ? null : ui.PictureRecorder();
+      if (recorder == null) upload.invalidate();
+      _paintReadyScreen(recorder == null ? canvas : ui.Canvas(recorder), frame, ratio, covers,
+          committed: committed, live: live, selectionChrome: selectionChrome);
+      if (recorder == null) {
         _over = _takeOver();
       } else {
-        final recorder = ui.PictureRecorder();
-        _paintReadyScreen(ui.Canvas(recorder), frame, ratio, activeTile: activeTile, selectionChrome: selectionChrome);
         final picture = recorder.endRecording();
         upload.hold(frame, picture, over: _takeOver(), ink: lastInkPath, composition: lastCompositionPath);
         canvas.drawPicture(picture);
@@ -744,29 +435,36 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     }
     if (viewport.isEmpty || !ratio.isFinite || ratio <= 0) return;
     bool paintNow({required bool keepUpload, bool rough = false}) => _paintSyncScreen(canvas, frame, ratio, deviceAligned,
-        keepUpload: keepUpload, selectionChrome: selectionChrome, rough: rough);
-    if (infinite || covers || livePages.isNotEmpty || hasRaised) {
-      if (!paintNow(keepUpload: false)) paintNow(keepUpload: false, rough: true);
+        committed: committed, live: live, keepUpload: keepUpload, selectionChrome: selectionChrome, rough: rough);
+    if (path == _FramePath.sync) {
+      if (paintNow(keepUpload: false) || paintNow(keepUpload: false, rough: true)) return;
+      _showPrevious(canvas, exact: false);
       return;
     }
+    final exact = _submitPages(frame, ratio, live, selectionChrome);
+    if (!exact && paintNow(keepUpload: true)) return;
+    if (!_showPrevious(canvas, exact: exact)) paintNow(keepUpload: true, rough: true);
+  }
+
+  bool _submitPages(FrameOut frame, double ratio, LiveInk? live, bool selectionChrome) {
+    final upload = screenUpload;
     final boundedRatio = math.min(
       ratio,
       math.min(8191 / math.max(viewport.width, viewport.height), 4094 / math.sqrt(viewport.width * viewport.height)),
     );
     final sceneCanvas = VelloCanvas(viewport, boundedRatio, upload.ids.idOf, completeFrame: true);
     _paintPages(sceneCanvas, frame, onInk: (_, page, tiles, dark, {isDesk = false}) {
-      _paintTiles(sceneCanvas, tiles, darkPaper: dark);
-      _paintActive(sceneCanvas, page.activeMesh, page.activeStyle, page.activeTransform, darkPaper: dark);
+      _paintSheet(sceneCanvas, frame, page, tiles, dark, boundedRatio, live, isDesk: isDesk);
     });
     final selection = frame.selection;
     if (selection != null) {
       if (selectionChrome) _paintSceneOutline(sceneCanvas, selection.outline, boundedRatio);
-      if (selection.pivot case [final px, final py] when selection.moved.length == 2) {
+      if (selection.pivot.length == 2 && selection.moved.length == 2) {
         sceneCanvas.save();
-        sceneCanvas.translate(px + selection.moved[0], py + selection.moved[1]);
+        sceneCanvas.translate(selection.originX, selection.originY);
         sceneCanvas.rotate(selection.angle);
         sceneCanvas.scale(selection.scale);
-        _drawFloating(sceneCanvas, darkPaper: _isFloatingDarkPaper(frame));
+        _drawFloating(sceneCanvas, darkPaper: selectionDark(frame));
         sceneCanvas.restore();
       }
     }
@@ -785,8 +483,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
             selection?.scale,
             selection?.stretch,
             selection?.hasEmbed,
-            activeTile != null,
-            floating,
+            live != null,
+            _hasFloatingInk(frame),
             frame.spaceKind,
             frame.activePageIndex,
             frame.pageCount,
@@ -796,6 +494,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
               (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.pageWidth, embed.rect.join(',')),
             for (final embed in frame.pinned) (embed.id, embed.picture, embed.textStamp, embed.selected),
           ],
+          pageText: _textImages.isEmpty ? const {} : _textImages.values.map(upload.ids.idOf).toSet(),
         ),
       );
       if (exact) {
@@ -812,16 +511,18 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     while (_textImages.length > 4) {
       _textImages.remove(_textImages.keys.first)?.dispose();
     }
-    if (!exact && paintNow(keepUpload: true)) {
-      return;
-    }
+    return exact;
+  }
+
+  bool _showPrevious(ui.Canvas canvas, {required bool exact}) {
+    final upload = screenUpload;
     screenFrame = upload.shownFrame;
     if (upload.show(canvas)) {
-      if (!exact) v?.markScreenImperfect();
+      if (!exact) vello?.markScreenImperfect();
       if (upload.held case final held?) {
         _lastInkPath = held.ink;
         _lastCompositionPath = held.composition;
-        return;
+        return true;
       }
       final shown = screenFrame!;
       _lastCompositionPath = CompositionPresentationPath.velloComposed;
@@ -833,10 +534,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
             shown.pages.any((page) => page.tiles.isNotEmpty || page.activeTransform != null),
         composedPath: upload.gpu ? VelloPresentationPath.gpuReadback : VelloPresentationPath.cpuReadback,
       );
-    } else {
-      _lastInkPath = InkPresentationPath.unknown;
-      paintNow(keepUpload: true, rough: true);
+      return true;
     }
+    _lastInkPath = InkPresentationPath.unknown;
+    return false;
   }
 
   bool _paintSyncScreen(
@@ -844,6 +545,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     FrameOut frame,
     double ratio,
     bool deviceAligned, {
+    required List<core.VisibleTile> committed,
+    required LiveInk? live,
     required bool keepUpload,
     required bool selectionChrome,
     bool rough = false,
@@ -855,7 +558,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final infinite = frame.spaceKind == SpaceKind.infinite;
     final floating = _hasFloatingInk(frame);
     final directFloating = floating && cache?.canPaintFloating == true;
-    final committed = _tilesOf(frame);
     final direct = committed.isNotEmpty && deviceAligned && cache?.coversCommittedWithTexture == true;
     final recorder = ui.PictureRecorder();
     final base = ui.Canvas(recorder);
@@ -868,111 +570,27 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     var composed = false;
     var edges = false;
 
-    void add(ui.Canvas canvas, VelloInk? content, core.Transform t) {
-      if (content == null) return;
-      ink.add(canvas, content, _placed(t, _still));
-    }
-
-    final interim = rough || cache?.moving == true;
-    bool cached(core.VisibleTile tile) =>
-        cache != null && !cache.coversCommittedWithTexture && cache.canPaint(tile, ratio, interim: interim);
-
-    void tiles(ui.Canvas canvas, List<core.VisibleTile> items, bool dark) {
-      if (rough) {
-        _paintRough(canvas, ink, [
-          for (final tile in items)
-            if (!cached(tile))
-              if (_pictures[tile.id] case final picture?) (tile.transform, picture),
-        ], dark);
-        items = items.where(cached).toList();
-      }
-      for (final tile in items) {
-        if (cached(tile)) {
-          ink.flush(canvas);
-          _withTransform(canvas, tile.transform, () => cache!.paint(canvas, tile, ratio, interim: interim));
-        } else {
-          final content = _pictures[tile.id];
-          if (content != null) {
-            add(canvas, content.inkFor(overlap, dark), tile.transform);
-          }
-        }
-      }
-    }
-
-    void active(ui.Canvas canvas, Mesh mesh, core.StyleRun? style, core.Transform? transform, bool dark) {
-      if (transform == null || (mesh.indices.isEmpty && mesh.outlineCounts.isEmpty)) {
-        return;
-      }
-      final tile = core.VisibleTile(id: VelloTiles.liveId, transform: transform, bounds: _noBounds);
-      if (deviceAligned && cache != null && cache.canPaint(tile, ratio)) {
-        ink.flush(canvas);
-        _withTransform(canvas, transform, () => cache.paint(canvas, tile, ratio));
-      } else {
-        add(
-          canvas,
-          VelloInk.of(mesh, style == null ? null : [style], overlap: overlap, darkPaper: dark, frame: true),
-          transform,
-        );
-      }
-    }
-
     if (rough && !direct) cache?.markScreenImperfect();
     try {
       if (infinite) {
-        final paper = frame.infinitePaper;
-        final dark = paper != null && isDarkPaper(paper.paperColor);
-        void background(ui.Canvas canvas) {
-          if (paper != null) {
-            paintInfinitePaper(canvas, viewport, paper, frame.infinitePattern);
-          }
-          _paintEmbeds(canvas, _baseEmbeds(frame.pinnedEmbeds));
-        }
-
-        composed = _composed(base, ratio, background);
-        if (!composed) background(base);
+        composed = _paintInfiniteBase(base, frame, ratio);
         if (!direct) {
-          final raised = RaisedCards.hasRaisedIn(frame.pinnedEmbeds);
-          _aroundRaisedLive(under, frame.pinnedEmbeds, () {
-            tiles(under, frame.tiles, dark);
-            if (raised) ink.flush(under);
-          });
-          if (raised) {
-            _paintRaisedSheet(under, 0, frame.pinnedEmbeds, frame.tiles, dark, shadows: true, countGroups: true, paintPaper: _infinitePaperOf(frame));
-          }
-          active(under, frame.activeMesh, frame.activeStyle, frame.activeTransform, dark);
-          ink.flush(under);
+          _paintSheet(under, frame, null, frame.tiles, selectionDark(frame), ratio, live, ink: ink, rough: rough, aligned: deviceAligned);
         }
       } else {
-        _paintPages(
-          base,
-          frame,
-          over: under,
-          onInk: direct ? null : (canvas, page, shown, dark, {isDesk = false}) {
-            _aroundRaisedLive(canvas, page.pinnedEmbeds, () {
-              tiles(canvas, shown, dark);
-              if (RaisedCards.hasRaisedIn(page.pinnedEmbeds)) ink.flush(canvas);
-            });
-            if (isDesk) {
-              final raisedPast = _raisedPast(page);
-              if (raisedPast.isNotEmpty) {
-                _paintRaisedSheet(canvas, -(page.pageId.toInt() + 1), raisedPast, page.tiles, dark, shadows: false, countGroups: false);
-              }
-            } else if (RaisedCards.hasRaisedIn(page.pinnedEmbeds)) {
-              _paintRaisedSheet(canvas, page.pageId.toInt() + 1, page.pinnedEmbeds, shown, dark, shadows: true, countGroups: true, clipTo: _rectOf(page), paintPaper: (canvas) => _paintPagePaper(canvas, page));
-            }
-            active(canvas, page.activeMesh, page.activeStyle, page.activeTransform, dark);
-            ink.flush(canvas);
-          },
-        );
+        _paintPages(base, frame, over: under, onInk: direct ? null : (canvas, page, shown, dark, {isDesk = false}) {
+          _paintSheet(canvas, frame, page, shown, dark, ratio, live,
+              isDesk: isDesk, ink: ink, rough: rough, aligned: deviceAligned);
+        });
       }
       if (direct) {
         _aroundRaisedLive(under, frame.pinned, () => edges = _paintUnderTexture(under, frame, ratio));
         _queueRaisedBetween(frame);
         if (!infinite) _paintCardsPastEdges(frame, ratio);
         _paintAdded(output, frame, ratio);
-        if (_liveOf(frame) case final live?) {
+        if (live != null) {
           _keepToPage(output, frame, live.page, past: _livePast(live), (canvas, _) {
-            active(canvas, live.ink.mesh, live.ink.styles?.single, live.transform, live.dark);
+            _paintActive(canvas, live, ratio, deviceAligned, ink);
             ink.flush(canvas);
           });
         }
@@ -995,17 +613,15 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       for (final canvas in {base, under, output}) {
         canvas.restoreToCount(1);
       }
-      if (!rough) {
-        recorder.endRecording().dispose();
-        inkRecorder?.endRecording().dispose();
-        _takeOver()?.dispose();
-        return false;
-      }
+      recorder.endRecording().dispose();
+      inkRecorder?.endRecording().dispose();
+      _takeOver()?.dispose();
+      _between.clear();
+      _shownGlow = null;
+      return false;
     }
     if (direct && cache != null) {
-      for (final tile in committed) {
-        _withTransform(base, tile.transform, () => cache.paint(base, tile, ratio));
-      }
+      _paintTiles(base, committed, false, ratio);
       if (directFloating) cache.paintFloating();
       _screenAbove = inkRecorder!.endRecording();
     }
@@ -1014,12 +630,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     _lastCompositionPath = composed
         ? CompositionPresentationPath.velloComposed
         : CompositionPresentationPath.flutterPaper;
-    final hasInk =
-        frame.tiles.isNotEmpty ||
-        frame.activeTransform != null ||
-        _hasFloatingInk(frame) ||
-        frame.pages.any((page) => page.tiles.isNotEmpty || page.activeTransform != null);
-    _recordInkPath(hasInk: hasInk);
+    _recordInkPath(hasInk: committed.isNotEmpty || live != null || floating);
     if (ink.rendered || edges) {
       _lastInkPath = switch (_lastInkPath) {
         InkPresentationPath.gpuDirect ||
@@ -1029,7 +640,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       };
     }
     canvas.drawPicture(picture);
-    if (direct || rough) {
+    if (direct) {
       if (!keepUpload) upload.invalidate();
       picture.dispose();
       _over = _takeOver();
@@ -1041,16 +652,16 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   }
 
   void _paintSyncFloating(ui.Canvas canvas, FrameOut frame, SelectionOut selection, ScreenInk ink, {required bool rough}) {
-    if (selection.pivot.length != 2 || selection.moved.length != 2 || (_floatingMesh == null && _pieces == null)) {
+    if (selection.pivot.length != 2 || selection.moved.length != 2 || !_ink.hasFloating) {
       throw const ScreenInkBudgetExceeded();
     }
-    final dark = _isFloatingDarkPaper(frame);
-    final inks = _floatingInks;
-    final pose = _floatingOf(selection, const []).pose;
-    if (rough) return _paintRough(canvas, ink, inks, dark, pose: pose);
-    for (final (local, content) in inks) {
-      if (content.inkFor(overlap, dark) case final geometry?) ink.add(canvas, geometry, _placed(local, pose));
-    }
+    final dark = selectionDark(frame);
+    final pose = selection.geometryPose;
+    _ink.visitFloating((local, content) {
+      if (content?.inkFor(overlap, dark) case final geometry?) {
+        ink.add(canvas, geometry, _placed(local ?? RetainedInk.identity, pose), marks: rough ? content!.highlightersFor(overlap, dark) : null);
+      }
+    });
   }
 
   static const InkPose _still = (0, 0, 1, 0, 0, 1);
@@ -1073,40 +684,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         region: ui.Rect.fromLTRB(part.left * rough, part.top * rough, part.right * rough, part.bottom * rough));
   }
 
-  void _paintRough(ui.Canvas canvas, ScreenInk ink, List<(core.Transform, _RetainedInk)> inks, bool dark,
-      {InkPose pose = _still}) {
-    final (x, y, xx, xy, yx, yy) = pose;
-    canvas
-      ..save()
-      ..transform(Matrix4(xx, yx, 0, 0, xy, yy, 0, 0, 0, 0, 1, 0, x, y, 0, 1).storage);
-    paintGlow(canvas, [
-      for (final (transform, paths) in _glowOf(inks, dark))
-        (transform, [for (final mark in paths) if (mark.$2.blendMode != ui.BlendMode.srcOver) mark]),
-    ]);
-    canvas.restore();
-    for (final (transform, picture) in inks) {
-      if (picture.inkFor(overlap, dark) case final content?) {
-        ink.add(canvas, content, _placed(transform, pose), blended: false);
-      }
-    }
-    ink.flush(canvas);
-  }
 
-  List<(core.Transform, _RetainedInk)> get _floatingInks => [
-    if (_floatingMesh case final mesh?)
-      (_identity, mesh)
-    else
-      for (final piece in _pieces ?? const <core.VisibleTile>[])
-        if (_lifted[piece.id]?.picture case final picture?) (piece.transform, picture),
-  ];
-
-  void _paintReadyScreen(
-    ui.Canvas canvas,
-    FrameOut frame,
-    double ratio, {
-    required core.VisibleTile? activeTile,
-    bool selectionChrome = true,
-  }) {
+  bool _paintInfiniteBase(ui.Canvas canvas, FrameOut frame, double ratio) {
     final paper = frame.infinitePaper;
     void background(ui.Canvas canvas) {
       if (paper != null && !viewport.isEmpty) {
@@ -1115,37 +694,30 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       _paintEmbeds(canvas, _baseEmbeds(frame.pinnedEmbeds));
     }
 
+    if (_composed(canvas, ratio, background)) return true;
+    background(canvas);
+    return false;
+  }
+
+  void _paintReadyScreen(
+    ui.Canvas canvas,
+    FrameOut frame,
+    double ratio,
+    bool covers, {
+    required List<core.VisibleTile> committed,
+    required LiveInk? live,
+    bool selectionChrome = true,
+  }) {
     final infinite = frame.spaceKind == SpaceKind.infinite;
     final tiles = vello;
-    final committed = _tilesOf(frame);
-    final covers = committed.isNotEmpty && tiles?.coversCommittedWithTexture == true;
-    void paintTiles(ui.Canvas canvas, List<core.VisibleTile> shown) {
-      for (final tile in shown) {
-        _withTransform(canvas, tile.transform, () => tiles?.paint(canvas, tile, ratio, interim: tiles.moving));
-      }
-    }
-
-    void paintActive(ui.Canvas canvas) =>
-        _withTransform(canvas, activeTile!.transform, () => tiles!.paint(canvas, activeTile, ratio));
-
-    final composed = infinite && _composed(canvas, ratio, background);
+    final composed = infinite && _paintInfiniteBase(canvas, frame, ratio);
     _lastCompositionPath = composed
         ? CompositionPresentationPath.velloComposed
         : CompositionPresentationPath.flutterPaper;
-    if (infinite && !composed) background(canvas);
     final ink = _overPages(canvas);
     if (!infinite) {
       _paintPages(canvas, frame, over: ink, onInk: covers ? null : (canvas, page, shown, dark, {isDesk = false}) {
-        _aroundRaisedLive(canvas, page.pinnedEmbeds, () => paintTiles(canvas, shown));
-        if (isDesk) {
-          final raisedPast = _raisedPast(page);
-          if (raisedPast.isNotEmpty) {
-            _paintRaisedSheet(canvas, -(page.pageId.toInt() + 1), raisedPast, page.tiles, dark, shadows: false, countGroups: false);
-          }
-        } else if (RaisedCards.hasRaisedIn(page.pinnedEmbeds)) {
-          _paintRaisedSheet(canvas, page.pageId.toInt() + 1, page.pinnedEmbeds, shown, dark, shadows: true, countGroups: true, clipTo: _rectOf(page), paintPaper: (canvas) => _paintPagePaper(canvas, page));
-        }
-        if (activeTile != null && page.activeTransform != null) paintActive(canvas);
+        _paintSheet(canvas, frame, page, shown, dark, ratio, live, isDesk: isDesk);
       });
     }
     var edges = false;
@@ -1153,16 +725,17 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       _aroundRaisedLive(ink, frame.pinned, () => edges = _paintUnderTexture(ink, frame, ratio));
     }
     if (tiles != null) {
-      if (infinite || covers) _aroundRaisedLive(ink, frame.pinned, () => paintTiles(ink, committed));
-      if (infinite && !covers && RaisedCards.hasRaisedIn(frame.pinnedEmbeds)) {
-        final dark = paper != null && isDarkPaper(paper.paperColor);
-        _paintRaisedSheet(ink, 0, frame.pinnedEmbeds, committed, dark, shadows: true, countGroups: true, paintPaper: _infinitePaperOf(frame));
+      if (covers) {
+        _aroundRaisedLive(ink, frame.pinned, () => _paintTiles(ink, committed, false, ratio));
+      } else if (infinite) {
+        _paintSheet(ink, frame, null, committed, selectionDark(frame), ratio,
+            tiles.leftToTexture ? null : live);
       }
       if (covers) _queueRaisedBetween(frame);
       if (covers && !infinite) _paintCardsPastEdges(frame, ratio);
       if (tiles.addedInk.isNotEmpty) _above.add((canvas) => _paintAdded(canvas, frame, ratio));
-      if (activeTile != null && (infinite || covers)) {
-        final live = _liveOf(frame)!;
+      if (live != null && (covers || infinite && tiles.leftToTexture)) {
+        void paintActive(ui.Canvas canvas) => _paintActive(canvas, live, ratio, true, null);
         if (tiles.leftToTexture) {
           _above.add((canvas) => _keepToPage(canvas, frame, live.page, past: _livePast(live), (canvas, _) => paintActive(canvas)));
         } else {
@@ -1177,7 +750,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       tiles?.leftToTexture == true ? _above.add(paint) : paint(ink);
     }
     _recordInkPath(
-      hasInk: committed.isNotEmpty || activeTile != null || _hasFloatingInk(frame),
+      hasInk: committed.isNotEmpty || live != null || _hasFloatingInk(frame),
       composedPath: edges ? VelloPresentationPath.mixed : null,
     );
     if (!covers) _raised.pruneUnused();
@@ -1195,80 +768,27 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       _raisedDeferred = false;
       _raised.pruneUnused();
     }
-    if (_shownGlow case (:final floating, pose: (final x, final y, final xx, final xy, final yx, final yy), stretch: (final sx, final sy))?) {
-      canvas.transform(Matrix4(xx / sx, yx / sx, 0, 0, xy / sy, yy / sy, 0, 0, 0, 0, 1, 0, x, y, 0, 1).storage);
+    if (_shownGlow case (:final floating, pose: (final x, final y, final xx, final xy, final yx, final yy), stretch: _)?) {
+      canvas.transform(Matrix4(xx, yx, 0, 0, xy, yy, 0, 0, 0, 0, 1, 0, x, y, 0, 1).storage);
       paintGlow(canvas, floating);
     }
-  }
-
-  static ui.Rect _rectOf(PageFrameOut page) {
-    final [left, top, right, bottom] = page.rectScreen;
-    return ui.Rect.fromLTRB(left, top, right, bottom);
   }
 
   static bool _within(ui.Rect inner, ui.Rect outer) =>
       inner.left >= outer.left && inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom;
 
-  static List<core.VisibleTile> _tilesOf(FrameOut frame) => frame.spaceKind == SpaceKind.infinite
+  List<core.VisibleTile> _tilesOf(FrameOut frame) => frame.spaceKind == SpaceKind.infinite
       ? frame.tiles
       : [for (final page in frame.pages) ...page.tiles];
 
-  _RetainedInk _looseInk(Mesh mesh, List<core.StyleRun>? styles) => switch (_loose[mesh]) {
-    final kept? when listEquals(kept.styles, styles) => kept,
-    _ => _loose[mesh] = _RetainedInk(mesh, styles),
-  };
-
-  _Live? _liveOf(FrameOut frame) {
-    _Live? live(ui.Rect? page, bool dark, Mesh mesh, core.StyleRun? style, core.Transform? transform) =>
-        transform == null || (mesh.indices.isEmpty && mesh.outlineCounts.isEmpty)
-        ? null
-        : (page: page, dark: dark, transform: transform, ink: _looseInk(mesh, style == null ? null : [style]));
-    if (frame.spaceKind == SpaceKind.infinite) {
-      final paper = frame.infinitePaper;
-      return live(null, paper != null && isDarkPaper(paper.paperColor), frame.activeMesh, frame.activeStyle, frame.activeTransform);
-    }
-    for (final page in frame.pages) {
-      if (page.activeTransform == null) continue;
-      return live(_rectOf(page), isDarkPaper(page.paper.paperColor), page.activeMesh, page.activeStyle, page.activeTransform);
-    }
-    return null;
-  }
-
-  List<_Sheet> _sheetsOf(FrameOut frame, {List<core.VisibleTile>? added}) {
-    _Inks inks(List<core.VisibleTile> tiles) => added == null
-        ? [
-            for (final tile in tiles)
-              if (_pictures[tile.id] case final picture?) (tile.transform, picture),
-          ]
-        : [
-            for (final piece in added)
-              if (frame.spaceKind == SpaceKind.infinite || tiles.any((tile) => tile.id == piece.id))
-                (piece.transform, _looseInk(piece.addedMesh!, piece.addedStyles)),
-          ];
-    final paper = frame.infinitePaper;
-    return frame.spaceKind == SpaceKind.infinite
-        ? [(page: null, dark: paper != null && isDarkPaper(paper.paperColor), inks: inks(frame.tiles))]
-        : [
-            for (final page in frame.pages)
-              (page: _rectOf(page), dark: isDarkPaper(page.paper.paperColor), inks: inks(page.tiles)),
-          ];
-  }
-
-  static ui.Rect? _ownBox(core.VisibleTile tile) {
-    final core.VisibleTile(:bounds, transform: core.Transform(:scale, :translateX, :translateY)) = tile;
-    if (bounds.length != 4 || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) return null;
-    return ui.Rect.fromLTRB((bounds[0] - translateX) / scale, (bounds[1] - translateY) / scale,
-        (bounds[2] - translateX) / scale, (bounds[3] - translateY) / scale);
-  }
-
-  static ui.Rect _placedBox((core.Transform, _RetainedInk) ink) {
+  static ui.Rect _placedBox((core.Transform, TileInk) ink) {
     final (core.Transform(:scale, :translateX, :translateY), picture) = ink;
     final box = picture.box;
     return ui.Rect.fromLTRB(box.left * scale + translateX, box.top * scale + translateY,
         box.right * scale + translateX, box.bottom * scale + translateY);
   }
 
-  static bool _livePast(_Live live) => live.page != null && !_within(_placedBox((live.transform, live.ink)), live.page!);
+  static bool _livePast(LiveInk live) => live.page != null && !_within(_placedBox((live.tile.transform, live.ink)), live.page!);
 
   void _keepToPage(ui.Canvas canvas, FrameOut frame, ui.Rect? page, void Function(ui.Canvas, bool faint) paint, {required bool past}) {
     if (page == null) return paint(canvas, false);
@@ -1297,7 +817,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   void _clipOut(ui.Canvas canvas, Iterable<PageFrameOut> pages) {
     for (final page in pages) {
-      canvas.clipRect(_rectOf(page), clipOp: ui.ClipOp.difference);
+      canvas.clipRect(pageRect(page), clipOp: ui.ClipOp.difference);
     }
   }
 
@@ -1327,12 +847,12 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           if (!livePages.contains(embed.id)) embed.card(viewport),
     ];
     if (beyond.isEmpty) return;
-    final live = _liveOf(frame);
+    final live = _ink.liveOf(frame);
     final past = [
-      for (final (:page, dark: _, :inks) in _sheetsOf(frame))
+      for (final (:page, dark: _, :inks) in _ink.sheetsOf(frame))
         for (final ink in inks)
           if (_placedBox(ink) case final box when !_within(box, page!)) box,
-      if (live != null && _livePast(live)) _placedBox((live.transform, live.ink)),
+      if (live != null && _livePast(live)) _placedBox((live.tile.transform, live.ink)),
     ];
     final cards = _cardsPastEdges = [
       for (final card in beyond)
@@ -1351,9 +871,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         _paintDesk(canvas, frame, onInk: (canvas, page, tiles, dark, {isDesk = false}) {
           _paintPart(canvas, card.intersect(ui.Offset.zero & viewport), [
             for (final tile in tiles)
-              if (_pictures[tile.id] case final picture?) (tile.transform, picture),
+              if (_ink[tile.id] case final picture?) (tile.transform, picture),
             if (page.activeTransform case final transform?)
-              (transform, _looseInk(page.activeMesh, page.activeStyle == null ? null : [page.activeStyle!])),
+              (transform, _ink.looseInk(page.activeMesh, page.activeStyle == null ? null : [page.activeStyle!])),
           ], dark, ratio);
         });
         canvas.restore();
@@ -1374,23 +894,21 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     canvas.restore();
   }
 
-  List<Glow> _glowOf(Iterable<(core.Transform, _RetainedInk)> inks, bool dark) => [
-    for (final (transform, picture) in inks)
-      if (picture.highlightersFor(overlap, dark) case final paths when paths.isNotEmpty) (transform, paths),
-  ];
-
   _ShownGlow _glowOn(VelloTiles texture, FrameOut frame) {
-    final dark = _isFloatingDarkPaper(frame);
+    final dark = selectionDark(frame);
     if (_lastGlow case final last?) {
-      if (texture.draggedPose case final pose?) return (floating: last.floating, pose: pose, stretch: last.stretch);
+      if (texture.draggedPose case (final x, final y, final xx, final xy, final yx, final yy)) {
+        final (sx, sy) = last.stretch;
+        return (floating: last.floating, pose: (x, y, xx / sx, xy / sy, yx / sx, yy / sy), stretch: last.stretch);
+      }
     }
     final selection = frame.selection;
     if (!texture.showsFloating || selection == null || selection.pivot.length != 2 || selection.moved.length != 2) {
       return (floating: const [], pose: _still, stretch: (1, 1));
     }
     return (
-      floating: _glowOf(_floatingInks, dark),
-      pose: _floatingOf(selection, const []).pose,
+      floating: _ink.floatingGlow(dark),
+      pose: selection.geometryPose,
       stretch: (selection.stretch?.x ?? 1, selection.stretch?.y ?? 1),
     );
   }
@@ -1418,7 +936,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         _dropPatch();
         final recorder = ui.PictureRecorder();
         final part = ui.Canvas(recorder)..clipRect(patch, doAntiAlias: false);
-        _paintSheets(part, frame, patch, _sheetsOf(frame), ratio);
+        _paintSheets(part, frame, patch, _ink.sheetsOf(frame), ratio);
         _patchPicture = recorder.endRecording();
         _patchKey = key;
       }
@@ -1431,7 +949,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final dark = _darkPages(frame);
     if (dark.entries.any((page) => _edgesDark[page.key] == !page.value)) _edges.clear();
     _edgesDark = dark;
-    List<_Sheet>? sheets;
+    List<SheetInk>? sheets;
     final rendered = _edges.paint(
       canvas,
       mark: frame.mark,
@@ -1439,7 +957,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       viewport: viewport,
       ratio: ratio,
       look: (viewport, ratio, overlap),
-      draw: (canvas, part, nudge) => _paintSheets(canvas, frame, part, sheets ??= _nudged(_sheetsOf(frame), nudge), ratio),
+      draw: (canvas, part, nudge) => _paintSheets(canvas, frame, part, sheets ??= _nudged(_ink.sheetsOf(frame), nudge), ratio),
     );
     if (_missesInk(frame)) _edges.clear();
     return rendered || patch != null;
@@ -1451,10 +969,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   };
 
   bool _missesInk(FrameOut frame) =>
-      frame.tiles.any((tile) => !_pictures.containsKey(tile.id)) ||
-      frame.pages.any((page) => page.tiles.any((tile) => !_pictures.containsKey(tile.id)));
+      frame.tiles.any((tile) => _ink[tile.id] == null) ||
+      frame.pages.any((page) => page.tiles.any((tile) => _ink[tile.id] == null));
 
-  static List<_Sheet> _nudged(List<_Sheet> sheets, ui.Offset by) => by == ui.Offset.zero
+  static List<SheetInk> _nudged(List<SheetInk> sheets, ui.Offset by) => by == ui.Offset.zero
       ? sheets
       : [
           for (final (:page, :dark, :inks) in sheets)
@@ -1468,10 +986,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
             ),
         ];
 
-  bool _paintSheets(ui.Canvas canvas, FrameOut frame, ui.Rect part, List<_Sheet> sheets, double ratio) {
+  bool _paintSheets(ui.Canvas canvas, FrameOut frame, ui.Rect part, List<SheetInk> sheets, double ratio) {
     var rendered = false;
     for (final (:page, :dark, :inks) in sheets) {
-      final past = page == null ? const <(core.Transform, _RetainedInk)>[] : [
+      final past = page == null ? const <(core.Transform, TileInk)>[] : [
         for (final ink in inks)
           if (_placedBox(ink) case final box when !_within(box, page) && box.overlaps(part)) ink,
       ];
@@ -1489,11 +1007,11 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (added.isEmpty) return;
     canvas.save();
     if (_patch case final patch?) canvas.clipRect(patch, clipOp: ui.ClipOp.difference, doAntiAlias: false);
-    _paintSheets(canvas, frame, vello!.keptByTexture ?? ui.Offset.zero & viewport, _sheetsOf(frame, added: added), ratio);
+    _paintSheets(canvas, frame, vello!.keptByTexture ?? ui.Offset.zero & viewport, _ink.sheetsOf(frame, added: added), ratio);
     canvas.restore();
   }
 
-  bool _paintPart(ui.Canvas canvas, ui.Rect part, List<(core.Transform, _RetainedInk)> inks, bool dark, double ratio) {
+  bool _paintPart(ui.Canvas canvas, ui.Rect part, List<(core.Transform, TileInk)> inks, bool dark, double ratio) {
     final region = ui.Rect.fromLTRB(
       (part.left * ratio).roundToDouble(),
       (part.top * ratio).roundToDouble(),
@@ -1516,29 +1034,29 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       canvas
         ..save()
         ..clipRect(part, doAntiAlias: false);
-      _paintRough(canvas, _roughInk(ratio, part), inks, dark);
+      final rough = _roughInk(ratio, part);
+      for (final (t, picture) in inks) {
+        if (picture.inkFor(overlap, dark) case final content?) {
+          rough.add(canvas, content, _placed(t, _still), marks: picture.highlightersFor(overlap, dark));
+        }
+      }
+      rough.flush(canvas);
       canvas.restore();
       return true;
     }
   }
 
   void _drawFloating(VelloCanvas canvas, {required bool darkPaper}) {
-    void paint(_RetainedInk? content) {
+    _ink.visitFloating((t, content) {
       final ink = content?.inkFor(overlap, darkPaper);
       if (ink == null) {
         canvas.refused ??= 'missing floating ink';
-        return;
+      } else if (t == null) {
+        canvas.drawInk(ink);
+      } else {
+        _withTransform(canvas, t, () => canvas.drawInk(ink));
       }
-      canvas.drawInk(ink);
-    }
-
-    if (_floatingMesh case final mesh?) {
-      paint(mesh);
-    } else if (_pieces case final pieces?) {
-      for (final piece in pieces) {
-        _withTransform(canvas, piece.transform, () => paint(_lifted[piece.id]?.picture));
-      }
-    }
+    });
   }
 
   void _paintSceneOutline(VelloCanvas canvas, Float32List outline, double ratio) {
@@ -1605,7 +1123,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   void _paintPages(ui.Canvas canvas, FrameOut frame, {required _OnInk? onInk, ui.Canvas? over}) {
     _paintDesk(canvas, frame, onInk: onInk, over: over);
     for (final page in frame.pages) {
-      final rect = _rectOf(page);
+      final rect = pageRect(page);
       if (rect.isEmpty) continue;
       if (onInk != null) _paintShadows(canvas, page);
       canvas.save();
@@ -1630,17 +1148,17 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   void _paintDesk(ui.Canvas canvas, FrameOut frame, {required _OnInk? onInk, ui.Canvas? over}) {
     if (!viewport.isEmpty) canvas.drawRect(ui.Offset.zero & viewport, ui.Paint()..color = deskColor);
     for (final page in frame.pages) {
-      final rect = _rectOf(page);
+      final rect = pageRect(page);
       final embeds = _embedsPast(page);
       final raisedPast = onInk == null ? const <EmbedFrame>[] : _raisedPast(page);
       final tiles = [
         if (onInk != null && page.hasOverflow)
           for (final tile in page.tiles)
-            if (_pictures[tile.id] case final picture when picture == null || !_within(_placedBox((tile.transform, picture)), rect)) tile,
+            if (_ink[tile.id] case final picture when picture == null || !_within(_placedBox((tile.transform, picture)), rect)) tile,
       ];
       final live = onInk != null &&
           page.activeTransform != null &&
-          !_within(_placedBox((page.activeTransform!, _looseInk(page.activeMesh, page.activeStyle == null ? null : [page.activeStyle!]))), rect);
+          !_within(_placedBox((page.activeTransform!, _ink.looseInk(page.activeMesh, page.activeStyle == null ? null : [page.activeStyle!]))), rect);
       if (embeds.isEmpty && raisedPast.isEmpty && tiles.isEmpty && !live) continue;
       final dark = isDarkPaper(page.paper.paperColor);
       _paintFaint(canvas, (canvas) {
@@ -1661,7 +1179,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
 
   void _paintPagePaper(ui.Canvas canvas, PageFrameOut page) => paintPagePaper(
     canvas,
-    _rectOf(page),
+    pageRect(page),
     page.paper,
     pageWidthMm: pageWidthMm,
     pageHeightMm: pageHeightMm,
@@ -1682,13 +1200,13 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   List<EmbedFrame> _embedsPast(PageFrameOut page) => [
     if (page.hasOverflow)
       for (final embed in page.pinnedEmbeds)
-        if (!_isPatched(embed) && !_within(embed.card(viewport).outerRect, _rectOf(page))) embed,
+        if (!_isPatched(embed) && !_within(embed.card(viewport).outerRect, pageRect(page))) embed,
   ];
 
   List<EmbedFrame> _raisedPast(PageFrameOut page) => [
     if (page.hasOverflow)
       for (final embed in page.pinnedEmbeds)
-        if (embed.inkFrom != null && !_within(embed.card(viewport).outerRect, _rectOf(page))) embed,
+        if (embed.inkFrom != null && !_within(embed.card(viewport).outerRect, pageRect(page))) embed,
   ];
 
   CustomPainter? barInk(EmbedFrame embed, ui.Rect bar) {
@@ -1697,14 +1215,14 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final page = frame.pages.where((page) => page.pinnedEmbeds.contains(embed)).firstOrNull;
     final tiles = page?.tiles ?? frame.tiles;
     final from = embed.barInkFrom ?? embed.inkFrom ?? 0;
-    final rect = page == null ? null : _rectOf(page);
-    final live = _liveOf(frame);
-    final wet = live != null && live.page == rect && _placedBox((live.transform, live.ink)).overlaps(bar);
+    final rect = page == null ? null : pageRect(page);
+    final live = _ink.liveOf(frame);
+    final wet = live != null && live.page == rect && _placedBox((live.tile.transform, live.ink)).overlaps(bar);
     if (!wet && from >= tiles.length) return null;
     final paper = page?.paper ?? frame.infinitePaper;
     final dark = paper != null && isDarkPaper(paper.paperColor);
     RaisedTileInk? inkOf(BigInt id) {
-      final ink = id == VelloTiles.liveId ? live?.ink : _pictures[id];
+      final ink = id == VelloTiles.liveId ? live?.ink : _ink[id];
       return ink == null ? null : (token: ink, box: ink.box, inkFor: ink.inkFor);
     }
 
@@ -1718,7 +1236,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       if (bounds.length == 4 && (bounds[2] < bar.left || bounds[0] > bar.right || bounds[3] < bar.top || bounds[1] > bar.bottom)) continue;
       include(tile);
     }
-    if (wet) include(core.VisibleTile(id: VelloTiles.liveId, transform: live.transform, bounds: _noBounds));
+    if (wet) include(live.tile);
     final shown = crossing;
     if (shown == null) return null;
     return _BarInk(bar, (canvas) {
@@ -1731,7 +1249,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   }
 
   RaisedTileInk? _raisedInkOf(BigInt id) {
-    final retained = _pictureShows.containsKey(id) ? _pictureShows[id] : _pictures[id];
+    final retained = _shownInk.containsKey(id) ? _shownInk[id] : _ink[id];
     if (retained == null) return null;
     return (token: retained, box: retained.box, inkFor: retained.inkFor);
   }
@@ -1777,7 +1295,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     }
     for (final page in frame.pages) {
       if (!RaisedCards.hasRaisedIn(page.pinnedEmbeds)) continue;
-      final rect = _rectOf(page);
+      final rect = pageRect(page);
       if (rect.isEmpty) continue;
       final dark = isDarkPaper(page.paper.paperColor);
       final past = _raisedPast(page);
@@ -1798,7 +1316,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   }
 
   void _paintShadows(ui.Canvas canvas, PageFrameOut page) {
-    final rect = _rectOf(page);
+    final rect = pageRect(page);
     canvas
       ..drawRect(rect.translate(0, 2.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.07))
       ..drawRect(rect.translate(0, 1.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.05));
@@ -1809,7 +1327,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   }
 
   static void _paintPageEdge(ui.Canvas canvas, PageFrameOut page) => canvas.drawRect(
-    _rectOf(page),
+    pageRect(page),
     ui.Paint()
       ..color = pageEdgeColor(darkPaper: isDarkPaper(page.paper.paperColor))
       ..style = ui.PaintingStyle.stroke
@@ -1851,54 +1369,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     _outlineImage = null;
   }
 
-  void _lift(List<core.VisibleTile> tiles, Float32List pivot, {required bool darkPaper}) {
-    _dropFloating();
-    _pieces = [
-      for (final tile in tiles)
-        core.VisibleTile(
-          id: tile.id,
-          bounds: tile.bounds,
-          contentGeneration: tile.contentGeneration,
-          transform: core.Transform(
-            scale: tile.transform.scale,
-            translateX: tile.transform.translateX - pivot[0],
-            translateY: tile.transform.translateY - pivot[1],
-          ),
-        ),
-    ];
-    for (final tile in tiles) {
-      final picture = _pictures.remove(tile.id);
-      final retained = _retained.remove(tile.id);
-      if (retained != null) _retainedDirty = true;
-      if (picture == null) continue;
-      _lifted[tile.id] = (picture: picture, retained: retained);
-    }
-  }
-
   @visibleForTesting
   int get debugImageBytes => screenUpload.imageBytes;
-
-  static VelloFloating _floatingOf(SelectionOut selection, List<core.VisibleTile> pieces) {
-    final SelectionOut(:pivot, :moved, :bounds, scale: k) = selection;
-    final at = ui.Offset(pivot[0] + moved[0], pivot[1] + moved[1]);
-    return VelloFloating(
-      pieces,
-      at: at,
-      angle: selection.angle,
-      scale: k,
-      stretch: selection.stretch,
-      box: bounds.length != 4
-          ? ui.Rect.zero
-          : ui.Rect.fromLTRB((bounds[0] - at.dx) / k, (bounds[1] - at.dy) / k, (bounds[2] - at.dx) / k, (bounds[3] - at.dy) / k),
-    );
-  }
-
-  void _dropFloating() {
-    _pieces = null;
-    _floatingMesh = null;
-    if (_lifted.isNotEmpty) _retainedDirty = true;
-    _lifted.clear();
-  }
 
   void paintSelectionBox(ui.Canvas canvas, ui.Rect box, double angle, {required bool turns}) {
     final center = box.center;
@@ -1940,7 +1412,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (roundEmbeds && shadows) paintCardShadow(canvas, card, viewport);
     canvas.save();
     if (roundEmbeds) canvas.clipRRect(card);
-    if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
+    if (frame.fullLength) {
+      embeds.paintColumn?.call(canvas, frame.id, rect, viewport, pixelRatio);
+    } else if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
       _paintSceneDamaged(canvas, rect, frame.picture);
     } else {
       embeds.paint(canvas, rect, frame.picture, damaged: frame.damaged, pixelRatio: pixelRatio);
@@ -2105,10 +1579,10 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     _screenAbove = null;
     _over?.dispose();
     _over = null;
-    vello?.onRetainedLost = null;
     _dropPatch();
     _raised.dispose();
     _edges.clear();
+    _ink.dispose();
     vello?.dispose();
     composer?.dispose();
     _outlineImage?.image.dispose();
@@ -2116,12 +1590,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     texts.dispose();
     screenUpload.dispose();
     if (_ownsEmbeds) embeds.dispose();
-    _dropFloating();
     relieve();
-    _pictures.clear();
-    _retained.clear();
-    _lastAcked.clear();
-    onRetainedAcks?.call(const []);
   }
 
   void _withTransform(ui.Canvas canvas, core.Transform transform, void Function() draw) {
@@ -2272,7 +1741,7 @@ class CanvasPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(CanvasPainter oldDelegate) => true;
+  bool shouldRepaint(CanvasPainter oldDelegate) => recording == null || oldDelegate.recording != recording;
 
   static const _framesUntilDescribed = 4;
   int _steady = 0;
@@ -2293,48 +1762,26 @@ class CanvasPainter extends CustomPainter {
   }
 }
 
-class _RetainedInk {
-  _RetainedInk(this.mesh, this.styles, {ui.Rect? box}) : _knownBox = box;
-
-  final Mesh mesh;
-  final List<core.StyleRun>? styles;
-  final ui.Rect? _knownBox;
-  late final box = _knownBox ?? _boxOf(mesh);
-  ({HighlighterOverlap overlap, bool darkPaper, VelloInk? ink})? _converted;
-  (VelloInk, List<(ui.Path, ui.Paint)>)? _highlighters;
-
-  static ui.Rect _boxOf(Mesh mesh) {
-    var left = double.infinity, top = double.infinity;
-    var right = double.negativeInfinity, bottom = double.negativeInfinity;
-    for (final points in [mesh.vertices, mesh.outlinePoints]) {
-      for (var i = 0; i + 1 < points.length; i += 2) {
-        left = math.min(left, points[i]);
-        top = math.min(top, points[i + 1]);
-        right = math.max(right, points[i]);
-        bottom = math.max(bottom, points[i + 1]);
-      }
-    }
-    return left > right ? ui.Rect.zero : ui.Rect.fromLTRB(left, top, right, bottom);
+extension ScreenExport on FlutterPresenter {
+  FlutterPresenter createExportPresenter({EmbedImages? decoded}) {
+    final copy = FlutterPresenter(embeds: decoded)
+      ..viewport = viewport
+      ..overlap = overlap
+      ..pixelRatio = pixelRatio
+      ..deskColor = deskColor
+      ..pageWidthMm = pageWidthMm
+      ..pageHeightMm = pageHeightMm
+      ..assets = assets;
+    _ink.copyTo(copy._ink);
+    return copy;
   }
 
-  VelloInk? inkFor(HighlighterOverlap overlap, bool darkPaper) {
-    final converted = _converted;
-    if (converted != null && converted.overlap == overlap && converted.darkPaper == darkPaper) {
-      return converted.ink;
-    }
-    final ink = VelloInk.of(mesh, styles, overlap: overlap, darkPaper: darkPaper, frame: true);
-    _converted = (overlap: overlap, darkPaper: darkPaper, ink: ink);
-    return ink;
-  }
-
-  List<(ui.Path, ui.Paint)> highlightersFor(HighlighterOverlap overlap, bool darkPaper) {
-    if (styles?.any((run) => run.isHighlighter) != true) return const [];
-    final ink = inkFor(overlap, darkPaper);
-    if (ink == null) return const [];
-    final kept = _highlighters;
-    if (kept != null && identical(kept.$1, ink)) return kept.$2;
-    final paths = ink.highlighterPaths();
-    _highlighters = (ink, paths);
-    return paths;
+  void paintExportScreen(ui.Canvas canvas, FrameOut frame, {double pixelRatio = 2, bool selectionChrome = false}) {
+    _alive();
+    final outputPixels = (viewport.width * pixelRatio).ceil() * (viewport.height * pixelRatio).ceil();
+    final maxPixels = math.max(1 << 21, outputPixels * 16);
+    final painted = _paintSyncScreen(canvas, frame, pixelRatio, true, committed: _tilesOf(frame), live: _ink.liveOf(frame),
+        keepUpload: false, selectionChrome: selectionChrome, maxPixels: maxPixels, maxRuns: 1 << 22);
+    if (!painted) throw StateError('Could not paint the exact screen export');
   }
 }

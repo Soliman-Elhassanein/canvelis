@@ -5,6 +5,7 @@ import 'package:canvelis/canvas/adapters/pdf_engine.dart';
 import 'package:canvelis/canvas/adapters/pdf_reader.dart';
 import 'package:canvelis/canvas/adapters/pdf_worker.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -66,7 +67,7 @@ int add({String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)]}) 
     name: 'Outline', original: false, link: link, pages: pages, rect: [300, 150, 540, 500])!;
 
 Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1, VoidCallback? onBack, PdfTool? pdfTool,
-    DeviceSettings? settings, ValueChanged<DeviceSettings>? onSettings}) async {
+    bool plain = false, DeviceSettings? settings, ValueChanged<DeviceSettings>? onSettings}) async {
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
@@ -76,6 +77,7 @@ Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1,
     builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
     home: CanvasScreen(
       inkLayer: false,
+      presenter: plain ? (images) => FlutterPresenter(embeds: images) : null,
       onBack: onBack,
       canvasIdHex: 'c1',
       settings: settings ?? DeviceSettings(canvasFolder: folder.path, defaultPdfTool: pdfTool ?? PdfTool.select),

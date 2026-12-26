@@ -86,10 +86,10 @@ Future<ui.Image> _decodeScreenPng(Uint8List png, ui.Size viewport) async {
 }
 
 class _FlutterProbe extends Probe {
-  _FlutterProbe([TilePictures? presenter]) : presenter = presenter ?? TilePictures();
+  _FlutterProbe([FlutterPresenter? presenter]) : presenter = presenter ?? FlutterPresenter();
 
   @override
-  final TilePictures presenter;
+  final FlutterPresenter presenter;
 
   final _palette = <int, Layer>{};
 
@@ -216,7 +216,7 @@ class _FlutterProbe extends Probe {
 class _VelloProbe extends _FlutterProbe {
   _VelloProbe({required bool gpu}) : this._(gpu, VelloTiles(Frames(), preferGpu: gpu), VelloComposer(Frames(), preferGpu: gpu));
 
-  _VelloProbe._(this.gpu, this.tiles, this.composer) : super(TilePictures(vello: tiles, composer: composer,
+  _VelloProbe._(this.gpu, this.tiles, this.composer) : super(FlutterPresenter(vello: tiles, composer: composer,
       screenUpload: ScreenUpload(composer.compositor))..roundEmbeds = false);
 
   final bool gpu;
@@ -445,7 +445,7 @@ VisibleTile tile(Object id, {Mesh? mesh, double x = 0, double y = 0, double scal
 }
 
 EmbedFrame pinned(int id, int asset, List<double> ltwh) =>
-    EmbedFrame(id: id, assetId: asset, name: '', rect: f32(ltwh), kind: EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: false, selected: false, seeThrough: false);
+    EmbedFrame(id: id, assetId: asset, name: '', rect: Float64List.fromList(ltwh), kind: EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: false, selected: false, fullLength: false, seeThrough: false);
 
 SelectionOut selected({
   Mesh? mesh,
@@ -655,7 +655,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     await check(over([]), {(7, 7): ink(1), (20, 20): Layer.paper}, 'pen ink kept');
     final frame = over([pinned(1, _assets[0], [2, 2, 12, 12])]);
     p.update(frame);
-        final loadingImage = p.presenter is TilePictures
+        final loadingImage = p.presenter is FlutterPresenter
             ? Layer.paper
             : image(1);
         expectTop(
@@ -1061,7 +1061,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
           ),
         ]);
     p.update(frame);
-    if (p.presenter case final TilePictures presenter) {
+    if (p.presenter case final FlutterPresenter presenter) {
       expect(presenter.screenFrame, isNull);
         }
     final export = await p.exported(frame, const ui.Size(800, 800));
@@ -1073,7 +1073,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
       (2, 2): Layer.paper,
       (801, 400): null,
     }, 'a 2x cold page render beyond the viewport ink budget');
-    if (p.presenter case final TilePictures presenter) {
+    if (p.presenter case final FlutterPresenter presenter) {
       expect(presenter.screenFrame, isNull);
         }
       },
@@ -1249,7 +1249,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
   'F7: a damaged image keeps its placeholder, painted by Flutter': (p) async {
     p.viewport = const ui.Size(48, 48);
     final frame = infinite([tile(1, mesh: square(30, 30, 40, 40))], images: [
-      EmbedFrame(id: 1, assetId: _assets[0], name: '', rect: f32([4, 4, 40, 40]), kind: EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: true, selected: false, seeThrough: false),
+      EmbedFrame(id: 1, assetId: _assets[0], name: '', rect: Float64List.fromList([4, 4, 40, 40]), kind: EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: true, selected: false, fullLength: false, seeThrough: false),
     ]);
     p.update(frame);
     for (final ratio in [null, 1.0]) {

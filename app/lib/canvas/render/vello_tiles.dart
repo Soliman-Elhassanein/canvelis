@@ -135,6 +135,7 @@ class VelloInk {
   final Uint32List colors;
   final Uint32List fillCounts;
   final List<VelloLayer> layers;
+  late final revision = Object();
   late final Uint32List contourOffsets = _contourOffsets();
 
   Uint32List _contourOffsets() {
@@ -275,7 +276,7 @@ class VelloInk {
           }
           totalContours++;
           totalFloats += floats;
-          if (!frame && totalFloats > _maxFloats) return false;
+          if (!frame && totalFloats > maxFloats) return false;
         } else {
           contiguous = false;
         }
@@ -317,7 +318,7 @@ class VelloInk {
     if (totalContours == 0 ||
         (!frame &&
             (layers.length > layerLimit ||
-                totalFloats > _maxFloats ||
+                totalFloats > maxFloats ||
                 layers.any(
                   (l) => l.contourEnd - l.contourStart > contourLimit,
                 )))) {
@@ -459,7 +460,7 @@ class VelloInk {
     if (counts.isEmpty ||
         (!frame &&
             (layers.length > layerLimit ||
-                points.length > _maxFloats ||
+                points.length > maxFloats ||
                 layers.any(
                   (l) => l.contourEnd - l.contourStart > contourLimit,
                 )))) {
@@ -469,12 +470,12 @@ class VelloInk {
         Uint32List.fromList(fillCounts), List.unmodifiable(layers));
   }
 
-  static const _maxFloats = 400000;
+  static const maxFloats = 400000;
   static const _maxContours = 1024;
 
   static List<(Mesh, List<StyleRun>?)> split(Mesh mesh, List<StyleRun>? styles) {
     final points = mesh.outlinePoints, counts = mesh.outlineCounts;
-    if ((counts.length <= _maxContours && points.length <= _maxFloats) ||
+    if ((counts.length <= _maxContours && points.length <= maxFloats) ||
         styles == null || styles.isEmpty || styles.any((run) => run.outlineCount == 0)) {
       return [(mesh, styles)];
     }
@@ -520,7 +521,7 @@ class VelloInk {
 
       for (var contour = start; contour < end; contour++) {
         final size = counts[contour] * 2;
-        if (contours > 0 && (contours == _maxContours || floats + size > _maxFloats)) {
+        if (contours > 0 && (contours == _maxContours || floats + size > maxFloats)) {
           endRun(contour);
           endPiece(contour, point);
         }
@@ -700,6 +701,11 @@ const InkPages noPages = (rects: [], of: {});
 
 typedef InkPose = (double x, double y, double xx, double xy, double yx, double yy);
 
+InkPose geometryAt(double x, double y, double angle, double scale) {
+  final (cos, sin) = angle == 0 ? (scale, 0.0) : (scale * math.cos(angle), scale * math.sin(angle));
+  return (x, y, cos, -sin, sin, cos);
+}
+
 class VelloFloating {
   const VelloFloating(this.pieces,
       {required this.at, required this.angle, required this.scale, this.stretch, this.box = ui.Rect.zero});
@@ -713,10 +719,14 @@ class VelloFloating {
 
   InkPose get pose => poseAt(at);
 
+  InkPose get geometryPose => geometryAt(at.dx, at.dy, angle, scale);
+
   InkPose poseAt(ui.Offset at) {
-    final (cos, sin) = angle == 0 ? (scale, 0.0) : (scale * math.cos(angle), scale * math.sin(angle));
-    final (sx, sy) = (stretch?.x ?? 1.0, stretch?.y ?? 1.0);
-    return (at.dx, at.dy, cos * sx, -sin * sy, sin * sx, cos * sy);
+    final pose = geometryAt(at.dx, at.dy, angle, scale);
+    if (stretch case Stretch(:final x, :final y)) {
+      return (at.dx, at.dy, pose.$3 * x, pose.$4 * y, pose.$5 * x, pose.$6 * y);
+    }
+    return pose;
   }
 }
 
@@ -1639,7 +1649,7 @@ class VelloTiles implements PictureHolder {
                 ..add(part[p + 1] - origin.dy);
             }
             counts.add(part.length ~/ 2);
-            if (points.length > VelloInk._maxFloats) return null;
+            if (points.length > VelloInk.maxFloats) return null;
             continue;
           }
         }
@@ -1649,7 +1659,7 @@ class VelloTiles implements PictureHolder {
             ..add(source.points[p * 2 + 1] - origin.dy);
         }
         counts.add(n);
-        if (points.length > VelloInk._maxFloats) return null;
+        if (points.length > VelloInk.maxFloats) return null;
       }
       if (counts.length > before) {
         colors.add(source.colors[f]);

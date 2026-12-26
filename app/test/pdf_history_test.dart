@@ -7,6 +7,7 @@ import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pdf_windows.dart';
 import 'package:canvelis/settings.dart' show PdfTool;
@@ -46,7 +47,7 @@ class _Pictures {
   _Pictures(this.tester, this.ids) {
     final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint)).map((paint) => paint.painter)
         .whereType<CanvasPainter>().single;
-    images = (painter.presenter as TilePictures).embeds;
+    images = (painter.presenter as FlutterPresenter).embeds;
     final draw = images.drawPdf!;
     images.drawPdf = (id, side) async {
       drawn.add(id);
@@ -94,8 +95,91 @@ class _Pictures {
       (await tester.runAsync(() async => (await of(id)!.toByteData())!.buffer.asUint8List()))!;
 }
 
+PdfWindows _windows(RustEngine engine, EmbedImages images) => PdfWindows(
+  engine: engine, controller: CanvasController(engine), images: images, folder: () => '${folder.path}/PDFs', frames: Frames(),
+  press: (_, _) => PdfPress.ignore, cursor: (_) => MouseCursor.defer, pen: (_) => (color: 0, width: 1, highlighter: false),
+  tool: (_) => PdfTool.select, chooseTool: (_, _) {}, saveFailed: (_, _) {}, find: (_, _) {}, cannotSpeak: () {},
+);
+
 void main() {
   setUpPdfWindows();
+
+  testWidgets('a column keeps the old page until zoom settles then replaces it', (tester) async {
+    final id = _pin(_left);
+    expect(core.setPdfLength(id: id, height: 4200), isTrue);
+    final engine = RustEngine();
+    final images = EmbedImages(engine.imageAssetBytes);
+    final windows = _windows(engine, images);
+    void show(double width) {
+      final recorder = ui.PictureRecorder();
+      images.paintColumn!(Canvas(recorder), id, Rect.fromLTWH(0, 0, width, width * 10.5), const Size(400, 200), 1);
+      recorder.endRecording().dispose();
+    }
+    show(540);
+    final reading = windows.readingOf(id)!;
+    await pumpWork(tester, () => reading.drawn);
+    final rasters = reading.pdf.rasters!;
+    final first = rasters.whole(2, 516)!;
+    expect(first.width, 516);
+    show(270);
+    await wait(tester, 4);
+    expect(rasters.whole(2, 258), same(first));
+    await tester.pump(const Duration(milliseconds: 200));
+    await pumpWork(tester, () => rasters.whole(2, 258)?.width == 258);
+    expect(first.debugDisposed, isTrue);
+    windows.dispose();
+    await wait(tester, 3);
+    images.dispose();
+  });
+
+  testWidgets('column requests follow the viewport and free pictures on undo and close', (tester) async {
+    final id = _pin(_left);
+    expect(core.setPdfLength(id: id, height: 4200), isTrue);
+    final engine = RustEngine();
+    final images = EmbedImages(engine.imageAssetBytes);
+    final windows = _windows(engine, images);
+    void paint(double top) {
+      final recorder = ui.PictureRecorder();
+      images.paintColumn!(Canvas(recorder), id, Rect.fromLTWH(0, top, 400, 4200), const Size(400, 300), 1);
+      recorder.endRecording().dispose();
+    }
+    paint(0);
+    final reading = windows.readingOf(id)!;
+    await pumpWork(tester, () => reading.drawn);
+    final rasters = reading.pdf.rasters!;
+    expect(rasters.whole(2, 1), isNotNull);
+    expect(rasters.whole(6, 1), isNull);
+    expect(core.changePdfMarks(id: id, remove: const [], add: [
+      for (final kind in [core.PdfMarkKind.highlight, core.PdfMarkKind.highlighter, core.PdfMarkKind.pen, core.PdfMarkKind.note])
+        core.PdfMarkData(page: 2, color: 0xffca8400, kind: kind, width: .01, text: 'Note',
+            places: Float32List.fromList(kind == core.PdfMarkKind.note ? [.3, .2] : [.1, .1, .5, .3])),
+    ]), isTrue);
+    windows.followHistory();
+    final scene = VelloCanvas(const Size(400, 300), 1, (_) => 1);
+    images.paintColumn!(scene, id, const Rect.fromLTWH(0, 0, 400, 4200), const Size(400, 300), 1);
+    expect(scene.refused, isNull);
+    final marked = scene.finish()!;
+    expect(marked.images, hasLength(1));
+    expect(marked.points.length, greaterThan(100));
+    core.undo();
+    paint(-2600);
+    expect(rasters.whole(2, 1), isNull);
+    await pumpWork(tester, () => reading.drawn);
+    expect(rasters.bytes, greaterThan(0));
+    core.undo();
+    windows.follow(const []);
+    tester.binding.scheduleFrame();
+    await tester.pump();
+    await wait(tester, 3);
+    expect(rasters.bytes, 0);
+    core.redo();
+    paint(0);
+    await pumpWork(tester, () => windows.readingOf(id)!.drawn);
+    windows.dispose();
+    await wait(tester, 3);
+    expect(rasters.bytes, 0);
+    images.dispose();
+  });
 
   testWidgets('undo and redo of ink leave the picture of every PDF alone', (tester) async {
     final ids = [_pin(_left), _pin(_right, pages: const [(4, 2)])];
@@ -215,11 +299,7 @@ void main() {
     final id = _pin(_left);
     final engine = RustEngine();
     final images = EmbedImages(engine.imageAssetBytes);
-    final windows = PdfWindows(
-      engine: engine, controller: CanvasController(engine), images: images, folder: () => '${folder.path}/PDFs', frames: Frames(),
-      press: (_, _) => PdfPress.ignore, cursor: (_) => MouseCursor.defer, pen: (_) => (color: 0, width: 1, highlighter: false),
-      tool: (_) => PdfTool.select, chooseTool: (_, _) {}, saveFailed: (_, _) {}, find: (_, _) {}, cannotSpeak: () {},
-    );
+    final windows = _windows(engine, images);
     images.lookup(~id, 400, 1);
     await pumpWork(tester, () => images.has(~id));
     windows.redrawLater(id);

@@ -182,7 +182,7 @@ Future<void> runPerfFocusSuite({
 
       Map<String, Object?> frameRow(
         Map<String, Object?>? f, {
-        required int picDelta,
+        required int updatesDelta,
         required int velloReady,
       }) => {
         'timing_status': f?['timing_status'],
@@ -194,35 +194,35 @@ Future<void> runPerfFocusSuite({
         'raster_us': f?['raster_us'],
         'visible_tiles': f?['visible_tiles'],
         'changed_mesh_tiles': f?['changed_mesh_tiles'],
-        'pictures_recorded_delta': picDelta,
+        'mesh_updates_delta': updatesDelta,
         'vello_ready': velloReady,
         'actual_ink_path': f?['actual_ink_path'],
       };
 
       Future<Map<String, Object?>> jumpTo(double targetLog10) async {
-        final picBefore = window.pictures.debugPicturesRecorded;
+        final updatesBefore = window.pictures.debugMeshUpdates;
         final firstFrames = <Map<String, Object?>>[];
         await window.measureStep(() async {
           core.setZoomLog10(targetLog10: targetLog10, keepHistory: false);
           window.rebuild();
         }, collected: firstFrames);
-        final picDelta = window.pictures.debugPicturesRecorded - picBefore;
+        final updatesDelta = window.pictures.debugMeshUpdates - updatesBefore;
         final velloReadyFirst = window.pictures.vello?.ready ?? 0;
 
-        final picBefore2 = window.pictures.debugPicturesRecorded;
+        final updatesBefore2 = window.pictures.debugMeshUpdates;
         final nextFrames = <Map<String, Object?>>[];
         await window.measureStep(
           () async => window.rebuild(),
           collected: nextFrames,
         );
-        final picDelta2 = window.pictures.debugPicturesRecorded - picBefore2;
+        final updatesDelta2 = window.pictures.debugMeshUpdates - updatesBefore2;
         final velloReadyNext = window.pictures.vello?.ready ?? 0;
 
         return {
           'first_frame': firstFrames.isNotEmpty ? firstFrames.first : null,
           'next_frame': nextFrames.isNotEmpty ? nextFrames.first : null,
-          'first_meta': (picDelta, velloReadyFirst),
-          'next_meta': (picDelta2, velloReadyNext),
+          'first_meta': (updatesDelta, velloReadyFirst),
+          'next_meta': (updatesDelta2, velloReadyNext),
         };
       }
 
@@ -304,12 +304,12 @@ Future<void> runPerfFocusSuite({
         'cold_exposure_3_to_0': {
           'first': frameRow(
             coldJump['first_frame'] as Map<String, Object?>?,
-            picDelta: coldMeta1.$1,
+            updatesDelta: coldMeta1.$1,
             velloReady: coldMeta1.$2,
           ),
           'next': frameRow(
             coldJump['next_frame'] as Map<String, Object?>?,
-            picDelta: coldMeta2.$1,
+            updatesDelta: coldMeta2.$1,
             velloReady: coldMeta2.$2,
           ),
         },
@@ -348,12 +348,12 @@ Future<void> runPerfFocusSuite({
         'changed_content_revisit_3_to_0': {
           'first': frameRow(
             changedJump['first_frame'] as Map<String, Object?>?,
-            picDelta: chgMeta1.$1,
+            updatesDelta: chgMeta1.$1,
             velloReady: chgMeta1.$2,
           ),
           'next': frameRow(
             changedJump['next_frame'] as Map<String, Object?>?,
-            picDelta: chgMeta2.$1,
+            updatesDelta: chgMeta2.$1,
             velloReady: chgMeta2.$2,
           ),
         },
@@ -363,12 +363,12 @@ Future<void> runPerfFocusSuite({
               'cycle': row['cycle'],
               'first': frameRow(
                 row['first'] as Map<String, Object?>?,
-                picDelta: (row['first_meta']! as (int, int)).$1,
+                updatesDelta: (row['first_meta']! as (int, int)).$1,
                 velloReady: (row['first_meta']! as (int, int)).$2,
               ),
               'next': frameRow(
                 row['next'] as Map<String, Object?>?,
-                picDelta: (row['next_meta']! as (int, int)).$1,
+                updatesDelta: (row['next_meta']! as (int, int)).$1,
                 velloReady: (row['next_meta']! as (int, int)).$2,
               ),
             },
@@ -379,12 +379,12 @@ Future<void> runPerfFocusSuite({
               'cycle': row['cycle'],
               'first': frameRow(
                 row['first'] as Map<String, Object?>?,
-                picDelta: (row['first_meta']! as (int, int)).$1,
+                updatesDelta: (row['first_meta']! as (int, int)).$1,
                 velloReady: (row['first_meta']! as (int, int)).$2,
               ),
               'next': frameRow(
                 row['next'] as Map<String, Object?>?,
-                picDelta: (row['next_meta']! as (int, int)).$1,
+                updatesDelta: (row['next_meta']! as (int, int)).$1,
                 velloReady: (row['next_meta']! as (int, int)).$2,
               ),
             },

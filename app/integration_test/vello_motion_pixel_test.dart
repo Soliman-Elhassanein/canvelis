@@ -20,7 +20,7 @@ const _clear = Rect.fromLTRB(20, 345, 240, 520);
 
 Future<Map<String, Object?>> _compareToVectors(
   WidgetTester tester,
-  TilePictures pictures,
+  FlutterPresenter pictures,
   core.FrameOut frame,
   Size size, {
   required String step,
@@ -209,7 +209,7 @@ void main() {
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         await tester.pump();
         CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
-        final pictures = painter().presenter as TilePictures;
+        final pictures = painter().presenter as FlutterPresenter;
         final direct = pictures.vello! as DirectVelloTiles;
 
         Future<void> waitExact(String why) async {

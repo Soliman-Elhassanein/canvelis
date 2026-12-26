@@ -189,9 +189,9 @@ void main() {
   for (final gpu in [false, true]) {
     final backend = gpu ? 'GPU' : 'CPU';
 
-    Future<(TilePictures, VelloTiles)> open(ui.Size size, {HighlighterOverlap overlap = HighlighterOverlap.blend}) async {
+    Future<(FlutterPresenter, VelloTiles)> open(ui.Size size, {HighlighterOverlap overlap = HighlighterOverlap.blend}) async {
       final cache = VelloTiles(Frames(), preferGpu: gpu);
-      final presenter = TilePictures(vello: cache)
+      final presenter = FlutterPresenter(vello: cache)
         ..viewport = size
         ..overlap = overlap;
       addTearDown(presenter.dispose);

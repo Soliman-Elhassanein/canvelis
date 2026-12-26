@@ -50,6 +50,15 @@ class InkLayer {
 
   double? _canvasTop;
   Rect? _paletteBounds;
+  List<Rect> _pdfPages = const [];
+
+  void followPdfPages(List<Rect> pages) {
+    if (!supported || listEquals(pages, _pdfPages)) return;
+    _pdfPages = pages;
+    unawaited(channel.invokeMethod<void>('setPdfPages', <double>[
+      for (final page in pages) ...[page.left, page.top, page.right, page.bottom],
+    ]));
+  }
 
   void followCanvasTop(double top) {
     if (top == _canvasTop) return;

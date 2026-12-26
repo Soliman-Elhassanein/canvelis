@@ -103,7 +103,7 @@ Future<Uint8List> screenPng(
   HighlighterOverlap? overlap,
   ui.Color? deskColor,
 }) async {
-  if (presenter is! TilePictures) {
+  if (presenter is! FlutterPresenter) {
     return _encodeScreen(viewport, (canvas) => presenter.paint(canvas, frame, selectionChrome: false));
   }
   final isolated = presenter.createExportPresenter();
@@ -127,7 +127,7 @@ Future<Uint8List> screenPng(
     isolated.assets = styleAssets;
     final sizes = <int, double>{};
     for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds]) {
-      if (embed.damaged || embed.text) continue;
+      if (embed.damaged || embed.text || embed.kind == core.EmbedKind.visual && embed.assetId == 0) continue;
       final side = math.max(embed.rect[2], embed.rect[3]);
       sizes[embed.assetId] = math.max(sizes[embed.assetId] ?? 0, side);
     }
@@ -183,6 +183,8 @@ Future<Uint8List> _encodeScreen(ui.Size viewport, void Function(ui.Canvas) paint
 
 int get pngPixelCap => Platform.isAndroid ? 8192 * 8192 : 16384 * 16384;
 
+typedef DrawPdf = Stream<(ui.Rect, ui.Image)> Function(int id, ui.Rect rect, ui.Rect frame, double density, bool column);
+
 class CanvasExport {
   CanvasExport({
     required this.snapshot,
@@ -198,7 +200,7 @@ class CanvasExport {
   final HighlighterOverlap overlap;
 
   final Future<Uint8List> Function()? screenPng;
-  final Future<ui.Image?> Function(int id, int side)? drawPdf;
+  final DrawPdf? drawPdf;
   final int pixelCap;
 
   Future<ExportSummary> summary(ExportChoice choice) async {
@@ -229,9 +231,8 @@ class CanvasExport {
   };
 
   static const _pdfSharpness = 3;
-  static const _mostPdfPixels = 4096;
 
-  Future<geo.ExportGeometry> _geometry(ExportChoice choice, geo.ExportUnit unit) async {
+  Future<geo.ExportGeometry> _geometry(ExportChoice choice, geo.ExportUnit unit, {Map<int, PdfImage>? pdfImages}) async {
     final geometry = await core.exportGeometry(
       snapshot: snapshot,
       range: _range(choice.range),
@@ -239,49 +240,70 @@ class CanvasExport {
       pageTo: choice.range == ExportRange.pageRange ? choice.pageTo : null,
       unit: unit,
     );
-    final sides = <(int, int), double>{};
-    for (final embed in geometry.pages.expand((page) => page.embeds)) {
-      if (embed.pdf case final id?) {
-        final side = math.max(embed.right - embed.left, embed.bottom - embed.top) / geometry.unitPerPx;
-        sides.update((id, embed.assetId), (other) => math.max(other, side), ifAbsent: () => side);
+    final draw = drawPdf;
+    if (draw == null || choice.format == ExportFormat.png) return geometry;
+    final images = [...geometry.images];
+    final pages = <geo.ExportPage>[];
+    var key = 0;
+    for (final page in geometry.pages) {
+      final embeds = <geo.ExportEmbed>[];
+      final frame = ui.Rect.fromLTWH(0, 0, page.width, page.height);
+      for (final embed in page.embeds) {
+        final id = embed.pdf;
+        if (id == null || embed.damaged) {
+          embeds.add(embed);
+          continue;
+        }
+        final column = embed.pdfWindowHeight != null && choice.range == ExportRange.screen;
+        final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
+        final start = embeds.length;
+        await for (final (area, picture) in draw(id, rect, frame, _pdfSharpness / geometry.unitPerPx, column)) {
+          try {
+            key--;
+            if (pdfImages == null) {
+              final data = await picture.toByteData(format: ui.ImageByteFormat.png);
+              if (data == null) throw StateError('PNG encoding gave no bytes');
+              images.add(geo.ExportImage(assetId: key, jpeg: false, widthPx: picture.width,
+                  heightPx: picture.height, bytes: Uint8List.sublistView(data)));
+            } else {
+              final data = await picture.toByteData();
+              if (data == null) throw StateError('PDF page gave no pixels');
+              pdfImages[key] = await _pdfRgb(Uint8List.sublistView(data), picture.width, picture.height);
+            }
+            embeds.add(geo.ExportEmbed(assetId: key, pageWidth: embed.pageWidth, left: area.left, top: area.top,
+                right: area.right, bottom: area.bottom, sheet: embed.sheet, overflow: embed.overflow,
+                damaged: false, inkFrom: embed.inkFrom));
+          } finally {
+            picture.dispose();
+          }
+        }
+        if (embeds.length == start) embeds.add(embed);
       }
+      pages.add(geo.ExportPage(width: page.width, height: page.height, left: page.left, top: page.top,
+          desk: page.desk, infinitePaper: page.infinitePaper, sheets: page.sheets, embeds: embeds,
+          mesh: page.mesh, strokes: page.strokes));
     }
     return geo.ExportGeometry(
-      pages: geometry.pages,
+      pages: pages,
       droppedDeepInk: geometry.droppedDeepInk,
       unitPerPx: geometry.unitPerPx,
       stackWidth: geometry.stackWidth,
       stackHeight: geometry.stackHeight,
-      images: [
-        ...geometry.images,
-        for (final MapEntry(key: (id, assetId), value: side) in sides.entries)
-          ?await _pdfPicture(id, assetId, (side * _pdfSharpness).ceil().clamp(1, _mostPdfPixels)),
-      ],
+      images: images,
     );
-  }
-
-  Future<geo.ExportImage?> _pdfPicture(int id, int assetId, int side) async {
-    final image = await drawPdf?.call(id, side);
-    if (image == null) return null;
-    try {
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      return data == null ? null : geo.ExportImage(assetId: assetId, jpeg: false, widthPx: image.width,
-        heightPx: image.height, bytes: Uint8List.sublistView(data));
-    } finally {
-      image.dispose();
-    }
   }
 
   Future<Uint8List> _png(ExportChoice choice) async {
     final survey = await summary(choice);
     final geometry = await _geometry(choice, geo.ExportUnit.px);
-    return geometryPng(geometry, survey.pngSize, overlap);
+    return geometryPng(geometry, survey.pngSize, overlap, drawPdf, choice.range == ExportRange.screen);
   }
 
   Future<Uint8List> _pdf(ExportChoice choice) async {
-    final geometry = await _geometry(choice, geo.ExportUnit.pt);
+    final images = <int, PdfImage>{};
+    final geometry = await _geometry(choice, geo.ExportUnit.pt, pdfImages: images);
     final texts = await exportTexts(geometry, outlines: false);
-    final images = await pdfImages([...geometry.images, ...texts.pictures]);
+    images.addAll(await pdfImages([...geometry.images, ...texts.pictures]));
     final overlap = this.overlap;
     return Isolate.run(() => writePdf(geometry, overlap: overlap, images: images, texts: texts));
   }
@@ -308,6 +330,9 @@ class CanvasExport {
   };
 }
 
+Future<PdfImage> _pdfRgb(Uint8List rgba, int width, int height) =>
+    Isolate.run(() => PdfImage.opaque(rgba, width, height));
+
 Future<Map<int, PdfImage>> pdfImages(List<geo.ExportImage> images) async {
   final out = <int, PdfImage>{};
   for (final image in images) {
@@ -330,11 +355,12 @@ Future<Map<int, PdfImage>> pdfImages(List<geo.ExportImage> images) async {
   return out;
 }
 
-Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, HighlighterOverlap overlap) async {
+Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, HighlighterOverlap overlap,
+    DrawPdf? drawPdf, bool screen) async {
   final (width, height) = size;
   if (width <= 0 || height <= 0 || geometry.stackWidth <= 0) throw StateError('Nothing to paint');
   final images = <int, ui.Image>{};
-  final recorder = ui.PictureRecorder();
+  var recorder = ui.PictureRecorder();
   final ratio = width / geometry.stackWidth;
   final ink = ScreenInk(
     ui.Size(geometry.stackWidth, geometry.stackHeight),
@@ -347,15 +373,38 @@ Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, High
       final decoded = await decodeUiImage(image.bytes);
       if (decoded != null) images[image.assetId] = decoded;
     }
-    final canvas = ui.Canvas(recorder)..scale(width / geometry.stackWidth);
+    var canvas = ui.Canvas(recorder)..scale(ratio);
     canvas.drawRect(ui.Rect.fromLTWH(0, 0, geometry.stackWidth, geometry.stackHeight),
       ui.Paint()..color = Colors.white);
     for (final page in geometry.pages) {
-      canvas
-        ..save()
-        ..translate(page.left, page.top)
-        ..clipRect(ui.Rect.fromLTWH(0, 0, page.width, page.height));
-      paintExportPage(canvas, page, geometry.unitPerPx, overlap, images, ink);
+      void beginPage() {
+        canvas
+          ..save()
+          ..translate(page.left, page.top)
+          ..clipRect(ui.Rect.fromLTWH(0, 0, page.width, page.height));
+      }
+
+      Future<ui.Canvas> flatten() async {
+        final picture = recorder.endRecording();
+        try {
+          final image = await picture.toImage(width, height);
+          try {
+            recorder = ui.PictureRecorder();
+            canvas = ui.Canvas(recorder)
+              ..drawImage(image, ui.Offset.zero, ui.Paint())
+              ..scale(ratio);
+            beginPage();
+            return canvas;
+          } finally {
+            image.dispose();
+          }
+        } finally {
+          picture.dispose();
+        }
+      }
+
+      beginPage();
+      await paintExportPage(canvas, page, geometry.unitPerPx, overlap, images, ink, drawPdf, screen, ratio, flatten);
       canvas.restore();
     }
     final picture = recorder.endRecording();
@@ -378,14 +427,18 @@ Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, High
   }
 }
 
-void paintExportPage(
+Future<void> paintExportPage(
   ui.Canvas canvas,
   geo.ExportPage page,
   double unitPerPx,
   HighlighterOverlap overlap,
   Map<int, ui.Image> images,
   ScreenInk screenInk,
-) {
+  DrawPdf? drawPdf,
+  bool screen,
+  double ratio,
+  Future<ui.Canvas> Function() flatten,
+) async {
   final pageRect = ui.Rect.fromLTWH(0, 0, page.width, page.height);
   ui.Rect px(ui.Rect r) => ui.Rect.fromLTRB(r.left / unitPerPx, r.top / unitPerPx, r.right / unitPerPx,
     r.bottom / unitPerPx);
@@ -422,11 +475,27 @@ void paintExportPage(
     screenInk.flush(canvas);
   }
 
-  void paintEmbed(geo.ExportEmbed embed, ui.Paint paint) {
+  Future<void> paintEmbed(geo.ExportEmbed embed, ui.Paint paint) async {
     final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
     if (embed.text case final text?) {
       paintTextEmbed(canvas, text, rect, embed.pageWidth);
       return;
+    }
+    final id = embed.pdf;
+    if (id != null && !embed.damaged && drawPdf != null) {
+      var drawn = false;
+      final column = screen && embed.pdfWindowHeight != null;
+      await for (final (area, picture) in drawPdf(id, rect, pageRect, ratio, column)) {
+        try {
+          canvas.drawImageRect(picture, ui.Rect.fromLTWH(0, 0, picture.width.toDouble(), picture.height.toDouble()),
+              area, paint);
+          if (column) canvas = await flatten();
+          drawn = true;
+        } finally {
+          picture.dispose();
+        }
+      }
+      if (drawn) return;
     }
     final image = embed.damaged ? null : images[embed.assetId];
     if (image == null) {
@@ -437,7 +506,7 @@ void paintExportPage(
     }
   }
 
-  void layer(int? sheet, {bool overflow = false}) {
+  Future<void> layer(int? sheet, {bool overflow = false}) async {
     final paint = ui.Paint()..filterQuality = ui.FilterQuality.medium;
     final darkPaper = dark(sheet);
     var next = 0;
@@ -446,7 +515,7 @@ void paintExportPage(
       final stop = embed.inkFrom.clamp(next, page.strokes.length);
       inkRange(next, stop, sheet, overflow: overflow, darkPaper: darkPaper);
       next = stop;
-      paintEmbed(embed, paint);
+      await paintEmbed(embed, paint);
     }
     inkRange(next, page.strokes.length, sheet, overflow: overflow, darkPaper: darkPaper);
   }
@@ -465,7 +534,7 @@ void paintExportPage(
       continue;
     }
     canvas.saveLayer(pageRect, ui.Paint()..color = Colors.white.withValues(alpha: 0.32));
-    layer(i, overflow: true);
+    await layer(i, overflow: true);
     canvas.restore();
   }
   for (var i = 0; i < page.sheets.length; i++) {
@@ -488,7 +557,7 @@ void paintExportPage(
       cullRect: px(pageRect),
     );
     canvas.restore();
-    layer(i);
+    await layer(i);
     canvas.restore();
     if (sheet.edge) {
       canvas.drawRect(
@@ -500,7 +569,7 @@ void paintExportPage(
       );
     }
   }
-  layer(null);
+  await layer(null);
 }
 
 Future<Uint8List> canvelisCopy() => core.saveDocument(canvasId: LocalStore.newCanvasId());

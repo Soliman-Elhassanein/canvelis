@@ -88,14 +88,14 @@ EmbedFrame card({
   id: text ?? id,
   assetId: alpha ? 1 : 2,
   name: '',
-  rect: Float32List.fromList([left, top, side, side]),
+  rect: Float64List.fromList([left, top, side, side]),
   kind: text == null ? EmbedKind.image : EmbedKind.text,
   textStamp: 1,
   pageWidth: side,
   damaged: false,
   selected: drag,
   inkFrom: from,
-  seeThrough: alpha || text != null,
+  fullLength: false, seeThrough: alpha || text != null,
 );
 
 VisibleTile stroke(int id, int color, {bool marker = false, double start = 6}) {
@@ -117,12 +117,12 @@ void main() {
     await RustLib.init();
     await loadTextFonts();
   });
-  late TilePictures presenter;
+  late FlutterPresenter presenter;
   late _Photos photos;
   setUp(() {
     newCanvas();
     photos = _Photos();
-    presenter = TilePictures(embeds: photos)..viewport = size;
+    presenter = FlutterPresenter(embeds: photos)..viewport = size;
   });
   tearDown(() {
     presenter.dispose();
@@ -148,6 +148,22 @@ void main() {
     startText(x: 8, y: 8);
     return addText(text: 'Hi', color: 0xff0020ff, size: 20, wrap: 0, width: 40, height: 40)!;
   }
+
+  test('a raised PDF repaints between earlier and later ink when the page arrives', () async {
+    var color = const ui.Color(0xffffffff);
+    photos.paintColumn = (canvas, id, rect, viewport, ratio) => canvas.drawRect(rect, ui.Paint()..color = color);
+    final book = EmbedFrame(id: 1, assetId: 0, name: '', kind: EmbedKind.pdf, textStamp: 0,
+        rect: Float64List.fromList([8, -100000, 80, 200000]), pageWidth: 540, damaged: false,
+        selected: false, inkFrom: 1, fullLength: true, seeThrough: false);
+    final frame = infinite([stroke(1, 0xff2040c0), stroke(2, 0xff409020, start: 40)], images: [book]);
+    List<int> pixel(Uint8List bytes, int x) => bytes.sublist((128 * 60 + x) * 4, (128 * 60 + x) * 4 + 3);
+    expect(pixel(await shot(frame), 24), [255, 255, 255]);
+    color = const ui.Color(0xff80a0b0);
+    photos.pdfPageChanged();
+    final bytes = await shot(frame);
+    expect(pixel(bytes, 24), [128, 160, 176]);
+    expect(pixel(bytes, 60), [64, 144, 32]);
+  });
 
   for (final paper in [white, dark]) {
     for (final pages in [false, true]) {
@@ -341,7 +357,7 @@ void main() {
       addedAfter: 0,
     );
     final held = _HeldTexture({BigInt.from(1): const ui.Color(0xff2040c0)}, [addedMarker]);
-    final live = TilePictures(embeds: photos, vello: held)
+    final live = FlutterPresenter(embeds: photos, vello: held)
       ..viewport = size
       ..overlap = HighlighterOverlap.blend;
     final frame = infinite([old, addedMarker], images: [card(from: 1, alpha: false)], paper: dark);
@@ -384,7 +400,7 @@ void main() {
     final old = stroke(1, 0xff2040c0), first = adding(0xff409020, 0), second = adding(0xff802060, 1);
     final added = [first];
     final held = _HeldTexture({BigInt.from(1): const ui.Color(0xff2040c0)}, added);
-    final live = TilePictures(embeds: photos, vello: held)..viewport = size;
+    final live = FlutterPresenter(embeds: photos, vello: held)..viewport = size;
     late ui.Canvas c;
     late ui.PictureRecorder r;
     for (final next in [first, second]) {

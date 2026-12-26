@@ -7,7 +7,7 @@ use canvas_model::asset::{
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
-use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_TEXTS, MAX_TEXT_BYTES};
+use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_TEXTS, MAX_TEXT_BYTES, MAX_VISUAL_BYTES, MAX_VISUAL_VERSIONS};
 use canvas_model::order::{OrderKey, MAX_ORDER_KEY_BYTES};
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
@@ -33,8 +33,10 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 16;
-const FORMAT_WITHOUT_TEXT_BACKGROUND: u16 = 14;
+pub const FORMAT_VERSION: u16 = 17;
+const FORMAT_WITHOUT_VISUAL: u16 = 16;
+const FORMAT_WITHOUT_TEXT_BACKGROUND: u16 = 15;
+const FORMAT_WITHOUT_FULL_LENGTH: u16 = 14;
 const FORMAT_WITHOUT_ORDER: u16 = 13;
 const FORMAT_WITHOUT_TEXT: u16 = 12;
 const FORMAT_WITHOUT_IMAGE_WINDOW: u16 = 11;
@@ -136,8 +138,11 @@ fn validate_embeds(
         for e in list {
             let content_valid = match &e.content {
                 EmbedContent::Image { asset_id } => *asset_id != 0,
-                EmbedContent::Pdf(pdf) => pdf.is_valid(),
+                EmbedContent::Pdf(pdf) => pdf.is_valid() && (pdf.window_size.is_none() || (!floating && space_kind == SpaceKind::Infinite)),
                 EmbedContent::Web { address, picture } => floating == picture.is_none() && *picture != Some(0) && valid_address(address),
+                EmbedContent::Visual { versions, shown, picture } => versions.len() <= MAX_VISUAL_VERSIONS
+                    && usize::from(*shown) < versions.len() && versions.iter().all(|code| code.len() <= MAX_VISUAL_BYTES)
+                    && *picture != Some(0),
                 EmbedContent::Text(text) => text.is_valid(),
             };
             let valid = match &e.place {
@@ -197,7 +202,7 @@ pub fn classify(bytes: &[u8]) -> DocumentClass {
         return DocumentClass::Corrupt;
     }
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if version == 15 || version > FORMAT_VERSION {
+    if version > FORMAT_VERSION {
         return DocumentClass::NewerVersion;
     }
     match parse(bytes) {
@@ -280,28 +285,45 @@ impl Writer {
 
     fn write_embed(&mut self, e: &Embed, version: u16) {
         self.u32(e.id);
-        self.u8(match e.content {
+        self.u8(match &e.content {
+            EmbedContent::Pdf(pdf) if pdf.window_size.is_some() => 4,
             EmbedContent::Image { .. } => 0,
             EmbedContent::Pdf(_) => 1,
             EmbedContent::Web { .. } => 2,
             EmbedContent::Text(_) => 3,
+            EmbedContent::Visual { .. } => 5,
         });
         self.u16(e.name.len() as u16);
         self.bytes.extend_from_slice(e.name.as_bytes());
         match &e.content {
             EmbedContent::Image { asset_id } => self.u32(*asset_id),
-            EmbedContent::Pdf(pdf) => self.pdf(pdf),
+            EmbedContent::Pdf(pdf) => {
+                self.pdf(pdf);
+                if let Some([w, h]) = pdf.window_size {
+                    self.f64(w);
+                    self.f64(h);
+                }
+            }
             EmbedContent::Web { address, picture } => {
                 self.u16(address.len() as u16);
                 self.bytes.extend_from_slice(address.as_bytes());
                 if let Some(asset_id) = picture { self.u32(*asset_id); }
+            }
+            EmbedContent::Visual { versions, shown, picture } => {
+                self.u8(versions.len() as u8);
+                self.u8(*shown);
+                self.u32(picture.unwrap_or(0));
+                for code in versions.iter() {
+                    self.u32(code.len() as u32);
+                    self.bytes.extend_from_slice(code.as_bytes());
+                }
             }
             EmbedContent::Text(text) => {
                 self.text(&text.text);
                 self.u32(text.color);
                 self.f64(text.size);
                 self.f64(text.wrap);
-                if version >= 16 { self.u32(text.background.unwrap_or(0)); }
+                if version > FORMAT_WITHOUT_TEXT_BACKGROUND { self.u32(text.background.unwrap_or(0)); }
             }
         }
         match &e.place {
@@ -519,7 +541,7 @@ fn saves_window(kind: EmbedKind, floating: bool, version: u16) -> bool {
         (EmbedKind::Image, _) => FORMAT_WITHOUT_IMAGE_WINDOW,
         (_, true) => FORMAT_WITHOUT_FLOATING_WINDOW,
         (EmbedKind::Pdf, false) => FORMAT_WITHOUT_PDF_WINDOW,
-        (EmbedKind::Web, false) => FORMAT_WITHOUT_WEB_WINDOW,
+        (EmbedKind::Web | EmbedKind::Visual, false) => FORMAT_WITHOUT_WEB_WINDOW,
         (EmbedKind::Text, false) => FORMAT_WITHOUT_TEXT,
     }
 }
@@ -544,6 +566,11 @@ impl Reader<'_> {
                     let asset_id = self.u32()?;
                     (EmbedContent::Image { asset_id }, !assets.contains(&asset_id))
                 }
+                4 if version > FORMAT_WITHOUT_FULL_LENGTH => {
+                    let mut pdf = self.pdf()?;
+                    pdf.window_size = Some([self.f64()?, self.f64()?]);
+                    (EmbedContent::Pdf(Arc::new(pdf)), false)
+                }
                 1 if version >= 7 => (EmbedContent::Pdf(Arc::new(self.pdf()?)), false),
                 2 if version >= 8 => {
                     let len = self.u16()? as usize;
@@ -551,6 +578,20 @@ impl Reader<'_> {
                     let address = address.into();
                     let picture = if floating { None } else { Some(self.u32()?) };
                     (EmbedContent::Web { address, picture }, picture.is_some_and(|id| !assets.contains(&id)))
+                }
+                5 if version > FORMAT_WITHOUT_VISUAL => {
+                    let count = self.u8()?;
+                    let shown = self.u8()?;
+                    if usize::from(count) > MAX_VISUAL_VERSIONS || shown >= count { return Err("Invalid visual versions".into()); }
+                    let asset = self.u32()?;
+                    let picture = (asset != 0).then_some(asset);
+                    let mut versions = Vec::new();
+                    for _ in 0..count {
+                        let len = self.u32()? as usize;
+                        if len > MAX_VISUAL_BYTES { return Err("Visual code too long".into()); }
+                        versions.push(Arc::from(std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid visual code")?));
+                    }
+                    (EmbedContent::Visual { versions: versions.into(), shown, picture }, picture.is_some_and(|id| !assets.contains(&id)))
                 }
                 3 if version > FORMAT_WITHOUT_TEXT => (EmbedContent::Text(Arc::new(self.text_embed(version)?)), false),
                 _ => return Err("Unknown embed type".into()),
@@ -571,7 +612,7 @@ impl Reader<'_> {
                 let window = window.unwrap_or_else(|| {
                     let width = match content.kind() {
                         EmbedKind::Image => return image_page_width(size[0]),
-                        EmbedKind::Web => size[0],
+                        EmbedKind::Web | EmbedKind::Visual => size[0],
                         EmbedKind::Pdf | EmbedKind::Text => OLD_PDF_WINDOW,
                     };
                     if valid_window(width, size) { width } else { UNKNOWN_PAGE_SIDE * (size[0] / size[1]).min(1.0) }
@@ -579,7 +620,7 @@ impl Reader<'_> {
                 EmbedPlace::Pinned { origin, size, window }
             };
             let order = if version > FORMAT_WITHOUT_ORDER { self.order()? } else { OrderKey::default() };
-            if matches!(&content, EmbedContent::Text(text) if floating && version < 16 || !text.is_valid() || !content.fits(&place)) { continue; }
+            if matches!(&content, EmbedContent::Text(text) if floating && version <= FORMAT_WITHOUT_TEXT_BACKGROUND || !text.is_valid() || !content.fits(&place)) { continue; }
             list.push(Embed { id, name, place, content, order, damaged });
         }
         Ok(list)
@@ -598,7 +639,7 @@ impl Reader<'_> {
         let text = String::from_utf8_lossy(self.take(len)?).into_owned();
         let kept = text[..text.floor_char_boundary(MAX_TEXT_BYTES)].to_owned();
         let words = TextEmbed::new(kept, self.u32()?, self.f64()?, self.f64()?);
-        let color = if version >= 16 { self.u32()? } else { 0 };
+        let color = if version > FORMAT_WITHOUT_TEXT_BACKGROUND { self.u32()? } else { 0 };
         Ok(if color == 0 { words } else { words.with_background(Some(color)) })
     }
 
@@ -622,7 +663,7 @@ impl Reader<'_> {
         let count = self.u32()? as usize;
         if count > MAX_PDF_MARKS { return Err("Too many marks on a PDF".into()); }
         let marks = (0..count).map(|_| self.pdf_mark()).collect::<Result<_, String>>()?;
-        Ok(PdfEmbed { link, pages, view, marks: Arc::new(marks), marks_stay })
+        Ok(PdfEmbed { window_size: None, link, pages, view, marks: Arc::new(marks), marks_stay })
     }
 
     fn pdf_mark(&mut self) -> Result<PdfMark, String> {
@@ -891,15 +932,17 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let embed_version = document.all_embeds().map(|e| match (&e.content, &e.place) {
         (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
             if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_WITHOUT_TEXT },
-        (EmbedContent::Text(_), EmbedPlace::Floating { .. }) => FORMAT_VERSION,
-        (EmbedContent::Text(text), _) if text.background.is_some() => FORMAT_VERSION,
+        (EmbedContent::Visual { .. }, _) => FORMAT_VERSION,
+        (EmbedContent::Text(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_VISUAL,
+        (EmbedContent::Text(text), _) if text.background.is_some() => FORMAT_WITHOUT_VISUAL,
         (EmbedContent::Text(_), _) => FORMAT_WITHOUT_ORDER,
         (_, EmbedPlace::Floating { rect, window, .. }) if *window != rect[2] => FORMAT_WITHOUT_IMAGE_WINDOW,
         (EmbedContent::Pdf(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_WEB,
         (EmbedContent::Web { .. }, _) => FORMAT_WITHOUT_PDF_WINDOW,
+        (EmbedContent::Pdf(pdf), _) if pdf.window_size.is_some() => FORMAT_WITHOUT_TEXT_BACKGROUND,
         (EmbedContent::Pdf(_), EmbedPlace::Pinned { .. }) => FORMAT_WITHOUT_FLOATING_WINDOW,
     }).max().unwrap_or(FORMAT_WITHOUT_PDF);
-    let version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_TEXT_BACKGROUND) } else { embed_version };
+    let version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_FULL_LENGTH) } else { embed_version };
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
     writer.bytes.extend_from_slice(canvas_id);
@@ -998,9 +1041,8 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
         return Err("this file is not a Canvelis canvas".to_string());
     }
     let version = reader.u16()?;
-    if version == 15 || version > FORMAT_VERSION {
-        let supported = if version == 15 { FORMAT_WITHOUT_TEXT_BACKGROUND } else { FORMAT_VERSION };
-        return Err(format!("this canvas uses format {version}, newer than this app's {supported}"));
+    if version > FORMAT_VERSION {
+        return Err(format!("this canvas uses format {version}, newer than this app's {FORMAT_VERSION}"));
     }
     if version == 0 {
         return Err(format!("this canvas uses unknown format {version}"));
@@ -1898,7 +1940,7 @@ mod tests {
             }),
         ];
         PdfEmbed {
-            link, pages: vec![PageRange { first: 40, count: 12 }, PageRange { first: 60, count: 1 }],
+            window_size: None, link, pages: vec![PageRange { first: 40, count: 12 }, PageRange { first: 60, count: 1 }],
             view: PdfView { page: 41, down: 0.25, across: 0.125, zoom: 1.5 }, marks: Arc::new(marks), marks_stay: true,
         }
     }
@@ -1907,6 +1949,57 @@ mod tests {
         let mut embed = Embed { content: EmbedContent::Pdf(Arc::new(pdf)), ..pinned(id, 1, 0) };
         if let EmbedPlace::Pinned { window, .. } = &mut embed.place { *window = 612.5; }
         embed
+    }
+
+    #[test]
+    fn full_length_alone_needs_format_15_and_both_sizes_are_checked() {
+        let mut meta = DocumentMeta::infinite_default();
+        let mut book = pdf(PdfLink::Copy { file_name: "book.pdf".into() });
+        meta.embeds.push(with_pdf(1, book.clone()));
+        let old = encoded(&meta).unwrap();
+        assert_eq!(old[4], 10);
+        assert_eq!(encoded(&parse(&old).unwrap().meta).unwrap(), old);
+        book.window_size = Some([612.5, 400.25]);
+        meta.embeds.push(with_pdf(2, book));
+        let long = &mut meta.embeds[1];
+        long.place = EmbedPlace::Pinned { origin: CanvasPos::default(), size: [612.5, 371000.75], window: 612.5 };
+        let bytes = encoded(&meta).unwrap();
+        assert_eq!(bytes[4], 15);
+        assert_eq!(parse(&bytes).unwrap().meta.embeds, meta.embeds);
+        for value in [371000.75_f64, 400.25] {
+            let at = bytes.windows(8).position(|b| b == value.to_le_bytes()).unwrap();
+            for bad in [0.0_f64, -1.0, f64::INFINITY, f64::NAN, 1e20] {
+                let mut broken = bytes.clone();
+                broken[at..at + 8].copy_from_slice(&bad.to_le_bytes());
+                assert!(parse(&broken).is_err());
+            }
+        }
+        meta.embeds[0].place = meta.embeds[1].place.clone();
+        assert!(encoded(&meta).is_err());
+    }
+
+    #[test]
+    fn ordered_pdfs_only_extend_the_height_limit_for_the_column() {
+        let mut meta = DocumentMeta::infinite_default();
+        let mut book = pdf(PdfLink::Copy { file_name: "book.pdf".into() });
+        let mut item = with_pdf(1, book.clone());
+        item.order = key(&[0x81]);
+        item.place = EmbedPlace::Pinned { origin: CanvasPos::default(), size: [540.0, 16384.0], window: 540.0 };
+        meta.embeds.push(item);
+        let old = encoded(&meta).unwrap();
+        assert_eq!(old[4], 14);
+        book.window_size = Some([540.0, 16384.0]);
+        meta.embeds[0].content = EmbedContent::Pdf(Arc::new(book));
+        for (width, height, valid) in [(540.0, 1e8, true), (540.0, 1e8 + 1.0, false), (16385.0, 371000.0, false)] {
+            meta.embeds[0].place = EmbedPlace::Pinned { origin: CanvasPos::default(), size: [width, height], window: width };
+            let bytes = encoded(&meta);
+            assert_eq!(bytes.is_ok(), valid);
+            if let Ok(bytes) = bytes {
+                assert_eq!(bytes[4], 15);
+                assert_eq!(parse(&bytes).unwrap().meta.embeds, meta.embeds);
+            }
+        }
+        assert_eq!(encoded(&parse(&old).unwrap().meta).unwrap(), old);
     }
 
     #[test]
@@ -2092,6 +2185,68 @@ mod tests {
     }
 
     #[test]
+    fn ordered_pdf_and_text_keep_the_lowest_compatible_format() {
+        let mut meta = DocumentMeta::infinite_default();
+        let mut book = pdf(PdfLink::Copy { file_name: "book.pdf".into() });
+        let mut item = with_pdf(1, book.clone());
+        item.order = key(&[0x81]);
+        meta.embeds = vec![text(2, "Margin"), item];
+        for version in [14, 15, 16] {
+            if version == 15 {
+                book.window_size = Some([612.5, 400.25]);
+                meta.embeds[1].content = EmbedContent::Pdf(Arc::new(book.clone()));
+                meta.embeds[1].place = EmbedPlace::Pinned { origin: CanvasPos::default(), size: [612.5, 371000.75], window: 612.5 };
+            }
+            if version == 16 {
+                let EmbedContent::Text(words) = &mut meta.embeds[0].content else { unreachable!() };
+                *words = Arc::new((**words).clone().with_background(Some(0xFFFF_FFFF)));
+            }
+            let mut bytes = encoded(&meta).unwrap();
+            assert_eq!(bytes[4], version);
+            assert_eq!(classify(&bytes), DocumentClass::Readable);
+            let reopened = parse(&bytes).unwrap().meta;
+            assert_eq!(reopened.embeds, meta.embeds);
+            assert_eq!(encoded(&reopened).unwrap(), bytes);
+            bytes[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+            assert_eq!(classify(&bytes), DocumentClass::NewerVersion);
+            assert!(parse(&bytes).err().unwrap().contains("newer than this app"));
+        }
+    }
+
+    #[test]
+    fn visual_versions_round_trip_with_full_length_and_floating_text() {
+        let mut meta = DocumentMeta::infinite_default();
+        let mut book = pdf(PdfLink::Copy { file_name: "book.pdf".into() });
+        book.window_size = Some([612.5, 400.25]);
+        let mut column = with_pdf(1, book);
+        column.place = EmbedPlace::Pinned { origin: CanvasPos::default(), size: [612.5, 371000.75], window: 612.5 };
+        meta.embeds.push(column);
+        let mut words = text(2, "Floating");
+        words.place = EmbedPlace::Floating { rect: [20.0, 40.0, 200.0, 70.0], window: 100.0, state: FloatingState::Open };
+        meta.floating_embeds.push(words);
+        let old = encoded(&meta).unwrap();
+        assert_eq!(old[4], 16);
+        meta.assets.push(sample_asset(1, ImageMime::Png, 1, 1, tiny_png()));
+        let versions = Arc::from([Arc::from("<html>"), Arc::from("é".repeat(100_000))]);
+        meta.embeds.push(Embed { content: EmbedContent::Visual { versions, shown: 1, picture: Some(1) }, ..pinned(3, 1, 0) });
+        let bytes = encoded(&meta).unwrap();
+        assert_eq!(bytes[4], 17);
+        let reopened = parse(&bytes).unwrap().meta;
+        assert_eq!(reopened.embeds, meta.embeds);
+        assert_eq!(reopened.floating_embeds, meta.floating_embeds);
+        let at = bytes.windows(6).position(|b| b == b"<html>").unwrap();
+        for (back, value) in [(10, 0), (10, 6), (9, 2), (1, 255), (0, 255)] {
+            let mut broken = bytes.clone();
+            broken[at - back] = value;
+            assert!(parse(&broken).is_err());
+        }
+        assert!(parse(&bytes[..at + 2]).is_err());
+        meta.embeds.pop();
+        meta.assets.clear();
+        assert_eq!(encoded(&meta).unwrap(), old);
+    }
+
+    #[test]
     fn floating_text_without_background_needs_sixteen() {
         let mut meta = DocumentMeta::infinite_default();
         let mut words = text(1, "Floating");
@@ -2109,9 +2264,6 @@ mod tests {
         let old = encoded(&meta).unwrap();
         assert_eq!(old[4], 13);
         assert_eq!(encoded(&parse(&old).unwrap().meta).unwrap(), old);
-        let mut other = old.clone();
-        other[4] = 15;
-        assert!(parse(&other).err().unwrap().contains("newer than this app"));
         let EmbedContent::Text(words) = &mut meta.embeds[0].content else { unreachable!() };
         *words = Arc::new((**words).clone().with_background(Some(0xFFFF_FFFF)));
         let bytes = encoded(&meta).unwrap();
@@ -2435,7 +2587,7 @@ mod tests {
         assert!(parse(&trailing).is_err());
 
         let mut newer = bytes.clone();
-        newer[4..6].copy_from_slice(&15_u16.to_le_bytes());
+        newer[4..6].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
         assert_eq!(classify(&newer), DocumentClass::NewerVersion);
 
         let tile_key_at = bytes.windows(3).position(|w| w == [1, 0, 0x82]).unwrap();

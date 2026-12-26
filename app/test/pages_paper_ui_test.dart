@@ -215,7 +215,7 @@ void main() {
   });
 
   test('3-pass paged renderer paints faint border overflow without cross-page bleed and legible dark-paper ink', () async {
-    final pictures = TilePictures()
+    final pictures = FlutterPresenter()
       ..viewport = const ui.Size(128, 96)
       ..pageWidthMm = 210.0
       ..pageHeightMm = 297.0;
@@ -271,7 +271,7 @@ void main() {
     expect(gapPixel & 0xFF, lessThan(deskPixel & 0xFF), reason: 'overflow darkens desk backdrop');
     expect(_rgbAt(data, 128, 80, 40), 0xFFFFFF, reason: 'neighboring sheet stays clean');
 
-    final darkPictures = TilePictures()..viewport = const ui.Size(96, 96);
+    final darkPictures = FlutterPresenter()..viewport = const ui.Size(96, 96);
     addTearDown(darkPictures.dispose);
     const darkSpec = core.PaperSpecOut(
       pattern: core.PaperPattern.blank,

@@ -939,6 +939,18 @@ mod tests {
     }
 
     #[test]
+    fn a_translucent_pen_between_tiles_tints_only_earlier_ink() {
+        let mut ink = vec![(PEN, None, block(80., 0., 90., 10.)); 999];
+        ink.push((0xff0000ff, None, block(0., 0., 10., 10.)));
+        ink.push((0x80ff0000, Some(Tint::Normal), block(5., 0., 15., 10.)));
+        ink.resize(2000, (PEN, None, block(80., 0., 90., 10.)));
+        ink.push((0xff00ff00, None, block(12., 0., 22., 10.)));
+        let sheet = Sheet { rect: [0., 0., 32., 16.], paper: 0xffffffff, ink };
+        let Some((_, wrong)) = wrong_pixels((32, 16), &[sheet]) else { return };
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
     fn pages_clip_their_ink_and_show_the_rest_faintly() {
         let pen = |outline| (PEN, None, outline);
         let lit = |(argb, tint): (u32, Option<Tint>), outline| (argb, tint, outline);

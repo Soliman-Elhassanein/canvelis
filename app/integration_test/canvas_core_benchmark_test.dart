@@ -963,8 +963,8 @@ void main() {
           frameIntervalUs: BigInt.from(cold.cadence.inMicroseconds));
         coldOpen['first_frame_rust_meshes_us'] = meshWatch.elapsedMicroseconds;
         meshWatch.reset();
-        TilePictures()..update(meshes)..dispose();
-        coldOpen['first_frame_dart_pictures_us'] = meshWatch.elapsedMicroseconds;
+        FlutterPresenter()..update(meshes)..dispose();
+        coldOpen['first_frame_dart_mesh_update_us'] = meshWatch.elapsedMicroseconds;
         core.invalidateTiles();
         await close(cold);
         row['cold_rebuild'] = coldOpen;

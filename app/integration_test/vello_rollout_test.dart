@@ -46,7 +46,7 @@ void _drawSyntheticStrokes({int count = 32, int startId = 1, double yBase = 365}
 
 Future<({int inkPixels, int insideFarPixels, int farPixels, int strayPixels, int maxGap})> _compareRegion(
   WidgetTester tester,
-  TilePictures pictures,
+  FlutterPresenter pictures,
   core.FrameOut frame,
   Size size,
 ) async {
@@ -179,7 +179,7 @@ void main() {
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         expect(target, findsOneWidget);
         CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
-        final pictures = painter().presenter as TilePictures;
+        final pictures = painter().presenter as FlutterPresenter;
 
         if (policy.directMode == DirectMode.off) {
           final vello = pictures.vello!;
@@ -355,7 +355,7 @@ void main() {
 
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         final painter = tester.widget<CustomPaint>(target).painter! as CanvasPainter;
-        final screenPngBytes = await screenPng(painter.presenter as TilePictures, painter.frame, const Size(800, 700));
+        final screenPngBytes = await screenPng(painter.presenter as FlutterPresenter, painter.frame, const Size(800, 700));
         expect(screenPngBytes, isNotEmpty);
 
         final snapshot = core.exportSnapshot(viewportW: 800, viewportH: 700);

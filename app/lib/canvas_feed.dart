@@ -254,17 +254,24 @@ class CanvasFeed {
     }
     presenter.viewport = size;
     presenter.update(frame);
-    recording?.dispose();
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     if (presenter case final ScreenFramePresenter screen) {
       screen.paintScreen(canvas, frame, pixelRatio: pixelRatio, deviceAligned: _onDevicePixel, selectionChrome: false);
-      visibleFrame = screen.screenFrame;
-      _drawnWith = [_onDevicePixel, ...screen.ownInputs];
+      final shown = screen.screenFrame;
+      if (shown == null && visibleFrame != null) {
+        recorder.endRecording().dispose();
+        lastFrame = frame;
+        _drawWatch.stop();
+        return;
+      }
+      visibleFrame = shown;
+      _drawnWith = identical(shown, frame) ? [_onDevicePixel, ...screen.ownInputs] : null;
     } else {
       presenter.paint(canvas, frame, pixelRatio: _onDevicePixel ? pixelRatio : null);
       visibleFrame = frame;
     }
+    recording?.dispose();
     recording = recorder.endRecording();
     recordingOver?.dispose();
     recordingOver = null;

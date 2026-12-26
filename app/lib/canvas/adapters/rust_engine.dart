@@ -157,6 +157,8 @@ class RustEngine implements CanvasEngine {
 
   void loadBlank() => core.loadScene(seed: BigInt.zero, strokes: 0);
 
+  bool inkAboveEmbed(double x, double y) => core.inkAboveEmbed(x: x, y: y);
+
   @override
   void selectEmbeds(List<int> ids) => core.selectEmbeds(ids: ids);
 
@@ -209,6 +211,9 @@ class RustEngine implements CanvasEngine {
 
   @override
   bool keepPdfMarksInCanvas(int id, {required bool stay}) => core.keepPdfMarksInCanvas(id: id, stay: stay);
+
+  int? finishPdfErase(int id, List<int> remove, {required bool outside}) =>
+      core.finishPdfErase(id: id, remove: remove, outside: outside)?.toInt();
 
   @override
   int recordOutsideChange() => core.recordOutsideChange().toInt();
@@ -371,8 +376,18 @@ class RustEngine implements CanvasEngine {
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
   core.TextEmbed? textEmbed(int id) => core.textEmbed(id: id);
   (double, double, double)? textPlace(int? id) => core.textPlace(id: id);
+  int addVisual(List<double> rect) => core.addVisual(name: '', code: '', rect: rect);
+  (String, int, int)? visual(int id) => core.visual(id: id);
+  bool saveVisual(int id, String code, {required bool first}) =>
+      first ? core.setVisualCode(id: id, code: code) : core.addVisualVersion(id: id, code: code);
+  bool chooseVisualVersion(int id, int version) => core.chooseVisualVersion(id: id, version: version);
+  bool setVisualPicture(int id, Uint8List png) => core.setVisualPicture(id: id, png: png);
   String? webAddress(int id) => core.webAddress(id: id);
   bool gestureActive() => core.gestureActive();
+  bool setPdfLength(int id, double? height) => core.setPdfLength(id: id, height: height);
+
+  bool pdfGrewOverContent(int id) => core.pdfGrewOverContent(id: id);
+
   core.PdfEmbedOut? pdfEmbed(int id) => core.pdfEmbed(id: id);
   List<PdfChange> pdfMarks(int id) => [for (final (index, data) in core.pdfMarks(id: id).indexed) pdfMarkOf(index, data)];
   int embedsLeft() => core.embedsLeft();

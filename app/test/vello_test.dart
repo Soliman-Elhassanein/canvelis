@@ -8,7 +8,7 @@ import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
-import 'package:canvelis/src/rust/api.dart' show FrameOut, Stretch;
+import 'package:canvelis/src/rust/api.dart' show FrameOut, PaperPattern, PaperSpecOut, SelectionOut, SpaceKind, Stretch;
 import 'package:canvelis/src/rust/scene.dart' show Transform, VisibleTile;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -191,7 +191,7 @@ Future<void> _settle() async {
   await pumpEventQueue();
 }
 
-Future<int> _pixel(TilePictures presenter, FrameOut frame, int x, int y, {double ratio = 1}) async {
+Future<int> _pixel(FlutterPresenter presenter, FrameOut frame, int x, int y, {double ratio = 1}) async {
   final size = presenter.viewport;
   final recorder = ui.PictureRecorder();
   presenter.paint(ui.Canvas(recorder)..scale(ratio), frame, pixelRatio: ratio, selectionChrome: false);
@@ -204,7 +204,7 @@ Future<int> _pixel(TilePictures presenter, FrameOut frame, int x, int y, {double
   return bytes.getUint32(((y * ratio).round() * width + (x * ratio).round()) * 4);
 }
 
-void _paint(TilePictures presenter, FrameOut frame, {double? ratio = 1}) {
+void _paint(FlutterPresenter presenter, FrameOut frame, {double? ratio = 1}) {
   final recorder = ui.PictureRecorder();
   presenter.paint(ui.Canvas(recorder), frame, pixelRatio: ratio);
   recorder.endRecording().dispose();
@@ -216,12 +216,68 @@ const _white = 0xffffffff;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+  test('rough ink with a cache hit between two misses', () async {
+    final cache = VelloTiles(Frames(), rasterizer: _CommittedOnlyRasterizer());
+    final presenter = FlutterPresenter(vello: cache)..viewport = wide;
+    addTearDown(presenter.dispose);
+    final frame = infinite([
+      tile(2, mesh: square(0, 0, 1920, 1200)),
+      tile(5, mesh: square(0, 0, 30, 30)),
+      tile(1, mesh: square(0, 0, 1920, 1200)),
+    ]);
+    presenter.update(frame);
+    await _until(() => cache.ready == 1);
+    expect(await _pixel(presenter, frame, 10, 10), _red);
+  });
+
+  for (final (size, ratio) in const [(ui.Size(375, 667), 3.0), (ui.Size(768, 1024), 2.0), (wide, 1.0)]) {
+    for (final cachedFirst in [true, false]) {
+      test('rough ink respects overlap at $size with cached first $cachedFirst', () async {
+        final cache = VelloTiles(Frames(), rasterizer: _CommittedOnlyRasterizer());
+        final presenter = FlutterPresenter(vello: cache)
+          ..viewport = size
+          ..pixelRatio = ratio;
+        addTearDown(presenter.dispose);
+        final cached = tile(5, mesh: square(0, 0, 30, 30));
+        final miss = tile(1, mesh: square(0, 0, size.width, size.height));
+        final frame = infinite(cachedFirst ? [cached, miss] : [miss, cached]);
+        presenter.update(frame);
+        await _until(() => cache.ready == 1);
+        expect(await _pixel(presenter, frame, 10, 10, ratio: ratio), cachedFirst ? _red : 0x0277bdff);
+        expect(cache.debugDraws, cachedFirst ? 2 : 1, reason: 'only a leading hit also draws before the sharp attempt fails');
+      });
+    }
+  }
+
+  test('rough ink keeps a blended mark over a pen', () async {
+    final presenter = FlutterPresenter()..viewport = wide;
+    addTearDown(presenter.dispose);
+    final frame = infinite([
+      tile(1, mesh: square(0, 0, 1920, 1200)),
+      tile(5, mesh: square(0, 0, 30, 30), highlighter: true),
+    ]);
+    presenter.update(frame);
+    expect(await _pixel(presenter, frame, 10, 10), 0x952828ff);
+  });
+
+  test('rough ink budget failure keeps the last complete picture', () async {
+    final presenter = FlutterPresenter()..viewport = wide;
+    addTearDown(presenter.dispose);
+    final good = infinite([tile(1, mesh: square(0, 0, 30, 30))]);
+    presenter.update(good);
+    expect(await _pixel(presenter, good, 10, 10), _red);
+    final missing = infinite([tile(5, mesh: square(0, 0, 30, 30))],
+        selection: selected(bounds: [0, 0, 40, 40], pivot: [20, 20]));
+    presenter.update(missing);
+    expect(await _pixel(presenter, missing, 10, 10), _red);
+    expect(presenter.screenFrame, same(good));
+  });
 
   test('finished tiles ask for no frame on a sharp still canvas and refill past 256', () async {
     final frames = Frames();
     final fake = _Fake(hold: true);
     final cache = VelloTiles(frames, rasterizer: fake, maxActive: 1);
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(1280, 720);
     addTearDown(presenter.dispose);
     const count = 257;
     final frame = infinite([
@@ -243,7 +299,7 @@ void main() {
     final frames = Frames();
     final fake = _Fake(hold: true);
     final cache = VelloTiles(frames, rasterizer: fake, maxActive: 1);
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(1280, 720);
     addTearDown(presenter.dispose);
     final frame = infinite([
       tile(1, mesh: square(0, 0, 1000, 720)),
@@ -270,7 +326,7 @@ void main() {
     final frames = Frames();
     final fake = _Fake(hold: true);
     final cache = VelloTiles(frames, rasterizer: fake, maxActive: 1);
-    final presenter = TilePictures(vello: cache, screenUpload: ScreenUpload(_DelayedCompositor()))
+    final presenter = FlutterPresenter(vello: cache, screenUpload: ScreenUpload(_DelayedCompositor()))
       ..viewport = const ui.Size(1280, 720);
     addTearDown(presenter.dispose);
     final frame1 = paged([page(1, [0, 0, 1000, 700], [tile(1, mesh: square(10, 10, 20, 20))])]);
@@ -310,7 +366,7 @@ void main() {
     final frames = Frames();
     final fake = _Fake(hold: true);
     final cache = VelloTiles(frames, rasterizer: fake, maxActive: 1, settleDelay: const Duration(seconds: 5));
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(1280, 720);
     addTearDown(presenter.dispose);
     final frame = infinite([
       tile(1, mesh: square(0, 0, 10, 10)),
@@ -340,9 +396,40 @@ void main() {
     expect(frames.asked, hasLength(1));
   });
 
+  for (final (size, active) in const [(ui.Size(375, 667), 4), (ui.Size(768, 1024), 5), (ui.Size(1440, 900), 5)]) {
+    test('dragged highlighter uses page 5 paper with page ${active + 1} active at $size', () async {
+      final presenter = FlutterPresenter(
+        vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
+        screenUpload: ScreenUpload(_DelayedCompositor()),
+      )..viewport = size;
+      addTearDown(presenter.dispose);
+      const dark = PaperSpecOut(pattern: PaperPattern.blank, paperColor: 0xff1c1c1e, basePattern: PaperPattern.blank,
+          spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: 0xff000000, imageCoverFit: true);
+      final mesh = square(0, 0, 20, 20);
+      final reference = tile(1, mesh: mesh, x: 40, y: 40, highlighter: true);
+      final frame = FrameOut(
+        pinnedEmbeds: const [], floatingEmbeds: const [], tiles: const [], activeMesh: triangles([]),
+        spaceKind: SpaceKind.pages, activePageIndex: active, pageCount: 6,
+        pages: [
+          page(5, [0, 0, 300, 300], [reference], paper: dark),
+          page(6, [0, 320, 300, 620], []),
+        ],
+        selection: SelectionOut(
+          hasEmbed: false, hasInk: true, outline: Float32List(0), bounds: Float32List.fromList([80, 40, 100, 60]),
+          mesh: mesh, styles: reference.changedStyles, pivot: Float32List.fromList([80, 40]),
+          scale: 1, angle: 0, moved: Float32List(2), paperColor: dark.paperColor,
+        ),
+      );
+      presenter.update(frame);
+      final committed = await _pixel(presenter, frame, 50, 50);
+      expect(committed, isNot(await _pixel(presenter, frame, 70, 50)));
+      expect(await _pixel(presenter, frame, 90, 50), committed);
+    });
+  }
+
   test('live ink remains visible when the full CPU raster exceeds its pixel budget', () async {
     final cache = VelloTiles(Frames(), rasterizer: _CommittedOnlyRasterizer());
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(1280, 720);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(1280, 720);
     addTearDown(presenter.dispose);
     final frame = infinite([tile(1, mesh: square(5, 5, 15, 15))], live: square(0, 0, 1280, 720));
     presenter.update(frame);
@@ -363,18 +450,27 @@ void main() {
     expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
   });
 
-  test('ink being stretched shows its new shape without the direct texture', () async {
-    final presenter = TilePictures(
-      vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
-      screenUpload: ScreenUpload(_DelayedCompositor()),
-    )..viewport = const ui.Size(200, 100);
-    addTearDown(presenter.dispose);
-    final frame = infinite([], selection: selected(mesh: square(0, 0, 20, 20), bounds: [40, 40, 120, 60], pivot: [40, 40],
-        stretch: const Stretch(drag: 1, x: 4, y: 1)));
-    presenter.update(frame);
-    expect(await _pixel(presenter, frame, 100, 50), isNot(_white));
-    expect(await _pixel(presenter, frame, 50, 80), _white);
-  });
+  for (final x in [4.0, 2.0, 0.5, -1.0]) {
+    test('ink stretched by $x keeps its shape on release without the direct texture', () async {
+      final presenter = FlutterPresenter(
+        vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
+        screenUpload: ScreenUpload(_DelayedCompositor()),
+      )..viewport = const ui.Size(200, 100);
+      addTearDown(presenter.dispose);
+      final left = x < 0 ? 20 * x : 0.0;
+      final right = x < 0 ? 0.0 : 20 * x;
+      final held = infinite([], selection: selected(mesh: square(left, 0, right, 20),
+          bounds: [40 + left, 40, 40 + right, 60], pivot: [40, 40], stretch: Stretch(drag: 1, x: x, y: 1)));
+      final released = infinite([tile(1, mesh: square(40 + left, 40, 40 + right, 60))]);
+      for (final frame in [held, released]) {
+        presenter.update(frame);
+        for (final px in [39 + left, 41 + left, 39 + right, 41 + right]) {
+          expect(await _pixel(presenter, frame, px.toInt(), 50), px > 40 + left && px < 40 + right ? isNot(_white) : _white);
+        }
+        expect(await _pixel(presenter, frame, 50, 80), _white);
+      }
+    });
+  }
 
   final tooMuch = [
     tile(1, mesh: spread(10, 10, right: 1900, bottom: 1100)),
@@ -389,7 +485,7 @@ void main() {
     ], selection: selected(mesh: spread(10, 40, right: 1900, bottom: 1070), bounds: [10, 40, 1900, 1070], pivot: [0, 0]))),
   ]) {
     test('$name on a screen too large to draw sharp at once shows its first frame without the direct texture', () async {
-      final presenter = TilePictures(
+      final presenter = FlutterPresenter(
         vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
         screenUpload: ScreenUpload(_DelayedCompositor()),
       )..viewport = wide;
@@ -508,7 +604,7 @@ void main() {
 
   test('fractional screen origins use ready Vello readback', () async {
     final cache = VelloTiles(Frames(), rasterizer: _Fake());
-    final presenter = TilePictures(vello: cache)
+    final presenter = FlutterPresenter(vello: cache)
       ..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     final frame = infinite([tile(1, mesh: dense, x: 20, y: 10)]);
@@ -533,7 +629,7 @@ void main() {
     'production cold and released ink reach the first recording before any asynchronous upload',
     () async {
     final compositor = _DelayedCompositor();
-      final presenter = TilePictures(
+      final presenter = FlutterPresenter(
         screenUpload: ScreenUpload(compositor),
       )..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
@@ -572,7 +668,7 @@ void main() {
         _red,
       ));
     expect(compositor.releases, isEmpty);
-    expect(presenter.debugPicturesCount, 1);
+    expect(presenter.debugInkTileCount, 1);
     },
   );
 
@@ -581,7 +677,7 @@ void main() {
     () async {
     final acknowledgments = <BigInt, BigInt>{};
     final cache = VelloTiles(Frames(), rasterizer: _Fake(hold: true));
-    final presenter = TilePictures(
+    final presenter = FlutterPresenter(
       vello: cache,
       onRetainedAcks: (acks) {
         acknowledgments
@@ -663,7 +759,7 @@ void main() {
   for (final gpu in [false, true]) {
     test('dense ink reaches screen and exports independently, prefer GPU $gpu', () async {
       final cache = VelloTiles(Frames(), preferGpu: gpu);
-      final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
+      final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(64, 64);
       addTearDown(presenter.dispose);
       presenter.update(infinite([tile(1, mesh: dense, x: 20, y: 10)]));
       await _until(() => cache.ready == 1);
@@ -719,7 +815,7 @@ void main() {
 
   test('more than eight visible tiles all reach Vello', () async {
     final cache = VelloTiles(Frames(), preferGpu: false);
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     final ids = [for (var i = 1; i <= 12; i++) i];
     presenter.update(infinite([
@@ -736,7 +832,7 @@ void main() {
   test('one ready tile keeps the kept-image path until every tile is covered', () async {
     final fake = _Fake(hold: true);
     final cache = VelloTiles(Frames(), rasterizer: fake, maxActive: 4);
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(infinite([tile(1, mesh: dense, x: 10), tile(2, mesh: dense, x: 40)]));
     final frame = infinite([tile(1, x: 10), tile(2, x: 40)]);
@@ -762,7 +858,7 @@ void main() {
   test('pan reuses rasters and zoom shows nearby scales, then refines once settled', () async {
     final fake = _Fake();
     final cache = VelloTiles(Frames(), rasterizer: fake, settleDelay: const Duration(milliseconds: 10));
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(infinite([tile(1, mesh: dense, x: 20, y: 10)]));
     await pumpEventQueue();
@@ -801,7 +897,7 @@ void main() {
   test('a new device pixel ratio draws the old raster until the exact one is ready', () async {
     final fake = _Fake();
     final cache = VelloTiles(Frames(), rasterizer: fake, settleDelay: const Duration(milliseconds: 10));
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(infinite([tile(1, mesh: dense, x: 20, y: 10)]));
     await pumpEventQueue();
@@ -819,7 +915,7 @@ void main() {
 
   test('deep zoom rasterizes only clipped cells near the view, with exact edges', () async {
     final cache = VelloTiles(Frames(), preferGpu: false);
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     const scale = 1000.0;
     final ink = square(0, 0, 10, 10, copies: 64);
@@ -1026,7 +1122,7 @@ void main() {
   test('lifted ink leaves rasters to the selection and reuses them when dropped', () async {
     final fake = _Fake();
     final cache = VelloTiles(Frames(), rasterizer: fake);
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(infinite([tile(1, mesh: dense, x: 20, y: 10)]));
     await pumpEventQueue();
@@ -1107,7 +1203,7 @@ void main() {
     var updates = 0;
     final cache = VelloTiles(Frames(() => updates++), rasterizer: _Fake(), memory: PictureMemory(limit: 14 * 14 * 4),
         settleDelay: const Duration(milliseconds: 10));
-    final presenter = TilePictures(vello: cache)..viewport = const ui.Size(64, 64);
+    final presenter = FlutterPresenter(vello: cache)..viewport = const ui.Size(64, 64);
     addTearDown(presenter.dispose);
     presenter.update(infinite([tile(1, mesh: dense, x: 20, y: 10)]));
     await pumpEventQueue();

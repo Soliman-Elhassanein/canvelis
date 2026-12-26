@@ -63,7 +63,7 @@ void _stroke(core.Tool tool) {
   core.pointerUp(id: BigInt.one, tUs: BigInt.from(45000));
 }
 
-Future<Uint8List> _pixels(TilePictures pictures, core.FrameOut frame, {int width = 800, int height = 600}) async {
+Future<Uint8List> _pixels(FlutterPresenter pictures, core.FrameOut frame, {int width = 800, int height = 600}) async {
   pictures.viewport = Size(width.toDouble(), height.toDouble());
   pictures.update(frame);
   final recorder = ui.PictureRecorder();
@@ -291,7 +291,7 @@ void main() {
   for (final kind in core.SpaceKind.values) {
     testWidgets('Pinned images remain visible across device sizes on $kind', (_) async {
       _start(kind);
-      final pictures = TilePictures();
+      final pictures = FlutterPresenter();
       addTearDown(pictures.dispose);
       final item = await _fixture('opaque.png');
       core.addImages(ticket: core.beginAddImages(), items: [item]);
@@ -341,7 +341,7 @@ void main() {
 
     testWidgets('Paper, transparent image, pen and stroke eraser on $kind', (_) async {
       _start(kind);
-      final pictures = TilePictures();
+      final pictures = FlutterPresenter();
       addTearDown(pictures.dispose);
       final blank = await _pixels(pictures, _frame());
       final item = await _fixture('transparent.png');
@@ -372,11 +372,11 @@ void main() {
     _start(core.SpaceKind.pages);
     final frame = _frame();
     final page = frame.pages.single;
-    final pictures = TilePictures()..deskColor = Colors.black;
+    final pictures = FlutterPresenter()..deskColor = Colors.black;
     addTearDown(pictures.dispose);
     final left = page.rectScreen.first;
     final crossing = core.EmbedFrame(id: 1, assetId: 1, name: '', kind: core.EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: true, selected: false,
-        seeThrough: false, rect: Float32List.fromList([left - 30, 200, 60, 220]));
+        fullLength: false, seeThrough: false, rect: Float64List.fromList([left - 30, 200, 60, 220]));
     final sample = core.FrameOut(floatingEmbeds: const [],
       pinnedEmbeds: const [], tiles: const [], activeMesh: frame.activeMesh,
       spaceKind: core.SpaceKind.pages, activePageIndex: 0, pageCount: 1,
@@ -513,7 +513,7 @@ void _benchmarks(IntegrationTestWidgetsFlutterBinding binding) {
     addTearDown(tester.view.resetPhysicalSize);
     final path = '${dir.path}/test.cnvl';
     final journal = '${dir.path}/journal';
-    final pictures = TilePictures();
+    final pictures = FlutterPresenter();
     addTearDown(pictures.dispose);
     _start(core.SpaceKind.infinite);
     Future<void> paint() async {
@@ -654,7 +654,7 @@ void _photoBench(String dir) {
   testWidgets('Photo add time to visible and decoder peak memory', (_) async {
     for (final name in ['photo12mp.jpg', 'big100mp.png', 'huge50mb.jpg']) {
       _start(core.SpaceKind.infinite);
-      final pictures = TilePictures();
+      final pictures = FlutterPresenter();
       var peak = ProcessInfo.currentRss;
       final before = peak;
       final sampler = Timer.periodic(const Duration(milliseconds: 5),
@@ -898,14 +898,14 @@ void _finalRegressionCases() {
         expect(core.setZoomLog10(targetLog10: logZoom, keepHistory: false), isTrue);
       }
       expect(core.zoomGauge().currentLog10, closeTo(logZoom, 1e-5));
-      final pictures = TilePictures();
+      final pictures = FlutterPresenter();
       addTearDown(pictures.dispose);
       final blank = await _pixels(pictures, _frame());
       final item = await _fixture('opaque.png');
       final id = core.addImages(ticket: core.beginAddImages(at: (445, 320)), items: [item]).added.single;
       final first = _pinnedOnScreen(const Size(800, 600))!;
 
-      Future<void> checkPosition(TilePictures renderer) async {
+      Future<void> checkPosition(FlutterPresenter renderer) async {
         final frame = _frame();
         final embed = frame.pinnedEmbeds.single;
         expect(embed.id, id);
@@ -948,7 +948,7 @@ void _finalRegressionCases() {
       expect(core.zoomGauge().currentLog10, closeTo(logZoom - 1, 1e-5));
       expect(core.jumpToBookmark(index: 0), isTrue);
       expect(core.zoomGauge().currentLog10, closeTo(logZoom, 1e-5));
-      final reopenedPictures = TilePictures();
+      final reopenedPictures = FlutterPresenter();
       addTearDown(reopenedPictures.dispose);
       await checkPosition(reopenedPictures);
     });
