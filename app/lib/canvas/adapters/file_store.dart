@@ -188,19 +188,14 @@ class FileStore implements CanvasStore {
 
   Future<core.SaveFileOut> _createCopy(Uint8List id) async {
     final base = p.withoutExtension(_path!);
-    final bytes = await core.saveDocument(canvasId: id);
     for (var number = 1; ; number++) {
       final suffix = number == 1 ? '' : ' $number';
-      final result = await core.canvasFileCreate(
+      final target = core.createTarget(
         path: '$base (copy)$suffix.cnvl',
-        bytes: bytes,
         journalDir: _journalDirectory!,
       );
-      if (result.status == core.CreateStatus.exists) continue;
-      if (result.status != core.CreateStatus.ok) {
-        throw CanvasSaveException(core.SaveStatus.failed, result.message);
-      }
-      return core.SaveFileOut(status: core.SaveStatus.saved, handle: result.handle);
+      final result = await core.saveCanvas(target: target, canvasId: id);
+      if (result.status != core.SaveStatus.replaced) return result;
     }
   }
 
