@@ -24,7 +24,7 @@ abstract interface class CanvasEngine {
   void setShapeExact(bool exact);
   void setSmoothing(double strength);
   void setPrediction(bool on);
-  void setPenStyle(BrushStyle style);
+  void setPenStyle(BrushStyle style, {required bool ballpoint});
   void setHighlighterStyle(BrushStyle style);
 
   int selectionCount();

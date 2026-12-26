@@ -66,7 +66,10 @@ class RustEngine implements CanvasEngine {
   void setPrediction(bool on) => core.setPrediction(on_: on);
 
   @override
-  void setPenStyle(BrushStyle style) => core.setPenStyle(color: style.color, widthPx: style.widthPx);
+  void setPenStyle(BrushStyle style, {required bool ballpoint}) {
+    core.setBallpoint(on_: ballpoint);
+    core.setPenStyle(color: style.color, widthPx: style.widthPx);
+  }
 
   @override
   void setHighlighterStyle(BrushStyle style) =>

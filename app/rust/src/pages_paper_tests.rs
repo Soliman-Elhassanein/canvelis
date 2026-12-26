@@ -177,6 +177,8 @@ fn at_the_page_limit_a_delete_drops_one_cache_and_keeps_the_rest() {
 #[test]
 fn dragging_on_a_page_sends_a_mesh_since_page_tiles_go_out_under_other_ids() {
     let mut core = a4_pages_core(false);
+    let paper = PaperSpecOut { paper_color: 0xff1c1c1e, ..PaperSpecOut::default() };
+    assert!(core.set_paper(paper, false).is_none());
     stroke_points(&mut core, 1, &[[450.0, 600.0], [500.0, 600.0], [550.0, 600.0]]);
     core.frame(1000.0, 1200.0, 16_667);
     core.set_tool(Tool::Select);
@@ -188,6 +190,7 @@ fn dragging_on_a_page_sends_a_mesh_since_page_tiles_go_out_under_other_ids() {
     let frame = core.frame(1000.0, 1200.0, 16_667);
     let selection = frame.selection.or_else(|| frame.pages.iter().find_map(|page| page.selection.clone())).unwrap();
     assert!(selection.lifted.is_none() && selection.mesh.is_some());
+    assert_eq!(selection.paper_color, Some(0xff1c1c1e));
 }
 
 #[test]

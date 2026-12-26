@@ -136,7 +136,11 @@ String _px(double width) =>
     width == width.roundToDouble() ? width.toStringAsFixed(0) : width.toStringAsFixed(1);
 
 class DrawingStylePopover extends StatefulWidget {
+  final DeviceSettings? pens;
+  final ValueChanged<PenKind>? onPen;
   const DrawingStylePopover({
+    this.pens,
+    this.onPen,
     super.key,
     required this.presets,
     required this.color,
@@ -803,7 +807,9 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                 ),
                                 const SizedBox(height: 6),
                               ],
-                              if (!forSelection) ExcludeSemantics(
+                              if (widget.pens case final pens?)
+                                _PenSamples(pens, widget.onPen!)
+                              else if (!forSelection) ExcludeSemantics(
                                 child: Container(
                                   key: const ValueKey('sample-stroke'),
                                   height: 32,
@@ -1824,3 +1830,78 @@ class OneTimeHint extends StatelessWidget {
   }
 }
 
+
+class _PenSamples extends StatelessWidget {
+  const _PenSamples(this.settings, this.select);
+
+  final DeviceSettings settings;
+  final ValueChanged<PenKind> select;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = BrandTokens.of(context);
+    return LayoutBuilder(builder: (context, constraints) {
+      final columns = ((constraints.maxWidth + 4) / 88).floor().clamp(1, PenKind.values.length);
+      return Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final kind in PenKind.values)
+          SizedBox(
+            width: (constraints.maxWidth + 4) / columns - 4,
+            height: 48,
+            child: Semantics(
+              selected: settings.penKind == kind,
+              child: OutlinedButton(
+                onPressed: () => select(kind),
+                style: OutlinedButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  side: BorderSide(color: settings.penKind == kind ? tokens.ink : tokens.line),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                  foregroundColor: tokens.ink,
+                ),
+                child: Stack(children: [
+                  Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    CustomPaint(size: const Size(62, 19), painter: _PenSample(kind,
+                      Color(kind == PenKind.fountain ? settings.fountainColor : settings.ballpointColor),
+                      kind == PenKind.fountain ? settings.fountainWidth : settings.ballpointWidth)),
+                    const SizedBox(height: 2),
+                    Text(kind.label, style: const TextStyle(fontSize: 12)),
+                  ])),
+                  if (settings.penKind == kind)
+                    const Positioned(left: 4, top: 2, child: Icon(Icons.check, size: 13)),
+                ]),
+              ),
+            ),
+          ),
+      ]);
+    });
+  }
+}
+
+class _PenSample extends CustomPainter {
+  const _PenSample(this.kind, this.color, this.width);
+
+  final PenKind kind;
+  final Color color;
+  final double width;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = math.min(width, 10.0);
+    canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(5)),
+      Paint()..color = color.computeLuminance() > .85 ? const Color(PaperPalette.darkCharcoal) : Colors.white);
+    final paint = Paint()..color = color;
+    if (kind == PenKind.fountain) {
+      canvas.drawPath(Path()
+        ..moveTo(6, 13)
+        ..quadraticBezierTo(17, 4 - w, 31, 10 - w * .45)
+        ..quadraticBezierTo(45, 16 - w, 56, 6)
+        ..quadraticBezierTo(45, 16 + w, 31, 10 + w * .45)
+        ..quadraticBezierTo(17, 4 + w, 6, 13), paint);
+    } else {
+      canvas.drawPath(Path()..moveTo(6, 12)..quadraticBezierTo(19, 5, 31, 10)..quadraticBezierTo(43, 15, 56, 7),
+        paint..style = PaintingStyle.stroke..strokeCap = StrokeCap.round..strokeWidth = w);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PenSample old) => old.kind != kind || old.width != width || old.color != color;
+}

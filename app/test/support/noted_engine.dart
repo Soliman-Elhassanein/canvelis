@@ -64,8 +64,8 @@ abstract class NotedEngine implements CanvasEngine {
   void setPrediction(bool on) => answer('setPrediction($on)', (e) => e.setPrediction(on));
 
   @override
-  void setPenStyle(BrushStyle style) =>
-      answer('setPenStyle(${style.color}, ${style.widthPx})', (e) => e.setPenStyle(style));
+  void setPenStyle(BrushStyle style, {required bool ballpoint}) =>
+      answer('setPenStyle(${style.color}, ${style.widthPx})', (e) => e.setPenStyle(style, ballpoint: ballpoint));
 
   @override
   void setHighlighterStyle(BrushStyle style) =>

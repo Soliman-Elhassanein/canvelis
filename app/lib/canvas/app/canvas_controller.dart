@@ -94,8 +94,8 @@ class CanvasController {
     _engine.setShapeExact(exact);
   }
 
-  void applyBrushes({required BrushStyle pen, required BrushStyle highlighter}) {
-    _engine.setPenStyle(pen);
+  void applyBrushes({bool ballpoint = false, required BrushStyle pen, required BrushStyle highlighter}) {
+    _engine.setPenStyle(pen, ballpoint: ballpoint);
     _engine.setHighlighterStyle(highlighter);
   }
 
