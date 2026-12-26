@@ -364,6 +364,10 @@ class RustEngine implements CanvasEngine {
   (double, double, double)? textPlace(int? id) => core.textPlace(id: id);
   String? webAddress(int id) => core.webAddress(id: id);
   bool gestureActive() => core.gestureActive();
+  bool setPdfLength(int id, double? height) => core.setPdfLength(id: id, height: height);
+
+  bool pdfGrewOverContent(int id) => core.pdfGrewOverContent(id: id);
+
   core.PdfEmbedOut? pdfEmbed(int id) => core.pdfEmbed(id: id);
   List<PdfChange> pdfMarks(int id) => [for (final (index, data) in core.pdfMarks(id: id).indexed) pdfMarkOf(index, data)];
   int embedsLeft() => core.embedsLeft();

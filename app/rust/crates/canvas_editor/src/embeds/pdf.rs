@@ -84,6 +84,25 @@ impl Session {
         Some((pdf, size))
     }
 
+    pub fn pdf_grew_over_content(&self, id: u32) -> bool {
+        let Some(UndoAction::Edit { embeds, .. }) = self.history.undo.last() else { return false; };
+        let [EmbedChange::PdfLength { id: changed, expand: true, window_size, full_height }] = embeds.as_slice() else {
+            return false;
+        };
+        let height = full_height - window_size[1];
+        if *changed != id || height <= 0.0 { return false; }
+        let scene = self.infinite_scene();
+        let Some(book) = scene.embeds.iter().find(|e| e.id == id) else { return false; };
+        let EmbedPlace::Pinned { origin, window, .. } = &book.place else { return false; };
+        let extra = EmbedPlace::Pinned {
+            origin: origin.shifted([0.0, window_size[1]]),
+            size: [window_size[0], height],
+            window: *window,
+        };
+        scene.embeds.iter().any(|e| e.id != id && canvas_model::scene::embeds_touch(&extra, &e.place))
+            || scene.tiles().iter().any(|tile| canvas_model::scene::tile_touches_embed(tile, &extra))
+    }
+
     pub fn set_pdf_length(&mut self, id: u32, height: Option<f64>) -> bool {
         if !self.embeds_idle() || !matches!(self.document.space, canvas_model::document::Space::Infinite { .. }) {
             return false;
@@ -217,6 +236,24 @@ mod tests {
         assert!(session.float_embed(id));
         let EmbedPlace::Floating { rect, .. } = session.document.floating_embeds[0].place else { panic!("floating") };
         assert!(rect.iter().zip(RECT).all(|(a, b)| (a - b).abs() < 1e-6), "{rect:?}");
+    }
+
+    #[test]
+    fn only_the_latest_growth_over_new_content_offers_undo() {
+        let mut s = Session::default();
+        s.view.viewport = [1000.0, 800.0];
+        let id = add(&mut s, &[(0, 5)]).unwrap();
+        assert!(s.pin_embed(id, RECT, None));
+        let other = add(&mut s, &[(0, 1)]).unwrap();
+        assert!(s.pin_embed(other, RECT, None));
+        assert!(s.set_pdf_length(id, Some(3000.0)));
+        assert!(!s.pdf_grew_over_content(id));
+        s.undo();
+        assert!(s.resize_pinned_embed(other, [100.0, 600.0, 300.0, 400.0], None, true));
+        assert!(s.set_pdf_length(id, Some(3000.0)));
+        assert!(s.pdf_grew_over_content(id));
+        assert!(s.float_embed(other));
+        assert!(!s.pdf_grew_over_content(id));
     }
 
     #[test]

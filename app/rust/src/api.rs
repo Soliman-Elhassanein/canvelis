@@ -507,6 +507,11 @@ pub fn pdf_embed(id: u32) -> Option<PdfEmbedOut> {
 }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn pdf_grew_over_content(id: u32) -> bool {
+    session().pdf_grew_over_content(id)
+}
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn set_pdf_length(id: u32, height: Option<f64>) -> bool {
     session().set_pdf_length(id, height)
 }

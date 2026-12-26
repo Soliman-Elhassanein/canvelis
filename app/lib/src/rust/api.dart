@@ -44,6 +44,9 @@ int? addPdf({
 PdfEmbedOut? pdfEmbed({required int id}) =>
     RustLib.instance.api.crateApiPdfEmbed(id: id);
 
+bool pdfGrewOverContent({required int id}) =>
+    RustLib.instance.api.crateApiPdfGrewOverContent(id: id);
+
 bool setPdfLength({required int id, double? height}) =>
     RustLib.instance.api.crateApiSetPdfLength(id: id, height: height);
 
