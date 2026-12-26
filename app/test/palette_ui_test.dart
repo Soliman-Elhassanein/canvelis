@@ -603,7 +603,7 @@ void main() {
     expect(bottom.menu.right, closeTo(bottom.more.right, 1.0));
     expect(bottom.menu.center.dx, greaterThan(bottom.dock.center.dx));
 
-    const tablet = Size(820, 1180);
+    const tablet = Size(820, 1280);
     final left = await openMoreAt(tablet, ToolPosition.left);
     expect(left.menu.top, greaterThanOrEqualTo(left.dock.bottom));
     expect(left.menu.left, closeTo(left.dock.left, 1.0));

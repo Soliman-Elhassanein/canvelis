@@ -220,7 +220,8 @@ pub struct EmbedFrame {
     pub text_stamp: u32,
     pub kind: EmbedKind,
     pub page_width: f64,
-    pub rect: Vec<f32>,
+    pub rect: Vec<f64>,
+    pub full_length: bool,
     pub damaged: bool,
     pub selected: bool,
     pub ink_from: Option<u32>,
@@ -477,6 +478,7 @@ pub struct PdfEmbedOut {
     pub width: f64,
     pub height: f64,
     pub marks_stay: bool,
+    pub full_length: bool,
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -493,7 +495,18 @@ pub fn pdf_embed(id: u32) -> Option<PdfEmbedOut> {
         zoom: pdf.view.zoom.into(),
         width, height,
         marks_stay: pdf.marks_stay,
+        full_length: pdf.window_size.is_some(),
     })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn pdf_grew_over_content(id: u32) -> bool {
+    session().pdf_grew_over_content(id)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_pdf_length(id: u32, height: Option<f64>) -> bool {
+    session().set_pdf_length(id, height)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -551,6 +564,11 @@ impl From<PdfMarkData> for PdfMark {
 #[flutter_rust_bridge::frb(sync)]
 pub fn pdf_marks(id: u32) -> Vec<PdfMarkData> {
     session().pdf_embed(id).map_or_else(Vec::new, |(pdf, _)| pdf.marks.iter().map(PdfMarkData::from).collect())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn finish_pdf_erase(id: u32, remove: Vec<u32>, outside: bool) -> Option<u64> {
+    session().finish_pdf_erase(id, &remove, outside)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -612,13 +630,16 @@ pub fn gesture_active() -> bool {
 }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn ink_above_embed(x: f64, y: f64) -> bool { session().ink_above_embed(x, y) }
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
 
 #[flutter_rust_bridge::frb(mirror(FloatingState))]
 pub enum _FloatingState { Open, Minimized, Closed }
 
 #[flutter_rust_bridge::frb(mirror(EmbedKind))]
-pub enum _EmbedKind { Image, Pdf, Web, Text }
+pub enum _EmbedKind { Image, Pdf, Web, Text, Visual }
 
 #[flutter_rust_bridge::frb(mirror(TextEmbed))]
 pub struct _TextEmbed {
@@ -690,6 +711,30 @@ pub struct _EmbedListItem {
     pub damaged: bool,
     pub layer_index: u32,
     pub layer_count: u32,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_visual(name: String, code: String, rect: Vec<f64>) -> Result<u32, String> {
+    session().add_visual(&name, &code, rect.try_into().map_err(|_| "Invalid visual rectangle")?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn visual(id: u32) -> Option<(String, u8, u8)> {
+    session().visual(id).map(|(code, shown, count)| (code.into(), shown, count))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_visual_code(id: u32, code: String) -> Result<bool, String> { session().set_visual_code(id, &code) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_visual_version(id: u32, code: String) -> Result<bool, String> { session().add_visual_version(id, &code) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn choose_visual_version(id: u32, version: u8) -> bool { session().choose_visual_version(id, version) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_visual_picture(id: u32, png: Vec<u8>) -> bool {
+    web_picture(png).is_some_and(|picture| session().set_visual_picture(id, &picture))
 }
 
 #[flutter_rust_bridge::frb(sync)]

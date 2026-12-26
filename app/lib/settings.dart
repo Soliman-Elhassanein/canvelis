@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'ai/service.dart';
 import 'export/export_choice.dart';
 import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
@@ -638,6 +639,10 @@ class DeviceSettings {
     this.uiScale = defaultUiScale,
     this.recent = const [],
     this.seenHints = const {},
+    this.aiService = AiService.claude,
+    this.aiModel = defaultModel,
+    this.aiAddress = '',
+    this.visualHashes = const {},
     this.microphoneSites = const {},
     this.shortcutOverrides = const {},
     this.exportFormat,
@@ -699,6 +704,10 @@ class DeviceSettings {
 
   final Set<String> seenHints;
 
+  final AiService aiService;
+  final String aiModel;
+  final String aiAddress;
+  final Set<String> visualHashes;
   final Set<String> microphoneSites;
 
   final Map<String, List<StoredKey>> shortcutOverrides;
@@ -766,6 +775,10 @@ class DeviceSettings {
     double? uiScale,
     List<RecentCanvas>? recent,
     Set<String>? seenHints,
+    AiService? aiService,
+    String? aiModel,
+    String? aiAddress,
+    Set<String>? visualHashes,
     Set<String>? microphoneSites,
     Map<String, List<StoredKey>>? shortcutOverrides,
     ExportFormat? exportFormat,
@@ -815,6 +828,10 @@ class DeviceSettings {
     recent: recent ??
         (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
     seenHints: seenHints ?? this.seenHints,
+    aiService: aiService ?? this.aiService,
+    aiModel: aiModel ?? this.aiModel,
+    aiAddress: aiAddress ?? this.aiAddress,
+    visualHashes: visualHashes ?? this.visualHashes,
     microphoneSites: microphoneSites ?? this.microphoneSites,
     shortcutOverrides: shortcutOverrides ?? this.shortcutOverrides,
     exportFormat: exportFormat ?? this.exportFormat,
@@ -869,6 +886,10 @@ class DeviceSettings {
     'uiScale': uiScale,
     'recent': [for (final entry in recent) entry.toJson()],
     'seenHints': [...seenHints],
+    'aiService': aiService.name,
+    'aiModel': aiModel,
+    'aiAddress': aiAddress,
+    'visualHashes': [...visualHashes],
     'microphoneSites': [...microphoneSites],
     'shortcutOverrides': StoredKey.overridesToJson(shortcutOverrides),
     'exportFormat': exportFormat?.name,
@@ -973,6 +994,12 @@ class DeviceSettings {
       recent: _parseRecent(json['recent']),
       seenHints: json['seenHints'] is List
           ? Set.unmodifiable((json['seenHints'] as List).whereType<String>())
+          : const {},
+      aiService: AiService.values.where((s) => s.name == json['aiService']).firstOrNull ?? AiService.claude,
+      aiModel: json['aiModel'] is String ? json['aiModel'] as String : defaultModel,
+      aiAddress: json['aiAddress'] is String ? json['aiAddress'] as String : '',
+      visualHashes: json['visualHashes'] is List
+          ? Set.unmodifiable((json['visualHashes'] as List).whereType<String>())
           : const {},
       microphoneSites: json['microphoneSites'] is List
           ? Set.unmodifiable((json['microphoneSites'] as List).whereType<String>())
