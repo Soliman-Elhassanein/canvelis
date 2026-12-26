@@ -608,7 +608,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       if (state != AppLifecycleState.inactive) _texts.finish();
       _embeds.settlePdfs();
       unawaited(_embeds.savePdfs());
-      unawaited(_embeds.restVisual().then((_) => _controller.flush()));
+      if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+        unawaited(_embeds.restVisual().then((_) => _controller.flush()));
+      } else {
+        unawaited(_controller.flush());
+      }
       _frames.changed(FrameReason.window);
     }
   }

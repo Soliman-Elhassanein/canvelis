@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/brand.dart';
 import 'embed_bar.dart';
+import 'embed_corner.dart';
 import 'embed_title.dart';
 import 'helper_page_view.dart';
 import 'pdf_search_bar.dart' show PdfHeaderButton;
@@ -20,7 +21,7 @@ class VisualBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final visual = windows.engine.visual(id);
-    final editing = windows.id == id && windows.editing;
+    final editing = windows.editing == id;
     return EmbedBar(
       title: title,
       leading: Padding(padding: const EdgeInsets.only(left: 14),
@@ -56,22 +57,23 @@ class VisualBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final active = windows.id == id;
-    if (active && windows.editing) {
-      return _Code(key: ValueKey(id), initial: windows.engine.visual(id)!.$1, cancel: windows.rest, save: (code) => windows.save(id, code));
+    final corner = EmbedCornerMark.side / zoom;
+    if (windows.editing == id) {
+      return _Code(text: windows.draft, corner: corner, cancel: windows.cancel, save: (code) => windows.save(id, code));
     }
-    if (active && windows.page != null) {
-      final page = windows.page!;
-      return HelperPageView(key: ObjectKey(page), page: page, focus: windows.focus, accepts: windows.accepts,
-          zoom: zoom, onEscape: windows.rest);
-    }
+    final page = active ? windows.page : null;
     final ask = active && windows.asking;
     final error = active ? windows.failure : null;
     return Stack(fit: StackFit.expand, children: [
-      GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => windows.use(id),
-        child: still,
-      ),
+      if (page != null)
+        HelperPageView(key: ObjectKey(page), page: page, focus: windows.focus, accepts: windows.accepts,
+            zoom: zoom, onEscape: windows.rest)
+      else
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => windows.use(id),
+          child: still,
+        ),
       if (ask || error != null)
         Align(alignment: Alignment.bottomCenter, child: Material(
           color: BrandTokens.of(context).surface,
@@ -87,15 +89,18 @@ class VisualBox extends StatelessWidget {
                 ])),
               ]),
               const SizedBox(height: 8),
-              Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
+              _Actions(corner: corner, child: Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
                 if (!Platform.isLinux)
                   FilledButton(onPressed: windows.rest, child: const Text('Done'))
                 else ...[
                   TextButton(onPressed: () => windows.edit(id), child: const Text('See the code')),
                   if (ask) OutlinedButton(onPressed: windows.rest, child: const Text('Not now')),
-                  FilledButton(onPressed: () => ask ? windows.confirm(id) : windows.use(id), child: Text(ask ? 'Run it' : 'Start over')),
+                  if (page != null)
+                    FilledButton(onPressed: windows.dismiss, child: const Text('Dismiss'))
+                  else
+                    FilledButton(onPressed: () => ask ? windows.confirm(id) : windows.use(id), child: Text(ask ? 'Run it' : 'Start over')),
                 ],
-              ]),
+              ])),
             ],
           )),
         )),
@@ -103,30 +108,33 @@ class VisualBox extends StatelessWidget {
   }
 }
 
-class _Code extends StatefulWidget {
-  const _Code({super.key, required this.initial, required this.cancel, required this.save});
+class _Actions extends StatelessWidget {
+  const _Actions({required this.corner, required this.child});
 
-  final String initial;
+  final double corner;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, room) {
+    final padding = room.maxWidth - 2 * corner >= 300
+        ? EdgeInsets.symmetric(horizontal: corner)
+        : EdgeInsets.only(bottom: corner);
+    return Padding(padding: padding, child: child);
+  });
+}
+
+class _Code extends StatelessWidget {
+  const _Code({required this.text, required this.corner, required this.cancel, required this.save});
+
+  final TextEditingController text;
+  final double corner;
   final VoidCallback cancel;
   final ValueChanged<String> save;
 
   @override
-  State<_Code> createState() => _CodeState();
-}
-
-class _CodeState extends State<_Code> {
-  late final text = TextEditingController(text: widget.initial);
-
-  @override
-  void dispose() {
-    text.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    return Material(color: t.surface, child: Column(children: [
+    return Material(color: t.surface, child: LayoutBuilder(builder: (context, room) => Column(children: [
       Expanded(child: TextField(
         controller: text,
         autofocus: true,
@@ -144,18 +152,21 @@ class _CodeState extends State<_Code> {
       ValueListenableBuilder(valueListenable: text, builder: (context, value, _) {
         final bytes = utf8.encode(value.text).length;
         final tooLong = bytes > visualCodeBytes;
-        return Padding(padding: const EdgeInsets.all(6), child: Row(children: [
-          Expanded(child: FittedBox(fit: BoxFit.scaleDown, child: Text(
-            tooLong ? 'Over 200 KB' : '${(bytes / 1000).toStringAsFixed(1)} KB of 200 KB',
-            style: TextStyle(fontSize: 12, color: tooLong ? Theme.of(context).colorScheme.error : t.graphite),
-          ))),
-          const SizedBox(width: 6),
-          OutlinedButton(onPressed: widget.cancel, child: const Text('Cancel')),
-          const SizedBox(width: 6),
-          FilledButton(onPressed: tooLong || value.text.trim().isEmpty ? null : () => widget.save(value.text),
-              child: const Text('Save and run')),
-        ]));
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: room.maxHeight),
+          child: SingleChildScrollView(padding: const EdgeInsets.all(6), child: _Actions(corner: corner, child: Row(children: [
+            Expanded(child: FittedBox(fit: BoxFit.scaleDown, child: Text(
+              tooLong ? 'Over 200 KB' : '${(bytes / 1000).toStringAsFixed(1)} KB of 200 KB',
+              style: TextStyle(fontSize: 12, color: tooLong ? Theme.of(context).colorScheme.error : t.graphite),
+            ))),
+            const SizedBox(width: 6),
+            OutlinedButton(onPressed: cancel, child: const Text('Cancel')),
+            const SizedBox(width: 6),
+            FilledButton(onPressed: tooLong || value.text.trim().isEmpty ? null : () => save(value.text),
+                child: const Text('Save and run')),
+          ]))),
+        );
       }),
-    ]));
+    ])));
   }
 }

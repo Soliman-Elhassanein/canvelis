@@ -35,12 +35,155 @@ Future<void> _add(WidgetTester tester) async {
   await _tap(tester, 'Add visual');
 }
 
+Future<int> _pinned(WidgetTester tester, int width) async {
+  core.newCanvas();
+  core.frame(width: width.toDouble(), height: 812, frameIntervalUs: BigInt.zero);
+  final rect = [16.0, 108.0, width == 375 ? 343.0 : 560.0, 365.0];
+  final id = core.addVisual(name: 'Test', code: 'sample', rect: rect);
+  expect(core.pinEmbed(id: id, shown: rect), isTrue);
+  await openCanvas(tester, size: Size(width.toDouble(), 812), blank: false, settings: _settings, startVisual: _Page.new);
+  return id;
+}
+
+void _clearCorners(WidgetTester tester, int id) {
+  final buttons = find.descendant(of: find.byType(VisualBox), matching: find.bySubtype<ButtonStyleButton>());
+  expect(buttons, findsWidgets);
+  for (final corner in ['resize', 'scale']) {
+    final handle = tester.getRect(find.byKey(ValueKey('pinned-$corner-$id')));
+    for (final button in buttons.evaluate()) {
+      expect(handle.overlaps(tester.getRect(find.byWidget(button.widget))), isFalse, reason: corner);
+    }
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     await RustLib.init();
     await loadTextFonts();
   });
+
+  testWidgets('draft survives background, panning and undo of a version', (tester) async {
+    core.newCanvas();
+    core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+    final id = core.addVisual(name: 'Draft', code: 'first', rect: _rect);
+    expect(core.pinEmbed(id: id, shown: _rect), isTrue);
+    expect(core.addVisualVersion(id: id, code: 'second'), isTrue);
+    await openCanvas(tester, blank: false, settings: _settings, startVisual: _Page.new);
+    await tester.tap(find.byTooltip('See the code'));
+    await frames(tester);
+    await tester.enterText(find.byType(TextField), 'draft');
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused,
+        AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await frames(tester);
+    expect(find.text('draft'), findsOneWidget);
+    for (final dx in [5000.0, -5000.0]) {
+      core.pan(dx: dx, dy: 0);
+      coreChanged(tester);
+      await frames(tester);
+    }
+    expect(find.text('draft'), findsOneWidget);
+    await tester.tap(find.byTooltip('Undo'));
+    await frames(tester);
+    expect(core.visual(id: id)!.$1, 'first');
+    expect(find.text('draft'), findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.text('Save and run')));
+    await frames(tester);
+    expect(core.visual(id: id), ('draft', 1, 2));
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('deleting the edited box discards its draft', (tester) async {
+    await openCanvas(tester, settings: _settings, startVisual: _Page.new);
+    await _add(tester);
+    final windows = tester.widget<VisualBox>(find.byType(VisualBox)).windows;
+    await tester.enterText(find.byType(TextField), 'draft');
+    expect(core.deleteEmbed(id: core.listEmbeds().single.id), isTrue);
+    coreChanged(tester);
+    await frames(tester);
+    expect(windows.editing, isNull);
+    expect(find.text('draft'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('inactive keeps a visual running until hidden', (tester) async {
+    await openCanvas(tester, settings: _settings, startVisual: _Page.new);
+    await _add(tester);
+    await tester.enterText(find.byType(TextField), 'sample');
+    await tester.pump();
+    await _tap(tester, 'Save and run');
+    final page = tester.widget<VisualBox>(find.byType(VisualBox)).windows.page!;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await frames(tester);
+    expect(page.disposed, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await frames(tester);
+    expect(page.disposed, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('script errors can be dismissed without closing the page', (tester) async {
+    await openCanvas(tester, settings: _settings, startVisual: _Page.new);
+    await _add(tester);
+    await tester.enterText(find.byType(TextField), 'sample');
+    await tester.pump();
+    await _tap(tester, 'Save and run');
+    final windows = tester.widget<VisualBox>(find.byType(VisualBox)).windows;
+    final page = windows.page!;
+    page.onVisualEvent({'event': 'error', 'text': 'Uncaught test'});
+    await frames(tester);
+    expect(find.text('Uncaught test'), findsOneWidget);
+    expect(page.disposed, isFalse);
+    await _tap(tester, 'Dismiss');
+    expect(find.text('Uncaught test'), findsNothing);
+    expect(windows.page, same(page));
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('a crash replaces the script message and keeps restart clear of the corners', (tester) async {
+    for (final width in [375, 820, 1280]) {
+      final id = await _pinned(tester, width);
+      final windows = tester.widget<VisualBox>(find.byType(VisualBox)).windows;
+      windows.use(id);
+      windows.confirm(id);
+      await frames(tester);
+      final page = windows.page!;
+      page.onVisualEvent({'event': 'error', 'text': 'Uncaught test'});
+      page.crash();
+      await frames(tester);
+      expect(page.disposed, isTrue);
+      expect(find.text('Dismiss'), findsNothing);
+      expect(find.text('Start over'), findsOneWidget);
+      _clearCorners(tester, id);
+      await tester.pumpWidget(const SizedBox());
+    }
+  }, skip: !Platform.isLinux);
+
+  for (final width in [375, 820, 1280]) {
+    testWidgets('visual actions clear both resize corners at $width', (tester) async {
+      final id = await _pinned(tester, width);
+      final box = find.byType(VisualBox);
+      final windows = tester.widget<VisualBox>(box).windows;
+      windows.edit(id);
+      await frames(tester);
+      _clearCorners(tester, id);
+      await tester.tapAt(tester.getCenter(find.text('Cancel')));
+      await frames(tester);
+      windows.use(id);
+      await frames(tester);
+      _clearCorners(tester, id);
+      await tester.tapAt(tester.getCenter(find.text('Run it')));
+      await frames(tester);
+      windows.page!.onVisualEvent({'event': 'error', 'text': 'Uncaught test'});
+      await frames(tester);
+      _clearCorners(tester, id);
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+  }
 
   for (final width in [375, 820, 1280]) {
     testWidgets('write, save and switch visual versions at $width', (tester) async {

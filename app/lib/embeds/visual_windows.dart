@@ -29,18 +29,17 @@ class VisualWindows {
   final focus = FocusNode();
   int? id;
   SealedPage? page;
-  bool editing = false;
+  int? editing;
+  final draft = TextEditingController();
   bool asking = false;
   String? failure;
   String _code = '';
-  bool _pinned = false;
+  int? pinned;
   bool _disposed = false;
   int _generation = 0;
   Timer? _first;
   Future<void> _saving = Future.value();
   Future<void> _stopped = Future.value();
-
-  int? get pinned => _pinned ? id : null;
 
   void _changed() {
     if (!_disposed) frames.changed(FrameReason.website);
@@ -50,16 +49,22 @@ class VisualWindows {
     final visual = engine.visual(target);
     if (visual == null) return;
     unawaited(rest());
-    id = target;
-    _code = visual.$1;
-    editing = true;
+    editing = target;
+    draft.text = visual.$1;
+    _changed();
+  }
+
+  void cancel() {
+    editing = null;
+    draft.clear();
     _changed();
   }
 
   void save(int target, String code) {
-    if (!editing || target != id || code.trim().isEmpty || utf8.encode(code).length > visualCodeBytes) return;
-    if (engine.visual(target)?.$1 != _code) return;
-    if (!engine.saveVisual(target, code, first: _code.isEmpty)) return;
+    if (target != editing || code.trim().isEmpty || utf8.encode(code).length > visualCodeBytes) return;
+    final visual = engine.visual(target);
+    if (visual == null || !engine.saveVisual(target, code, first: visual.$1.isEmpty)) return;
+    cancel();
     edited();
     _run(target, code);
   }
@@ -108,10 +113,10 @@ class VisualWindows {
   void _status() {
     final current = page;
     if (current == null) return;
-    if (current.trouble != null || current.error != null) {
+    if (current.trouble != null) {
       scheduleMicrotask(() {
         if (page != current) return;
-        failure = current.error ?? switch (current.trouble) {
+        failure = switch (current.trouble) {
           WebTrouble.unsafe => "Canvelis couldn't isolate this visual, so it didn't run.",
           WebTrouble.crashed => 'This visual stopped answering, so it was shut down. The rest of your canvas is untouched.',
           _ => "This visual can't run here.",
@@ -119,9 +124,19 @@ class VisualWindows {
         _close();
         _changed();
       });
-    } else if (!current.loading) {
-      _first ??= Timer(const Duration(milliseconds: 250), _picture);
+    } else {
+      if (current.error != null && failure == null) {
+        failure = current.error;
+        _changed();
+      }
+      if (!current.loading) _first ??= Timer(const Duration(milliseconds: 250), _picture);
     }
+  }
+
+  void dismiss() {
+    page?.error = null;
+    failure = null;
+    _changed();
   }
 
   void _picture() {
@@ -161,7 +176,7 @@ class VisualWindows {
       _picture();
       _close();
       id = null;
-      editing = false;
+      if (pinned != editing) pinned = null;
       asking = false;
       failure = null;
       _changed();
@@ -170,10 +185,13 @@ class VisualWindows {
   }
 
   void follow(List<FloatingEmbedOut> floating, List<EmbedFrame> cards, Size viewport) {
+    final editor = editing;
+    if (editor != null && engine.visual(editor) == null) cancel();
     final target = id;
+    pinned = target ?? editing;
+    if (floating.any((e) => e.id == pinned)) pinned = null;
     if (target == null) return;
     final window = floating.where((e) => e.id == target).firstOrNull;
-    _pinned = window == null;
     final shown = window != null ? window.state == FloatingState.open :
         cards.any((e) => e.id == target && e.pictureRect.overlaps(Offset.zero & viewport));
     if (!shown || engine.visual(target)?.$1 != _code) unawaited(rest());
@@ -182,6 +200,7 @@ class VisualWindows {
   void dispose() {
     _disposed = true;
     _close();
+    draft.dispose();
     focus.dispose();
   }
 }

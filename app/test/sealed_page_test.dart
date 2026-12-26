@@ -52,10 +52,11 @@ void main() {
   }, skip: skip);
 
   test('the isolated renderer draws the document and bounds its plain error text', () async {
-    final page = open('<body style="background:green"><script>console.error("x".repeat(400))</script>');
+    final page = open('<body style="background:green"><img src="https://example.invalid/font"><script>console.error("Uncaught fake");throw new Error("x".repeat(400))</script>');
     await green(page);
     await _until(() => page.error != null);
-    expect(page.error, 'x' * 200);
+    expect(page.error, contains('x' * 170));
+    expect(page.error, hasLength(200));
   }, skip: skip);
 
   test('an unresponsive renderer is closed within four seconds', () async {

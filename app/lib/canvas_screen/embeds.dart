@@ -878,7 +878,7 @@ class CanvasEmbeds {
   bool columnFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 &&
       frame.pinnedEmbeds.any((e) => e.fullLength && e.pictureRect.intersect(Offset.zero & viewport).width > viewport.width * 0.8);
 
-  bool visualFillsPhone(Size viewport) => viewport.width < 600 && _visuals.id != null;
+  bool visualFillsPhone(Size viewport) => viewport.width < 600 && (_visuals.id != null || _visuals.editing != null);
 
   bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (columnFillsPhone(frame, viewport) || _inUse.id != null ||
       frame.pinnedEmbeds.any((e) => e.fullLength && _windows.readingOf(e.id)?.panelOpen == true) ||

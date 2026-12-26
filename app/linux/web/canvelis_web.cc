@@ -192,14 +192,8 @@ class Page : public CefClient,
     return url.starts_with("data:") || url == "about:srcdoc" ? RV_CONTINUE : RV_CANCEL;
   }
 
-  bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t level, const CefString& message, const CefString&, int) override {
-    if (!visual) return false;
-    if (level >= LOGSEVERITY_ERROR && !std::exchange(reported_, true)) {
-      auto values = CefDictionaryValue::Create();
-      values->SetString("text", message.ToString16().substr(0, 200));
-      Say("error", id_, values);
-    }
-    return true;
+  bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString&, const CefString&, int) override {
+    return visual;
   }
 
   CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
@@ -214,6 +208,11 @@ class Page : public CefClient,
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefProcessId, CefRefPtr<CefProcessMessage> message) override {
     if (visual) {
       if (message->GetName() == "alive") Say("alive", id_);
+      if (message->GetName() == "error") {
+        auto values = CefDictionaryValue::Create();
+        values->SetString("text", message->GetArgumentList()->GetString(0).ToString16().substr(0, 200));
+        Say("error", id_, values);
+      }
       return true;
     }
     auto values = CefDictionaryValue::Create();
@@ -547,7 +546,6 @@ class Page : public CefClient,
   CefRefPtr<Page> opener_;
   bool opened_ = false;
   bool framed_ = false;
-  bool reported_ = false;
   bool has_popup_ = false;
   bool closed_early_ = false;
   CefRefPtr<CefBrowser> browser_;
@@ -635,6 +633,14 @@ class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProc
     return true;
   }
 
+  void OnUncaughtException(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context>,
+                           CefRefPtr<CefV8Exception> exception, CefRefPtr<CefV8StackTrace>) override {
+    if (!visual || frame->IsMain() || std::exchange(reported_, true)) return;
+    auto message = CefProcessMessage::Create("error");
+    message->GetArgumentList()->SetString(0, exception->GetMessage());
+    frame->SendProcessMessage(PID_BROWSER, message);
+  }
+
   void OnContextCreated(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefV8Context> context) override {
     if (visual) return;
     CefRefPtr<CefV8Value> wrap;
@@ -645,6 +651,7 @@ class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProc
   }
 
  private:
+  bool reported_ = false;
   IMPLEMENT_REFCOUNTING(App);
 };
 
@@ -724,6 +731,7 @@ NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
     return 3;
   }
   CefSettings settings;
+  if (visual) settings.uncaught_exception_stack_size = 1;
   settings.windowless_rendering_enabled = true;
   settings.multi_threaded_message_loop = true;
   settings.persist_session_cookies = !visual;
