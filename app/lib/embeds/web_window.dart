@@ -122,10 +122,12 @@ class WebPageArea extends StatelessWidget {
 }
 
 class WebBar extends StatefulWidget {
-  const WebBar({super.key, required this.tab, required this.title, this.start});
+  const WebBar({super.key, required this.tab, required EmbedTitle this.title, this.start});
+
+  const WebBar.signIn({super.key, required this.tab}) : title = null, start = null;
 
   final WebTab tab;
-  final EmbedTitle title;
+  final EmbedTitle? title;
   final void Function([String? address])? start;
 
   @override
@@ -170,24 +172,53 @@ class _WebBarState extends State<WebBar> {
       final tight = room < _roomForName + _button;
       final back = page != null && page.canGoBack;
       final forward = page != null && page.canGoForward;
-      return EmbedBar(
-        title: widget.title,
-        named: wide || !_typing,
-        children: [
-          if (back || !tight) PdfHeaderButton(Icons.arrow_back, 'Back', back ? _inUse((page) => page.back()) : null),
-          if (forward || !tight) PdfHeaderButton(Icons.arrow_forward, 'Forward', forward ? _inUse((page) => page.forward()) : null),
-          if (page != null && page.loading && _tab.live)
-            PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
-          else
-            PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : widget.start),
-          if (_typing)
-            Expanded(child: _AddressField(address: _tab.address, go: _go, onLeave: _close))
-          else if (wide)
-            Expanded(child: _AddressButton(address: _tab.address, onPressed: _type))
-          else
-            PdfHeaderButton(Icons.language, 'Change the address', _type, key: const ValueKey('web-address')),
-          if (microphone) _MicrophoneButton(tab: _tab),
-        ],
+      final signIn = widget.title == null;
+      final address = signIn ? page!.currentAddress : _tab.address;
+      final controls = [
+        if (back || !tight || signIn) PdfHeaderButton(Icons.arrow_back, 'Back', back ? _inUse((page) => page.back()) : null),
+        if (forward || !tight || signIn) PdfHeaderButton(Icons.arrow_forward, 'Forward', forward ? _inUse((page) => page.forward()) : null),
+        if (!signIn && page != null && page.loading && _tab.live)
+          PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
+        else
+          PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : widget.start),
+        if (_typing)
+          Expanded(child: _AddressField(key: signIn ? ValueKey(address) : null, address: address, go: _go, onLeave: _close))
+        else if (wide || signIn)
+          Expanded(child: _AddressButton(address: address, onPressed: _type, signIn: signIn))
+        else
+          PdfHeaderButton(Icons.language, 'Change the address', _type, key: const ValueKey('web-address')),
+        if (microphone) _MicrophoneButton(tab: _tab),
+      ];
+      if (widget.title case final title?) {
+        return EmbedBar(title: title, named: wide || !_typing, children: controls);
+      }
+      final t = BrandTokens.of(context);
+      return Container(
+        height: 49,
+        color: t.surface,
+        child: Row(children: [
+          if (constraints.maxWidth >= 600)
+            Expanded(child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text('Sign in to websites', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: t.ink)),
+            )),
+          ...controls,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: selectionColor,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(64, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              ),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Done'),
+            ),
+          ),
+        ]),
       );
     },
   ));
@@ -255,7 +286,7 @@ class _MicrophoneButton extends StatelessWidget {
 TextStyle _addressStyle(BrandTokens t) => TextStyle(fontSize: 14, color: t.ink);
 
 class _AddressField extends StatelessWidget {
-  const _AddressField({required this.address, required this.go, required this.onLeave});
+  const _AddressField({super.key, required this.address, required this.go, required this.onLeave});
 
   final String address;
   final ValueChanged<String> go;
@@ -288,14 +319,16 @@ class _AddressField extends StatelessWidget {
 }
 
 class _AddressButton extends StatelessWidget {
-  const _AddressButton({required this.address, required this.onPressed});
+  const _AddressButton({required this.signIn, required this.address, required this.onPressed});
 
   final String address;
+  final bool signIn;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
+    final site = signIn ? signInSite(address) : webSite(address);
     return Tooltip(
       message: 'Change the address',
       excludeFromSemantics: true,
@@ -308,9 +341,17 @@ class _AddressButton extends StatelessWidget {
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
-        child: Text(webSite(address), style: _addressStyle(t), maxLines: 1, overflow: TextOverflow.ellipsis,
-            semanticsLabel: '${webSite(address)}. Change the address'),
+        child: Text(site, style: _addressStyle(t), maxLines: 1, overflow: TextOverflow.ellipsis,
+            semanticsLabel: '$site. Change the address'),
       ),
     );
   }
+}
+
+String signInSite(String address) {
+  final uri = Uri.tryParse(address);
+  if (uri == null || uri.host.isEmpty || !(uri.isScheme('https') || uri.isScheme('http'))) {
+    return '${address.split(':').first}:';
+  }
+  return uri.isScheme('https') ? uri.origin.replaceFirst('https://', '') : uri.origin;
 }

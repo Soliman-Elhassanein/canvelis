@@ -135,7 +135,7 @@ class HelperPage extends WebPage {
 
   @override
   void go(String address) {
-    follow(address: address, loading: true);
+    requested(address);
     if (_id == null) {
       started();
       _open();

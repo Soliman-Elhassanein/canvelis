@@ -4,8 +4,9 @@ import '../canvas/app/web_address.dart';
 
 class WebAddressField extends StatefulWidget {
   const WebAddressField({super.key, this.address = '', required this.onAddress, this.onLeave, this.decoration = const InputDecoration(),
-      this.style});
+      this.style, this.autofocus = true});
 
+  final bool autofocus;
   final String address;
   final ValueChanged<String> onAddress;
   final VoidCallback? onLeave;
@@ -52,7 +53,7 @@ class WebAddressFieldState extends State<WebAddressField> {
       key: const ValueKey('web-address-field'),
       controller: _text,
       focusNode: _focus,
-      autofocus: true,
+      autofocus: widget.autofocus,
       autocorrect: false,
       enableSuggestions: false,
       keyboardType: TextInputType.url,
