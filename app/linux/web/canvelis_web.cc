@@ -27,6 +27,8 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_helpers.h"
 
+#include "blocking.h"
+
 namespace {
 
 using Values = CefRefPtr<CefDictionaryValue>;
@@ -182,6 +184,10 @@ class Page : public CefClient,
 
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefProcessId, CefRefPtr<CefProcessMessage> message) override {
     auto values = CefDictionaryValue::Create();
+    if (message->GetName() == "styled") {
+      FinishStyling(message->GetArgumentList()->GetInt(0));
+      return true;
+    }
     values->SetString("text", message->GetArgumentList()->GetString(0));
     Say("copied", id_, values);
     return true;
@@ -277,6 +283,7 @@ class Page : public CefClient,
   void OnPopupSize(CefRefPtr<CefBrowser>, const CefRect& rect) override { popup_place_ = rect; }
 
   void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void* buffer, int width, int height) override {
+    if (styling_) return;
     const auto* pixels = static_cast<const uint8_t*>(buffer);
     const size_t bytes = static_cast<size_t>(width) * height * 4;
     if (type == PET_POPUP) {
@@ -367,7 +374,28 @@ class Page : public CefClient,
   }
 
   void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
-    if (frame->IsMain()) Say("started", id_);
+    if (frame->IsMain()) {
+      ++document_;
+      styling_ = false;
+      Say("started", id_);
+    }
+    auto rules = blocking.load();
+    if (!rules || !(rules->mask & 5)) return;
+    const std::string url = frame->GetURL();
+    if (!rules->Active(frame->IsMain() ? url : browser_->GetMainFrame()->GetURL().ToString())) return;
+    std::string css;
+    rules->css(rules->mask, url.c_str(), [](const char* data, size_t size, void* out) {
+      static_cast<std::string*>(out)->assign(data, size);
+    }, &css);
+    if (css.empty()) return;
+    auto message = CefProcessMessage::Create("style");
+    message->GetArgumentList()->SetString(0, css);
+    if (frame->IsMain()) {
+      styling_ = true;
+      message->GetArgumentList()->SetInt(1, document_);
+      CefPostDelayedTask(TID_UI, base::BindOnce(&Page::FinishStyling, CefRefPtr<Page>(this), document_), 1000);
+    }
+    frame->SendProcessMessage(PID_RENDERER, message);
   }
 
   void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode code, const CefString&, const CefString& url) override {
@@ -404,12 +432,29 @@ class Page : public CefClient,
     Say("microphone", id_, values);
   }
 
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+      bool, bool, const CefString& initiator, bool&) override {
+    auto rules = blocking.load();
+    if (!rules || !(rules->mask & 3) || request->GetResourceType() == RT_MAIN_FRAME) return nullptr;
+    return new Filter(initiator);
+  }
+
+  void ReloadIfShieldChanged(const Blocking& old, const Blocking& next) {
+    if (!browser_) return;
+    const std::string top = browser_->GetMainFrame()->GetURL();
+    if (old.Active(top) != next.Active(top)) browser_->Reload();
+  }
+
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request, bool, bool) override {
     const std::string url = request->GetURL();
     return opener_ ? !IsPopupAddress(url) : !IsWebAddress(url);
   }
 
-  void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override { Say("crashed", id_); }
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override {
+    FinishStyling(document_);
+    Say("crashed", id_);
+  }
 
   bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& origin, uint32_t wanted,
                                       CefRefPtr<CefMediaAccessCallback> callback) override {
@@ -448,6 +493,12 @@ class Page : public CefClient,
   }
 
  private:
+  void FinishStyling(int document) {
+    if (!styling_ || document != document_) return;
+    styling_ = false;
+    if (browser_) browser_->GetHost()->Invalidate(PET_VIEW);
+  }
+
   void Navigate(const std::string& url, const std::string& referer) {
     if (IsHttpAddress(referer)) {
       auto params = CefDictionaryValue::Create();
@@ -488,6 +539,8 @@ class Page : public CefClient,
   int height_;
   double scale_;
   Frame frame_;
+  int document_ = 0;
+  bool styling_ = false;
   std::vector<uint8_t> view_;
   std::vector<uint8_t> popup_;
   CefRect popup_place_;
@@ -563,6 +616,27 @@ class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProc
 
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
 
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefProcessId,
+                                CefRefPtr<CefProcessMessage> message) override {
+    if (message->GetName() != "style") return false;
+    auto args = message->GetArgumentList();
+    auto context = frame->GetV8Context();
+    if (context && context->Enter()) {
+      CefRefPtr<CefV8Value> install;
+      CefRefPtr<CefV8Exception> error;
+      if (context->Eval(kInstallRules, CefString(), 0, install, error) && install->IsFunction()) {
+        install->ExecuteFunction(nullptr, {CefV8Value::CreateString(args->GetString(0))});
+      }
+      context->Exit();
+    }
+    if (frame->IsMain()) {
+      auto reply = CefProcessMessage::Create("styled");
+      reply->GetArgumentList()->SetInt(0, args->GetInt(1));
+      frame->SendProcessMessage(PID_BROWSER, reply);
+    }
+    return true;
+  }
+
   void OnContextCreated(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefV8Context> context) override {
     CefRefPtr<CefV8Value> wrap;
     CefRefPtr<CefV8Exception> error;
@@ -615,7 +689,21 @@ void Handle(std::string line) {
 
 void ReadCommands() {
   std::string line;
-  while (std::getline(std::cin, line)) CefPostTask(TID_UI, base::BindOnce(&Handle, line));
+  while (std::getline(std::cin, line)) {
+    if (line.find(R"("blocking")") != std::string::npos) {
+      auto value = CefParseJSON(line, JSON_PARSER_RFC);
+      if (value && value->GetType() == VTYPE_DICTIONARY && value->GetDictionary()->GetString("do") == "blocking") {
+        auto next = LoadBlocking(value->GetDictionary());
+        CefPostTask(TID_UI, base::BindOnce([](std::shared_ptr<Blocking> next) {
+          auto old = blocking.exchange(next);
+          if (!old || !next || old->mask != next->mask) return;
+          for (const auto& [id, page] : Pages()) page->ReloadIfShieldChanged(*old, *next);
+        }, next));
+        continue;
+      }
+    }
+    CefPostTask(TID_UI, base::BindOnce(&Handle, line));
+  }
 }
 
 void CloseAll() {

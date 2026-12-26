@@ -3,12 +3,13 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry, TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'app_directories.dart';
 import 'canvas_screen/canvas_screen.dart';
 import 'canvas/adapters/rust_engine.dart';
+import 'canvas/adapters/web_blocking.dart';
 import 'canvas/app/autosave.dart';
 import 'canvas/render/vello_texture.dart';
 import 'canvas_folder.dart';
@@ -45,6 +46,22 @@ Future<void> main(List<String> args) async {
     return;
   }
   await locateAppDirectories();
+  if (includesBlocking) {
+    if (supportsBlocking && platform.dataDirectory() != null) await webBlocking.load(platform.dataDirectory()!);
+    LicenseRegistry.addLicense(() async* {
+      yield const LicenseEntryWithLineBreaks(['EasyList', 'EasyPrivacy', 'Brave Shorts', 'adblock'], '''EasyList and EasyPrivacy © The EasyList authors
+https://easylist.to/easylist/easylist.txt
+https://easylist.to/easylist/easyprivacy.txt
+Unmodified, CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/
+
+YouTube Shorts © Brave Software, Inc.
+https://github.com/brave/adblock-lists/blob/master/brave-lists/yt-shorts.txt
+adblock 0.14.0 © the adblock-rust contributors
+https://static.crates.io/crates/adblock/adblock-0.14.0.crate
+Unmodified, MPL 2.0 https://mozilla.org/MPL/2.0/
+''');
+    });
+  }
   startFailureLog();
   final (updates, startAction) = await AppUpdates.start();
   if (startAction == StartAction.exitNow) exit(0);

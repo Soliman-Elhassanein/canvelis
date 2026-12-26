@@ -6,7 +6,7 @@ import '../canvas_folder.dart';
 import '../previews.dart';
 import '../settings.dart';
 import '../trash_store.dart';
-import 'canvases.dart';
+import 'canvases/preview.dart';
 import '../theme/brand.dart';
 
 class TrashScreen extends StatefulWidget {
