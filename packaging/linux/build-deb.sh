@@ -17,7 +17,7 @@ Version: $version
 Section: graphics
 Priority: optional
 Architecture: amd64
-Depends: libgtk-3-0t64 | libgtk-3-0
+Depends: libgtk-3-0t64 | libgtk-3-0, libsecret-1-0
 Maintainer: Canvelis <https://github.com/Soliman-Elhassanein/canvelis>
 Homepage: https://github.com/Soliman-Elhassanein/canvelis
 Description: Handwriting and drawing on a canvas you can zoom into forever

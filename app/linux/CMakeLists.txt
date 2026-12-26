@@ -53,6 +53,7 @@ endif()
 
 set(CMAKE_DISABLE_FIND_PACKAGE_JNI TRUE)
 include(flutter/generated_plugins.cmake)
+set_target_properties(flutter_secure_storage_linux_plugin PROPERTIES BUILD_RPATH "$ORIGIN")
 
 
 set(BUILD_BUNDLE_DIR "${PROJECT_BINARY_DIR}/bundle")
