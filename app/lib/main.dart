@@ -48,7 +48,12 @@ Future<void> main(List<String> args) async {
   }
   await locateAppDirectories();
   if (includesBlocking) {
-    if (supportsBlocking && platform.dataDirectory() != null) await webBlocking.load(platform.dataDirectory()!);
+    if (supportsBlocking) {
+      final directory = Platform.isIOS
+          ? await appDirectoriesChannel.invokeMethod<String>('websiteDirectory')
+          : platform.dataDirectory();
+      if (directory != null) await webBlocking.load(directory);
+    }
     LicenseRegistry.addLicense(() async* {
       yield const LicenseEntryWithLineBreaks(['EasyList', 'EasyPrivacy', 'Brave Shorts', 'adblock'], '''EasyList and EasyPrivacy © The EasyList authors
 https://easylist.to/easylist/easylist.txt

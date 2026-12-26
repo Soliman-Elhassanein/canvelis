@@ -245,7 +245,7 @@ void main() {
       } finally {
         if (webBlocking.enabled) webBlocking.toggle(1);
       }
-    }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android, TargetPlatform.windows}));
+    }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android, TargetPlatform.windows, TargetPlatform.macOS, TargetPlatform.iOS}));
 
     testWidgets('the shield follows the current host after a redirect', (tester) async {
       webBlocking.toggle(1);
@@ -267,7 +267,7 @@ void main() {
         if (webBlocking.allows('a.example')) webBlocking.toggleHost('a.example');
         webBlocking.toggle(1);
       }
-    }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android, TargetPlatform.windows}), skip: !includesBlocking);
+    }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android, TargetPlatform.windows, TargetPlatform.macOS, TargetPlatform.iOS}), skip: !includesBlocking);
 
     testWidgets('the address shrinks to a button first, then Back and Forward go, and the name stays', (tester) async {
       await show(tester);
