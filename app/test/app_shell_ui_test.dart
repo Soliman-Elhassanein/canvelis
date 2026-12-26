@@ -95,16 +95,7 @@ void main() {
   });
 
   tearDown(() async {
-    if (folder.existsSync()) {
-      await _chmod(folder.path, '700');
-      for (final entity in folder.listSync(recursive: true, followLinks: false)) {
-        if (entity is Directory) {
-          await _chmod(entity.path, '700');
-        } else if (entity is File) {
-          await _chmod(entity.path, '600');
-        }
-      }
-    }
+    if (folder.existsSync()) await _chmod(folder.path, '700');
     if (root.existsSync()) await root.delete(recursive: true);
   });
 

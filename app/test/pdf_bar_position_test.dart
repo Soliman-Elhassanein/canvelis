@@ -93,7 +93,7 @@ void main() {
   });
 
   for (final width in [375.0, 820.0, 1280.0]) {
-    for (final requested in [1.0, 1.5]) {
+    for (final requested in [.75, 1.0, 1.5]) {
       testWidgets('pinned and column controls follow app scale $requested at $width', (tester) async {
         final scale = effectiveUiScale(requested, width, 900);
         final size = Size(width, 900);
@@ -113,14 +113,26 @@ void main() {
             await update();
           }
           var zoom = 1.0;
-          for (final next in [.4, 1.0, 3.0, 1.0]) {
+          final limit = column ? 8 * embedBarHeight / 688 : 320 / 540;
+          var previous = double.infinity;
+          for (final next in [3.0, 1.0, limit + .0001, limit - .0001, .4, .16]) {
             core.zoomAt(x: 12, y: 149, factor: next / zoom);
             zoom = next;
             await update();
             final rect = tester.getRect(bar(column ? 'pdf-top' : 'pinned-bar'));
-            expect(rect.height, closeTo(embedBarHeight * scale, .01));
+            final expected = (embedBarHeight * next / limit).clamp(0.0, embedBarHeight) * scale;
+            expect(rect.height, closeTo(expected, .01));
+            expect(rect.height, lessThanOrEqualTo(previous + .001));
+            previous = rect.height;
+            if (!column) {
+              final use = tester.getRect(find.widgetWithText(FilledButton, 'Use'));
+              expect(use.width, closeTo(68 * expected / embedBarHeight, .01));
+              expect(use.height, closeTo(40 * expected / embedBarHeight, .01));
+            }
             expect(rect.width, closeTo(540 * next * scale, .1));
           }
+          core.zoomAt(x: 12, y: 149, factor: 1 / zoom);
+          await update();
         }
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
@@ -144,6 +156,17 @@ void main() {
         expect(after.left, greaterThanOrEqualTo(0));
         expect(after.right, lessThanOrEqualTo(width));
         expect(tester.widget<PdfSearchBar>(search).focus.hasFocus, isTrue);
+        const limit = 3 * 194 / 688;
+        var zoom = 1.0;
+        for (final next in [limit + .0001, limit - .0001, .4, .16]) {
+          core.zoomAt(x: 12, y: 0, factor: next / zoom);
+          zoom = next;
+          await update();
+          final side = tester.getRect(bar('pdf-side'));
+          final expected = (next / limit).clamp(0.0, 1.0) * scale;
+          expect(side.width, closeTo(48 * expected, .01));
+          expect(side.height, closeTo(194 * expected, .01));
+        }
         await close(tester);
       });
     }

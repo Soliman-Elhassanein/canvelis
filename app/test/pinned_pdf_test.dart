@@ -128,7 +128,7 @@ void main() {
     });
   }
 
-  testWidgets('full length PDF drops controls at the four width thresholds', (tester) async {
+  testWidgets('full length PDF fits the first page and drops controls by layout width', (tester) async {
     final id = add(pages: [(0, 12)]);
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
     expect(core.setPdfLength(id: id, height: 9000), isTrue);
@@ -140,15 +140,17 @@ void main() {
       await pan.up();
       await wait(tester, 3);
       final top = find.byKey(ValueKey('pdf-top-$id'));
+      final height = (w * 688 / 540 / 8).clamp(0.0, embedBarHeight);
+      final width = w * embedBarHeight / height;
       if (w < 56) {
         expect(top, findsNothing);
       } else {
-        expect(tester.getSize(top), Size(w, embedBarHeight));
+        expect(tester.getSize(top), within(distance: .01, from: Size(w, height)));
       }
-      expect(find.byTooltip('Contents and marks'), w >= 340 ? findsOneWidget : findsNothing);
-      expect(find.byTooltip('Go to page'), w >= 340 ? findsOneWidget : findsNothing);
-      expect(find.byKey(ValueKey('embed-title-$id')), w >= 220 ? findsOneWidget : findsNothing);
-      expect(find.byTooltip('Search'), w >= 98 ? findsOneWidget : findsNothing);
+      expect(find.byTooltip('Contents and marks'), w >= 56 && width >= 340 ? findsOneWidget : findsNothing);
+      expect(find.byTooltip('Go to page'), w >= 56 && width >= 340 ? findsOneWidget : findsNothing);
+      expect(find.byKey(ValueKey('embed-title-$id')), w >= 56 && width >= 220 ? findsOneWidget : findsNothing);
+      expect(find.byTooltip('Search'), w >= 56 && width >= 98 ? findsOneWidget : findsNothing);
       expect(find.byTooltip('Back to window'), w >= 56 ? findsOneWidget : findsNothing);
     }
     await close(tester);

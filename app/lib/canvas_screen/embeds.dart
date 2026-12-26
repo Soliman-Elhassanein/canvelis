@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' show Material;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../ai/client.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
@@ -88,6 +89,7 @@ class CanvasEmbeds {
     required this.closeInspector,
     required this.startPage,
     required this.startVisual,
+    required this.openAiSettings,
     required this.canvasHeld,
     required this.onHandle,
     required this.holdOnCanvas,
@@ -110,6 +112,7 @@ class CanvasEmbeds {
   final VoidCallback openList;
   final VoidCallback closeInspector;
   final WebPage Function(String address) startPage;
+  final Future<void> Function(AiClient) openAiSettings;
   final SealedPage Function(String code) startVisual;
   final bool Function() canvasHeld;
   final bool Function(Offset at) onHandle;
@@ -191,11 +194,22 @@ class CanvasEmbeds {
           embed.card(_host.feed.viewport!).contains(event.localPosition));
 
   Future<void> paste(Offset? at) =>
-      _intake.paste(at != null && actions.area.contains(at)
+      pasteAt(at != null && actions.area.contains(at)
           ? at
           : (_host.feed.viewport ?? Size.zero).center(Offset.zero));
 
-  Future<void> pasteAt(Offset at) => _intake.paste(at);
+  Future<void> pasteAt(Offset at) async {
+    final target = actions.layerTarget;
+    final node = _visuals.editing != null ? _visuals.codeFocus : _visuals.promptFocus;
+    final selected = target != null && target == (_visuals.editing ?? _visuals.prompt?.target);
+    if (node.hasFocus || selected && node.parent != null) {
+      node.requestFocus();
+      FocusManager.instance.applyFocusChangesIfNeeded();
+      final field = node.context?.findAncestorStateOfType<EditableTextState>();
+      if (field != null) return field.pasteText(SelectionChangedCause.keyboard);
+    }
+    return _intake.paste(at);
+  }
 
   Future<void> add() async {
     if (_intake.busy) return;
@@ -580,6 +594,8 @@ class CanvasEmbeds {
 
   late final _visuals = VisualWindows(
     start: startVisual,
+    openAiSettings: openAiSettings,
+    focusCanvas: _host.focus.requestFocus,
     engine: _host.engine,
     prefs: _host.prefs,
     edited: _host.controller.edited,
@@ -1052,10 +1068,18 @@ class CanvasEmbeds {
         })
           embed,
     ];
-    for (final embed in _pinned.where((e) => e.fullLength)) {
+    for (final embed in _pinned) {
+      if (embed.text) {
+        final line = _host.pictures?.texts.of(embed)?.blocks.firstOrNull;
+        if (line != null) embed.barHeightLimit = 2 * line.painter.preferredLineHeight * embed.pageZoom;
+      }
+      if (!embed.fullLength) continue;
       final rect = embed.pictureRect;
       final visible = rect.intersect(Offset.zero & layout.viewport);
-      if (!visible.isEmpty) _windows.readingOf(embed.id)?.showColumn(rect, visible, _host.feed.pixelRatio);
+      final reading = _windows.readingOf(embed.id);
+      if (!visible.isEmpty) reading?.showColumn(rect, visible, _host.feed.pixelRatio);
+      final pages = reading?.scroll?.layout;
+      if (pages != null && pages.pages.isNotEmpty) embed.barHeightLimit = pages.pageHeight(0) * rect.width / 8;
     }
     _trackWindows(_host.feed.visibleFrame ?? frame);
     _visuals.follow(frame.floatingEmbeds, _pinned, layout.viewport);

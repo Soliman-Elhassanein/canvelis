@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 
+import '../ai/client.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
@@ -19,9 +20,11 @@ const visualCodeBytes = 200000;
 
 class VisualWindows {
   VisualWindows({required this.engine, required this.prefs, required this.edited, required this.frames, required this.accepts,
-    required this.start});
+    required this.openAiSettings, required this.start, required this.focusCanvas});
 
+  final Future<void> Function(AiClient) openAiSettings;
   final RustEngine engine;
+  final VoidCallback focusCanvas;
   final CanvasPrefs prefs;
   final VoidCallback edited;
   final FrameOwner frames;
@@ -30,6 +33,8 @@ class VisualWindows {
   final focus = FocusNode();
   int? id;
   SealedPage? page;
+  final codeFocus = FocusNode();
+  final promptFocus = FocusNode();
   int? editing;
   final draft = TextEditingController();
   bool asking = false;
@@ -65,6 +70,7 @@ class VisualWindows {
     closePrompt();
     cancel();
     if (id != target) unawaited(rest());
+    promptFocus.requestFocus();
     prompt = VisualDraft(target, prefs, _changed, (before, answer) {
       if (_disposed || prompt?.target != target || engine.visual(target) != before ||
           !engine.saveVisual(target, answer.code, first: before.$1.isEmpty)) {
@@ -77,6 +83,7 @@ class VisualWindows {
       previous = last;
       return true;
     });
+    unawaited(prompt!.refresh());
     _changed();
   }
 
@@ -94,6 +101,7 @@ class VisualWindows {
     unawaited(rest());
     editing = target;
     draft.text = visual.$1;
+    codeFocus.requestFocus();
     _changed();
   }
 
@@ -253,6 +261,8 @@ class VisualWindows {
     prompt?.dispose();
     _close();
     draft.dispose();
+    codeFocus.dispose();
+    promptFocus.dispose();
     focus.dispose();
   }
 }

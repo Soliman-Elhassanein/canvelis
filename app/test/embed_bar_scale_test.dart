@@ -87,9 +87,9 @@ void main() {
     for (final width in [304.0, 160.0, 112.0, 80.0, 56.0]) {
       expect(core.resizePinnedEmbed(id: id, rect: [550, 300, width, 100], commit: true), isTrue);
       await redraw(tester);
-      expect(pinnedBar(tester, id), closeTo(embedBarHeight, .01));
+      expect(pinnedBar(tester, id), closeTo(25, .01));
       expect(find.byKey(const ValueKey('web-address')), findsOneWidget);
-      expect(find.byTooltip('Reload'), width >= 160 ? findsOneWidget : findsNothing);
+      expect(find.byTooltip('Reload'), width * 49 / 25 >= 160 ? findsOneWidget : findsNothing);
     }
     expect(core.resizePinnedEmbed(id: id, rect: [550, 300, 160, 48], commit: true), isTrue);
     await redraw(tester);
@@ -98,12 +98,12 @@ void main() {
   }, variant: onLinux);
 
   for (final MapEntry(key: kind, value: add) in kinds.entries) {
-    testWidgets('the bar of a pinned $kind keeps its height at every canvas zoom', (tester) async {
+    testWidgets('the bar of a pinned $kind fits its height at every canvas zoom', (tester) async {
       await open(tester);
       final id = await add(tester);
-      for (final zoom in const [.4, 1.0, 3.0]) {
+      for (final zoom in const [.2, .4, 1.0, 3.0]) {
         await zoomTo(tester, id, 700 * zoom);
-        expect(pinnedBar(tester, id), closeTo(embedBarHeight, 1e-4), reason: 'at $zoom');
+        expect(pinnedBar(tester, id), closeTo((card(id).pictureRect.height / 4).clamp(0.0, embedBarHeight), 1e-4), reason: 'at $zoom');
       }
       await canvas.close();
     }, variant: onLinux);
@@ -213,7 +213,7 @@ void main() {
     await canvas.close();
   }, variant: onLinux);
 
-  testWidgets('images of an older file open with a fixed height bar', (tester) async {
+  testWidgets('images of an older file open with a fitted bar', (tester) async {
     await open(tester);
     final older = File('test/fixtures/corpus/images_pinned_floating.cnvl').readAsBytesSync();
     expect(older[4], lessThan(11));
@@ -223,7 +223,7 @@ void main() {
       core.goToEmbed(id: embed.id, width: _viewport.width, height: _viewport.height);
       for (final width in const [200.0, 700.0, 2800.0]) {
         await zoomTo(tester, embed.id, width);
-        expect(card(embed.id).bar(_viewport)!.height, closeTo(embedBarHeight, 1e-4), reason: '${embed.name} at $width');
+        expect(card(embed.id).bar(_viewport)!.height, closeTo((card(embed.id).pictureRect.height / 4).clamp(0.0, embedBarHeight), 1e-4), reason: '${embed.name} at $width');
       }
     }
     await canvas.close();
