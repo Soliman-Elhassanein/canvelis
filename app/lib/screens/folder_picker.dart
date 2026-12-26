@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas_folder.dart';
 import '../library_paths.dart';
-import 'canvases.dart';
+import 'canvases/breadcrumbs.dart';
 import '../theme/brand.dart';
 
 Future<String?> showFolderPickerDialog({
