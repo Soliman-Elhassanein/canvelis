@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/sealed_page.dart';
@@ -20,6 +21,13 @@ class _Page extends SealedPage {
 
   @override
   void resize(int width, int height, double scale) {}
+}
+
+class _StuckPage extends _Page {
+  _StuckPage(super.code);
+
+  @override
+  Future<void> get stopped => Completer<void>().future;
 }
 
 Future<void> _tap(WidgetTester tester, String text) async {
@@ -124,6 +132,20 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await frames(tester);
     expect(page.disposed, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('a visual that never stops cannot keep the app from closing', (tester) async {
+    await openCanvas(tester, settings: _settings, startVisual: _StuckPage.new);
+    await _add(tester);
+    await tester.enterText(find.byType(TextField), 'sample');
+    await tester.pump();
+    await _tap(tester, 'Save and run');
+    var closed = false;
+    unawaited(tester.binding.handleRequestAppExit().then((_) => closed = true));
+    await tester.pump(const Duration(seconds: 3));
+    await frames(tester);
+    expect(closed, isTrue);
     await tester.pumpWidget(const SizedBox());
   }, skip: !Platform.isLinux);
 

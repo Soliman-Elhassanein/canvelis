@@ -39,8 +39,8 @@ class VisualWindows {
   bool _disposed = false;
   int _generation = 0;
   Timer? _first;
-  Future<void> _saving = Future.value();
-  Future<void> _stopped = Future.value();
+  Future<void>? _saving;
+  Future<void>? _stopped;
 
   void _changed() {
     if (!_disposed) frames.changed(FrameReason.website);
@@ -190,7 +190,7 @@ class VisualWindows {
     final image = page?.picture.value?.clone();
     if (image == null) return;
     final code = _code;
-    _saving = _saving.then((_) async {
+    _saving = (_saving ?? Future.value()).then((_) async {
       try {
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         if (!_disposed && bytes != null && engine.visual(target)?.$1 == code &&
@@ -217,7 +217,7 @@ class VisualWindows {
     }
   }
 
-  Future<void> rest() {
+  Future<void> rest() async {
     if (id != null) {
       _generation++;
       _picture();
@@ -228,7 +228,7 @@ class VisualWindows {
       failure = null;
       _changed();
     }
-    return Future.wait([_saving, _stopped]);
+    await Future.wait([?_saving, ?_stopped]);
   }
 
   void follow(List<FloatingEmbedOut> floating, List<EmbedFrame> cards, Size viewport) {

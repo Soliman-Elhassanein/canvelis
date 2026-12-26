@@ -716,7 +716,7 @@ class CanvasEmbeds {
     await renewPictures();
   }
 
-  Future<void> restVisual() => _visuals.rest();
+  Future<void> restVisual() => _visuals.rest().timeout(const Duration(seconds: 2), onTimeout: () {});
 
   Future<void> renewPictures() async {
     await restVisual();
