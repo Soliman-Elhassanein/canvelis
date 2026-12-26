@@ -69,8 +69,8 @@ Future<PdfContents> openPdf(String path, {String? password}) => PdfWorker.shared
 
 Future<void> closePdf(String path) => PdfWorker.shared.run(() => _open.remove(path)?.close());
 
-Future<Uint8List> renderPdf(String path, PdfRasterArea area, {bool Function()? wanted}) async {
-  final pixels = await PdfWorker.shared.run(() => _render(path, area), wanted: wanted);
+Future<Uint8List> renderPdf(String path, PdfRasterArea area, {bool Function()? wanted, bool overlayNotes = false}) async {
+  final pixels = await PdfWorker.shared.run(() => _render(path, area, overlayNotes: overlayNotes), wanted: wanted);
   return pixels.materialize().asUint8List();
 }
 
@@ -114,7 +114,7 @@ List<PdfPageSize> _sizesOf(pdf.FPDF_DOCUMENT document) => using((arena) {
   ];
 });
 
-TransferableTypedData _render(String path, PdfRasterArea area) => using((arena) {
+TransferableTypedData _render(String path, PdfRasterArea area, {required bool overlayNotes}) => using((arena) {
   final page = _documentAt(path).page(area.page);
   final stride = area.width * 4;
   final bytes = stride * area.height;
@@ -122,10 +122,17 @@ TransferableTypedData _render(String path, PdfRasterArea area) => using((arena) 
   pixels.asTypedList(bytes).fillRange(0, bytes, 0xFF);
   final bitmap = pdfium.FPDFBitmap_CreateEx(area.width, area.height, pdf.FPDFBitmap_BGRA, pixels.cast(), stride);
   if (bitmap == nullptr) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen, 'no bitmap');
-  pdfium
-    ..FPDF_RenderPageBitmap(
-        bitmap, page, -area.left, -area.top, area.pageWidth, area.pageHeight, 0, pdf.FPDF_ANNOT)
-    ..FPDFBitmap_Destroy(bitmap);
+  void draw() => pdfium.FPDF_RenderPageBitmap(
+      bitmap, page, -area.left, -area.top, area.pageWidth, area.pageHeight, 0, pdf.FPDF_ANNOT);
+  try {
+    if (overlayNotes) {
+      withoutPdfNotes(page, draw);
+    } else {
+      draw();
+    }
+  } finally {
+    pdfium.FPDFBitmap_Destroy(bitmap);
+  }
   return TransferableTypedData.fromList([pixels.asTypedList(bytes)]);
 });
 

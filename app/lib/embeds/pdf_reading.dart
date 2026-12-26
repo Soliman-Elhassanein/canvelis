@@ -166,6 +166,18 @@ class PdfReading extends ChangeNotifier {
     return Rect.fromLTWH(spot.left + note!.at.x * spot.width, spot.top + note.at.y * spot.height, side, side);
   }
 
+  Rect? get editRect {
+    final mark = marking.edit;
+    if (mark == null) return null;
+    final spot = spotOf(marking.editIndex!);
+    if (spot == null) return null;
+    final size = pdf.contents!.sizes[_scroll!.layout.pages[spot.index]];
+    final page = Rect.fromLTWH(spot.left, spot.top, spot.width, spot.height);
+    final rect = pdfPartRect(mark.boundsOn(size), page).inflate(mark is PdfInkMark ? mark.width * spot.width / 2 : 0);
+    final view = Offset.zero & _size;
+    return rect.overlaps(view) ? rect.intersect(view) : null;
+  }
+
   Rect? get pickedRect {
     final view = Offset.zero & _size;
     final shown = [
@@ -220,11 +232,13 @@ class PdfReading extends ChangeNotifier {
   }
 
   void scrollBy(double dx, double dy) {
+    if (marking.notePointer != null) return;
     if (_scroll == null) _early += Offset(dx, dy);
     if (_scroll?.scrollBy(dx, dy) ?? false) _moved();
   }
 
   void zoomAt(Offset at, double factor) {
+    if (marking.notePointer != null) return;
     if (_scroll?.zoomAt(at.dx, at.dy, factor) ?? false) _moved();
   }
 
@@ -242,6 +256,7 @@ class PdfReading extends ChangeNotifier {
   bool _disposed = false;
 
   void _moved() {
+    if (editRect == null) marking.dismiss();
     _unsaved = true;
     _follow();
     notifyListeners();
