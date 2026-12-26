@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -206,7 +207,15 @@ class Page : public CefClient,
 
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefProcessId, CefRefPtr<CefProcessMessage> message) override {
     if (visual) {
-      if (message->GetName() == "alive") Say("alive", id_);
+      if (message->GetName() == "alive") {
+        auto values = CefDictionaryValue::Create();
+        auto args = message->GetArgumentList();
+        if (args->GetSize() == 2) {
+          values->SetDouble("top", args->GetDouble(0));
+          values->SetDouble("end", args->GetDouble(1));
+        }
+        Say("alive", id_, values);
+      }
       if (message->GetName() == "error") {
         auto values = CefDictionaryValue::Create();
         values->SetString("text", message->GetArgumentList()->GetString(0).ToString16().substr(0, 200));
@@ -234,7 +243,10 @@ class Page : public CefClient,
       browser_->GetFrameIdentifiers(frames);
       for (const auto& name : frames) {
         auto frame = browser_->GetFrameByIdentifier(name);
-        if (frame && !frame->IsMain()) frame->SendProcessMessage(PID_RENDERER, CefProcessMessage::Create("ping"));
+        if (!frame || frame->IsMain()) continue;
+        auto ping = CefProcessMessage::Create("ping");
+        if (with->HasKey("top")) ping->GetArgumentList()->SetDouble(0, Number(with, "top"));
+        frame->SendProcessMessage(PID_RENDERER, ping);
       }
       return;
     }
@@ -681,7 +693,33 @@ class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProc
                                 CefRefPtr<CefProcessMessage> message) override {
     if (visual) {
       if (message->GetName() != "ping") return false;
-      frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create("alive"));
+      auto reply = CefProcessMessage::Create("alive");
+      auto context = frame->GetV8Context();
+      if (context && context->Enter()) {
+        CefRefPtr<CefV8Value> read;
+        CefRefPtr<CefV8Exception> error;
+        const char* measure = R"((top => {
+          const page = document.scrollingElement;
+          if (!page || document.readyState === 'loading') return;
+          if (top !== undefined) page.scrollTo({top, behavior: 'instant'});
+          return [page.scrollTop, page.scrollHeight - page.clientHeight];
+        }))";
+        if (context->Eval(measure, CefString(), 0, read, error) && read->IsFunction()) {
+          CefV8ValueList args;
+          auto request = message->GetArgumentList();
+          if (request->GetSize()) args.push_back(CefV8Value::CreateDouble(request->GetDouble(0)));
+          auto result = read->ExecuteFunction(nullptr, args);
+          if (result && result->IsArray()) {
+            for (int i = 0; i < 2; ++i) {
+              auto value = result->GetValue(i);
+              if (!value || !(value->IsInt() || value->IsDouble()) || !std::isfinite(value->GetDoubleValue())) break;
+              reply->GetArgumentList()->SetDouble(i, std::clamp(value->GetDoubleValue(), 0.0, 33554432.0));
+            }
+          }
+        }
+        context->Exit();
+      }
+      frame->SendProcessMessage(PID_BROWSER, reply);
       return true;
     }
     if (message->GetName() != "style") return false;

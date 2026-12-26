@@ -178,7 +178,10 @@ class CanvasPointerInput {
     final arrival = nowUs();
     if (event is PointerScrollEvent) {
       GestureBinding.instance.pointerSignalResolver.register(
-        event, (event) => _enqueue(event, InputKind.wheel, arrival));
+        event, (_) {
+          pages.inUse.visuals?.canvasWheel = event;
+          _enqueue(event, InputKind.wheel, arrival);
+        });
     }
   }
 

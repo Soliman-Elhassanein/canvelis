@@ -22,7 +22,11 @@ String aiFaultMessage(AiFault fault, String who) => switch (fault) {
   AiFault.capped => 'The answer reached the token limit. Ask for a simpler visual.',
   AiFault.refused => 'The model declined this request. Try different words.',
   AiFault.empty => 'The model sent nothing. Try different words.',
-  AiFault.incomplete => 'The visual could not be completed. Try again.',
+  AiFault.incomplete => 'The HTML page was cut short.',
+  AiFault.noPage => 'The reply contained no HTML page.',
+  AiFault.multiplePages => 'The reply contained more than one HTML page.',
+  AiFault.changed => 'The visual changed while you waited.',
+  AiFault.saveFailed => 'Canvelis could not save this version.',
   AiFault.tooLarge => 'The visual is too large. Ask for a simpler one.',
   AiFault.storage => 'Unlock your key store and try again.',
 };

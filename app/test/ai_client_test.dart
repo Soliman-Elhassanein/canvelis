@@ -187,6 +187,7 @@ void main() {
     (chunk(html, finish: 'length'), AiFault.capped),
     (chunk('', finish: 'content_filter'), AiFault.refused),
     (chunk('', finish: 'stop'), AiFault.empty),
+    (chunk('Sorry', finish: 'stop'), AiFault.noPage),
     (chunk('<html>', finish: 'stop'), AiFault.incomplete),
     (chunk('<html>${'é' * 100000}</html>', finish: 'stop'), AiFault.tooLarge),
     ('data: $secret\n\n', AiFault.malformed),
@@ -210,6 +211,20 @@ void main() {
     expect(await send().first, isA<VisualProgress>());
     await closed.future.timeout(const Duration(seconds: 2));
   });
+
+  test('keeps the doctype and root attributes inside prose', () async {
+    const code = '<!DOCTYPE html>\n<HTML lang="en">green</HTML>';
+    handle = (req) => req.response.write(chunk('Updated: $code Done.', finish: 'stop') + done);
+    expect((await send().last as VisualAnswer).code, code);
+  });
+
+  for (final page in ['Here it is: $html Done.', 'Here:\n```html\n$html\n```\nDone.']) {
+    test('extracts one page from $page', () async {
+      handle = (req) => req.response.add(utf8.encode(chunk(page, finish: 'stop') + done));
+      expect((await send().last as VisualAnswer).code, html);
+      expect(hits, 1);
+    });
+  }
 
   test('a fenced answer and a trailing empty chunk still make a visual', () async {
     handle = (req) =>
@@ -288,7 +303,7 @@ void main() {
 
   test('multiple documents cannot reach a visual', () async {
     handle = (req) => req.response.add(utf8.encode(chunk('$html$html', finish: 'stop') + done));
-    await expectLater(send().last, throwsA(AiFault.incomplete));
+    await expectLater(send().last, throwsA(AiFault.multiplePages));
   });
 
   test('cached input is charged separately', () async {

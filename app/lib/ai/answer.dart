@@ -38,8 +38,8 @@ AiFault responseFault(int status, Object? error) {
   return AiFault.malformed;
 }
 
-final _fenceStart = RegExp(r'^```\w*\s*');
-final _fenceEnd = RegExp(r'\s*```$');
+final _pageStart = RegExp(r'(?:<!doctype\s+html\s*>\s*)?<html(?:\s[^>]*)?>', caseSensitive: false);
+final _pageEnd = RegExp(r'</html\s*>', caseSensitive: false);
 
 class AnswerReader {
   AnswerReader(this.request);
@@ -127,15 +127,14 @@ class AnswerReader {
     }
     if ((_output ?? 0) > outputLimit) throw AiFault.capped;
     if (_cached < 0 || (_input ?? 0) < _cached || (_output ?? 0) < 0 || (_cost ?? 0) < 0) throw AiFault.malformed;
-    final html = _code.toString().trim().replaceFirst(_fenceStart, '').replaceFirst(_fenceEnd, '');
-    if (html.isEmpty) throw AiFault.empty;
-    if (RegExp(r'</html>', caseSensitive: false).allMatches(html).length != 1 ||
-        !RegExp(
-          r'^(?:<!doctype\s+html\s*>\s*)?<html(?:\s[^>]*)?>[\s\S]*</html>$',
-          caseSensitive: false,
-        ).hasMatch(html)) {
-      throw AiFault.incomplete;
-    }
+    final reply = _code.toString().trim();
+    if (reply.isEmpty) throw AiFault.empty;
+    final starts = _pageStart.allMatches(reply).take(2).toList();
+    final ends = _pageEnd.allMatches(reply).take(2).toList();
+    if (starts.isEmpty && ends.isEmpty) throw AiFault.noPage;
+    if (starts.length > 1 || ends.length > 1) throw AiFault.multiplePages;
+    if (starts.isEmpty || ends.isEmpty || starts.first.end > ends.first.start) throw AiFault.incomplete;
+    final html = reply.substring(starts.first.start, ends.first.end);
     final cost = _input == null || _output == null ? null : request.cost(_input!, _output!, cached: _cached);
     return VisualAnswer(html, _input, _output, _cost ?? cost);
   }
