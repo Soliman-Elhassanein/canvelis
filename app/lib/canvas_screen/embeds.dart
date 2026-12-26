@@ -77,6 +77,7 @@ class CanvasEmbeds {
     required this.canvasIdHex,
     required this.editText,
     required this.pasteText,
+    required this.dropText,
   }) {
     _windows;
   }
@@ -94,6 +95,7 @@ class CanvasEmbeds {
   final String? Function() canvasIdHex;
   final void Function(int id) editText;
   final void Function(Offset, String) pasteText;
+  final void Function(Offset, String) dropText;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -549,7 +551,7 @@ class CanvasEmbeds {
   Widget dropRegion({required bool blocked, required Rect? Function() paletteBounds}) => Positioned.fill(
     child: CanvasDropRegion(
       images: _intake.acceptsImages,
-      onText: _intake.pasteText,
+      onText: dropText,
       area: blocked || _intake.busy ? Rect.zero : actions.area,
       paletteBounds: paletteBounds,
       onDrop: _intake.drop,

@@ -158,6 +158,31 @@ void main() {
     });
   }
 
+  testWidgets('text dropped on a text box joins its end, also while typing in another box', (tester) async {
+    await openCanvas(tester);
+    await drop(tester, [_Item.text('first')], point: const Offset(300, 300));
+    await drop(tester, [_Item.text('other')], point: const Offset(300, 600));
+    final boxes = {for (final item in core.listEmbeds()) core.textEmbed(id: item.id)!.text: item.id};
+    final first = boxes['first']!;
+    List<double> rectOf() => core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero)
+        .pinnedEmbeds.firstWhere((box) => box.id == first).rect;
+    final before = rectOf();
+    await drop(tester, [_Item.text('second\nthird')], point: const Offset(305, 305));
+    expect(core.listEmbeds(), hasLength(2));
+    expect(core.textEmbed(id: first)!.text, 'first\nsecond\nthird');
+    final after = rectOf();
+    expect(after.sublist(0, 2), before.sublist(0, 2));
+    expect(after[3], greaterThan(before[3]));
+    await key(tester, LogicalKeyboardKey.keyZ, control: true);
+    expect(core.textEmbed(id: first)!.text, 'first');
+    await press(tester, const Offset(310, 610), times: 2);
+    await frames(tester);
+    expect(find.byType(EditableText), findsOneWidget);
+    await drop(tester, [_Item.text('more')], point: const Offset(305, 305));
+    expect(core.textEmbed(id: first)!.text, 'first\nmore');
+    expect(core.textEmbed(id: boxes['other']!)!.text, 'other');
+  });
+
   testWidgets('file drop never reads the path as text', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(

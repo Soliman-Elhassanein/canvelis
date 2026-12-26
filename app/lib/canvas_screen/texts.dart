@@ -65,6 +65,27 @@ class CanvasTexts {
 
   void _full() => _host.toasts.show('This text box is full. Go on in a new one.');
 
+  void drop(Offset at, String value) {
+    final id = _textAt(at);
+    if (id == null || id == _typed?.id) return paste(at, value);
+    finish();
+    final text = plainLines(value);
+    if (typing || text.trim().isEmpty) return;
+    final typed = _boxOf(id, more: text);
+    if (typed == null) return;
+    final full = typed.typing.text.length > mostTypedLetters;
+    final stored = full ? null : _store(typed);
+    typed.dispose();
+    if (full) return _full();
+    if (stored == null) {
+      _host.toasts.show("Canvelis couldn't change this text box.");
+      return;
+    }
+    activateSelect();
+    _host.controller.selectImages([id]);
+    _host.frames.changed(FrameReason.text);
+  }
+
   void paste(Offset at, String value) {
     final text = plainLines(value);
     if (text.length > mostTypedLetters) return _full();
@@ -137,13 +158,20 @@ class CanvasTexts {
     finish();
   }
 
-  void edit(int id) {
-    finish();
+  TypedText? _boxOf(int id, {String? more}) {
     final content = _host.engine.textEmbed(id);
     final width = _host.feed.lastFrame?.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
-    if (typing || content == null || width == null) return;
+    if (content == null || width == null) return null;
+    return TypedText(id: id, text: more == null ? content.text : '${content.text}\n$more',
+        color: content.color, size: content.size, wrap: content.wrap, width: width);
+  }
+
+  void edit(int id) {
+    finish();
+    final typed = typing ? null : _boxOf(id);
+    if (typed == null) return;
     _host.controller.clearSelection();
-    _open(TypedText(id: id, text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width));
+    _open(typed);
     _host.pictures?.texts.typed = id;
     _typed!.focus.requestFocus();
   }

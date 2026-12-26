@@ -156,6 +156,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     canvasIdHex: () => widget.canvasIdHex,
     editText: (id) => _texts.edit(id),
     pasteText: (at, text) => _texts.paste(at, text),
+    dropText: (at, text) => _texts.drop(at, text),
   );
   late final CanvasTexts _texts = CanvasTexts(
     _host,
