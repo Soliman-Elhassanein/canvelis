@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' show Material;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../ai/client.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
@@ -88,6 +89,7 @@ class CanvasEmbeds {
     required this.closeInspector,
     required this.startPage,
     required this.startVisual,
+    required this.openAiSettings,
     required this.canvasHeld,
     required this.onHandle,
     required this.holdOnCanvas,
@@ -110,6 +112,7 @@ class CanvasEmbeds {
   final VoidCallback openList;
   final VoidCallback closeInspector;
   final WebPage Function(String address) startPage;
+  final Future<void> Function(AiClient) openAiSettings;
   final SealedPage Function(String code) startVisual;
   final bool Function() canvasHeld;
   final bool Function(Offset at) onHandle;
@@ -591,6 +594,7 @@ class CanvasEmbeds {
 
   late final _visuals = VisualWindows(
     start: startVisual,
+    openAiSettings: openAiSettings,
     focusCanvas: _host.focus.requestFocus,
     engine: _host.engine,
     prefs: _host.prefs,

@@ -66,7 +66,7 @@ void _joined(WidgetTester tester) {
   expect(prompt.width, closeTo(box.width, .01));
 }
 
-Future<_Client> _open(WidgetTester tester, int width, {bool saved = true}) async {
+Future<_Client> _open(WidgetTester tester, int width, {bool saved = true, bool dark = false}) async {
   const channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
   String? value = saved ? 'fake-secret' : null;
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
@@ -79,6 +79,7 @@ Future<_Client> _open(WidgetTester tester, int width, {bool saved = true}) async
     tester,
     size: Size(width.toDouble(), 812),
     settings: _settings,
+    dark: dark,
     startVisual: helper == null ? _Page.new : (code) => SealedPage(code, program: helper),
   );
   await _tap(tester, find.byKey(const ValueKey('dock-more-options')));
@@ -93,6 +94,7 @@ void main() {
   setUpAll(() async {
     await RustLib.init();
     await loadTextFonts();
+    await (FontLoader('InstrumentSerif')..addFont(rootBundle.load('assets/fonts/InstrumentSerif-Regular.ttf'))).load();
     await (FontLoader('Roboto')..addFont(rootBundle.load('assets/fonts/InstrumentSans-SemiBold.ttf'))).load();
   });
 
@@ -189,6 +191,11 @@ void main() {
     }, skip: !Platform.isLinux);
   }
 
+  Future<void> closeSettings(WidgetTester tester, int width) async {
+    if (width == 375) await _tap(tester, find.byTooltip('Back'));
+    await _tap(tester, find.byTooltip('Close'));
+  }
+
   for (final width in [375, 1280]) {
     testWidgets('prompt, key, generation and undo at $width', (tester) async {
       final client = await _open(tester, width, saved: false);
@@ -198,10 +205,12 @@ void main() {
       Future<void> tap(String label) => _tap(tester, find.text(label));
       await shot('empty');
       await tester.enterText(find.byType(TextField), _words);
-      await tap('Make it');
-      await shot('key');
+      await tap('AI settings');
+      expect(find.byKey(const ValueKey('settings-page-ai')), findsOneWidget);
       await tester.enterText(find.byType(TextField).last, ' fake-secret ');
       await tap('Check and save');
+      expect(find.text('Key saved'), findsOneWidget);
+      await closeSettings(tester, width);
       expect(find.text(_words), findsOneWidget);
       expect(windows.prefs.settings.toJson().toString(), isNot(contains('fake-secret')));
       await tap('What is sent');
@@ -221,11 +230,19 @@ void main() {
       await frames(tester);
       expect(core.visual(id: id)!.$1, '');
       for (final fault in AiFault.values) {
-        await tap(fault == AiFault.values.first ? 'Make it' : 'Try again');
+        await tap(windows.prompt!.fault == null ? 'Make it' : 'Try again');
         client.stream.addError(fault);
         await frames(tester);
         expect(find.text(_words), findsOneWidget);
         expect(windows.prompt!.fault, fault);
+        if (fault == AiFault.wrongKey) {
+          await tap('Change the key');
+          await tap('Change');
+          await tester.enterText(find.byType(TextField).last, 'fake-secret');
+          await tap('Check and save');
+          await closeSettings(tester, width);
+          expect(windows.prompt!.fault, isNull);
+        }
         if (fault == AiFault.quota) await shot('fault');
       }
       expect(client.calls, AiFault.values.length + 1);
@@ -284,26 +301,96 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   }, skip: !Platform.isLinux);
 
-  testWidgets('a failed check keeps the pasted key', (tester) async {
-    final client = await _open(tester, 1280, saved: false)..checkFault = AiFault.offline;
-    await tester.enterText(find.byType(TextField), _words);
-    await _tap(tester, find.text('Make it'));
-    await tester.enterText(find.byType(TextField).last, 'fake-secret');
-    await _tap(tester, find.text('Check and save'));
-    expect(find.textContaining('No connection'), findsOneWidget);
-    client.checkFault = null;
-    await _tap(tester, find.text('Check and save'));
-    expect(find.text('Make it'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-  }, skip: !Platform.isLinux);
+  for (final width in [375, 820, 1280]) {
+    for (final dark in [false, true]) {
+      testWidgets('AI settings preserve the prompt and pasted key at $width dark $dark', (tester) async {
+        final client = await _open(tester, width, saved: false, dark: dark)..checkFault = AiFault.offline;
+        Future<void> shot(String name) => keep(tester, '$name-$width-${dark ? 'dark' : 'light'}');
+        Future<void> tap(String label) => _tap(tester, find.text(label));
+        await tester.enterText(find.byType(TextField), _words);
+        await frames(tester);
+        expect(find.byType(TextField), findsOneWidget);
+        expect(find.text('Make it'), findsNothing);
+        await shot('box-empty');
+        await tap('AI settings');
+        expect(find.byKey(const ValueKey('settings-page-ai')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(VisualPrompt),
+            matching: find.byWidgetPredicate((w) => w is TextField && w.obscureText),
+          ),
+          findsNothing,
+        );
+        if (width != 375) await shot('ai-empty');
+        final fields = find.descendant(
+          of: find.byKey(const ValueKey('settings-page-ai')),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(fields.first, 'example-model');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.getData') return {'text': 'fake-secret'};
+          return null;
+        });
+        await _tap(tester, fields.last);
+        await key(tester, LogicalKeyboardKey.keyV, control: true);
+        await tap('Check and save');
+        expect(find.textContaining('No connection'), findsOneWidget);
+        await shot('ai-fault');
+        client.checkFault = null;
+        await tap('Check and save');
+        expect(find.text('Key saved'), findsOneWidget);
+        await shot('ai-saved');
+        await closeSettings(tester, width);
+        expect(core.listEmbeds(), hasLength(1));
+        expect(find.text(_words), findsOneWidget);
+        await shot('box-ready');
+        await tap('example-model');
+        await tap('OpenAI');
+        await closeSettings(tester, width);
+        await tap('Make it');
+        expect(client.request.prompt, _words);
+        expect(client.request.model, 'example-model');
+        expect(client.request.service, AiService.claude);
+        client.stream.addError(AiFault.wrongKey);
+        await frames(tester);
+        await tap('Change the key');
+        expect(find.text('Key saved'), findsOneWidget);
+        await closeSettings(tester, width);
+        expect(find.text('Change the key'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }, skip: !Platform.isLinux);
+    }
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets('phone system back leaves AI edits unsaved dark $dark', (tester) async {
+      await _open(tester, 375, saved: false, dark: dark);
+      await _tap(tester, find.text('AI settings'));
+      await frames(tester);
+      expect(find.byType(VisualPrompt), findsNothing);
+      await keep(tester, 'ai-empty-375-${dark ? 'dark' : 'light'}');
+      await _tap(tester, find.text('Other'));
+      expect(find.text('Service address'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await frames(tester);
+      expect(find.byKey(const ValueKey('settings-tab-ai')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await frames(tester);
+      expect(find.text('AI settings'), findsOneWidget);
+      expect(tester.widget<VisualPrompt>(find.byType(VisualPrompt)).draft.prefs.settings.aiService, AiService.claude);
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+  }
 
   testWidgets('remove the key without losing the draft', (tester) async {
     final client = await _open(tester, 820);
     await tester.enterText(find.byType(TextField), _words);
-    for (final label in ['Claude Opus 5.6', 'Remove', 'Not now', 'Make it']) {
+    for (final label in ['Claude Opus 5.6', 'Remove']) {
       await _tap(tester, find.text(label));
     }
-    expect(find.text('Check and save'), findsOneWidget);
+    expect(find.text('Key saved'), findsNothing);
+    await closeSettings(tester, 820);
+    expect(find.text('AI settings'), findsOneWidget);
     expect(client.calls, 0);
     expect(tester.widget<VisualPrompt>(find.byType(VisualPrompt)).draft.words.text, _words);
     await tester.pumpWidget(const SizedBox());

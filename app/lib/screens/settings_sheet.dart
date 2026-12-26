@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../ai/client.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../embeds/sign_in_page.dart';
@@ -18,6 +19,7 @@ import '../updates/install_kind.dart';
 import '../updates/update_platform.dart';
 import '../updates/update_service.dart';
 import '../updates/update_source.dart' show isTestUpdateSource;
+import 'ai_settings.dart';
 import 'first_run.dart';
 
 Future<void> showSettingsSheet({
@@ -28,9 +30,13 @@ Future<void> showSettingsSheet({
   required Future<String?> Function() onPickFolder,
   WebPage Function(String) openWebsite = openWebPage,
   AppUpdates? updates,
+  SettingsSection? initialSection,
+  AiClient aiClient = const AiClient(),
 }) {
   Widget buildBody(BuildContext context) => SettingsSheetContent(
     initialSettings: initialSettings,
+    initialSection: initialSection,
+    aiClient: aiClient,
     updates: updates,
     openWebsite: openWebsite,
     viewportWidth: viewportWidth,
@@ -67,6 +73,7 @@ enum SettingsSection {
   drawing('Drawing', 'Tool position, palm rejection, finger to pan', Icons.edit_outlined),
   keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
   websites('Websites', 'Sign in', Icons.language),
+  ai('AI', 'Service, model and key', Icons.auto_awesome_outlined),
   about('About', 'Version, updates', Icons.info_outline);
 
   const SettingsSection(this.label, this.summary, this.icon);
@@ -80,6 +87,8 @@ class SettingsSheetContent extends StatefulWidget {
     super.key,
     required this.initialSettings,
     this.updates,
+    this.initialSection,
+    this.aiClient = const AiClient(),
     this.openWebsite = openWebPage,
     required this.viewportWidth,
     required this.onSettingsChanged,
@@ -90,6 +99,8 @@ class SettingsSheetContent extends StatefulWidget {
   final DeviceSettings initialSettings;
   final WebPage Function(String) openWebsite;
   final AppUpdates? updates;
+  final SettingsSection? initialSection;
+  final AiClient aiClient;
   final double viewportWidth;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
   final Future<String?> Function() onPickFolder;
@@ -108,7 +119,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   String? _updateError;
   double? _draftUiScale;
   bool _draggingUiScale = false;
-  late SettingsSection? _section = widget.viewportWidth < 600 ? null : SettingsSection.general;
+  late SettingsSection? _section = widget.initialSection ?? (widget.viewportWidth < 600 ? null : SettingsSection.general);
   final _recordFocus = FocusNode(debugLabel: 'record-shortcut');
   String? _listeningId;
   int? _listeningSlot;
@@ -207,6 +218,11 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
               ),
             ],
             SettingsSection.websites => _websites(t),
+            SettingsSection.ai => [
+              Text('Who writes the visual?', style: _heading(t)),
+              const SizedBox(height: 12),
+              AiSettings(settings: _settings, client: widget.aiClient, onSave: _save),
+            ],
             SettingsSection.about => _about(t),
           },
         ],

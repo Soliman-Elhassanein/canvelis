@@ -579,6 +579,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
         onBack: _closeActiveCanvas,
         onRename: platform.isLinuxCanvasFileSupported ? _renameActiveCanvas : null,
         onEnqueueSettings: _updateSettings,
+        onPickFolder: _pickFolder,
+        updates: widget.updates,
         onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
         onRegisterQuitFlush: (flush) {

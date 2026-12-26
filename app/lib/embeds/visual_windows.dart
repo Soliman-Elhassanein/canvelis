@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 
+import '../ai/client.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
@@ -19,8 +20,9 @@ const visualCodeBytes = 200000;
 
 class VisualWindows {
   VisualWindows({required this.engine, required this.prefs, required this.edited, required this.frames, required this.accepts,
-    required this.start, required this.focusCanvas});
+    required this.openAiSettings, required this.start, required this.focusCanvas});
 
+  final Future<void> Function(AiClient) openAiSettings;
   final RustEngine engine;
   final VoidCallback focusCanvas;
   final CanvasPrefs prefs;
@@ -81,6 +83,7 @@ class VisualWindows {
       previous = last;
       return true;
     });
+    unawaited(prompt!.refresh());
     _changed();
   }
 

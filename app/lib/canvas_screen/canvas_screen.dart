@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../ai/client.dart';
 import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/sealed_page.dart';
@@ -37,11 +38,13 @@ import '../screens/canvas_shortcuts.dart';
 import '../screens/command_bar.dart';
 import '../screens/inspector.dart';
 import '../screens/live_announcer.dart';
+import '../screens/settings_sheet.dart';
 import '../screens/unsaved_leave_dialog.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show FrameOut, Tool;
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
+import '../updates/app_updates.dart';
 import 'bookmarks.dart';
 import 'canvas_host.dart';
 import 'drawing.dart';
@@ -70,6 +73,8 @@ class CanvasScreen extends StatefulWidget {
     this.onRename,
     this.onUpdateSettings,
     this.onEnqueueSettings,
+    this.onPickFolder,
+    this.updates,
     this.onOpenPath,
     this.pickImageFile,
     this.pickExportLocation = pickSaveLocation,
@@ -78,6 +83,8 @@ class CanvasScreen extends StatefulWidget {
     this.onRegisterQuitFlush,
   });
 
+  final Future<String?> Function()? onPickFolder;
+  final AppUpdates? updates;
   final RunRecords? records;
   final bool inkLayer;
   final FramePresenter Function(EmbedImages images)? presenter;
@@ -143,6 +150,22 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _navigation.resetPinchExit();
     },
   );
+  Future<void> _openAiSettings(AiClient client) => showSettingsSheet(
+    context: context,
+    initialSection: SettingsSection.ai,
+    aiClient: client,
+    initialSettings: _prefs.settings,
+    viewportWidth: MediaQuery.sizeOf(context).width,
+    updates: widget.updates,
+    onPickFolder: widget.onPickFolder ?? () async => null,
+    onSettingsChanged: (next) async {
+      final write = widget.onEnqueueSettings ?? widget.onUpdateSettings;
+      final saved = write == null ? next : await write(next);
+      if (mounted) _prefs.adopt(saved);
+      return saved;
+    },
+  );
+
   late final CanvasEmbeds _embeds = CanvasEmbeds(
     _host,
     undo: _undo,
@@ -153,6 +176,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     closeInspector: _closeInspector,
     startPage: widget.startPage,
     startVisual: widget.startVisual,
+    openAiSettings: _openAiSettings,
     canvasHeld: () => _pointers.held,
     onHandle: (at) => _selection.onHandle(at),
     holdOnCanvas: (event, {required select}) {
