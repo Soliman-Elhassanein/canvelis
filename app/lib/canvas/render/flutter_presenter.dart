@@ -1044,7 +1044,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         if (activeTile != null && page.activeTransform != null) paintActive(canvas);
       });
     }
-    final edges = (covers || tiles?.showsFloating == true) && _paintUnderTexture(ink, frame, ratio);
+    final edges = (covers || tiles?.canPaintFloating == true) && _paintUnderTexture(ink, frame, ratio);
     if (tiles != null) {
       if (infinite || covers) paintTiles(ink, committed);
       if (covers && !infinite) _paintCardsPastEdges(frame, ratio);
