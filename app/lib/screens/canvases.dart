@@ -627,8 +627,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: BrandTokens.of(ctx).surface,
-        surfaceTintColor: Colors.transparent,
         title: Text(state.dialogHeading),
         content: Text(state.dialogMessage(entry.reason)),
         actions: [
@@ -636,7 +634,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
             onPressed: () => Navigator.of(ctx).pop(),
             style: FilledButton.styleFrom(
               backgroundColor: BrandTokens.of(ctx).ink,
-              visualDensity: VisualDensity.standard,
               minimumSize: const Size(80, 48),
             ),
             child: const Text('OK'),
@@ -722,10 +719,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
           ? null
           : IconButton(
               tooltip: 'Back',
-              style: IconButton.styleFrom(
-                visualDensity: VisualDensity.standard,
-                minimumSize: const Size(48, 48),
-              ),
               icon: const Icon(Icons.arrow_back, semanticLabel: 'Back to parent folder'),
               onPressed: () => _openFolder(parent),
             ),
@@ -771,10 +764,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
           ),
           IconButton(
             tooltip: 'Settings',
-            style: IconButton.styleFrom(
-              visualDensity: VisualDensity.standard,
-              minimumSize: const Size(48, 48),
-            ),
             icon: const Icon(Icons.settings_outlined, semanticLabel: 'Settings'),
             onPressed: () => _openSettings(width),
           ),
@@ -782,12 +771,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
           PopupMenuButton<_PhoneOverflowAction>(
             tooltip: 'More options',
             popUpAnimationStyle: AnimationStyle.noAnimation,
-            color: BrandTokens.of(context).surface,
-            surfaceTintColor: Colors.transparent,
-            style: IconButton.styleFrom(
-              visualDensity: VisualDensity.standard,
-              minimumSize: const Size(48, 48),
-            ),
             icon: const Icon(Icons.more_vert, semanticLabel: 'More options'),
             constraints: const BoxConstraints(minWidth: 160),
             onSelected: (action) {
@@ -829,10 +812,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       scrolledUnderElevation: 1,
       leading: IconButton(
         tooltip: 'Close search',
-        style: IconButton.styleFrom(
-          visualDensity: VisualDensity.standard,
-          minimumSize: const Size(48, 48),
-        ),
         icon: const Icon(Icons.arrow_back, semanticLabel: 'Close search'),
         onPressed: _exitSearch,
       ),
@@ -853,10 +832,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
         if (_searchController.text.isNotEmpty)
           IconButton(
             tooltip: 'Clear search',
-            style: IconButton.styleFrom(
-              visualDensity: VisualDensity.standard,
-              minimumSize: const Size(48, 48),
-            ),
             icon: const Icon(Icons.close, semanticLabel: 'Clear search'),
             onPressed: () {
               _searchController.clear();
@@ -1011,7 +986,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                     unawaited(_runSearch());
                   },
                   style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
                     minimumSize: const Size(96, 48),
                   ),
                   child: const Text('Search all folders'),
@@ -1301,10 +1275,6 @@ class _HeaderAction extends StatelessWidget {
       final iconWidget = Icon(icon, semanticLabel: effectiveSemantic);
       return IconButton(
         tooltip: label,
-        style: IconButton.styleFrom(
-          visualDensity: VisualDensity.standard,
-          minimumSize: const Size(48, 48),
-        ),
         icon: badgeCount > 0
             ? Badge.count(count: badgeCount, child: iconWidget)
             : iconWidget,
@@ -1322,7 +1292,6 @@ class _HeaderAction extends StatelessWidget {
             onPressed: onPressed,
             style: TextButton.styleFrom(
               foregroundColor: BrandTokens.of(context).ink,
-              visualDensity: VisualDensity.standard,
               minimumSize: const Size(48, 48),
             ),
             icon: Icon(icon, size: 18),
@@ -1377,9 +1346,7 @@ class CanvasBreadcrumbBar extends StatelessWidget {
                         fontWeight: i == breadcrumbs.length - 1
                             ? FontWeight.w600
                             : FontWeight.w500,
-                        color: i == breadcrumbs.length - 1
-                            ? BrandTokens.of(context).ink
-                            : BrandTokens.of(context).ink,
+                        color: BrandTokens.of(context).ink,
                       ),
                     ),
                   ),
@@ -1640,12 +1607,6 @@ class _EntryPopupMenu extends StatelessWidget {
     return PopupMenuButton<_EntryMenuAction>(
       tooltip: 'More actions for $title',
       popUpAnimationStyle: AnimationStyle.noAnimation,
-      color: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
-      style: IconButton.styleFrom(
-        visualDensity: VisualDensity.standard,
-        minimumSize: const Size(48, 48),
-      ),
       icon: Icon(
         Icons.more_vert,
         color: BrandTokens.of(context).graphite,
@@ -1928,8 +1889,6 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       title: Text(widget.title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1951,7 +1910,6 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
           style: TextButton.styleFrom(
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(64, 48),
           ),
           child: const Text('Cancel'),
@@ -1960,7 +1918,6 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
           onPressed: _saving ? null : _submit,
           style: FilledButton.styleFrom(
             backgroundColor: BrandTokens.of(context).ink,
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(76, 48),
           ),
           child: Text(widget.confirmLabel),

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../theme/brand.dart';
 import 'web_address_field.dart';
 
 Future<String?> askWebAddress(BuildContext context) =>
@@ -18,8 +17,6 @@ class _WebSheetState extends State<_WebSheet> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: BrandTokens.of(context).surface,
-    surfaceTintColor: Colors.transparent,
     title: const Text('Add website'),
     content: SizedBox(
       width: 360,

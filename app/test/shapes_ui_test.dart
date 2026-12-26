@@ -10,6 +10,7 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/app_scale.dart';
+import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -49,7 +50,7 @@ void main() {
     canvas = size / uiScale;
     await tester.pumpWidget(const SizedBox.shrink());
     core.loadScene(seed: BigInt.zero, strokes: 0);
-    await tester.pumpWidget(MaterialApp(home: AppScaleWrapper(scale: uiScale, child: StatefulBuilder(
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: AppScaleWrapper(scale: uiScale, child: StatefulBuilder(
       builder: (context, setState) => CanvasScreen(
         inkLayer: inkLayer,
         settings: saved,

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/app/pdf_pages.dart';
-import '../theme/brand.dart';
 
 typedef UnlockedPdf = ({PdfBook book, String? password});
 
@@ -29,8 +28,6 @@ class _PasswordDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: BrandTokens.of(context).surface,
-    surfaceTintColor: Colors.transparent,
     title: const Text('This PDF is locked'),
     content: SizedBox(
       width: 320,

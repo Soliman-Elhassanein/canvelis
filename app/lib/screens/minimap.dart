@@ -331,10 +331,6 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                     tooltip: 'Expand canvas map',
                     alignment: Alignment.topLeft,
                     padding: const EdgeInsets.only(left: 6, top: 6),
-                    style: IconButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      minimumSize: const Size(48, 48),
-                    ),
                     onPressed: widget.onExpand,
                     icon: Container(
                       width: 26,
@@ -419,7 +415,6 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                           TextButton(
                             onPressed: widget.onFitAll,
                             style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.standard,
                               minimumSize: const Size(56, 48),
                               foregroundColor: BrandTokens.of(context).ink,
                             ),
@@ -428,7 +423,6 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                           TextButton(
                             onPressed: widget.onHome,
                             style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.standard,
                               minimumSize: const Size(56, 48),
                               foregroundColor: BrandTokens.of(context).ink,
                             ),
@@ -437,10 +431,6 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                           IconButton(
                             key: const ValueKey('minimap-collapse'),
                             tooltip: 'Collapse canvas map',
-                            style: IconButton.styleFrom(
-                              visualDensity: VisualDensity.standard,
-                              minimumSize: const Size(48, 48),
-                            ),
                             onPressed: widget.onCollapse,
                             icon: Icon(
                               Icons.close_fullscreen,

@@ -166,8 +166,6 @@ class _TrashScreenState extends State<TrashScreen> {
     final choice = await showDialog<_RowTapChoice>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: BrandTokens.of(ctx).surface,
-        surfaceTintColor: Colors.transparent,
         title: Text(item.displayName, maxLines: 2, overflow: TextOverflow.ellipsis),
         content: Text(
           switch (item.kind) {
@@ -180,7 +178,6 @@ class _TrashScreenState extends State<TrashScreen> {
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             style: TextButton.styleFrom(
-              visualDensity: VisualDensity.standard,
               minimumSize: const Size(64, 48),
             ),
             child: const Text('Cancel'),
@@ -189,7 +186,6 @@ class _TrashScreenState extends State<TrashScreen> {
             onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.deleteForever),
             style: TextButton.styleFrom(
               foregroundColor: BrandTokens.of(ctx).danger,
-              visualDensity: VisualDensity.standard,
               minimumSize: const Size(80, 48),
             ),
             child: const Text('Delete permanently'),
@@ -198,7 +194,6 @@ class _TrashScreenState extends State<TrashScreen> {
             onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.restore),
             style: FilledButton.styleFrom(
               backgroundColor: BrandTokens.of(ctx).ink,
-              visualDensity: VisualDensity.standard,
               minimumSize: const Size(80, 48),
             ),
             child: const Text('Restore'),
@@ -234,10 +229,6 @@ class _TrashScreenState extends State<TrashScreen> {
           scrolledUnderElevation: 1,
           leading: IconButton(
             tooltip: 'Back',
-            style: IconButton.styleFrom(
-              visualDensity: VisualDensity.standard,
-              minimumSize: const Size(48, 48),
-            ),
             icon: const Icon(Icons.arrow_back, semanticLabel: 'Back to canvases'),
             onPressed: () => Navigator.of(context).pop(_changed),
           ),
@@ -259,7 +250,6 @@ class _TrashScreenState extends State<TrashScreen> {
                             ? BrandTokens.of(context).line
                             : BrandTokens.of(context).danger,
                       ),
-                      visualDensity: VisualDensity.standard,
                       minimumSize: const Size(48, 48),
                     ),
                     icon: const Icon(Icons.delete_forever_outlined, size: 18),
@@ -480,11 +470,6 @@ class _TrashRow extends StatelessWidget {
             if (compact)
               IconButton(
                 tooltip: 'Restore ${item.displayName}',
-                style: IconButton.styleFrom(
-                  foregroundColor: BrandTokens.of(context).ink,
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
-                ),
                 icon: Icon(Icons.restore, semanticLabel: 'Restore ${item.displayName}'),
                 onPressed: disabled ? null : onRestore,
               )
@@ -501,7 +486,6 @@ class _TrashRow extends StatelessWidget {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: BrandTokens.of(context).ink,
                         side: BorderSide(color: BrandTokens.of(context).line),
-                        visualDensity: VisualDensity.standard,
                         minimumSize: const Size(48, 48),
                       ),
                       icon: const Icon(Icons.restore, size: 18),
@@ -516,8 +500,6 @@ class _TrashRow extends StatelessWidget {
                 tooltip: 'Delete ${item.displayName} permanently',
                 style: IconButton.styleFrom(
                   foregroundColor: BrandTokens.of(context).danger,
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
                 ),
                 icon: Icon(
                   Icons.delete_forever_outlined,
@@ -547,15 +529,12 @@ class _PermanentDeleteDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       title: Text(title),
       content: Text(body),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
           style: TextButton.styleFrom(
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(68, 48),
           ),
           child: const Text('Cancel'),
@@ -564,7 +543,6 @@ class _PermanentDeleteDialog extends StatelessWidget {
           onPressed: () => Navigator.of(context).pop(true),
           style: FilledButton.styleFrom(
             backgroundColor: BrandTokens.of(context).danger,
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(96, 48),
           ),
           child: Text(confirmLabel),
