@@ -328,7 +328,7 @@ class _AddressButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final site = signIn ? signInSite(address) : webSite(address);
+    final site = signIn ? '' : webSite(address);
     return Tooltip(
       message: 'Change the address',
       excludeFromSemantics: true,
@@ -341,14 +341,44 @@ class _AddressButton extends StatelessWidget {
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
-        child: Text(site, style: _addressStyle(t), maxLines: 1, overflow: TextOverflow.ellipsis,
+        child: signIn ? SignInAddress(address, editable: true) : Text(site, style: _addressStyle(t), maxLines: 1, overflow: TextOverflow.ellipsis,
             semanticsLabel: '$site. Change the address'),
       ),
     );
   }
 }
 
-String signInSite(String address) {
+class SignInAddress extends StatelessWidget {
+  const SignInAddress(this.address, {super.key, this.editable = false});
+
+  final String address;
+  final bool editable;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
+    final site = _signInSite(address);
+    final style = DefaultTextStyle.of(context).style.merge(_addressStyle(BrandTokens.of(context)));
+    final painter = TextPainter(textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context));
+    String suffix(int start) => start == 0 ? site : '…${site.substring(start)}';
+    var start = 0;
+    var end = site.length;
+    while (start < end) {
+      final middle = (start + end) ~/ 2;
+      painter.text = TextSpan(text: suffix(middle), style: style);
+      painter.layout();
+      if (painter.width > constraints.maxWidth) {
+        start = middle + 1;
+      } else {
+        end = middle;
+      }
+    }
+    painter.dispose();
+    return Text(suffix(start), style: style, maxLines: 1, textDirection: TextDirection.ltr,
+        semanticsLabel: editable ? '$site. Change the address' : site);
+  });
+}
+
+String _signInSite(String address) {
   final uri = Uri.tryParse(address);
   if (uri == null || uri.host.isEmpty || !(uri.isScheme('https') || uri.isScheme('http'))) {
     return '${address.split(':').first}:';

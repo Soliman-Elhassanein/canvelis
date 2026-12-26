@@ -3,9 +3,43 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/text_boxes.dart';
 import 'support/web_pages.dart';
 
 void main() {
+  testWidgets('narrow sign-in bars show the host suffix left to right', (tester) async {
+    await tester.runAsync(loadTextFonts);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 812);
+    addTearDown(tester.view.reset);
+    final parent = FakePage.at('https://accounts.google.com.evil.example');
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: SignInPage(address: parent.address, start: (_) => parent),
+      ),
+    ));
+
+    void checkSuffix(String suffix) {
+      final label = find.textContaining(RegExp('^….*${RegExp.escape(suffix)}\$'));
+      expect(label, findsOneWidget);
+      final text = tester.widget<Text>(label);
+      expect(text.textDirection, TextDirection.ltr);
+      final paragraph = tester.widget<RichText>(find.descendant(of: label, matching: find.byType(RichText)));
+      final painter = TextPainter(text: paragraph.text, textDirection: TextDirection.ltr, textScaler: paragraph.textScaler)
+        ..layout();
+      expect(painter.width, lessThanOrEqualTo(tester.getSize(label).width));
+      painter.dispose();
+    }
+
+    checkSuffix('evil.example');
+    final child = FakePage.at('https://accounts.google.com.accounts.google.com.accounts.google.com.other.example');
+    parent.onPopup!(child);
+    await tester.pumpAndSettle();
+    checkSuffix('other.example');
+  });
+
   for (final width in [375.0, 800.0, 1280.0]) {
     testWidgets('the sign-in pop-up follows navigation and closes at $width', (tester) async {
       tester.view.devicePixelRatio = 1;

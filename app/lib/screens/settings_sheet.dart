@@ -2,11 +2,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../embeds/sign_in_page.dart';
 import '../embeds/web_address_field.dart';
-import 'package:flutter/services.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
 import '../theme/app_scale.dart';

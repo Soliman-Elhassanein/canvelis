@@ -110,8 +110,7 @@ class _SignInPageState extends State<SignInPage> implements MicrophoneSites {
                       const SizedBox(width: 12),
                       Expanded(child: ListenableBuilder(
                         listenable: popup,
-                        builder: (_, _) => Text(signInSite(popup.page!.currentAddress),
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.ink, fontSize: 14)),
+                        builder: (_, _) => SignInAddress(popup.page!.currentAddress),
                       )),
                       PdfHeaderButton(Icons.close, 'Close', _close),
                     ])),

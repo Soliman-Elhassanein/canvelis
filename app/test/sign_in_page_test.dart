@@ -4,9 +4,13 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/text_boxes.dart';
 import 'support/web_pages.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadTextFonts);
+
   for (final size in const [Size(375, 812), Size(800, 1100), Size(1280, 800)]) {
     testWidgets('open a website, retry and return to Settings at ${size.width}', (tester) async {
       tester.view.devicePixelRatio = 1;
