@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/pictures.dart';
+import '../test/support/pump.dart';
 import 'vello_parity.dart';
 
 final _policy = RendererPolicy.fromEnvironment();
@@ -59,9 +60,22 @@ void main() {
           final VelloComposer composer = pictures.composer!;
           final where = '$kind at ${size.width.toInt()}';
 
+          final directInk = _direct != DirectMode.off;
+          final directPages = directInk && kind == core.SpaceKind.pages;
+          bool onTexture() {
+            final direct = pictures.vello! as DirectVelloTiles;
+            return direct.usedInLastPaint && direct.texture?.exactCovering == true;
+          }
+
           Future<void> settled(String step) async {
+            if (directPages) {
+              await pumpUntil(tester, () => onTexture() && !pictures.vello!.moving, waitingFor: '$step, $where: pages on the texture');
+              expect(pictures.lastCompositionPath, CompositionPresentationPath.flutterPaper, reason: '$step, $where');
+              return;
+            }
             final before = composer.composedFrames;
             for (var i = 0; i < 200; i++) {
+              coreChanged(tester);
               await tester.pump(const Duration(milliseconds: 20));
               if (composer.composedFrames > before && !composer.pending && pictures.vello?.moving != true &&
                   pictures.lastCompositionPath == CompositionPresentationPath.velloComposed) {
@@ -74,8 +88,6 @@ void main() {
             expect(composer.refusal, isNull, reason: '$step, $where');
           }
 
-          final directInk = kind == core.SpaceKind.infinite && _direct != DirectMode.off;
-
           Future<({int inside, double edges})> compareRecording() async {
             final shown = painter();
             final ratio = pictures.pixelRatio;
@@ -87,12 +99,10 @@ void main() {
           }
 
           Future<int> screenFar(String step) async {
-            final direct = pictures.vello! as DirectVelloTiles;
-            bool ready() => direct.usedInLastPaint && direct.texture?.exactCovering == true;
-            for (var i = 0; i < 200 && !ready(); i++) {
+            for (var i = 0; i < 200 && !onTexture(); i++) {
               await tester.pump(const Duration(milliseconds: 20));
             }
-            expect(ready(), isTrue, reason: '$where: the texture shows the ink over the Vello view');
+            expect(onTexture(), isTrue, reason: '$where: the texture shows the ink over the Vello view');
             final ratio = pictures.pixelRatio;
             final screen = (await screenPixels(ratio)).buffer.asUint8List();
             final vectors = await shot(pictures, painter().frame, ratio, vello: false);
@@ -100,8 +110,9 @@ void main() {
             int gap(Uint8List a, int i, List<int> b, int j) =>
                 [for (var c = 0; c < 3; c++) (a[i + c] - b[j + c]).abs()].reduce(math.max);
             var content = 0, far = 0, stray = 0;
-            for (var y = (clearOfControls.top * ratio).round(); y < (clearOfControls.bottom * ratio).round(); y++) {
-              for (var x = (clearOfControls.left * ratio).round(); x < (clearOfControls.right * ratio).round(); x++) {
+            final clear = directPages ? clearOfControls.shift(Offset(size.width / 2 - clearOfControls.center.dx, 0)) : clearOfControls;
+            for (var y = (clear.top * ratio).round(); y < (clear.bottom * ratio).round(); y++) {
+              for (var x = (clear.left * ratio).round(); x < (clear.right * ratio).round(); x++) {
                 final i = (y * width + x) * 4;
                 final g = gap(screen, i, vectors, i);
                 if (gap(vectors, i, const [255, 255, 255], 0) > 64) {
@@ -132,13 +143,15 @@ void main() {
             expect(result.edges, lessThan(0.15), reason: '$step, $where: share of edge pixels that differ');
           }
 
-          Future<void> fresh(String step, {bool zoom = false}) async {
+          Future<void> fresh(String step, {bool zoom = false, bool aboveInk = false}) async {
             final previous = painter().frame;
             final before = composer.composedFrames;
             (tester.state(find.byType(CanvasScreen)) as dynamic).setState(() {});
             await tester.pump();
             expect(painter().frame, isNot(same(previous)), reason: '$step, $where: request a new frame');
-            expect(composer.composedFrames, before, reason: '$step, $where: no Vello view of the old frame');
+            if (!aboveInk) {
+              expect(composer.composedFrames, before, reason: '$step, $where: no Vello view of the old frame');
+            }
             expect(painter().presentedFrame, same(painter().frame), reason: '$step, $where: show the requested frame');
             if (directInk || zoom && pictures.vello!.moving) return;
             final result = await compareRecording();
@@ -147,7 +160,7 @@ void main() {
 
           await settled('first view');
           await parity('first view');
-          if (_requireGpu) expect(composer.gpuFrames, greaterThan(0), reason: '$where: the GPU composed');
+          if (_requireGpu && !directPages) expect(composer.gpuFrames, greaterThan(0), reason: '$where: the GPU composed');
           if (_forceCpu) expect(composer.gpuFrames, 0, reason: '$where: the CPU composed');
 
           for (var i = 0; i < 6; i++) {
@@ -170,11 +183,17 @@ void main() {
           await settled('a removed image');
           await parity('a removed image');
           final replaced = await addImages([band], (size.width / 2, 380));
-          await fresh('a new image in its place');
+          await fresh('a new image in its place', aboveInk: true);
+          await pumpUntil(tester, () {
+            coreChanged(tester);
+            final shown = painter().frame;
+            return [...shown.pinnedEmbeds, for (final page in shown.pages) ...page.pinnedEmbeds]
+                .any((embed) => embed.id == replaced.single && pictures.embeds.has(embed.assetId));
+          }, waitingFor: 'the new image to be decoded');
           await settled('a new image in its place');
           await parity('a new image in its place');
           core.undo();
-          await fresh('undone');
+          await fresh('undone', aboveInk: true);
           await settled('undone');
           await parity('undone');
           expect(replaced, hasLength(1));

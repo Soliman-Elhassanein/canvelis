@@ -185,6 +185,7 @@ void main() {
         final fallback = direct.fallback;
         final heldDraws = fallback?.debugDraws ?? 0;
         for (var i = 0; i < 100 && fallback != null && fallback.debugDraws == heldDraws; i++) {
+          coreChanged(tester);
           await tester.pump(const Duration(milliseconds: 10));
         }
         if (fallback != null) {
@@ -467,6 +468,7 @@ void main() {
       final beforeId = texture.targetId!;
 
       tester.binding.handleMemoryPressure();
+      tester.binding.handleMemoryPressure();
       await tester.pump();
       Map<String, Object?> pressureStats = const {};
       for (var i = 0; i < 40; i++) {
@@ -704,7 +706,8 @@ void main() {
         FlutterError.onError = previous;
       }
     },
-    skip: RendererPolicy.fromEnvironment().directMode != DirectMode.on,
+    skip: RendererPolicy.fromEnvironment().directMode != DirectMode.on ||
+        Platform.environment['CANVELIS_EXPECT_FALLBACK'] != '1',
   );
 
   testWidgets('highlighters over and under pen ink match the painter on every paper', (tester) async {

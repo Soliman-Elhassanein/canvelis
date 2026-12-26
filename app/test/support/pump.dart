@@ -14,12 +14,12 @@ Future<void> pumpUntil(WidgetTester tester, bool Function() done, {String waitin
 }
 
 Future<void> pumpUntilFound(WidgetTester tester, Finder finder) async {
-  await pumpUntil(tester, () => finder.evaluate().isNotEmpty, waitingFor: '$finder');
+  await pumpUntil(tester, () => finder.evaluate().isNotEmpty, waitingFor: finder.describeMatch(Plurality.many));
   await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
 }
 
 Future<void> pumpUntilGone(WidgetTester tester, Finder finder) =>
-    pumpUntil(tester, () => finder.evaluate().isEmpty, waitingFor: '$finder to go');
+    pumpUntil(tester, () => finder.evaluate().isEmpty, waitingFor: '${finder.describeMatch(Plurality.many)} to go');
 
 Future<void> pumpUntilExportReady(WidgetTester tester) => pumpUntil(
   tester,
