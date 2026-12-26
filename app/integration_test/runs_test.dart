@@ -53,6 +53,8 @@ void main() {
   });
 
   testWidgets('30 second deep zoom round trip and hidden strokes', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900) * tester.view.devicePixelRatio;
+    addTearDown(tester.view.resetPhysicalSize);
     core.loadScene(seed: BigInt.from(42), strokes: 10000);
     final records = RunRecords();
     await tester.pumpWidget(MaterialApp(home: CanvasScreen(inkLayer: false, records: records)));
