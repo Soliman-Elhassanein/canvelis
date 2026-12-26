@@ -1046,7 +1046,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     }
     final dark = _isFloatingDarkPaper(frame);
     final inks = _floatingInks;
-    final pose = _floatingOf(selection, const []).pose;
+    final pose = _floatingOf(selection, const []).geometryPose;
     if (rough) return _paintRough(canvas, ink, inks, dark, pose: pose);
     for (final (local, content) in inks) {
       if (content.inkFor(overlap, dark) case final geometry?) ink.add(canvas, geometry, _placed(local, pose));

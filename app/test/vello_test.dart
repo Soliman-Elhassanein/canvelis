@@ -363,18 +363,27 @@ void main() {
     expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
   });
 
-  test('ink being stretched shows its new shape without the direct texture', () async {
-    final presenter = TilePictures(
-      vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
-      screenUpload: ScreenUpload(_DelayedCompositor()),
-    )..viewport = const ui.Size(200, 100);
-    addTearDown(presenter.dispose);
-    final frame = infinite([], selection: selected(mesh: square(0, 0, 20, 20), bounds: [40, 40, 120, 60], pivot: [40, 40],
-        stretch: const Stretch(drag: 1, x: 4, y: 1)));
-    presenter.update(frame);
-    expect(await _pixel(presenter, frame, 100, 50), isNot(_white));
-    expect(await _pixel(presenter, frame, 50, 80), _white);
-  });
+  for (final x in [4.0, 2.0, 0.5, -1.0]) {
+    test('ink stretched by $x keeps its shape on release without the direct texture', () async {
+      final presenter = TilePictures(
+        vello: VelloTiles(Frames(), rasterizer: _Fake(hold: true)),
+        screenUpload: ScreenUpload(_DelayedCompositor()),
+      )..viewport = const ui.Size(200, 100);
+      addTearDown(presenter.dispose);
+      final left = x < 0 ? 20 * x : 0.0;
+      final right = x < 0 ? 0.0 : 20 * x;
+      final held = infinite([], selection: selected(mesh: square(left, 0, right, 20),
+          bounds: [40 + left, 40, 40 + right, 60], pivot: [40, 40], stretch: Stretch(drag: 1, x: x, y: 1)));
+      final released = infinite([tile(1, mesh: square(40 + left, 40, 40 + right, 60))]);
+      for (final frame in [held, released]) {
+        presenter.update(frame);
+        for (final px in [39 + left, 41 + left, 39 + right, 41 + right]) {
+          expect(await _pixel(presenter, frame, px.toInt(), 50), px > 40 + left && px < 40 + right ? isNot(_white) : _white);
+        }
+        expect(await _pixel(presenter, frame, 50, 80), _white);
+      }
+    });
+  }
 
   final tooMuch = [
     tile(1, mesh: spread(10, 10, right: 1900, bottom: 1100)),
