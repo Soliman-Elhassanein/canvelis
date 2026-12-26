@@ -491,6 +491,9 @@ void setPrediction({required bool on_}) =>
 void setTool({required Tool tool}) =>
     RustLib.instance.api.crateApiSetTool(tool: tool);
 
+void setBallpoint({required bool on_}) =>
+    RustLib.instance.api.crateApiSetBallpoint(on_: on_);
+
 void setPenStyle({required int color, required double widthPx}) =>
     RustLib.instance.api.crateApiSetPenStyle(color: color, widthPx: widthPx);
 

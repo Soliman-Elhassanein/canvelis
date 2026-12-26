@@ -1178,3 +1178,39 @@ fn duplicate_endpoint_before_pointer_up_does_not_shift_smoothed_stroke() {
     assert_eq!(committed(&core)[0].2, live_points);
     assert_eq!(committed_indices, live_indices);
 }
+
+#[test]
+fn solid_pens_preserve_loaded_ink_and_commit_the_live_points() {
+    use canvas_model::stroke::PenKind;
+    let mut old = Canvas::default();
+    old.frame(1000.0, 800.0, 0);
+    draw(&mut old, 1, &[[200.0, 300.0], [400.0, 300.0]], Some(0.5));
+    let original = committed(&old);
+    assert!(original[0].2.iter().all(|p| p.width == 1.5));
+    let bytes = old.save_document(&[4; 16]).unwrap();
+    let mut core = Canvas::default();
+    core.open_document(&bytes).unwrap();
+    core.frame(1000.0, 800.0, 0);
+    core.set_smoothing(0.5);
+    for kind in [PenKind::Fountain, PenKind::Ballpoint] {
+        core.tools.pen_kind = kind;
+        assert_eq!(committed(&core)[0], original[0]);
+        core.pointer_down(2, 200.0, 400.0, Some(0.0), 0);
+        core.pointer_move(2, 202.0, 401.0, Some(0.5), 10_000);
+        core.pointer_move(2, 302.0, 400.0, Some(1.0), 11_000);
+        core.pointer_move(2, 303.0, 402.0, None, 80_000);
+        let live = core.interaction.pen.stroke().unwrap().1.points().to_vec();
+        if kind == PenKind::Ballpoint {
+            assert!(live.iter().all(|p| p.width == 3.0));
+        } else {
+            assert!(live.len() > 4);
+            assert!(live.iter().all(|p| p.width >= 0.96));
+            assert!(live.iter().any(|p| p.width > 0.96));
+        }
+        core.pointer_up(2, 90_000);
+        assert_eq!(committed(&core).last().unwrap().2, live);
+    }
+    let mut reopened = Canvas::default();
+    reopened.open_document(&core.save_document(&[4; 16]).unwrap()).unwrap();
+    assert_eq!(committed(&reopened), committed(&core));
+}

@@ -992,6 +992,11 @@ pub fn set_prediction(on: bool) { session().set_prediction(on); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_tool(tool: Tool) { session().set_tool(tool); }
 #[flutter_rust_bridge::frb(sync)]
+pub fn set_ballpoint(on: bool) {
+    use canvas_model::stroke::PenKind;
+    session().tools.pen_kind = if on { PenKind::Ballpoint } else { PenKind::Fountain };
+}
+#[flutter_rust_bridge::frb(sync)]
 pub fn set_pen_style(color: u32, width_px: f32) { session().set_pen_style(color, width_px); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_highlighter_style(color: u32, width_px: f32) {

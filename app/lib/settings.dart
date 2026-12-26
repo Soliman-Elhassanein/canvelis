@@ -588,7 +588,13 @@ String canvasIdToHex(List<int> bytes) {
   return out.toString();
 }
 
-enum PenKind { pressure, fountain, ballpoint }
+enum PenKind {
+  fountain('Fountain'),
+  ballpoint('Ballpoint');
+
+  const PenKind(this.label);
+  final String label;
+}
 
 class DeviceSettings {
   const DeviceSettings({
@@ -602,9 +608,11 @@ class DeviceSettings {
     this.defaultPdfTool = PdfTool.select,
     this.pdfTools = const {},
     this.pdfHighlightColor,
-    this.penKind = PenKind.pressure,
-    this.penColor = DrawingPresets.darkInk,
-    this.penWidth = DrawingPresets.penWidth,
+    this.penKind = PenKind.fountain,
+    int? ballpointColor,
+    double? ballpointWidth,
+    int penColor = DrawingPresets.darkInk,
+    double penWidth = DrawingPresets.penWidth,
     this.highlighterColor = DrawingPresets.yellow,
     this.highlighterWidth = DrawingPresets.highlighterWidth,
     this.highlighterOverlap = HighlighterOverlap.blend,
@@ -635,7 +643,10 @@ class DeviceSettings {
     this.exportFormat,
     this.exportRange,
     this.exportDirectory,
-  });
+  }) : fountainColor = penColor,
+       fountainWidth = penWidth,
+       ballpointColor = ballpointColor ?? penColor,
+       ballpointWidth = ballpointWidth ?? penWidth;
 
   final String? canvasFolder;
   final ToolPosition? defaultToolPosition;
@@ -648,8 +659,13 @@ class DeviceSettings {
   final Map<String, Map<int, PdfTool>> pdfTools;
   final int? pdfHighlightColor;
   final PenKind penKind;
-  final int penColor;
-  final double penWidth;
+  final int fountainColor;
+  final double fountainWidth;
+  final int ballpointColor;
+  final double ballpointWidth;
+
+  int get penColor => penKind == PenKind.fountain ? fountainColor : ballpointColor;
+  double get penWidth => penKind == PenKind.fountain ? fountainWidth : ballpointWidth;
   final int highlighterColor;
   final double highlighterWidth;
   final HighlighterOverlap highlighterOverlap;
@@ -720,6 +736,8 @@ class DeviceSettings {
     PdfTool? defaultPdfTool,
     Map<String, Map<int, PdfTool>>? pdfTools,
     int? pdfHighlightColor,
+    int? ballpointColor,
+    double? ballpointWidth,
     PenKind? penKind,
     int? penColor,
     double? penWidth,
@@ -767,8 +785,10 @@ class DeviceSettings {
     pdfTools: pdfTools ?? this.pdfTools,
     pdfHighlightColor: pdfHighlightColor ?? this.pdfHighlightColor,
     penKind: penKind ?? this.penKind,
-    penColor: penColor ?? this.penColor,
-    penWidth: penWidth ?? this.penWidth,
+    penColor: penColor ?? fountainColor,
+    penWidth: penWidth ?? fountainWidth,
+    ballpointColor: ballpointColor ?? this.ballpointColor,
+    ballpointWidth: ballpointWidth ?? this.ballpointWidth,
     highlighterColor: highlighterColor ?? this.highlighterColor,
     highlighterWidth: highlighterWidth ?? this.highlighterWidth,
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
@@ -818,8 +838,11 @@ class DeviceSettings {
         canvas: {for (final MapEntry(key: id, value: tool) in tools.entries) '$id': tool.name},
     },
     'pdfHighlightColor': pdfHighlightColor,
-    'penColor': penColor,
-    'penWidth': penWidth,
+    'penKind': penKind.name,
+    'penColor': fountainColor,
+    'penWidth': fountainWidth,
+    'ballpointColor': ballpointColor,
+    'ballpointWidth': ballpointWidth,
     'highlighterColor': highlighterColor,
     'highlighterWidth': highlighterWidth,
     'highlighterOverlap': highlighterOverlap.name,
@@ -914,6 +937,10 @@ class DeviceSettings {
             if (canvas is String && tools is Map) canvas: _parsePdfTools(tools),
       },
       pdfHighlightColor: BrushPresets._opaqueColor(pdfHighlightColor) ? pdfHighlightColor as int : null,
+      penKind: PenKind.values.asNameMap()[json['penKind']] ?? PenKind.fountain,
+      ballpointColor: json['ballpointColor'] == null ? null : DrawingPresets.pen.withPalette(penPalette)
+          .readColor(json['ballpointColor'], allowUnsaved: !legacyPalette && penPalette != null),
+      ballpointWidth: json['ballpointWidth'] == null ? null : DrawingPresets.pen.readWidth(json['ballpointWidth']),
       penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: !legacyPalette && penPalette != null),
       penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
       highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: !legacyPalette && highlighterPalette != null),
