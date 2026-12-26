@@ -10,6 +10,7 @@ import '../canvas/render/highlighter.dart' show inkPaint;
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
 import '../src/rust/api.dart' show EmbedKind, EmbedListItem, LayerRoom, LayerStep, SelectMode, ShapeKind;
+import 'action_strip.dart';
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'instant_dropdown.dart';
 import '../theme/brand.dart';
@@ -144,6 +145,7 @@ class DrawingStylePopover extends StatefulWidget {
     this.onPen,
     super.key,
     required this.presets,
+    this.onPreset,
     required this.color,
     required this.width,
     required this.onChanged,
@@ -167,6 +169,7 @@ class DrawingStylePopover extends StatefulWidget {
     this.paperColor = 0xFFFFFFFF,
   });
 
+  final VoidCallback? onPreset;
   final BrushPresets presets;
   final int paperColor;
 
@@ -366,7 +369,13 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
               color: BrandTokens.of(context).desk,
               borderRadius: BorderRadius.circular(9),
             ),
-            child: Row(
+            child: widget.onPreset != null ? Wrap(
+              spacing: spacing,
+              children: [
+                ...items.take(count),
+                if (count < quickLimit) SizedBox(width: slotWidth, height: slotHeight),
+              ],
+            ) : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (var i = 0; i < count; i++) ...[
@@ -607,7 +616,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                   excludeSemantics: true,
                                   child: InkResponse(
                                     radius: 24,
-                                    onTap: () => _color(value),
+                                    onTap: () { _color(value); widget.onPreset?.call(); },
                                     child: SizedBox.square(
                                       dimension: 48,
                                       child: Center(
@@ -710,7 +719,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                   label: '$toolName size ${_px(size)} px',
                                   excludeSemantics: true,
                                   child: OutlinedButton(
-                                    onPressed: () => _width(size),
+                                    onPressed: () { _width(size); widget.onPreset?.call(); },
                                     style: OutlinedButton.styleFrom(
                                       minimumSize: const Size(48, 48),
                                       padding: EdgeInsets.zero,
@@ -1247,14 +1256,14 @@ Widget canvasViewSection({
   required bool inkWanted,
   required MinimapPosition minimapPosition,
   required ZoomGaugePosition zoomGaugePosition,
-  required bool keepHeaderHidden,
+  required CanvasLayout layout,
   required bool lockZoom,
   required bool lockPan,
   required ValueChanged<ToolPosition?> onSelectToolPosition,
   required ValueChanged<bool> onInkChanged,
   required ValueChanged<MinimapPosition> onMinimapPositionChanged,
   required ValueChanged<ZoomGaugePosition> onZoomGaugePositionChanged,
-  required ValueChanged<bool> onKeepHeaderHiddenChanged,
+  required ValueChanged<CanvasLayout> onLayoutChanged,
   required ValueChanged<bool> onLockZoomChanged,
   required ValueChanged<bool> onLockPanChanged,
   required VoidCallback onExport,
@@ -1342,14 +1351,11 @@ Widget canvasViewSection({
           DropdownMenuItem(value: MinimapPosition.bottomRight, child: Text('Bottom right')),
           DropdownMenuItem(value: MinimapPosition.off, child: Text('Off')),
         ], onMinimapPositionChanged),
-        SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Keep Back and Settings hidden'),
-          subtitle: const Text('Tap either top corner to reveal its button.'),
-          value: keepHeaderHidden,
-          onChanged: onKeepHeaderHiddenChanged,
-        ),
+        placement('Layout', layout, const [
+          DropdownMenuItem(value: CanvasLayout.full, child: Text('Full')),
+          DropdownMenuItem(value: CanvasLayout.hideHeader, child: Text('Hide header')),
+          DropdownMenuItem(value: CanvasLayout.compact, child: Text('Compact')),
+        ], onLayoutChanged),
         Divider(height: 24, color: tokens.line),
         if (showInkToggle)
           SwitchListTile(
@@ -1732,6 +1738,7 @@ class SelectionActionBar extends StatelessWidget {
     super.key,
     required this.count,
     this.twoRows = false,
+    this.compact = false,
     this.hasEmbed = false,
     this.embedKind,
     required this.onClone,
@@ -1754,6 +1761,7 @@ class SelectionActionBar extends StatelessWidget {
   final int count;
 
   final bool twoRows;
+  final bool compact;
   final bool hasEmbed;
   final EmbedKind? embedKind;
   final VoidCallback onClone;
@@ -1762,7 +1770,7 @@ class SelectionActionBar extends StatelessWidget {
   final VoidCallback onDelete;
 
   final VoidCallback? onFloat;
-  final VoidCallback onLayer;
+  final ValueChanged<BuildContext> onLayer;
   final VoidCallback? onRename;
 
   Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
@@ -1778,7 +1786,8 @@ class SelectionActionBar extends StatelessWidget {
     final float = image && onFloat != null
         ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!)
         : null;
-    final layer = _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer);
+    final layer = Builder(builder: (anchor) =>
+        _button(context, Icons.layers, 'Layer: move up or down', 'Layer', () => onLayer(anchor)));
     final rename = image ? _button(context, Icons.edit, 'Rename', 'Rename', onRename!) : null;
     final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
     final cut = _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut);
@@ -1792,7 +1801,7 @@ class SelectionActionBar extends StatelessWidget {
     return PopoverCard(
       child: Padding(
         padding: const EdgeInsets.all(4),
-        child: twoRows
+        child: compact ? ActionStrip(children: [?float, layer, ?rename, clone, cut, copy, delete]) : twoRows
             ? Column(mainAxisSize: MainAxisSize.min, children: [
                 Row(mainAxisSize: MainAxisSize.min, children: [?float, layer, ?rename, clone, if (!image) cut]),
                 Row(mainAxisSize: MainAxisSize.min, children: [if (image) cut, copy, delete]),

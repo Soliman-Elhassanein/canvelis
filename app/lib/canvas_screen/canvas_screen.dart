@@ -41,6 +41,7 @@ import '../screens/command_bar.dart';
 import '../screens/inspector.dart';
 import '../screens/live_announcer.dart';
 import '../screens/unsaved_leave_dialog.dart';
+import '../screens/tool_controls.dart' show CompactPanel;
 import '../settings.dart';
 import '../src/rust/api.dart' show FrameOut, Tool;
 import '../theme/app_scale.dart';
@@ -503,12 +504,15 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       inkWanted: _drawing.inkWanted,
       minimapPosition: _settings.minimapVisible ? _settings.minimapCorner : MinimapPosition.off,
       zoomGaugePosition: _view.gaugePosition(toolPosition),
-      keepHeaderHidden: _settings.keepHeaderHidden,
+      layout: _settings.layout,
       lockZoom: _navigation.lockZoom,
       lockPan: _navigation.lockPan,
       onMinimapPositionChanged: _minimap.setPosition,
       onZoomGaugePositionChanged: _view.setGaugePosition,
-      onKeepHeaderHiddenChanged: _view.setKeepHeaderHidden,
+      onLayoutChanged: (value) {
+        _view.setLayout(value);
+        _closeInspector();
+      },
       onLockZoomChanged: _navigation.setLockZoom,
       onLockPanChanged: _navigation.setLockPan,
       onSelectToolPosition: _view.setToolPosition,
@@ -571,7 +575,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           previousView: _navigation.viewBack,
           home: _navigation.home,
           addBookmark: _bookmarks.add,
-          toggleMinimap: _minimap.toggle,
+          toggleMinimap: _settings.compact ? _drawing.toggleMap : _minimap.toggle,
           toggleLockZoom: () => _navigation.setLockZoom(!_navigation.lockZoom),
           toggleLockPan: () => _navigation.setLockPan(!_navigation.lockPan),
           settings: () => _openInspector(InspectorSection.paper),
@@ -612,6 +616,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
       _ => false,
     };
+    if (_settings.compact && _inspector != null) {
+      _closeInspector();
+      return false;
+    }
     if (!settingsOpen || event.buttons & kPrimaryButton == 0) return false;
     _closeInspector();
     return true;
@@ -661,6 +669,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     if (_embeds.dismissMenus()) return;
     if (_drawing.popoverOpen) {
       _drawing.closePopovers();
+      if (_settings.compact) _drawing.toolsFocus.requestFocus();
     } else if (_selection.hasEmbed) {
       _selection.clear();
     } else if (_inspector != null) {
@@ -760,6 +769,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     SchedulerBinding.instance.removeTimingsCallback(_feed.inkTimings);
     _host.ink
       ..clear()
+      ..followCompactControls(const [])
       ..followPdfPages(const [])
       ..followPalette(null)
       ..dispose();
@@ -804,21 +814,28 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
         final minimized = CanvasEmbeds.minimizedIn(frame);
         final toolPosition = _view.toolPosition;
+        final compact = _settings.compact;
+        final showMap = compact ? _drawing.panel == CompactPanel.map : _settings.minimapVisible;
+        final gaugePosition = _view.gaugePosition(toolPosition);
         final layout = CanvasChromeLayout(
+          compact: compact,
+          cell: 44 / AppScale.of(context).clamp(minUiScale, 1.0),
           viewport: viewport,
           padding: MediaQuery.paddingOf(context),
           titleWidth: _view.titleWidth(context, widget.title, back: widget.onBack != null),
           toolPosition: toolPosition,
-          gaugePosition: _embeds.windowFillsPhone(frame, viewport)
+          gaugePosition: _embeds.windowFillsPhone(frame, viewport) || compact && _drawing.panel != CompactPanel.gauge
               ? ZoomGaugePosition.off
-              : _view.gaugePosition(toolPosition),
+              : compact && gaugePosition == ZoomGaugePosition.off
+                  ? ZoomGaugePosition.right.availableWith(toolPosition) : gaugePosition,
           rtl: Directionality.of(context) == TextDirection.rtl,
-          minimapVisible: _settings.minimapVisible,
+          minimapVisible: showMap,
           minimapPosition: _settings.minimapCorner,
           hasMinimized: minimized.isNotEmpty,
           inspectorOpen: _inspector != null,
         );
-        final map = _embeds.visualFillsPhone(viewport) || _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
+        if (compact && !showMap) _minimap.resetExpansion();
+        final map = !showMap || _embeds.visualFillsPhone(viewport) || _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
         final gauge = _rust.zoomGauge();
         _selection.follow(frame);
         _drawing.follow(selected: _selection.count);
@@ -835,6 +852,21 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           quickSelecting: _pointers.quickSelecting,
         );
 
+        final dock = _drawing.dock(
+          layout,
+          title: widget.title,
+          onBack: widget.onBack == null ? null : _handleBack,
+          onRename: widget.onRename,
+          onFull: () => _view.setLayout(_settings.fullLayout),
+          onSettings: () => _openInspector(InspectorSection.view),
+          onPages: _host.space.pages ? () => _openInspector(InspectorSection.pages) : null,
+          onBookmarks: _bookmarks.show,
+          panning: _pointers.panning,
+          canUndo: _texts.typing ? _texts.canUndo : _controller.canUndo,
+          canRedo: _texts.typing ? _texts.canRedo : _controller.canRedo,
+          onUndo: _undo,
+          onRedo: _redo,
+        );
         final content = Stack(key: _host.stackKey, children: [
           _pointers.surface(
             cursor: cursor.cursor,
@@ -875,24 +907,14 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             ],
           if (!_picking) ...[
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
-          _view.topBar(
+          if (!compact) _view.topBar(
             layout,
             title: widget.title,
             onBack: widget.onBack == null ? null : _handleBack,
             onRename: widget.onRename,
             onMore: () => _openInspector(InspectorSection.view),
           ),
-          DockSlot(
-            layout: layout,
-            child: _drawing.dock(
-              toolPosition,
-              panning: _pointers.panning,
-              canUndo: _texts.typing ? _texts.canUndo : _controller.canUndo,
-              canRedo: _texts.typing ? _texts.canRedo : _controller.canRedo,
-              onUndo: _undo,
-              onRedo: _redo,
-            ),
-          ),
+          if (!compact) DockSlot(layout: layout, child: dock),
           ..._selection.handles(viewport),
           if (!popoverOpen)
             ?_selection.actionBar(layout, onFloat: _embeds.actions.float, onLayer: _embeds.actions.toggleLayerMenu, onRename: _embeds.askName),
@@ -906,7 +928,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               onAddBookmark: _bookmarks.add,
               onBookmarks: _bookmarks.show,
               onPageMarker: () => _openInspector(InspectorSection.pages),
-              onToggleMinimap: _minimap.toggle,
+              onToggleMinimap: compact ? _drawing.toggleMap : _minimap.toggle,
             ),
           ..._navigation.pinchExit(context, layout, atMin: gauge.atMin),
           if (map != null)
@@ -919,20 +941,24 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               onJumpBookmark: _bookmarks.jump,
               onSignal: _pointers.zoomFromMinimap,
             ),
-          _drawing.palette(layout),
+          if (compact) Positioned.fill(child: Listener(
+            onPointerDown: (_) => _closeInspector(),
+            child: dock,
+          )) else _drawing.palette(layout),
           ],
           ?_drawing.popover(layout, picking: _picking, onPickColor: _pick, paperColor: _paperColor(frame), onAddImage: _embeds.add, onAddPdf: _embeds.addPdf,
               onAddWebsite: _embeds.addWebsite, onAddVisual: _embeds.addVisual, onEmbeds: _embeds.openList),
           if (!_picking) ...[
-          ?(_embeds.inkHint(layout) ?? _drawing.menuHint(layout)),
+          ?(_embeds.inkHint(layout) ?? (compact ? null : _drawing.menuHint(layout))),
           if (_inspector case final section?)
             Positioned(
-              top: 0,
-              bottom: 0,
-              right: layout.rtl && layout.wide ? null : 0,
-              left: !layout.rtl && layout.wide ? null : 0,
+              top: compact && toolPosition == ToolPosition.top ? layout.clearTop : 0,
+              bottom: compact && toolPosition == ToolPosition.bottom ? layout.clearBottom : 0,
+              right: layout.rtl && layout.wide ? null : compact && toolPosition == ToolPosition.right ? layout.clearRight : 0,
+              left: !layout.rtl && layout.wide ? null : compact && toolPosition == ToolPosition.left ? layout.clearLeft : 0,
               child: Listener(onPointerDown: (_) => _texts.finish(), child: DefaultTextEditingShortcuts(
                 child: Inspector(
+                  panelKey: compact ? _host.inspectorKey : null,
                   section: section,
                   isPages: _host.space.pages,
                   wide: layout.wide,

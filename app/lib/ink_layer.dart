@@ -50,6 +50,16 @@ class InkLayer {
 
   double? _canvasTop;
   Rect? _paletteBounds;
+  List<Rect> _controls = const [];
+
+  void followCompactControls(List<Rect> bounds) {
+    if (!supported || listEquals(bounds, _controls)) return;
+    _controls = bounds;
+    unawaited(channel.invokeMethod<void>('setCompactControls', <double>[
+      for (final box in bounds) ...[box.left, box.top, box.right, box.bottom],
+    ]));
+  }
+
   List<Rect> _pdfPages = const [];
 
   void followPdfPages(List<Rect> pages) {

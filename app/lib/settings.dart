@@ -12,6 +12,8 @@ import 'src/rust/canvas_file.dart';
 
 export 'canvas/app/values.dart' show PenKind;
 
+enum CanvasLayout { full, hideHeader, compact }
+
 enum ToolPosition { left, right, top, bottom }
 
 enum ZoomGaugePosition {
@@ -630,6 +632,7 @@ class DeviceSettings {
     this.floatingPaletteVisible = true,
     this.minimapCorner = MinimapPosition.bottomRight,
     this.zoomGaugePosition,
+    this.compact = false,
     this.keepHeaderHidden = false,
     this.autoUpdate = true,
     this.setupDefaults = const CanvasSetupDefaults(),
@@ -708,7 +711,16 @@ class DeviceSettings {
   final bool floatingPaletteVisible;
   final MinimapPosition minimapCorner;
   final ZoomGaugePosition? zoomGaugePosition;
+  final bool compact;
   final bool keepHeaderHidden;
+
+  CanvasLayout get fullLayout => keepHeaderHidden ? CanvasLayout.hideHeader : CanvasLayout.full;
+  CanvasLayout get layout => compact ? CanvasLayout.compact : fullLayout;
+
+  DeviceSettings withLayout(CanvasLayout value) => copyWith(
+    compact: value == CanvasLayout.compact,
+    keepHeaderHidden: value == CanvasLayout.compact ? keepHeaderHidden : value == CanvasLayout.hideHeader,
+  );
 
   final bool autoUpdate;
   final CanvasSetupDefaults setupDefaults;
@@ -786,6 +798,7 @@ class DeviceSettings {
     bool? floatingPaletteVisible,
     MinimapPosition? minimapCorner,
     ZoomGaugePosition? zoomGaugePosition,
+    bool? compact,
     bool? keepHeaderHidden,
     bool? autoUpdate,
     CanvasSetupDefaults? setupDefaults,
@@ -841,6 +854,7 @@ class DeviceSettings {
     floatingPaletteVisible: floatingPaletteVisible ?? this.floatingPaletteVisible,
     minimapCorner: minimapCorner ?? this.minimapCorner,
     zoomGaugePosition: zoomGaugePosition ?? this.zoomGaugePosition,
+    compact: compact ?? this.compact,
     keepHeaderHidden: keepHeaderHidden ?? this.keepHeaderHidden,
     autoUpdate: autoUpdate ?? this.autoUpdate,
     setupDefaults: setupDefaults ?? this.setupDefaults,
@@ -903,6 +917,7 @@ class DeviceSettings {
     'floatingPaletteVisible': floatingPaletteVisible,
     'minimapCorner': minimapCorner.name,
     'zoomGaugePosition': zoomGaugePosition?.name,
+    'compact': compact,
     'keepHeaderHidden': keepHeaderHidden,
     'autoUpdate': autoUpdate,
     'setupDefaults': setupDefaults.toJson(),
@@ -1015,6 +1030,7 @@ class DeviceSettings {
           ?? MinimapPosition.bottomRight,
       zoomGaugePosition: ZoomGaugePosition.values.where((value) =>
         value.name == json['zoomGaugePosition']).firstOrNull,
+      compact: json['compact'] == true,
       keepHeaderHidden: json['keepHeaderHidden'] == true,
       autoUpdate: json['autoUpdate'] is bool ? json['autoUpdate'] as bool : true,
       setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),

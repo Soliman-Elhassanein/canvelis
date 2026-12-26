@@ -14,6 +14,7 @@ import '../theme/brand.dart';
 class CanvasMinimapOverlay extends StatefulWidget {
   const CanvasMinimapOverlay({
     super.key,
+    this.compactPanelKey,
     required this.viewportWidth,
     required this.viewportHeight,
     required this.corner,
@@ -64,6 +65,7 @@ class CanvasMinimapOverlay extends StatefulWidget {
     return panel.width / math.max(120.0, panel.height - _semiHeaderHeight);
   }
 
+  final Key? compactPanelKey;
   final double viewportWidth;
   final double viewportHeight;
   final Alignment corner;
@@ -296,7 +298,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
         child: Semantics(
           container: true,
           label: 'Canvas minimap, tap to jump or slide to pan',
-          child: Listener(onPointerSignal: widget.onSignal, child: Container(
+          child: Listener(key: widget.compactPanelKey, onPointerSignal: widget.onSignal, child: Container(
             key: const ValueKey('minimap-card'),
             width: cardSize.width,
             height: cardSize.height,
@@ -371,7 +373,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
       child: Stack(
         alignment: Alignment.center,
         children: [
-          Positioned.fill(
+          if (widget.compactPanelKey == null) Positioned.fill(
             child: GestureDetector(
               key: const ValueKey('minimap-scrim'),
               behavior: HitTestBehavior.opaque,
@@ -379,7 +381,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
               child: ColoredBox(color: Colors.black.withValues(alpha: 0.28)),
             ),
           ),
-          Listener(onPointerSignal: widget.onSignal, child: Material(
+          Listener(key: widget.compactPanelKey, onPointerSignal: widget.onSignal, child: Material(
             key: const ValueKey('minimap-expanded-card'),
             color: BrandTokens.of(context).surface,
             surfaceTintColor: Colors.transparent,

@@ -98,6 +98,7 @@ class CanvasNavigation {
   }) => GaugeSlot(
     layout: layout,
     child: _host.quiet(DepthGauge(
+      key: layout.compact ? _host.compactPanelKey : null,
       height: layout.gaugeHeight,
       readout: _host.engine.zoomReadout(),
       gauge: gauge,
@@ -105,7 +106,7 @@ class CanvasNavigation {
       pageCount: _host.space.pages && _host.space.pageCount > 0 ? _host.space.pageCount : null,
       activePage: _host.space.activePage,
       canViewBack: _host.controller.canViewBack,
-      minimapOpen: _host.settings.minimapVisible,
+      minimapOpen: layout.minimapVisible,
       zoomLocked: lockZoom,
       labelsOnLeft: !layout.gaugeOnLeft,
       onJumpBookmark: onJumpBookmark,

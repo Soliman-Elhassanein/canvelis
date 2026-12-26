@@ -36,6 +36,7 @@ void main() {
     EdgeInsets padding = EdgeInsets.zero,
     double textScale = 1,
     bool boldText = false,
+    bool pages = false,
     double uiScale = 1,
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -43,7 +44,11 @@ void main() {
     addTearDown(tester.view.reset);
     saved = settings;
     await tester.pumpWidget(const SizedBox.shrink());
-    core.loadScene(seed: BigInt.zero, strokes: 0);
+    if (pages) {
+      core.newConfiguredCanvas(config: const CanvasSetupDefaults(spaceKind: core.SpaceKind.pages).toNewCanvasConfig());
+    } else {
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+    }
     await tester.pumpWidget(MaterialApp(
       theme: CanvelisTheme.light(),
       builder: (context, child) => MediaQuery(
@@ -72,6 +77,204 @@ void main() {
       .opacity;
   const desktop = Size(1440, 900);
   const phone = Size(375, 740);
+
+  const compact = DeviceSettings(compact: true, penPopupShown: true, seenHints: quietHints);
+
+  testWidgets('compact targets stay reachable along every edge at both scale limits', (tester) async {
+    for (final side in ToolPosition.values) {
+      for (final scale in [minUiScale, 1.0, maxUiScale]) {
+        await open(tester, const Size(375, 812), compact.copyWith(defaultToolPosition: side),
+            direction: TextDirection.rtl, uiScale: scale);
+        for (final label in ['Tools, Pen', 'Eraser', 'Undo', 'Redo', 'Full layout']) {
+          final target = find.byTooltip(label);
+          final box = tester.renderObject<RenderBox>(target);
+          final rect = Rect.fromPoints(box.localToGlobal(Offset.zero), box.localToGlobal(box.size.bottomRight(Offset.zero)));
+          expect(rect.shortestSide, greaterThanOrEqualTo(43.999));
+          expect(rect.intersect(const Rect.fromLTWH(0, 0, 375, 812)), rect);
+        }
+        await tester.tap(find.byTooltip('Full layout'));
+        await tester.pump();
+        expect(find.byType(CanvasDock), findsOneWidget);
+      }
+    }
+  });
+
+  testWidgets('compact tools, eraser return, panels and Escape focus', (tester) async {
+    await open(tester, const Size(375, 812), compact, onBack: () {});
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pump();
+    }
+    final tools = find.byTooltip(RegExp('^Tools, '));
+    for (final tool in ['Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand', 'Pen']) {
+      await tap(tools);
+      await tap(find.byTooltip(tool).last);
+      expect(find.byTooltip('Tools, $tool'), findsOneWidget);
+    }
+    await tap(find.byTooltip('Eraser'));
+    expect(find.byTooltip('Tools, Eraser'), findsOneWidget);
+    await tap(find.byTooltip('Eraser'));
+    expect(find.byTooltip('Tools, Pen'), findsOneWidget);
+    await tap(find.byTooltip(RegExp('^Color and width')));
+    expect(find.byType(DrawingStylePopover), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(DrawingStylePopover), findsNothing);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Compact tools');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    for (final label in ['Back', 'Canvas', 'Settings', 'Map', 'Zoom gauge', 'Bookmarks', 'More options']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tap(find.text('More options'));
+    expect(find.byType(DockMoreOptionsPopover), findsOneWidget);
+  });
+
+  testWidgets('compact navigation opens even when map and gauge were disabled', (tester) async {
+    await open(tester, const Size(375, 812), compact.copyWith(minimapVisible: false,
+        zoomGaugePosition: ZoomGaugePosition.off), pages: true);
+    for (final (name, target) in [
+      ('Map', find.byKey(const ValueKey('minimap-expand'))),
+      ('Zoom gauge', find.byKey(const ValueKey('gauge-add-flag'))),
+      ('Pages', find.text('Pages')),
+      ('Bookmarks', find.text('Bookmarks')),
+      ('Settings', find.text('Layout')),
+    ]) {
+      await tester.tap(find.byTooltip('Tools, Pen'));
+      await tester.pump();
+      await tester.tap(find.text(name));
+      await tester.pump();
+      expect(target, findsWidgets, reason: name);
+      if (name == 'Map') {
+        await tester.tap(target);
+        await tester.pump();
+        expect(find.byKey(const ValueKey('minimap-expanded-card')), findsOneWidget);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(target, findsNothing);
+    }
+  });
+
+  testWidgets('compact style and tool choices fit beside a side dock', (tester) async {
+    for (final scale in [maxUiScale, minUiScale]) {
+      await open(tester, const Size(375, 812), compact.copyWith(defaultToolPosition: ToolPosition.right), uiScale: scale);
+      await tester.tap(find.byTooltip(RegExp('^Color and width')));
+      await tester.pump();
+      expect(find.byType(DrawingStylePopover), findsOneWidget);
+      await tester.tap(find.byTooltip('Close presets'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Tools, Pen'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(find.byTooltip('Tools, Highlighter'), findsOneWidget);
+    }
+  });
+
+  testWidgets('compact draws on first press through the dock without activating controls', (tester) async {
+    for (final side in ToolPosition.values) {
+      await open(tester, const Size(375, 812), compact.copyWith(defaultToolPosition: side));
+      await tester.tap(find.byTooltip('Tools, Pen'));
+      await tester.pump();
+      final vertical = side == ToolPosition.left || side == ToolPosition.right;
+      final first = tester.getCenter(find.byTooltip('Tools, Pen'));
+      final last = tester.getCenter(find.byTooltip('Full layout'));
+      final axis = vertical ? const Offset(0, 40) : const Offset(40, 0);
+      final gesture = await tester.startGesture(first - axis, kind: PointerDeviceKind.stylus);
+      await tester.pump();
+      expect(find.text('Tools'), findsNothing);
+      for (final at in [first, tester.getCenter(find.byTooltip('Eraser').first), last, last + axis]) {
+        await gesture.moveTo(at);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pump();
+      await tester.pump();
+      expect(core.debugSessionStats().strokeCount, BigInt.one, reason: side.name);
+      expect(find.byTooltip('Tools, Pen'), findsOneWidget);
+      await tester.tap(find.byTooltip('Undo'));
+      await tester.pump();
+      expect(core.debugSessionStats().strokeCount, BigInt.zero);
+      await tester.tap(find.byTooltip('Redo'));
+      await tester.pump();
+      expect(core.debugSessionStats().strokeCount, BigInt.one);
+    }
+  });
+
+  testWidgets('compact selection slides to the last action and back', (tester) async {
+    var deleted = false;
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Scaffold(body: SizedBox(
+      width: 216, height: 56, child: SelectionActionBar(
+        compact: true, count: 1, onFloat: () {}, onRename: () {}, onClone: () {},
+        onCut: () {}, onCopy: () {}, onDelete: () => deleted = true, onLayer: (_) {},
+      ),
+    ))));
+    expect(find.byTooltip('Delete (Del)').hitTestable(), findsNothing);
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('Next actions'));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byTooltip('Delete (Del)'));
+    expect(deleted, isTrue);
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('Previous actions'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.byTooltip('Float on screen').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('View restores both corners and Compact keeps the picker and pens', (tester) async {
+    await open(tester, const Size(375, 812), compact.copyWith(compact: false, keepHeaderHidden: true), onBack: () {});
+    Future<void> press(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pump();
+      await tester.tap(target);
+      await tester.pump();
+    }
+    await press(find.byTooltip('More'));
+    await press(find.byKey(const ValueKey('Layout')));
+    await press(find.text('Compact'));
+    expect(saved.layout, CanvasLayout.compact);
+    await press(find.byTooltip('Eraser'));
+    await press(find.byTooltip(RegExp('^Color and width')));
+    expect(find.byTooltip('Tools, Eraser'), findsOneWidget);
+    for (final kind in PenKind.values) {
+      expect(find.text(kind.label), findsOneWidget);
+    }
+    await press(find.byKey(const ValueKey('add-color')));
+    expect(find.byTooltip('Pick from canvas'), findsOneWidget);
+    await press(find.byTooltip('Full layout'));
+    expect(saved.layout, CanvasLayout.hideHeader);
+    expect(find.byTooltip('Back'), findsOneWidget);
+    expect(find.byTooltip('More'), findsOneWidget);
+  });
+
+  testWidgets('compact map, gauge and tool menu share the active panel slot', (tester) async {
+    await open(tester, const Size(375, 812), compact.copyWith(defaultToolPosition: ToolPosition.left),
+        uiScale: maxUiScale, direction: TextDirection.rtl);
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pump();
+      await tester.tap(target);
+      await tester.pump();
+    }
+    final tools = find.byTooltip('Tools, Pen');
+    await tap(tools);
+    for (final name in ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand']) {
+      expect(find.text(name).hitTestable(), findsOneWidget);
+    }
+    await tap(find.text('Zoom gauge'));
+    await tap(find.byKey(const ValueKey('gauge-minimap-handle')));
+    await tap(find.byKey(const ValueKey('minimap-expand')));
+    await tap(tools);
+    await tap(find.text('Settings'));
+    await tap(find.byTooltip('Full layout'));
+    expect(find.byType(CanvasDock), findsOneWidget);
+    expect(find.byKey(const ValueKey('minimap-expanded-card')), findsNothing);
+  });
 
   testWidgets('the bottom dock puts Hand after Text at phone, tablet and desktop sizes', (tester) async {
     for (final size in const [Size(320, 640), phone, Size(430, 932), Size(820, 1180), Size(1280, 800), desktop]) {

@@ -1103,6 +1103,7 @@ class CanvasEmbeds {
     key: const ValueKey('floating-layer'),
     child: FloatingLayer(
       key: actions.layerKey,
+      compactScale: _layout.compact ? _layout.actionScale : null,
       embeds: actions.floating,
       area: actions.area,
       phone: actions.phone,
