@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   late List<int?> picks;
   late bool failed;
-  Future<void> start(WidgetTester tester, {List<Rect>? blocked = const []}) async {
+  Future<void> start(WidgetTester tester, {bool missingBoundary = false}) async {
     picks = [];
     failed = false;
     tester.view.devicePixelRatio = 2;
@@ -17,7 +17,7 @@ void main() {
       RepaintBoundary(key: key, child: const ColoredBox(color: Color(0xFF113355), child: Stack(children: [
         Positioned(left: 50.5, top: 30, width: 0.5, height: 100, child: ColoredBox(color: Color(0xFFABCDEF))),
       ]))),
-      CanvasPicker(boundary: key, unreadable: () => blocked, finish: picks.add, failed: () {
+      CanvasPicker(boundary: missingBoundary ? GlobalKey() : key, prepared: true, finish: picks.add, failed: () {
         failed = true;
         picks.add(null);
       }),
@@ -58,9 +58,9 @@ void main() {
     await mouse.removePointer();
   });
 
-  for (final action in ['Escape', 'Cancel', 'system', 'outside', 'blocked', 'failure']) {
+  for (final action in ['Escape', 'Cancel', 'system', 'outside', 'failure']) {
     testWidgets('$action discards the pick', (tester) async {
-      await start(tester, blocked: action == 'failure' ? null : [const Rect.fromLTWH(0, 0, 100, 100)]);
+      await start(tester, missingBoundary: action == 'failure');
       if (action == 'failure') {
         await tester.pump(const Duration(milliseconds: 1500));
       } else {
@@ -74,13 +74,11 @@ void main() {
             await gesture.cancel();
           case 'outside':
             await gesture.moveTo(const Offset(-1, 100));
-          case 'blocked':
-            await gesture.moveTo(const Offset(50, 80));
         }
         if (action != 'system') await gesture.up();
       }
       expect(picks, [null]);
-      expect(failed, action == 'failure' || action == 'blocked');
+      expect(failed, action == 'failure');
     });
   }
 }

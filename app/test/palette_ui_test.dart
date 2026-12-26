@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:typed_data';
+
+import 'package:canvelis/canvas/adapters/web_page.dart';
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/main.dart';
@@ -16,6 +19,31 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/pump.dart';
+
+class _Page extends WebPage {
+  _Page(super.address, this.capture);
+
+  final Future<Uint8List?> Function() capture;
+
+  @override
+  Future<Uint8List?> systemPicture() => capture();
+  @override
+  void go(String address) {}
+  @override
+  void back() {}
+  @override
+  void forward() {}
+  @override
+  void reload() {}
+  @override
+  void stop() {}
+  @override
+  void show(bool visible) {}
+  @override
+  void rest() {}
+  @override
+  void wake() {}
+}
 
 class _PickPresenter extends TilePictures {
   _PickPresenter({required this.damaged});
@@ -48,20 +76,28 @@ void main() {
   const phone = Size(375, 740);
   const settings = DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
 
-  Future<void> open(WidgetTester tester, Size size, DeviceSettings start, {_PickPresenter? presenter}) async {
+  Future<void> open(WidgetTester tester, Size size, DeviceSettings start, {_PickPresenter? presenter, VoidCallback? setup, Future<Uint8List?> Function()? capture}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
     saved = start;
     await tester.pumpWidget(const SizedBox.shrink());
     core.loadScene(seed: BigInt.zero, strokes: 0);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
+    setup?.call();
+    if (capture != null) core.addWeb(name: 'a', address: 'https://a.example/', rect: [500, 250, 450, 400]);
     await tester.pumpWidget(MaterialApp(home: CanvasScreen(
+      startPage: (address) => _Page(address, capture!),
       inkLayer: false,
       settings: start,
       presenter: presenter == null ? null : (_) => presenter,
       onUpdateSettings: (next) async => saved = next,
     )));
     await tester.pump();
+    if (capture != null) {
+      await tester.tap(find.text('Open a.example'));
+      await tester.pump();
+    }
     await tester.tap(find.byTooltip('Pen'));
     await tester.pump();
     expect(find.byType(DrawingStylePopover), findsOneWidget);
@@ -106,7 +142,7 @@ void main() {
     return int.parse('FF${preview.substring(1)}', radix: 16);
   }
 
-  testWidgets('an unready canvas allows Cancel and returns to the draft with a toast after 1500 ms', (tester) async {
+  testWidgets('an unsettled frame allows cancellation and sampling', (tester) async {
     final presenter = _PickPresenter(damaged: false);
     await open(tester, desktop, settings, presenter: presenter);
     await pick(tester, typed: '#0192ab');
@@ -120,13 +156,62 @@ void main() {
     expect(draft(tester), '#0192ab');
     await tester.tap(find.byTooltip('Pick from canvas'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 1499));
-    expect(find.text('Pick from canvas'), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 1));
-    await tester.pump();
-    expect(failure, findsOneWidget);
-    expect(draft(tester), '#0192ab');
+    await releaseSample(tester);
+    expect(failure, findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a blank visual at 1/16 zoom leaves the canvas pickable', (tester) async {
+    await open(tester, desktop, settings, setup: () {
+      core.addVisual(name: 'Blank', code: '', rect: [500, 250, 450, 400]);
+      core.zoomAt(x: 720, y: 450, factor: 1 / 16);
+    });
+    await pick(tester);
+    await releaseSample(tester);
+  });
+
+  for (final fullLength in [false, true]) {
+    testWidgets('a pinned PDF awaiting pages does not block picking at 1/16 zoom (full length: $fullLength)', (tester) async {
+      await open(tester, desktop, settings, setup: () {
+        final id = core.addPdf(name: 'Outline', original: false, link: 'outline.pdf', pages: [(0, 12)], rect: [300, 150, 540, 500])!;
+        expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+        if (fullLength) expect(core.setPdfLength(id: id, height: 9000), isTrue);
+        core.zoomAt(x: 720, y: 450, factor: 1 / 16);
+      });
+      await pick(tester);
+      await releaseSample(tester);
+    });
+  }
+
+  for (final mode in ['throws', 'missing', 'pending', 'invalid']) {
+    testWidgets('website picture ($mode) leaves the page pickable', (tester) async {
+      var requested = false;
+      await open(tester, desktop, settings, capture: () async {
+        requested = true;
+        return switch (mode) {
+          'throws' => throw StateError('unavailable'),
+          'pending' => Completer<Uint8List?>().future,
+          'invalid' => Uint8List(1),
+          _ => null,
+        };
+      });
+      await pick(tester);
+      expect(requested, isTrue);
+      if (mode == 'pending') await tester.pump(const Duration(milliseconds: 1500));
+      await releaseSample(tester);
+    });
+  }
+
+  testWidgets('resize during a drag discards late moves and release', (tester) async {
+    await open(tester, desktop, settings);
+    await pick(tester, typed: '#0192ab');
+    final drag = await tester.startGesture(const Offset(100, 220), kind: PointerDeviceKind.mouse);
+    tester.view.physicalSize = const Size(820, 900);
+    await tester.pump();
+    await drag.moveTo(const Offset(180, 250));
+    await drag.up();
+    await tester.pump();
+    expect(draft(tester), '#0192ab');
+  });
 
   testWidgets('damaged pinned and floating images allow picking once the frame settles', (tester) async {
     final presenter = _PickPresenter(damaged: true);
