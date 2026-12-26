@@ -1,4 +1,5 @@
 import 'package:canvelis/theme/zoom_route.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -13,15 +14,31 @@ Future<void> pumpUntil(WidgetTester tester, bool Function() done, {String waitin
 }
 
 Future<void> pumpUntilFound(WidgetTester tester, Finder finder) async {
-  await pumpUntil(tester, () => finder.evaluate().isNotEmpty, waitingFor: '$finder');
+  await pumpUntil(tester, () => finder.evaluate().isNotEmpty, waitingFor: finder.describeMatch(Plurality.many));
   await tester.pump(ZoomSwitcher.duration + const Duration(milliseconds: 20));
 }
 
 Future<void> pumpUntilGone(WidgetTester tester, Finder finder) =>
-    pumpUntil(tester, () => finder.evaluate().isEmpty, waitingFor: '$finder to go');
+    pumpUntil(tester, () => finder.evaluate().isEmpty, waitingFor: '${finder.describeMatch(Plurality.many)} to go');
 
 Future<void> pumpUntilExportReady(WidgetTester tester) => pumpUntil(
   tester,
   () => tester.widget<FilledButton>(find.byKey(const ValueKey('export-button'))).onPressed != null,
   waitingFor: 'the Export button',
 );
+
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+    await tester.pump(const Duration(milliseconds: 60));
+  }
+}
+
+Future<void> drawStroke(WidgetTester tester, Offset from, Offset to) async {
+  final gesture = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+  await tester.pump(const Duration(milliseconds: 16));
+  await gesture.moveTo(to);
+  await tester.pump(const Duration(milliseconds: 16));
+  await gesture.up();
+  await settle(tester);
+}

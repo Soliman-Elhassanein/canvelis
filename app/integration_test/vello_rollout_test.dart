@@ -14,14 +14,13 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/pump.dart';
+import 'vello_parity.dart';
 
-final _boundary = GlobalKey();
 const _clear = Rect.fromLTRB(20, 345, 220, 510);
 
 String _fnv1aHex(Uint8List bytes) {
@@ -45,14 +44,6 @@ void _drawSyntheticStrokes({int count = 32, int startId = 1, double yBase = 365}
   }
 }
 
-Future<ByteData> _captureScreen(WidgetTester tester) async {
-  final boundary = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-  final image = await boundary.toImage(pixelRatio: tester.view.devicePixelRatio);
-  final bytes = (await image.toByteData())!;
-  image.dispose();
-  return bytes;
-}
-
 Future<({int inkPixels, int insideFarPixels, int farPixels, int strayPixels, int maxGap})> _compareRegion(
   WidgetTester tester,
   TilePictures pictures,
@@ -62,7 +53,7 @@ Future<({int inkPixels, int insideFarPixels, int farPixels, int strayPixels, int
   final ratio = tester.view.devicePixelRatio;
   final width = (size.width * ratio).round();
   final height = (size.height * ratio).round();
-  final shown = await _captureScreen(tester);
+  final shown = await screenPixels(ratio);
   final recorder = ui.PictureRecorder();
   final reference = pictures.createExportPresenter(decoded: pictures.embeds)..viewport = size;
   try {
@@ -182,10 +173,7 @@ void main() {
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
         _drawSyntheticStrokes(count: 32, startId: 1);
 
-        await tester.pumpWidget(Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-        ));
+        await tester.pumpWidget(appAt(size));
         await tester.pump();
 
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
@@ -351,13 +339,10 @@ void main() {
 
         await tester.pumpWidget(Align(
           alignment: Alignment.topLeft,
-          child: RepaintBoundary(
-            key: _boundary,
-            child: SizedBox(
-              width: 800,
-              height: 700,
-              child: SpikeApp(autosave: session.autosave, canvasPath: cnvlPath),
-            ),
+          child: SizedBox(
+            width: 800,
+            height: 700,
+            child: SpikeApp(autosave: session.autosave, canvasPath: cnvlPath),
           ),
         ));
         await tester.pump(const Duration(milliseconds: 50));

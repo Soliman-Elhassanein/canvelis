@@ -83,10 +83,6 @@ pub fn image_bytes(width: u32, height: u32) -> Option<u64> {
     u64::from(width).checked_mul(u64::from(height))?.checked_mul(4)
 }
 
-pub fn target_bytes(width: u32, height: u32) -> Option<u64> {
-    image_bytes(width, height)?.checked_mul(SLOTS as u64 + 1)
-}
-
 #[derive(Default, Debug)]
 pub struct Residency {
     bytes: u64,
@@ -390,6 +386,18 @@ type Target = unsupported::Target;
 mod tests {
     use super::*;
 
+    fn draw_every_slot(global: &mut Residency, size: (u32, u32), budget: u64) -> Result<(), Refusal> {
+        let bytes = image_bytes(size.0, size.1).unwrap();
+        let mut target = TargetResidency::default();
+        let mut live = [0; SLOTS];
+        for slot in 0..SLOTS {
+            target.begin_draw(global, slot, size, false, slot > 0, budget)?;
+            live[slot] = bytes;
+            target.sync_after_draw(global, live, bytes);
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_surface_that_only_inherits_its_alpha_is_used() {
         use wgpu::CompositeAlphaMode::{Inherit, Opaque, PreMultiplied};
@@ -414,8 +422,10 @@ mod tests {
 
         let mobile_high = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 16384, 8 << 30, true);
         assert_eq!(mobile_high.max_side, 4096);
-        let (width, height, lanes) = (2800, 1840, 2);
-        assert!(target_bytes(width, height).unwrap() * lanes <= mobile_high.budget_bytes);
+        let mut global = Residency::default();
+        for _ in 0..2 {
+            assert_eq!(draw_every_slot(&mut global, (2800, 1840), mobile_high.budget_bytes), Ok(()));
+        }
 
         let mobile_low = Limits::of_platform(wgpu::DeviceType::IntegratedGpu, 4096, 512 << 20, true);
         assert_eq!(mobile_low.max_side, 4096);
@@ -444,7 +454,10 @@ mod tests {
         ] {
             let limits = Limits::of_platform(kind, 16384, memory, mobile);
             assert!(width <= limits.max_side && height <= limits.max_side);
-            assert!(target_bytes(width, height).unwrap() * 2 <= limits.budget_bytes, "{width}x{height}");
+            let mut global = Residency::default();
+            for _ in 0..2 {
+                assert_eq!(draw_every_slot(&mut global, (width, height), limits.budget_bytes), Ok(()), "{width}x{height}");
+            }
         }
         for (kind, bytes) in [(DiscreteGpu, 256 << 20), (IntegratedGpu, 160 << 20)] {
             assert_eq!(Limits::of_platform(kind, 16384, 0, false).budget_bytes, bytes, "unknown memory");
@@ -519,7 +532,7 @@ mod tests {
     #[test]
     fn a_window_that_fills_the_budget_can_be_resized_step_by_step() {
         let sizes = [(3456, 2234), (3455, 2234), (3456, 2235), (1200, 800), (3456, 2235)];
-        let budget = target_bytes(3456, 2235).unwrap();
+        let budget = image_bytes(3456, 2235).unwrap() * (SLOTS as u64 + 1);
         let mut global = Residency::default();
         let mut main = TargetResidency::default();
         let mut slots = [(0, 0); SLOTS];

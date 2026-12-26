@@ -24,6 +24,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
+import 'support/app_folders.dart';
+import 'support/pictures.dart';
 import 'support/pump.dart';
 
 class _TestSink implements InputSink {
@@ -95,26 +97,6 @@ int _rgbAt(ByteData data, int width, int x, int y) {
   return (data.getUint8(i) << 16) | (data.getUint8(i + 1) << 8) | data.getUint8(i + 2);
 }
 
-Future<Uint8List> _samplePngBytes() async {
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder, const ui.Rect.fromLTWH(0, 0, 16, 16));
-  canvas.drawRect(
-    const ui.Rect.fromLTWH(0, 0, 16, 16),
-    ui.Paint()..color = const ui.Color(0xFF2E5C9A),
-  );
-  canvas.drawCircle(
-    const ui.Offset(8, 8),
-    5,
-    ui.Paint()..color = const ui.Color(0xFFF5C518),
-  );
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(16, 16);
-  final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-  image.dispose();
-  picture.dispose();
-  return bytes.buffer.asUint8List();
-}
-
 Future<T> _onLinux<T>(Future<T> Function() body) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.linux;
   try {
@@ -142,26 +124,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
 
-  late Directory temp;
-  late Directory canvasDir;
-  late Directory settingsDir;
-  late Directory cacheDir;
-  late Directory journalDir;
-
-  setUp(() async {
-    temp = await Directory.systemTemp.createTemp('canvelis-pages-ui-');
-    canvasDir = Directory('${temp.path}/Canvases')..createSync();
-    settingsDir = Directory('${temp.path}/settings')..createSync();
-    cacheDir = Directory('${temp.path}/cache')..createSync();
-    journalDir = Directory('${temp.path}/journal')..createSync();
-    addTearDown(() async {
-      if (temp.existsSync()) await temp.delete(recursive: true);
-    });
-    core.loadScene(seed: BigInt.zero, strokes: 0);
-  });
+  final folders = useAppFolders();
 
   test('CanvasSetupDefaults persists in SettingsStore and clamps invalid JSON values', () async {
-    final store = SettingsStore(directory: settingsDir.path);
+    final store = SettingsStore(directory: folders.settings.path);
     final initial = await store.load();
     expect(initial.setupDefaults.spaceKind, core.SpaceKind.pages);
     expect(initial.setupDefaults.pagePreset, PageSizePreset.a4);
@@ -188,7 +154,7 @@ void main() {
     );
     await store.save(initial.copyWith(setupDefaults: updatedDefaults));
 
-    final reloaded = await SettingsStore(directory: settingsDir.path).load();
+    final reloaded = await SettingsStore(directory: folders.settings.path).load();
     expect(reloaded.setupDefaults, updatedDefaults);
     expect(DrawingPresets.pen.colors.any((c) => c.$1 == 'White' && c.$2 == DrawingPresets.whiteInk), isTrue);
 
@@ -409,10 +375,10 @@ void main() {
       ),
     );
     core.addPage(afterActive: false);
-    final path = '${canvasDir.path}/Notebook.cnvl';
+    final path = '${folders.canvases.path}/Notebook.cnvl';
     File(path).writeAsBytesSync(await core.saveDocument(canvasId: LocalStore.newCanvasId()), flush: true);
 
-    final cache = PreviewCache(cacheDirectory: cacheDir.path);
+    final cache = PreviewCache(cacheDirectory: folders.cache.path);
     final first = await cache.getPreview(path);
     expect(first.status, PreviewStatus.ready);
     expect(first.spaceKind, core.SpaceKind.pages);
@@ -437,13 +403,13 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    final pngBytes = (await tester.runAsync(_samplePngBytes))!;
-    final validPng = File('${temp.path}/cover.png')..writeAsBytesSync(pngBytes, flush: true);
-    final invalidImg = File('${temp.path}/not_image.png')..writeAsStringSync('not a png', flush: true);
+    final pngBytes = (await tester.runAsync(coverPng))!;
+    final validPng = File('${folders.root.path}/cover.png')..writeAsBytesSync(pngBytes, flush: true);
+    final invalidImg = File('${folders.root.path}/not_image.png')..writeAsStringSync('not a png', flush: true);
     var nextPickedPath = invalidImg.path;
 
-    final store = SettingsStore(directory: settingsDir.path);
-    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
+    final store = SettingsStore(directory: folders.settings.path);
+    final settings = DeviceSettings(canvasFolder: folders.canvases.path, penPopupShown: true, seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
     await tester.runAsync(() => store.save(settings));
 
     Future<void> pumpApp(DeviceSettings loaded) async {
@@ -451,9 +417,9 @@ void main() {
         key: UniqueKey(),
         initialSettings: loaded,
         settingsStore: store,
-        previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+        previewCache: PreviewCache(cacheDirectory: folders.cache.path),
         trashStore: TrashStore(),
-        journalDirectory: journalDir.path,
+        journalDirectory: folders.journal.path,
         inkLayer: false,
         pickImageFile: () async => nextPickedPath,
       ));
@@ -537,7 +503,7 @@ void main() {
     expect(info.defaultPaper.pattern, core.PaperPattern.grid);
 
     await _closeCanvas(tester);
-    final reloaded = (await tester.runAsync(() => SettingsStore(directory: settingsDir.path).load()))!;
+    final reloaded = (await tester.runAsync(() => SettingsStore(directory: folders.settings.path).load()))!;
     await pumpApp(reloaded);
     await tester.tap(find.text('New canvas'));
     await pumpUntilFound(tester, find.byType(CanvasScreen));
@@ -559,16 +525,16 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    final store = SettingsStore(directory: settingsDir.path);
-    final settings = DeviceSettings(canvasFolder: canvasDir.path, penPopupShown: true, seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
+    final store = SettingsStore(directory: folders.settings.path);
+    final settings = DeviceSettings(canvasFolder: folders.canvases.path, penPopupShown: true, seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
     await tester.runAsync(() => store.save(settings));
 
     await tester.pumpWidget(CanvelisApp(
       initialSettings: settings,
       settingsStore: store,
-      previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+      previewCache: PreviewCache(cacheDirectory: folders.cache.path),
       trashStore: TrashStore(),
-      journalDirectory: journalDir.path,
+      journalDirectory: folders.journal.path,
       inkLayer: false,
     ));
     await pumpUntilFound(tester, find.byType(CanvasesScreen));
@@ -870,9 +836,9 @@ void main() {
       Size(1440, 900),
     ];
 
-    final store = SettingsStore(directory: settingsDir.path);
+    final store = SettingsStore(directory: folders.settings.path);
     final settings = DeviceSettings(
-      canvasFolder: canvasDir.path,
+      canvasFolder: folders.canvases.path,
       penPopupShown: true,
       seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
     );
@@ -885,9 +851,9 @@ void main() {
         key: UniqueKey(),
         initialSettings: settings,
         settingsStore: store,
-        previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+        previewCache: PreviewCache(cacheDirectory: folders.cache.path),
         trashStore: TrashStore(),
-        journalDirectory: journalDir.path,
+        journalDirectory: folders.journal.path,
         inkLayer: false,
       ));
       await pumpUntilFound(tester, find.byType(CanvasesScreen));
@@ -919,9 +885,9 @@ void main() {
           key: UniqueKey(),
           initialSettings: settings.copyWith(defaultToolPosition: dockPos),
           settingsStore: store,
-          previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+          previewCache: PreviewCache(cacheDirectory: folders.cache.path),
           trashStore: TrashStore(),
-          journalDirectory: journalDir.path,
+          journalDirectory: folders.journal.path,
           inkLayer: false,
         ));
         await pumpUntilFound(tester, find.byType(CanvasesScreen));
@@ -993,9 +959,9 @@ void main() {
       Size(820, 1180),
       Size(1440, 900),
     ];
-    final store = SettingsStore(directory: settingsDir.path);
+    final store = SettingsStore(directory: folders.settings.path);
     final settings = DeviceSettings(
-      canvasFolder: canvasDir.path,
+      canvasFolder: folders.canvases.path,
       penPopupShown: true,
       seenHints: const {'penMenuHint', 'highlighterMenuHint', 'pinchExit'},
     );
@@ -1007,9 +973,9 @@ void main() {
         key: UniqueKey(),
         initialSettings: settings,
         settingsStore: store,
-        previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+        previewCache: PreviewCache(cacheDirectory: folders.cache.path),
         trashStore: TrashStore(),
-        journalDirectory: journalDir.path,
+        journalDirectory: folders.journal.path,
         inkLayer: false,
       ));
       await pumpUntilFound(tester, find.byType(CanvasesScreen));

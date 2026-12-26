@@ -372,13 +372,14 @@ void main() {
     final step = 240 / 200 / math.ln10;
     for (final size in const [Size(375, 740), Size(820, 1180), Size(1440, 900)]) {
       tester.view.physicalSize = size;
-      core.loadScene(seed: BigInt.zero, strokes: 0);
+      core.newConfiguredCanvas(config: CanvasSetupDefaults(
+        spaceKind: core.SpaceKind.infinite, infiniteZoom: false,
+      ).toNewCanvasConfig());
       await tester.pumpWidget(MaterialApp(home: CanvasScreen(key: ValueKey(size), inkLayer: false)));
       await tester.pump();
       core.pointerDown(id: BigInt.one, x: 60, y: 200, tUs: BigInt.zero);
       core.pointerMove(id: BigInt.one, x: 300, y: 500, tUs: BigInt.from(1000));
       core.pointerUp(id: BigInt.one, tUs: BigInt.from(2000));
-      expect(core.setInfiniteZoom(enable: false), isNull);
       expect(core.saveBookmark(name: 'Pin'), isNull);
       await tester.pump();
 

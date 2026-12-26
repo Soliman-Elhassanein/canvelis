@@ -37,20 +37,18 @@ void _start(core.SpaceKind kind) {
 
 Future<core.IntakeItem> _fixture(String name) async {
   var bytes = await File('test/fixtures/embeds/clean/$name').readAsBytes();
-  final codec = await ui.instantiateImageCodec(bytes,
-      targetHeight: name == 'tall.png' ? 4096 : null);
-  final image = (await codec.getNextFrame()).image;
-  codec.dispose();
-  try {
-    if (name == 'tall.png') {
-      bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
-    }
-    return (await core.fixtureImage(bytes: bytes, width: image.width,
-        height: image.height, jpeg: name.endsWith('.jpg')))!;
-  } finally {
+  if (name == 'tall.png') {
+    final codec = await ui.instantiateImageCodec(bytes, targetHeight: 4096);
+    final image = (await codec.getNextFrame()).image;
+    codec.dispose();
+    bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
     image.dispose();
   }
+  return _intake(bytes, core.beginAddImages());
 }
+
+Future<core.IntakeItem> _intake(Uint8List bytes, core.AddTicket ticket) async =>
+    (await core.intakeBytes(bytes: bytes, budgetLeft: core.addBudget(ticket: ticket))).item!;
 
 List<core.EmbedFrame> _visible(core.FrameOut frame) => [
   ...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds,
@@ -486,8 +484,8 @@ Uint8List _fiveMiB(int seed) {
     png..add(word(data.length))..add(type.codeUnits)..add(data)..add(word(crc ^ 0xffffffff));
   }
   chunk('IHDR', [...word(width), ...word(height), 8, 6, 0, 0, 0]);
-  chunk('IDAT', ZLibCodec(level: 0).encode(pixels));
-  chunk('paDd', Uint8List(5 * 1024 * 1024 - png.length - 24));
+  final packed = ZLibCodec(level: 0).encode(pixels);
+  chunk('IDAT', [...packed, ...Uint8List(5 * 1024 * 1024 - png.length - 24 - packed.length)]);
   chunk('IEND', const []);
   return png.takeBytes();
 }
@@ -495,10 +493,8 @@ Uint8List _fiveMiB(int seed) {
 Future<List<int>> _fill(int round) async {
   final ids = <int>[];
   for (var i = 0; i < 20; i++) {
-    final item = await core.fixtureImage(bytes: _fiveMiB(round * 20 + i),
-        width: 1280, height: 1023, jpeg: false);
     final ticket = core.beginAddImages(at: (160.0 + (i % 5) * 120, 150.0 + (i ~/ 5) * 100));
-    ids.add(core.addImages(ticket: ticket, items: [item!]).added.single);
+    ids.add(core.addImages(ticket: ticket, items: [await _intake(_fiveMiB(round * 20 + i), ticket)]).added.single);
   }
   expect(core.addBudget(ticket: core.beginAddImages()).bytesLeft, 0);
   expect(_frame().pinnedEmbeds, hasLength(20));

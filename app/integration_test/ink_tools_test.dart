@@ -213,6 +213,8 @@ void main() {
       expect(toolbar.left, greaterThanOrEqualTo(0));
       expect(toolbar.right, lessThanOrEqualTo(size.width));
       for (final tip in ['Pen', 'Eraser', 'Hand', 'Undo', 'Redo']) {
+        await tester.ensureVisible(find.byTooltip(tip));
+        await tester.pump();
         final rect = tester.getRect(find.byTooltip(tip));
         expect(rect.width, greaterThanOrEqualTo(40), reason: '$tip tap target');
         expect(toolbar.contains(rect.center), isTrue, reason: '$tip inside the toolbar');
