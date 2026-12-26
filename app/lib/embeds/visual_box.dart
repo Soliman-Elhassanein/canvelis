@@ -143,6 +143,7 @@ class _VisualInputState extends State<_VisualInput> {
   int get id => widget.box.id;
   bool get floating => widget.box.still != null;
   int? _finger;
+  final _drawing = <int, PointerDownEvent?>{};
   bool _onCanvas = false;
   Offset? _last;
 
@@ -214,10 +215,16 @@ class _VisualInputState extends State<_VisualInput> {
       windows.touching = id;
       _finger = event.pointer;
       _onCanvas = false;
+    } else if (floating && event.kind == PointerDeviceKind.touch) {
+      _drawing[event.pointer] = event;
     }
   }
 
   void _lift(PointerEvent event) {
+    if (_drawing.containsKey(event.pointer)) {
+      if (_drawing.remove(event.pointer) == null) windows.canvasInput(event, draw: true);
+      return;
+    }
     if (_finger != event.pointer) return;
     _finger = null;
     if (_onCanvas && event is PointerUpEvent) _measure(event.position);
@@ -225,6 +232,16 @@ class _VisualInputState extends State<_VisualInput> {
   }
 
   void _move(PointerMoveEvent event) {
+    if (_drawing.containsKey(event.pointer)) {
+      final down = _drawing[event.pointer];
+      if (down != null) {
+        if ((event.position - down.position).distance <= kTouchSlop) return;
+        _drawing[event.pointer] = null;
+        windows.canvasInput(down, draw: true);
+      }
+      windows.canvasInput(event, draw: true);
+      return;
+    }
     if (_finger != event.pointer) return;
     if (!_onCanvas && _scroll(-event.localDelta.dy)) return;
     _onCanvas = true;

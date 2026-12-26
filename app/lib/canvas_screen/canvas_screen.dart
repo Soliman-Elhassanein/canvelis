@@ -181,10 +181,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     closeInspector: _closeInspector,
     startPage: widget.startPage,
     startVisual: widget.startVisual,
-    canvasInput: (event) {
+    canvasInput: (event, {draw = false}) {
       final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
       final local = event.transformed(Matrix4.inverted(canvas.getTransformTo(null)));
-      if (local is PointerSignalEvent) {
+      if (draw) {
+        _pointers.drawFromVisual(local);
+      } else if (local is PointerSignalEvent) {
         _pointers.signal(local);
       } else if (local is PointerMoveEvent) {
         if (!_host.input.lockPan) {

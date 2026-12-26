@@ -53,7 +53,7 @@ class VisualWindows {
   Future<void>? _stopped;
 
   final bool Function() hand;
-  final void Function(PointerEvent) canvasInput;
+  final void Function(PointerEvent, {bool draw}) canvasInput;
   final _codes = <int, (String, String)>{};
   _View? _measuring;
   double _pending = 0;
