@@ -52,6 +52,9 @@ impl Session {
             .styled(style)
             .smoothed(self.tools.smoothing);
         if self.tools.tool == Tool::Draw { stroke = stroke.with_pen(self.tools.pen_kind); }
+        if self.tools.tool == Tool::Shape && self.tools.shape_dashed {
+            stroke = stroke.with_pen(canvas_model::stroke::PenKind::Dashed);
+        }
         let shape = (self.tools.tool == Tool::Shape).then_some((self.tools.shape, [0.0; 2]));
         if shape.is_none() { stroke.push(0.0, 0.0, pressure, t_us); }
         self.interaction.pen = PenState { stroke: Some((id, stroke)), page_id, shape, rough: None };
@@ -100,9 +103,10 @@ impl Session {
         let place = drawn.tile_index();
         self.record_strokes(vec![(page_id, drawn)]);
         let (camera, viewport) = (self.page_camera_for_id(page_id)?, self.view.viewport);
+        let style = stroke.style;
         let points = stroke.into_points();
         let swapped = self.scene_by_id_mut(page_id)?.edit(&camera, viewport, &[place], [0.0; 2], |old, _, _| {
-            StrokeEdit::Replace(TileStroke::new(old.style, old.group, points.clone(), old.offset, old.drawn_zoom))
+            StrokeEdit::Replace(TileStroke::new(style, old.group, points.clone(), old.offset, old.drawn_zoom))
         });
         Some(swapped.into_iter().map(|change| (page_id, change)).collect())
     }

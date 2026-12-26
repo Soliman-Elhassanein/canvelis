@@ -76,7 +76,11 @@ class CanvasDock extends StatelessWidget {
     final erasing = selectedTool == Tool.erasePart || selectedTool == Tool.eraseStroke;
     final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase stroke';
     final tools = <(Tool, DockToolKind, String, String, Color, bool)>[
-      (Tool.draw, penKind == PenKind.ballpoint ? DockToolKind.ballpoint : DockToolKind.pen, 'Pen',
+      (Tool.draw, switch (penKind) {
+        PenKind.fountain => DockToolKind.pen,
+        PenKind.ballpoint => DockToolKind.ballpoint,
+        PenKind.dashed => DockToolKind.dashed,
+      }, 'Pen',
         'Pen, ${DrawingPresets.pen.colorName(pen.$1)}, ${px(pen.$2)} px', Color(pen.$1).withValues(alpha: 1),
         selectedTool == Tool.draw),
       (Tool.highlight, DockToolKind.highlighter, 'Highlighter',
@@ -170,7 +174,7 @@ class CanvasDock extends StatelessWidget {
 }
 
 enum DockToolKind {
-  pen, ballpoint, highlighter, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, text, hand;
+  pen, ballpoint, dashed, highlighter, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, text, hand;
 
   bool get upright => this == text || this == hand;
 }
@@ -308,10 +312,17 @@ class DockToolPainter extends CustomPainter {
     }
 
     switch (kind) {
+      case DockToolKind.dashed:
       case DockToolKind.ballpoint:
         shape(Path()..addRRect(RRect.fromLTRBR(6, 28, 24, 62, const Radius.circular(3))));
         shape(Path()..moveTo(9, 27)..lineTo(13.5, 15)..lineTo(16.5, 15)..lineTo(21, 27)..close());
-        shape(Path()..addOval(Rect.fromCircle(center: const Offset(15, 10), radius: 3)));
+        if (kind == DockToolKind.dashed) {
+          for (final y in [2.0, 9.0]) {
+            shape(Path()..addRRect(RRect.fromLTRBR(13, y, 17, y + 4, const Radius.circular(2))));
+          }
+        } else {
+          shape(Path()..addOval(Rect.fromCircle(center: const Offset(15, 10), radius: 3)));
+        }
       case DockToolKind.pen:
         shape(Path()..addRRect(RRect.fromLTRBR(6, 28, 24, 62, const Radius.circular(3))));
         shape(Path()

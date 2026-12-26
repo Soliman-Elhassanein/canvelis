@@ -145,6 +145,10 @@ void main() {
         expect(tester.takeException(), isNull, reason: '$size $position');
       }
     }
+    await tester.tap(find.text('Dashed'));
+    await tester.pump();
+    expect(saved.shapeDashed, isTrue);
+    expect(saved.penKind, PenKind.fountain);
     await tester.tap(find.bySemanticsLabel('Ellipse'));
     await tester.pump();
     expect(find.byType(ShapePopover), findsNothing);
@@ -153,6 +157,29 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     semantics.dispose();
   }));
+
+  for (final size in [_phone, _tablet, _desktop]) {
+    testWidgets('chosen pen and shape samples use the desk fill at ${size.width}', (tester) => on(TargetPlatform.linux, () async {
+      await open(tester, size: size);
+      void check(String label) {
+        final button = find.ancestor(of: find.text(label), matching: find.byType(OutlinedButton));
+        final fill = tester.widget<OutlinedButton>(button).style!.backgroundColor?.resolve({});
+        expect(fill, BrandTokens.of(tester.element(button)).desk);
+      }
+      await tool(tester, 'Pen');
+      check('Fountain');
+      await tester.tap(find.text('Dashed'));
+      await tester.pump();
+      check('Dashed');
+      await tool(tester, 'Shapes');
+      await tool(tester, 'Shapes');
+      check('Solid');
+      await tester.tap(find.text('Dashed'));
+      await tester.pump();
+      check('Dashed');
+      await tester.pumpWidget(const SizedBox.shrink());
+    }));
+  }
 
   testWidgets('U takes the Shapes tool', (tester) => on(TargetPlatform.linux, () async {
     await open(tester);
@@ -333,7 +360,7 @@ void main() {
     }
   });
 
-  for (final kind in [PenKind.fountain, PenKind.ballpoint]) {
+  for (final kind in PenKind.values) {
     testWidgets('native pressure ink stays off for ${kind.name}', (tester) => on(TargetPlatform.android, () async {
       final enabled = <Object?>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, (call) async {

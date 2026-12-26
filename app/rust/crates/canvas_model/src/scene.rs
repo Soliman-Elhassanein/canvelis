@@ -1316,21 +1316,22 @@ impl Scene {
                     } else {
                         local_shields.clear();
                     }
-                    if mode == EraseMode::Stroke {
-                        local.hits(stroke.points_in(&mut scratch), &local_shields).then(Vec::new)
+                    let points = stroke.points_in(&mut scratch);
+                    let keep = |dash, piece: Vec<Point>| TileStroke::new(
+                        StrokeStyle { dash, ..stroke.style }, stroke.group, piece.into(), stroke.offset, stroke.drawn_zoom,
+                    );
+                    if let Some(dash) = stroke.style.dash {
+                        dash.erase(points, local, &local_shields, mode == EraseMode::Stroke, keep)
+                    } else if mode == EraseMode::Stroke {
+                        local.hits(points, &local_shields).then(Vec::new)
                     } else {
-                        local.cut(stroke.points_in(&mut scratch), &local_shields)
+                        local.cut_with(points, &local_shields, |piece, _, _| keep(None, piece))
                     }
                 };
                 let Some(pieces) = pieces else { index += 1; continue; };
-                let (style, group, offset, drawn_zoom) =
-                    (stroke.style, stroke.group, stroke.offset, stroke.drawn_zoom);
                 let change = Change::Splice {
                     tile: id, index, removed: vec![stroke.clone()],
-                    inserted: pieces
-                        .into_iter()
-                        .map(|piece| TileStroke::new(style, group, piece.into(), offset, drawn_zoom))
-                        .collect(),
+                    inserted: pieces,
                 };
                 index += match &change {
                     Change::Splice { inserted, .. } => inserted.len(),
@@ -1794,7 +1795,8 @@ impl Scene {
             });
         }
         if remaining > 0 {
-            let ink = self.minimap_ink(ref_origin, ref_level, ref_zoom, [ex0, ey0, ew, eh], remaining, &mut positions);
+            let candidates = self.minimap_candidates(ref_origin, ref_level, ref_zoom, [ex0, ey0, ew, eh], remaining, &mut positions);
+            let ink = Self::decimate_minimap(candidates, remaining);
             if outlines.is_empty() { return ink; }
             let mut result = Vec::with_capacity(outlines.len() + ink.len());
             let mut waiting = positions.into_iter().zip(outlines).peekable();
@@ -1808,7 +1810,7 @@ impl Scene {
         outlines
     }
 
-    fn minimap_ink(
+    fn minimap_candidates(
         &self,
         ref_origin: &CanvasPos,
         ref_level: i64,
@@ -1830,9 +1832,9 @@ impl Scene {
         let stride = total_strokes.div_ceil((max_points / 4).max(1)).max(1);
         let mut seen = 0usize;
         let mut candidates = Vec::new();
-        let mut total_points = 0usize;
         const DECIMATE_SQ: f32 = 0.004 * 0.004;
 
+        let mut dash_points = max_points;
         let mut push_stroke = |candidates: &mut Vec<MinimapStroke>, stroke: &TileStroke, scale: f64, delta: [f64; 2]| {
             let l = ((delta[0] + f64::from(stroke.bounds[0]) * scale - ex0) / ew) as f32;
             let t = ((delta[1] + f64::from(stroke.bounds[1]) * scale - ey0) / eh) as f32;
@@ -1845,42 +1847,48 @@ impl Scene {
                 return;
             }
 
-            let mut mapped = Vec::new();
-            let last_idx = stroke.point_count() - 1;
-            let mut prev: Option<[f32; 2]> = None;
-            for (i, p) in stroke.iter_points().enumerate() {
-                let nx = (((f64::from(p.x) + f64::from(stroke.offset[0])) * scale + delta[0] - ex0) / ew) as f32;
-                let ny = (((f64::from(p.y) + f64::from(stroke.offset[1])) * scale + delta[1] - ey0) / eh) as f32;
-                if !nx.is_finite() || !ny.is_finite() {
-                    continue;
-                }
-                let keep = i == 0 || i == last_idx || match prev {
-                    None => true,
-                    Some([px, py]) => (nx - px) * (nx - px) + (ny - py) * (ny - py) >= DECIMATE_SQ,
-                };
-                if keep {
-                    if i == last_idx && prev == Some([nx, ny]) && mapped.len() >= 2 {
-                        continue;
-                    }
-                    mapped.push(nx);
-                    mapped.push(ny);
-                    prev = Some([nx, ny]);
-                }
-            }
-            if mapped.is_empty() {
-                return;
-            }
             let mean_width = stroke.iter_points().map(|p| f64::from(p.width)).sum::<f64>()
                 / stroke.point_count() as f64;
             let width_norm = ((mean_width * scale / ew) as f32).clamp(0.0, 1.0);
-            total_points += mapped.len() / 2;
-            candidates.push(MinimapStroke {
-                points: mapped,
-                color: stroke.style.color,
-                is_highlighter: stroke.style.kind == BrushKind::Highlight,
-                width_norm,
-                group: stroke.group,
-            });
+            let mut add = |points: &mut dyn Iterator<Item = Point>, count: usize| {
+                let mut mapped = Vec::new();
+                let last_idx = count - 1;
+                let mut prev: Option<[f32; 2]> = None;
+                for (i, p) in points.enumerate() {
+                    let nx = (((f64::from(p.x) + f64::from(stroke.offset[0])) * scale + delta[0] - ex0) / ew) as f32;
+                    let ny = (((f64::from(p.y) + f64::from(stroke.offset[1])) * scale + delta[1] - ey0) / eh) as f32;
+                    if !nx.is_finite() || !ny.is_finite() {
+                        continue;
+                    }
+                    let keep = i == 0 || i == last_idx || match prev {
+                        None => true,
+                        Some([px, py]) => (nx - px) * (nx - px) + (ny - py) * (ny - py) >= DECIMATE_SQ,
+                    };
+                    if keep {
+                        if i == last_idx && prev == Some([nx, ny]) && mapped.len() >= 2 {
+                            continue;
+                        }
+                        mapped.push(nx);
+                        mapped.push(ny);
+                        prev = Some([nx, ny]);
+                    }
+                }
+                if mapped.is_empty() {
+                    return;
+                }
+                candidates.push(MinimapStroke {
+                    points: mapped,
+                    color: stroke.style.color,
+                    is_highlighter: stroke.style.kind == BrushKind::Highlight,
+                    width_norm,
+                    group: stroke.group,
+                });
+            };
+            if let Some(dash) = stroke.style.dash {
+                dash.preview_runs(stroke.points(), &mut dash_points, |run| add(&mut run.iter().copied(), run.len()));
+            } else {
+                add(&mut stroke.iter_points(), stroke.point_count());
+            }
         };
 
         let mut waiting = positions.iter_mut().peekable();
@@ -1912,6 +1920,11 @@ impl Scene {
                 }
             }
         }
+        candidates
+    }
+
+    fn decimate_minimap(candidates: Vec<MinimapStroke>, max_points: usize) -> Vec<MinimapStroke> {
+        let total_points = candidates.iter().map(|c| c.points.len() / 2).sum::<usize>();
         if total_points <= max_points {
             return candidates;
         }
@@ -2025,8 +2038,8 @@ mod tests {
             assert_eq!(bits(kept.iter().copied()), bits(copied.iter().copied()));
             assert!(Arc::ptr_eq(shared.points(), &kept), "the kept array is made once");
             let offset = [1.0e6, -2.5e5];
-            let stroke = TileStroke::shared(StrokeStyle { kind: BrushKind::Pen, color: 0xFF00_0000 }, 0, shared.mapped(maps[1].clone()), offset, 2.0, &mut Vec::new());
-            let copied_stroke = TileStroke::new(StrokeStyle { kind: BrushKind::Pen, color: 0xFF00_0000 }, 0, eager(&copied, maps[1].clone()).into(), offset, 2.0);
+            let stroke = TileStroke::shared(StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 }, 0, shared.mapped(maps[1].clone()), offset, 2.0, &mut Vec::new());
+            let copied_stroke = TileStroke::new(StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 }, 0, eager(&copied, maps[1].clone()).into(), offset, 2.0);
             assert_eq!(stroke.bounds.map(f32::to_bits), copied_stroke.bounds.map(f32::to_bits));
             assert_eq!(bits(stroke.iter_points()), bits(copied_stroke.iter_points()));
         }
@@ -2088,6 +2101,18 @@ mod tests {
     }
 
     #[test]
+    fn minimap_bounds_dash_runs_and_shows_the_rest_as_solid_lines() {
+        let mut scene = Scene::default();
+        let style = StrokeStyle { dash: Some(Default::default()), ..StrokeStyle::DEFAULT_PEN };
+        for group in 0..8 {
+            let points = [0., if group == 0 { 60. } else { 196_608. }].map(|x| Point { x, y: 0., width: 1. });
+            scene.insert(&Default::default(), style, group, 1., points.into());
+        }
+        let candidates = scene.minimap_candidates(&Default::default(), 0, 1., [0., 0., 200_000., 100.], 32, &mut []);
+        assert_eq!(candidates.len(), 10 + 7);
+    }
+
+    #[test]
     fn minimap_stride_jump_matches_every_nth_stroke_across_tiles() {
         let mut scene = Scene::default();
         scene.load_scene(42, 2_500);
@@ -2113,7 +2138,7 @@ mod tests {
 
     #[test]
     fn non_empty_strokes_interleaved_empty_append_undo_redo_reload_and_content_bounds() {
-        let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF11_2233 };
+        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
         let non_empty = |group: u32, x: f32, y: f32| {
             TileStroke::new(
                 style,
@@ -2226,7 +2251,7 @@ mod tests {
 
     #[test]
     fn move_tile_deduplicates_selection_and_handles_trailing_partial_and_undo() {
-        let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF11_2233 };
+        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
         let make_stroke = |group: u32, x: f32| {
             TileStroke::new(
                 style,
@@ -2412,7 +2437,7 @@ mod tests {
 
     #[test]
     fn highest_key_tracks_top_ink_and_last_embed_across_tiles_and_reload() {
-        let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF00_0000 };
+        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 };
         let stroke = |group| TileStroke::new(style, group, vec![Point { x: 0.0, y: 0.0, width: 2.0 }, Point { x: 5.0, y: 0.0, width: 2.0 }].into(), [0.0; 2], 1.0);
         let o = CanvasPos::default();
         let mut scene = Scene::from_tiles([(o.clone(), k(&[0x83]), vec![stroke(1)]), (o.clone(), k(&[0x80]), vec![stroke(2)])], Vec::new());
@@ -2438,7 +2463,7 @@ mod tests {
 
     #[test]
     fn shields_protect_hidden_ink_in_erase_pick_and_select_with_deep_zoom_and_out_of_order_tiles() {
-        let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF00_0000 };
+        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 };
         let seg = |x0: f32, y: f32, x1: f32, group: u32| TileStroke::new(
             style,
             group,
