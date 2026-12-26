@@ -267,9 +267,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       final paper = frame.infinitePaper;
       return paper != null && isDarkPaper(paper.paperColor);
     }
-    if (frame.pages.isEmpty) return false;
-    final idx = frame.activePageIndex.clamp(0, frame.pages.length - 1);
-    return isDarkPaper(frame.pages[idx].paper.paperColor);
+    final color = frame.selection?.paperColor;
+    return color != null && isDarkPaper(color);
   }
 
   void _recordTileList(List<core.VisibleTile> tiles, {required bool darkPaper}) {

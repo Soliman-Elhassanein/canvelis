@@ -7150,8 +7150,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SelectionOut dco_decode_selection_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return SelectionOut(
       outline: dco_decode_list_prim_f_32_strict(arr[0]),
       bounds: dco_decode_list_prim_f_32_strict(arr[1]),
@@ -7165,6 +7165,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasEmbed: dco_decode_bool(arr[9]),
       hasInk: dco_decode_bool(arr[10]),
       stretch: dco_decode_opt_box_autoadd_stretch(arr[11]),
+      paperColor: dco_decode_opt_box_autoadd_u_32(arr[12]),
     );
   }
 
@@ -10122,6 +10123,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_hasEmbed = sse_decode_bool(deserializer);
     var var_hasInk = sse_decode_bool(deserializer);
     var var_stretch = sse_decode_opt_box_autoadd_stretch(deserializer);
+    var var_paperColor = sse_decode_opt_box_autoadd_u_32(deserializer);
     return SelectionOut(
       outline: var_outline,
       bounds: var_bounds,
@@ -10135,6 +10137,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasEmbed: var_hasEmbed,
       hasInk: var_hasInk,
       stretch: var_stretch,
+      paperColor: var_paperColor,
     );
   }
 
@@ -12782,6 +12785,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.hasEmbed, serializer);
     sse_encode_bool(self.hasInk, serializer);
     sse_encode_opt_box_autoadd_stretch(self.stretch, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.paperColor, serializer);
   }
 
   @protected
