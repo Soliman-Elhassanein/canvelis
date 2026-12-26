@@ -60,15 +60,15 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     ScreenUpload? screenUpload,
   }) : _ink = RetainedInk(vello, onRetainedAcks),
        _ownsEmbeds = embeds == null,
-       embeds = embeds ?? EmbedImages((id) => imageAssetBytes(assetId: id)),
-       screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false)) {
+       embeds = embeds ?? EmbedImages((id) => imageAssetBytes(assetId: id), memory: composer?.memory ?? vello?.memory) {
+    this.screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false), memory: this.embeds.memory);
     this.embeds.addListener(invalidateScreen);
   }
 
   final RetainedInk _ink;
   VelloTiles? get vello => _ink.vello;
   final VelloComposer? composer;
-  final ScreenUpload screenUpload;
+  late final ScreenUpload screenUpload;
   final EmbedImages embeds;
   final bool _ownsEmbeds;
   late final texts = TextBoxes(memory: embeds.memory);
@@ -494,6 +494,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
               (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.pageWidth, embed.rect.join(',')),
             for (final embed in frame.pinned) (embed.id, embed.picture, embed.textStamp, embed.selected),
           ],
+          pageText: _textImages.isEmpty ? const {} : _textImages.values.map(upload.ids.idOf).toSet(),
         ),
       );
       if (exact) {

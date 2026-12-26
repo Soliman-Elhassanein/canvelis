@@ -120,6 +120,7 @@ class RendererPolicy {
       screenUpload: ScreenUpload(
         composer?.compositor ?? const BridgeCompositor(preferGpu: false),
         frames: frames,
+        memory: memory,
       ),
       onRetainedAcks: onRetainedAcks,
     );

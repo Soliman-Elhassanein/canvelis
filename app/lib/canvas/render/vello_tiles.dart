@@ -135,6 +135,7 @@ class VelloInk {
   final Uint32List colors;
   final Uint32List fillCounts;
   final List<VelloLayer> layers;
+  late final revision = Object();
   late final Uint32List contourOffsets = _contourOffsets();
 
   Uint32List _contourOffsets() {
