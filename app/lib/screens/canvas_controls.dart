@@ -1384,7 +1384,6 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Palm rejection'),
                 subtitle: const Text('Ignore touch while your pen is active'),
-                activeThumbColor: BrandTokens.of(context).ink,
                 value: _palmRejection,
                 onChanged: (value) async {
                   setState(() => _palmRejection = value);
@@ -1398,7 +1397,6 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Finger to pan'),
                 subtitle: const Text('Drag with one finger to pan the canvas'),
-                activeThumbColor: BrandTokens.of(context).ink,
                 value: _fingerToPan,
                 onChanged: (value) async {
                   setState(() => _fingerToPan = value);
