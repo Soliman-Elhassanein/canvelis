@@ -15,6 +15,7 @@ import '../trash_store.dart';
 import '../updates/app_updates.dart';
 import '../updates/update_platform.dart';
 import '../updates/update_service.dart';
+import 'canvas_toast.dart';
 import 'canvases/breadcrumbs.dart';
 import 'canvases/preview.dart';
 import 'command_bar.dart';
@@ -46,6 +47,7 @@ class CanvasesScreen extends StatefulWidget {
     required this.onPickFolder,
     required this.onRootMissing,
     this.updates,
+    this.toasts,
     this.previewCache,
     this.trashStore,
     this.initialFolder,
@@ -62,6 +64,7 @@ class CanvasesScreen extends StatefulWidget {
   final Future<String?> Function() onPickFolder;
   final VoidCallback onRootMissing;
   final AppUpdates? updates;
+  final CanvasToasts? toasts;
   final PreviewCache? previewCache;
   final TrashStore? trashStore;
   final String? initialFolder;
@@ -72,6 +75,7 @@ class CanvasesScreen extends StatefulWidget {
 }
 
 class _CanvasesScreenState extends State<CanvasesScreen> {
+  late final _toasts = widget.toasts ?? CanvasToasts();
   final _deskFocus = FocusScopeNode(debugLabel: 'desk');
   late final PreviewCache _previews = widget.previewCache ?? PreviewCache();
   late final TrashStore _trash = widget.trashStore ?? TrashStore();
@@ -114,6 +118,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     _searchController.dispose();
     _searchFocusNode.dispose();
     _deskFocus.dispose();
+    if (widget.toasts == null) _toasts.dispose();
     super.dispose();
   }
 
@@ -138,11 +143,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     );
   }
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.maybeOf(context)
-      ?..removeCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
+  void _showMessage(String message) => _toasts.show(message);
 
   Future<void> _loadCurrentFolder({bool showSpinner = false}) async {
     final gen = ++_generation;
@@ -251,29 +252,26 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   void _showUpdateNotice() {
     final updates = widget.updates;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (updates == null || messenger == null || ModalRoute.of(context)?.isCurrent != true) return;
+    if (updates == null) return;
     final version = updates.takeUpdatedVersion();
     if (version != null) {
-      messenger.showSnackBar(SnackBar(
-        key: const Key('update-done-note'),
-        content: Text('Updated to $version'),
-        action: SnackBarAction(
-          label: "What's new",
-          onPressed: () => openUpdateTarget(releaseNotes(version).toString()),
-        ),
-      ));
+      _toasts.show(
+        'Updated to $version',
+        persistent: true,
+        enqueue: true,
+        actionLabel: "What's new",
+        onAction: () => openUpdateTarget(releaseNotes(version).toString()),
+      );
     }
     final status = updates.status.value;
     if (status is UpdateAvailable && updates.takeAvailabilityNotice(status)) {
-      messenger.showSnackBar(SnackBar(
-        key: const Key('update-available-note'),
-        content: Text('Canvelis ${status.version} is available'),
-        action: SnackBarAction(
-          label: 'Update',
-          onPressed: () => updates.installAvailable(),
-        ),
-      ));
+      _toasts.show(
+        'Canvelis ${status.version} is available',
+        persistent: true,
+        enqueue: true,
+        actionLabel: 'Update',
+        onAction: () => updates.installAvailable(),
+      );
     }
   }
 
@@ -387,10 +385,13 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                   ),
                 Divider(height: 1, color: BrandTokens.of(context).line),
                 Expanded(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: _searching ? 960 : 1600),
-                      child: _searching ? _buildSearchBody(currentLabel, parent != null) : _buildBody(),
+                  child: PageToastArea(
+                    toasts: _toasts,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: _searching ? 960 : 1600),
+                        child: _searching ? _buildSearchBody(currentLabel, parent != null) : _buildBody(),
+                      ),
                     ),
                   ),
                 ),

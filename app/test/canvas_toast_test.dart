@@ -21,6 +21,57 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
 
+  testWidgets('a covered message waits for the dialog and gives way to unsaved ink', (tester) async {
+    final toasts = CanvasToasts();
+    addTearDown(toasts.dispose);
+    var retries = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: Scaffold(body: PageToastArea(toasts: toasts, child: const SizedBox.expand())),
+    ));
+    toasts.saveFailed(() => retries++);
+    await tester.pump();
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    expect(retries, 1);
+    expect(find.text('Try again'), findsOneWidget);
+
+    final context = tester.element(find.byType(PageToastArea));
+    showDialog<void>(context: context, builder: (_) => const AlertDialog(title: Text('Busy')));
+    await tester.pumpAndSettle();
+    toasts.show('Export cancelled');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 10));
+    Navigator.pop(context);
+    await tester.pumpAndSettle();
+    expect(find.text('Export cancelled'), findsOneWidget);
+    await tester.pump(CanvasToast.defaultDuration);
+    expect(find.text('Try again'), findsOneWidget);
+    await tester.tap(find.byTooltip('Dismiss'));
+    await tester.pump();
+    expect(find.byType(CanvasToast), findsNothing);
+  });
+
+  testWidgets('saving behind a notice clears only the warning and preserves queued updates', (tester) async {
+    final toasts = CanvasToasts();
+    addTearDown(toasts.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: Scaffold(body: PageToastArea(toasts: toasts, child: const SizedBox.expand())),
+    ));
+    toasts.saveFailed(() {});
+    toasts.show('Export cancelled');
+    toasts.show('Updated', persistent: true, enqueue: true);
+    toasts.clearSaveFailure();
+    await tester.pump();
+    expect(find.text('Export cancelled'), findsOneWidget);
+    await tester.pump(CanvasToast.defaultDuration);
+    expect(find.text('Updated'), findsOneWidget);
+    await tester.tap(find.byTooltip('Dismiss'));
+    await tester.pump();
+    expect(find.byType(CanvasToast), findsNothing);
+  });
+
   testWidgets('A progress toast stays with Cancel and no Dismiss', (tester) async {
     var cancelled = 0;
     var dismissed = 0;

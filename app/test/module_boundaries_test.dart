@@ -183,6 +183,12 @@ Map<String, String> _libSources() => {
 };
 
 void main() {
+  test('short messages use CanvasToasts so they share one dismissible slot', () {
+    for (final MapEntry(key: file, value: source) in _libSources().entries) {
+      expect(source.contains('SnackBar'), isFalse, reason: 'Use CanvasToasts instead of SnackBar in lib/$file');
+    }
+  });
+
   test('every file under lib/ follows its folder rules', () {
     final errors = [
       for (final MapEntry(key: file, value: source) in _libSources().entries) ...layerErrors(file, source),

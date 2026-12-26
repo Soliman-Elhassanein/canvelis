@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_toast.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvases.dart';
 import 'package:canvelis/screens/folder_picker.dart';
@@ -177,6 +178,23 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
+  testWidgets('Undo still restores the file after creating a canvas closes the library',
+      (tester) => _onLinux(() async {
+    final draft = File('${folder.path}/Draft.cnvl');
+    await tester.runAsync(() => _writeStrokeCanvas(draft.path));
+    final settings = DeviceSettings(canvasFolder: folder.path, penPopupShown: true);
+    await tester.pumpWidget(buildApp(SettingsStore(directory: settingsDir.path), settings));
+    await pumpUntilFound(tester, find.text('Draft'));
+    await _tapMenu(tester, 'More actions for Draft', 'Delete');
+    await pumpUntilFound(tester, find.text('Undo'));
+    expect(draft.existsSync(), isFalse);
+    await tester.tap(find.text('New canvas'));
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
+    await pumpUntilGone(tester, find.byType(CanvasesScreen));
+    await tester.tap(find.text('Undo'));
+    await pumpUntil(tester, draft.existsSync);
+  }));
+
   testWidgets('delete shows Undo banner, Trash lists countdowns, restores, and confirms permanent delete',
       (tester) => _onLinux(() async {
     tester.view.devicePixelRatio = 1;
@@ -205,6 +223,11 @@ void main() {
     await pumpUntilFound(tester, find.text('Moved "Draft" to Trash'));
     expect(find.text('Draft'), findsNothing);
     await _settleAnimations(tester);
+    final toast = find.byType(CanvasToast);
+    expect(find.descendant(of: toast, matching: find.text('Undo')), findsOneWidget);
+    expect(tester.getTopLeft(toast).dx, lessThan(30));
+    expect(tester.getTopLeft(toast).dy, greaterThan(tester.getBottomLeft(find.byType(AppBar)).dy));
+    await tester.pump(const Duration(seconds: 10));
     await tester.tap(find.text('Undo'));
     await pumpUntilFound(tester, find.text('Draft'));
     expect(File('${folder.path}/Draft.cnvl').existsSync(), isTrue);
@@ -424,7 +447,7 @@ void main() {
           await _tapMenu(tester, 'More actions for Draft', 'Delete');
           await pumpUntilFound(tester, find.text('Undo'));
           await _settleAnimations(tester);
-          expect(tester.takeException(), isNull, reason: 'Undo snackbar at $size');
+          expect(tester.takeException(), isNull, reason: 'Undo toast at $size');
           await tester.tap(find.text('Undo'));
           await pumpUntilFound(tester, find.text('Draft'));
         }
