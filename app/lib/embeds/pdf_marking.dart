@@ -38,6 +38,14 @@ class PdfMarking {
   final _erased = <PdfChange>[];
   final _erasedIds = <String>{};
   PdfNote? _note;
+  ({int index, PdfMark mark, bool inCanvas})? _edit;
+  ({PdfNote note, Offset grip, int pointer})? _press;
+  PdfAt? _destination;
+
+  PdfMark? get edit => _edit?.mark;
+  int? get editIndex => _edit?.index;
+  int? get notePointer => _press?.pointer;
+  bool get dragging => _destination != null;
 
   PdfNote? get note => _note;
 
@@ -52,6 +60,9 @@ class PdfMarking {
   }
 
   void reread() {
+    _edit = null;
+    _press = null;
+    _destination = null;
     _canvas = _byPage();
     _reading.redraw();
   }
@@ -60,9 +71,13 @@ class PdfMarking {
       (_canvas[page] ?? const <PdfMark>[]).where((mark) => !_erasedIds.contains(mark.id));
 
   Iterable<PdfMark> drawnOver(int page) => [
-    ...canvasMarksOn(page),
+    for (final mark in _pdfMarksOn(page).whereType<PdfNoteMark>())
+      if (mark.ours && !_moving(mark, false)) mark,
+    for (final mark in canvasMarksOn(page))
+      if (!_moving(mark, true)) mark,
     for (final fresh in _reading.pdf.undrawn)
-      if (fresh.page == page) fresh.mark,
+      if (fresh.page == page && (fresh.mark is! PdfNoteMark || _reading.pdf.marks[page] == null)) fresh.mark,
+    if (_destination case final at? when _pageAt(at.index) == page) _movedNote(_press!.note, at),
     if (_stroke case final stroke? when _pageAt(stroke.index) == page) _markOf(stroke, stroke.points),
   ];
 
@@ -193,12 +208,101 @@ class PdfMarking {
     return among(canvasMarksOn, inCanvas: true) ?? among(_pdfMarksOn, inCanvas: false);
   }
 
-  bool hasNoteAt(Offset at) => _noteAt(at) != null;
+  void openMark(Offset at) {
+    final place = _reading.placeOn(at);
+    if (place == null) return;
+    PdfMark? top(Iterable<PdfMark> Function(int) marks) => _touched(at, marks, withinPx: 2)
+        .where((mark) => mark is PdfTextMark || mark is PdfInkMark && mark.highlighter).lastOrNull;
+    final canvas = top(canvasMarksOn);
+    final mark = canvas ?? top(_pdfMarksOn);
+    if (mark == null || canvas == null && !mark.ours) return;
+    _edit = (index: place.index, mark: mark, inCanvas: canvas != null);
+    _reading.onPick();
+    _reading.redraw();
+  }
 
-  bool openNoteAt(Offset at) {
+  void dismiss() {
+    if (_edit == null) return;
+    _edit = null;
+    _reading.redraw();
+  }
+
+  void changeMark(PdfTextMarkKind kind, int color) {
+    final old = edit;
+    if (old == null) return;
+    final ink = kind == PdfTextMarkKind.highlight ? color : pdfLineColor.toARGB32();
+    if (old.color == ink && (old is! PdfTextMark || old.kind == kind)) return dismiss();
+    replaceMark(switch (old) {
+      PdfTextMark() => PdfTextMark(id: old.id, color: ink, kind: kind, lines: old.lines, words: old.words),
+      PdfInkMark() => PdfInkMark(id: old.id, color: ink, width: old.width, strokes: old.strokes, highlighter: true),
+      PdfNoteMark() => throw StateError('Notes have their own editor'),
+    });
+  }
+
+  void replaceMark([PdfMark? replacement]) {
+    final target = _edit;
+    if (target == null) return;
+    dismiss();
+    final page = _pageAt(target.index);
+    _change([
+      RemovePdfMark(page, target.mark),
+      if (replacement != null) AddPdfMark(page, replacement),
+    ], inCanvas: target.inCanvas);
+  }
+
+  bool _same(PdfNote a, PdfNote? b) => a.inCanvas == b?.inCanvas && a.existing?.id == b?.existing?.id;
+
+  bool pressesOpenNote(Offset at) {
     final note = _noteAt(at);
-    if (note != null) _openNote(note);
-    return note != null;
+    return note != null && _same(note, _note);
+  }
+
+  bool pressNote(Offset at, int pointer) {
+    final hit = _noteAt(at);
+    if (hit == null) return false;
+    final note = _same(hit, _note) ? _note! : hit;
+    final spot = _reading.spotOf(note.at.index)!;
+    final corner = Offset(spot.left + note.at.x * spot.width, spot.top + note.at.y * spot.height);
+    _press = (note: note, grip: (at - corner) / spot.width, pointer: pointer);
+    _reading.picker.clear();
+    return true;
+  }
+
+  bool _moving(PdfMark mark, bool inCanvas) =>
+      dragging && _press!.note.inCanvas == inCanvas && _press!.note.existing!.id == mark.id;
+
+  void dragNote(Offset to) {
+    final press = _press!;
+    if (press.note.readOnly) return endNote(cancel: true);
+    final place = _reading.placeAt(to);
+    if (place == null) return;
+    final spot = _reading.spotOf(place.index)!;
+    final size = _reading.pdf.contents!.sizes[_pageAt(place.index)];
+    double fit(double value, double extent) => value.clamp(0.0, math.max(0.0, 1 - pdfNoteSide / extent));
+    _destination = (index: place.index, x: fit(place.x - press.grip.dx, size.width),
+        y: fit(place.y - press.grip.dy * spot.width / spot.height, size.height));
+    _reading.redraw();
+  }
+
+  PdfNoteMark _movedNote(PdfNote note, PdfAt at) {
+    final old = note.existing!;
+    return PdfNoteMark(id: old.id, color: old.color, at: (x: at.x, y: at.y), text: note.typed.trim());
+  }
+
+  void endNote({required bool cancel}) {
+    final note = _press!.note;
+    final at = _destination;
+    _press = null;
+    _destination = null;
+    if (cancel) return _reading.redraw();
+    if (at == null) return _openNote(note);
+    _openNote(null);
+    _reading.focus.requestFocus();
+    final moved = _movedNote(note, at);
+    _change([
+      RemovePdfMark(_pageAt(note.at.index), note.existing!),
+      if (moved.text.isNotEmpty) AddPdfMark(_pageAt(at.index), moved),
+    ], inCanvas: note.inCanvas);
   }
 
   void _openNote(PdfNote? note) {

@@ -312,6 +312,168 @@ void main() {
     expect(field, findsNothing);
   }
 
+  testWidgets('editing a PDF highlight keeps its id through colour, kind, removal and undo', (tester) async {
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    await selectSome(tester, tester.getRect(find.byType(PdfPagesView)));
+    await tester.tap(find.byTooltip('Highlight'));
+    await wait(tester, 5);
+    final reading = readingOf(tester);
+    PdfTextMark mark() => reading.pdf.marks[2]!.single as PdfTextMark;
+    final id = mark().id;
+    final line = mark().lines.first;
+    final at = onScreen(tester, 0, (line.left + line.right) / 2, (line.top + line.bottom) / 2);
+    Future<void> choose(String label) async {
+      await click(tester, at);
+      await tester.tap(find.byTooltip(label));
+      await wait(tester, 5);
+    }
+    final copied = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await click(tester, at);
+    await tester.tap(find.byIcon(Icons.content_copy).last);
+    await wait(tester, 2);
+    expect(copied, [mark().words]);
+    reading.scrollBy(0, 500);
+    await tester.pump();
+    expect(find.byTooltip('Remove'), findsNothing);
+    reading.goTo(2);
+    await wait(tester, 3);
+    await choose('Green');
+    expect(mark().color, 0xFF34C759);
+    await choose('Underline');
+    expect(mark().kind, PdfTextMarkKind.underline);
+    await choose('Remove');
+    expect(reading.pdf.marks[2], isEmpty);
+    await undo(tester);
+    expect((mark().id, mark().kind), (id, PdfTextMarkKind.underline));
+    await undo(tester);
+    expect((mark().id, mark().color), (id, 0xFF34C759));
+    await wait(tester, 100);
+    final saved = (await marksIn(tester, 2)).single;
+    expect((saved.id, saved.color), (id, 0xFF34C759));
+    await close(tester);
+  });
+
+  testWidgets('editing the first of three overlapping canvas strokes keeps order and undo', (tester) async {
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    final engine = RustEngine();
+    expect(engine.changePdfMarks(id, remove: [], add: [
+      for (final start in [.2, .3, .4])
+        AddPdfMark(2, PdfInkMark(id: PdfMark.newId(), color: 0xFFFFD63C, width: .03, highlighter: true,
+            strokes: [[(x: start, y: .3), (x: .6, y: .3)]])),
+    ]), isTrue);
+    await open(tester);
+    List<Object> list() => [for (final entry in engine.pdfMarks(id))
+      (entry.mark.id, entry.mark.color, (entry.mark as PdfInkMark).strokes.toString())];
+    final before = list();
+    await click(tester, onScreen(tester, 0, .5, .3));
+    expect(readingOf(tester).marking.edit!.id, '2');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await wait(tester, 2);
+    expect(find.byTooltip('Remove'), findsNothing);
+    await click(tester, onScreen(tester, 0, .24, .3), kind: PointerDeviceKind.stylus);
+    expect(find.byTooltip('Underline'), findsNothing);
+    await tester.tap(find.byTooltip('Green'));
+    await wait(tester, 3);
+    expect(list().skip(1), before.skip(1));
+    expect(engine.pdfMarks(id).first.mark.color, 0xFF34C759);
+    await undo(tester);
+    expect(list(), before);
+    await close(tester);
+  });
+
+  testWidgets('a foreign mark cannot be edited or dragged', (tester) async {
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    final reading = readingOf(tester);
+    reading.pdf.marks[2] = const [
+      PdfTextMark(id: 'other', color: 0xFFFFD63C, kind: PdfTextMarkKind.highlight,
+          lines: [(left: .2, top: .2, right: .6, bottom: .3)]),
+      PdfNoteMark(id: 'other-note', color: 0xFFC98A00, at: (x: .3, y: .25), text: 'Read'),
+    ];
+    await click(tester, onScreen(tester, 0, .5, .25));
+    expect(find.byTooltip('Remove'), findsNothing);
+    final at = onScreen(tester, 0, .31, .26);
+    await tester.dragFrom(at, const Offset(70, 20));
+    await wait(tester, 3);
+    expect(reading.marking.note, isNull);
+    await click(tester, at);
+    expect(tester.widget<TextField>(field).readOnly, isTrue);
+    await close(tester);
+  });
+
+  for (final canvas in [true, false]) {
+    testWidgets('dragging a note across pages clamps it and preserves typed text, canvas $canvas', (tester) async {
+      final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+      core.keepPdfMarksInCanvas(id: id, stay: canvas);
+      await open(tester, pdfTool: PdfTool.pen);
+      final reading = readingOf(tester)..zoomAt(Offset.zero, .4);
+      await wait(tester);
+      reading.marking.addNoteAt((index: 0, x: .5, y: .5));
+      await wait(tester, 3);
+      await write(tester, 'First');
+      final at = onScreen(tester, 0, .5, .5);
+      final edge = onScreen(tester, 1, 1, .2);
+      final original = reading.marking.allMarks().single.mark;
+      expect(reading.marking.drawnOver(2), hasLength(1));
+      final cancel = await tester.startGesture(at);
+      await cancel.moveTo(edge);
+      await tester.pump();
+      expect(reading.marking.drawnOver(2), isEmpty);
+      expect(reading.marking.drawnOver(3), hasLength(1));
+      await cancel.cancel();
+      expect(reading.marking.drawnOver(2), hasLength(1));
+      for (final escape in [false, true]) {
+        final held = await tester.startGesture(at);
+        await held.moveTo(edge);
+        await tester.pump();
+        if (escape) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        } else {
+          final second = await tester.startGesture(at);
+          await second.up();
+        }
+        await held.up();
+        expect(reading.marking.drawnOver(2), hasLength(1));
+        expect(reading.marking.drawnOver(3), isEmpty);
+        expect(reading.picker.isEmpty, isTrue);
+      }
+      final tap = await tester.startGesture(at, kind: PointerDeviceKind.mouse);
+      await tap.moveBy(const Offset(2, 0));
+      await tap.up();
+      await wait(tester, 3);
+      await tester.enterText(field, 'Changed');
+      final steps = core.debugSessionStats().undoLen;
+      final drag = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
+      await drag.moveTo(edge);
+      await tester.pump();
+      await drag.up();
+      await wait(tester, 100);
+      expect(core.debugSessionStats().undoLen, steps + BigInt.one);
+      expect(reading.focus.hasFocus, isTrue);
+      final moved = reading.marking.allMarks().single;
+      expect((moved.page, moved.mark.id, (moved.mark as PdfNoteMark).text), (3, original.id, 'Changed'));
+      expect(moved.mark.boundsOn(reading.pdf.contents!.sizes[3]).right, closeTo(1, .001));
+      if (!canvas) expect((await marksIn(tester, 3)).single.id, original.id);
+      await undo(tester);
+      expect(core.debugSessionStats().undoLen, steps);
+      final back = reading.marking.allMarks().single;
+      expect((back.page, (back.mark as PdfNoteMark).text), (2, 'First'));
+      expect(reading.marking.drawnOver(2), hasLength(1));
+      await undo(tester, redo: true);
+      await close(tester);
+      await open(tester);
+      expect((readingOf(tester).marking.allMarks().single.mark as PdfNoteMark).text, 'Changed');
+      await close(tester);
+    });
+  }
+
   for (final scale in [1.0, 0.75]) {
     testWidgets('a double click on an empty part of a page writes a note there, at a UI scale of $scale', (tester) async {
       add(link: 'reading.pdf', pages: [(2, 7)]);
