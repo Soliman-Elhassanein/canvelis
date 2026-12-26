@@ -5,6 +5,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
+import '../app/web_address.dart';
 import 'web_page.dart';
 
 class SystemWebPage extends WebPage {
@@ -64,7 +65,11 @@ class SystemWebPage extends WebPage {
   void go(String address) {
     follow(address: address, loading: true);
     started();
-    unawaited(controller.loadRequest(Uri.parse(address)));
+    final referer = webReferer(address);
+    unawaited(controller.loadRequest(
+      Uri.parse(address),
+      headers: referer == null ? const {} : {'Referer': referer},
+    ));
   }
 
   @override
@@ -74,7 +79,7 @@ class SystemWebPage extends WebPage {
   void forward() => unawaited(controller.goForward());
 
   @override
-  void reload() => trouble == null ? unawaited(controller.reload()) : go(address);
+  void reload() => trouble == null && webReferer(address) == null ? unawaited(controller.reload()) : go(address);
 
   @override
   void stop() {
