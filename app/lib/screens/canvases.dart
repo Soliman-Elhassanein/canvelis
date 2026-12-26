@@ -10,11 +10,13 @@ import '../library_paths.dart';
 import '../previews.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
-import '../src/rust/api.dart' show RenameFileOut, RenameStatus, SpaceKind;
+import '../src/rust/api.dart' show RenameFileOut, RenameStatus;
 import '../trash_store.dart';
 import '../updates/app_updates.dart';
 import '../updates/update_platform.dart';
 import '../updates/update_service.dart';
+import 'canvases/breadcrumbs.dart';
+import 'canvases/preview.dart';
 import 'command_bar.dart';
 import 'folder_picker.dart';
 import 'settings_sheet.dart';
@@ -22,6 +24,9 @@ import 'trash.dart';
 import '../theme/brand.dart';
 import '../theme/endless_sheet.dart';
 import '../theme/wordmark.dart';
+
+export 'canvases/breadcrumbs.dart' show CanvasBreadcrumbBar;
+export 'canvases/preview.dart' show CanvasPreviewTile;
 
 class CanvasesScreen extends StatefulWidget {
   const CanvasesScreen({
@@ -64,67 +69,6 @@ class CanvasesScreen extends StatefulWidget {
 enum _EntryMenuAction { open, rename, move, copy, delete }
 
 enum _PhoneOverflowAction { newFolder, openFile, settings }
-
-enum _CanvasFileState {
-  fine(canOpen: true, isError: false),
-  corrupt(
-    canOpen: false,
-    isError: true,
-    label: 'Corrupt',
-    icon: Icons.broken_image_outlined,
-    dialogHeading: 'Corrupt canvas',
-    dialogFallback: 'This .cnvl file could not be read. Your file was not modified.',
-  ),
-  cantAccess(
-    canOpen: false,
-    isError: true,
-    label: "Can't access",
-    icon: Icons.lock_outline,
-    dialogHeading: "Can't access canvas",
-    dialogFallback: 'Canvelis does not have permission to read this file.',
-  ),
-  newerVersion(
-    canOpen: false,
-    isError: false,
-    label: 'Newer version',
-    icon: Icons.update,
-    dialogHeading: 'Made with a newer version',
-    dialogFallback: 'Update Canvelis before opening this canvas. Your file was not modified.',
-  );
-
-  const _CanvasFileState({
-    required this.canOpen,
-    required this.isError,
-    this.label,
-    this.icon,
-    this.dialogHeading = 'Corrupt canvas',
-    this.dialogFallback = 'This .cnvl file could not be read. Your file was not modified.',
-  });
-
-  final bool canOpen;
-  final bool isError;
-  final String? label;
-  final IconData? icon;
-  final String dialogHeading;
-  final String dialogFallback;
-
-  static _CanvasFileState of(FolderEntryKind kind, PreviewStatus? status) {
-    if (kind == FolderEntryKind.corrupt || status == PreviewStatus.corrupt) return corrupt;
-    if (kind == FolderEntryKind.cantAccess || status == PreviewStatus.cantAccess) return cantAccess;
-    if (kind == FolderEntryKind.newerVersion || status == PreviewStatus.newerVersion) return newerVersion;
-    return fine;
-  }
-
-  Color color(BrandTokens t) => isError ? t.danger : t.graphite;
-
-  String subtitle(DateTime modified) => label ?? _CanvasRow._formatModified(modified);
-
-  String dialogMessage(String? reason) =>
-      this == newerVersion ? dialogFallback : (reason ?? dialogFallback);
-
-  bool showsBadge(PreviewResult? preview) =>
-      canOpen && (preview?.status == PreviewStatus.ready || preview?.status == PreviewStatus.blank);
-}
 
 class _CanvasesScreenState extends State<CanvasesScreen> {
   final _deskFocus = FocusScopeNode(debugLabel: 'desk');
@@ -615,7 +559,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   Future<void> _openCanvasOrShowInfo(FolderEntry entry, PreviewResult? preview, {Rect? origin}) async {
     ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
-    final state = _CanvasFileState.of(entry.kind, preview?.status);
+    final state = CanvasFileState.of(entry.kind, preview?.status);
     if (state.canOpen) {
       await widget.onOpenCanvas(entry.path, origin: origin);
     } else {
@@ -623,7 +567,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     }
   }
 
-  Future<void> _showUnreadableInfo(FolderEntry entry, _CanvasFileState state) async {
+  Future<void> _showUnreadableInfo(FolderEntry entry, CanvasFileState state) async {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1303,76 +1247,6 @@ class _HeaderAction extends StatelessWidget {
   }
 }
 
-class CanvasBreadcrumbBar extends StatelessWidget {
-  const CanvasBreadcrumbBar({
-    super.key,
-    required this.breadcrumbs,
-    required this.onTapBreadcrumb,
-    this.constrainedWidth = true,
-  });
-
-  final List<Breadcrumb> breadcrumbs;
-  final ValueChanged<String> onTapBreadcrumb;
-  final bool constrainedWidth;
-
-  @override
-  Widget build(BuildContext context) {
-    final list = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(
-        children: [
-          for (var i = 0; i < breadcrumbs.length; i++) ...[
-            if (i > 0)
-              Icon(Icons.chevron_right, size: 18, color: BrandTokens.of(context).graphite),
-            Semantics(
-              button: true,
-              label: 'Open folder ${breadcrumbs[i].label}',
-              child: Tooltip(
-                message: 'Open ${breadcrumbs[i].label}',
-                child: InkWell(
-                  onTap: i == breadcrumbs.length - 1
-                      ? null
-                      : () => onTapBreadcrumb(breadcrumbs[i].path),
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    alignment: Alignment.center,
-                    child: Text(
-                      breadcrumbs[i].label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: i == breadcrumbs.length - 1
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: BrandTokens.of(context).ink,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-
-    return Container(
-      width: double.infinity,
-      color: BrandTokens.of(context).desk,
-      child: constrainedWidth
-          ? Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 960),
-                child: list,
-              ),
-            )
-          : list,
-    );
-  }
-}
-
 class _FolderRow extends StatelessWidget {
   const _FolderRow({
     required this.entry,
@@ -1488,21 +1362,11 @@ class _CanvasRow extends StatelessWidget {
   final ValueChanged<_EntryMenuAction> onMenuAction;
   final String? locationSubtitle;
 
-  static String _formatModified(DateTime dt) {
-    final local = dt.toLocal();
-    final y = local.year.toString().padLeft(4, '0');
-    final m = local.month.toString().padLeft(2, '0');
-    final d = local.day.toString().padLeft(2, '0');
-    final hh = local.hour.toString().padLeft(2, '0');
-    final mm = local.minute.toString().padLeft(2, '0');
-    return '$y-$m-$d $hh:$mm';
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final title = CanvasFolder.stripCanvasExtension(entry.name);
-    final state = _CanvasFileState.of(entry.kind, preview?.status);
+    final state = CanvasFileState.of(entry.kind, preview?.status);
     final baseSubtitle = state.subtitle(entry.modified);
     final subtitle = locationSubtitle == null ? baseSubtitle : '$locationSubtitle · $baseSubtitle';
 
@@ -1625,59 +1489,6 @@ class _EntryPopupMenu extends StatelessWidget {
           child: Text('Delete', style: TextStyle(color: BrandTokens.of(context).danger)),
         ),
       ],
-    );
-  }
-}
-
-class CanvasPreviewTile extends StatelessWidget {
-  const CanvasPreviewTile({super.key, required this.kind, required this.preview});
-
-  final FolderEntryKind kind;
-  final PreviewResult? preview;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
-    final state = _CanvasFileState.of(kind, preview?.status);
-    final Color bg;
-    final Widget child;
-    if (state.icon case final icon?) {
-      bg = t.desk;
-      child = Icon(icon, size: 22, color: state.color(t));
-    } else if (preview?.status == PreviewStatus.ready && preview?.pngBytes != null) {
-      bg = Colors.white;
-      child = Image.memory(
-        preview!.pngBytes!,
-        fit: BoxFit.contain,
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
-      );
-    } else {
-      bg = Colors.white;
-      child = const SizedBox.shrink();
-    }
-
-    return Container(
-      width: 50,
-      height: 64,
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: t.line),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Center(child: child),
-          if (state.showsBadge(preview))
-            Positioned(
-              right: 2,
-              bottom: 2,
-              child: _SpaceBadge(preview: preview!, compact: true),
-            ),
-        ],
-      ),
     );
   }
 }
@@ -1952,7 +1763,7 @@ class _DeskSheet extends StatelessWidget {
     final t = BrandTokens.of(context);
     final title = CanvasFolder.stripCanvasExtension(entry.name);
     final status = preview?.status;
-    final state = _CanvasFileState.of(entry.kind, status);
+    final state = CanvasFileState.of(entry.kind, status);
     final subtitle = state.subtitle(entry.modified);
     final aspect = preview?.aspect ?? PreviewCache.infiniteAspect;
     final cover = preview?.hasCover ?? false;
@@ -1995,7 +1806,7 @@ class _DeskSheet extends StatelessWidget {
                           child: Stack(fit: StackFit.expand, children: [
                             _DeskSheetFace(kind: entry.kind, preview: preview),
                             if (state.showsBadge(preview))
-                              Positioned(right: 6, bottom: 6, child: _SpaceBadge(preview: preview!)),
+                              Positioned(right: 6, bottom: 6, child: SpaceBadge(preview: preview!)),
                           ]),
                         ),
                       ),
@@ -2060,7 +1871,7 @@ class _DeskSheetFace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final state = _CanvasFileState.of(kind, preview?.status);
+    final state = CanvasFileState.of(kind, preview?.status);
     if (state.icon case final icon?) {
       return Center(child: Icon(icon, size: 28, color: state.color(t)));
     }
@@ -2076,75 +1887,6 @@ class _DeskSheetFace extends StatelessWidget {
       );
     }
     return const SizedBox.expand();
-  }
-}
-
-class _SpaceBadge extends StatelessWidget {
-  const _SpaceBadge({required this.preview, this.compact = false});
-
-  final PreviewResult preview;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
-    final pages = preview.spaceKind == SpaceKind.pages;
-    final semanticLabel = pages ? '${preview.pageCount} pages' : 'Infinite space';
-    return Container(
-      key: ValueKey(pages ? 'tile-page-badge' : 'tile-infinite-badge'),
-      padding: compact
-          ? const EdgeInsets.symmetric(horizontal: 4, vertical: 1)
-          : const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: t.surface.withValues(alpha: compact ? 0.9 : 0.92),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: t.line, width: 0.75),
-      ),
-      child: pages
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.description_outlined,
-                  size: compact ? 9 : 11,
-                  color: t.ink,
-                  semanticLabel: semanticLabel,
-                ),
-                SizedBox(width: compact ? 2 : 3),
-                Text(
-                  '${preview.pageCount}',
-                  style: TextStyle(
-                    fontSize: compact ? 9.5 : 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: t.ink,
-                    height: compact ? 1.1 : null,
-                  ),
-                ),
-              ],
-            )
-          : compact
-              ? Text(
-                  '∞',
-                  semanticsLabel: semanticLabel,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: t.ink,
-                    height: 1.0,
-                  ),
-                )
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.all_inclusive,
-                      size: 11,
-                      color: t.ink,
-                      semanticLabel: semanticLabel,
-                    ),
-                  ],
-                ),
-    );
   }
 }
 

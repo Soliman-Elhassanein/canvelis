@@ -148,6 +148,8 @@ void main() {
 
   test('library files use LibraryPaths instead of raw path separators or slash splitting', () {
     final errors = _libraryPathErrors({
+      for (final file in Directory('lib/screens/canvases').listSync().whereType<File>())
+        if (file.path.endsWith('.dart')) file.path: file.readAsStringSync(),
       for (final path in _libraryPathFiles) path: File(path).readAsStringSync(),
     });
     expect(errors, isEmpty,
