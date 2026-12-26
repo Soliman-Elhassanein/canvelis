@@ -544,6 +544,26 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ),
         ),
       ),
+      Semantics(
+        toggled: _settings.holdToErase,
+        label: 'Hold still to erase',
+        child: Tooltip(
+          message: 'Hold the pen still before drawing to switch to the eraser',
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Hold still to erase',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+            ),
+            subtitle: Text(
+              'Hold the pen still, then move to erase. Lift to draw again.',
+              style: TextStyle(fontSize: 13, color: t.graphite),
+            ),
+            value: _settings.holdToErase,
+            onChanged: (value) => _save(_settings.copyWith(holdToErase: value)),
+          ),
+        ),
+      ),
     ];
   }
 

@@ -452,12 +452,14 @@ class BrushCursorOverlay extends StatelessWidget {
     required this.kind,
     required this.diameter,
     required this.visible,
+    this.forceOverlay = false,
   });
 
   final ValueListenable<Offset?> position;
   final CanvasCursorKind? kind;
   final double diameter;
   final bool visible;
+  final bool forceOverlay;
 
   @override
   Widget build(BuildContext context) {
@@ -465,7 +467,7 @@ class BrushCursorOverlay extends StatelessWidget {
       valueListenable: NativeCanvasCursor.fallbackActive,
       builder: (context, fallback, _) {
         final activeKind = kind;
-        if (!fallback || !visible || activeKind == null) {
+        if ((!fallback && !forceOverlay) || !visible || activeKind == null) {
           return const SizedBox.shrink();
         }
         return RepaintBoundary(
