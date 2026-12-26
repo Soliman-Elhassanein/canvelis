@@ -84,7 +84,13 @@ class WebHelper {
     process.stdin.done.ignore();
     process.stderr.drain<void>().ignore();
     process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-      final event = jsonDecode(line) as WebEvent;
+      final Object? event;
+      try {
+        event = jsonDecode(line);
+      } on FormatException {
+        return;
+      }
+      if (event is! WebEvent) return;
       switch (event['event']) {
         case 'ready':
           ready.complete(null);
