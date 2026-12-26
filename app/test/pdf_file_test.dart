@@ -80,6 +80,25 @@ void main() {
     expect(calls, ['openPdf', 'closePdf', 'openPdf', 'closePdf']);
   });
 
+  for (final maker in ['poppler', 'ghost']) {
+    test('the reader shows text marks and reads the note from $maker', () async {
+      final path = copy(maker);
+      await openPdf(path);
+      addTearDown(() => closePdf(path));
+      final marks = (await readPdfMarks(path, [0])).single;
+      expect(marks.whereType<PdfTextMark>().map((mark) => mark.kind), PdfTextMarkKind.values);
+      expect(marks.whereType<PdfNoteMark>().single.text, 'Check this point');
+      expect(marks.any((mark) => mark.ours), isFalse);
+      const area = (page: 0, pageWidth: 300, pageHeight: 300, left: 0, top: 0, width: 300, height: 300);
+      final pixels = await renderPdf(path, area, overlayNotes: true);
+      final counts = [
+        for (final y in [75, 125, 175, 225])
+          pixels.sublist(y * 1200, (y + 30) * 1200).where((value) => value < 250).length,
+      ];
+      expect(counts, everyElement(greaterThan(0)));
+    });
+  }
+
   test('viewer raster leaves our note to the overlay and restores the PDF for other readers', () async {
     final path = copy('reading');
     const area = (page: 2, pageWidth: 440, pageHeight: 600, left: 0, top: 0, width: 440, height: 600);

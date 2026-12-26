@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:canvelis/screens/canvas_dock.dart';
 
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
@@ -459,6 +461,21 @@ void main() {
     expect(list(), before);
     await close(tester);
   });
+
+  for (final maker in ['poppler', 'ghost']) {
+    testWidgets('a tap reads the $maker note without offering edits', (tester) async {
+      File('test/fixtures/pdf/$maker.pdf').copySync('${folder.path}/PDFs/$maker.pdf');
+      add(link: '$maker.pdf', pages: [(0, 1)]);
+      await open(tester);
+      readingOf(tester).zoomAt(Offset.zero, .75);
+      await wait(tester, 5);
+      await click(tester, onScreen(tester, 0, 50 / 300, 240 / 300), kind: PointerDeviceKind.touch);
+      final note = tester.widget<TextField>(field);
+      expect(note.readOnly, isTrue);
+      expect(note.controller!.text, 'Check this point');
+      await close(tester);
+    });
+  }
 
   testWidgets('a foreign mark cannot be edited or dragged', (tester) async {
     add(link: 'reading.pdf', pages: [(2, 7)]);
