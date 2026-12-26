@@ -299,7 +299,6 @@ class RustEngine implements CanvasEngine {
     }
 
     final result = core.FrameOut(
-      tileList: frame.tileList,
       changed: frame.changed,
       mark: frame.mark,
       presentationEpoch: frame.presentationEpoch,

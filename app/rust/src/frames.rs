@@ -960,7 +960,7 @@ mod tests {
                 let sent = canvas.frames.frame(read, 8_333, held);
                 canvas.pointer_up(id, t + 500);
                 if lost { assert!(!sent.tiles_changed_only); }
-                lost = seed % 7 == 0;
+                lost = seed.is_multiple_of(7);
                 if lost { continue; }
                 held = sent.tile_list;
                 let sheets = |frame: FrameOut| std::iter::once(frame.tiles)

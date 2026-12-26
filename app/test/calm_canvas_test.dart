@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/app/canvas_controller.dart';
+import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/frame_owner.dart';
@@ -432,7 +433,8 @@ void main() {
       onStrokeStart: () {},
     );
     const size = Size(800, 600);
-    core.FrameOut frame() => core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero);
+    final engine = RustEngine();
+    core.FrameOut frame() => engine.frame(size.width, size.height, 0);
     ui.Picture? present({FrameReason reason = FrameReason.tools, Size size = size, Color desk = const Color(0xFFEEEEEE), ui.Image? image}) {
       feed.present(frame(), size, reasons: {reason}, assets: {1: image ?? first}, deskColor: desk);
       return feed.recording;

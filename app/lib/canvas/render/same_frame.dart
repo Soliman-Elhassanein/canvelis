@@ -24,7 +24,9 @@ bool sameFrame(FrameOut last, FrameOut next) =>
     _all(last.pages, next.pages, _samePage) &&
     last.activePageIndex == next.activePageIndex &&
     last.pageCount == next.pageCount &&
-    last.lastPageBottomY == next.lastPageBottomY;
+    last.lastPageBottomY == next.lastPageBottomY &&
+    last.tileList == next.tileList &&
+    last.tilesChangedOnly == next.tilesChangedOnly;
 
 bool _all<T>(List<T> last, List<T> next, bool Function(T last, T next) same) {
   if (last.length != next.length) return false;
