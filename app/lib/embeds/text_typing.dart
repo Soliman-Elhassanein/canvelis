@@ -108,18 +108,18 @@ class MarkdownTyping extends TextEditingController {
   }
 }
 
+String plainLines(String text) => text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+
 class _LineEnds extends TextInputFormatter {
   const _LineEnds();
-
-  static String _plain(String text) => text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
 
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     final TextEditingValue(:text, :selection) = newValue;
     if (!text.contains('\r')) return newValue;
-    int at(int offset) => offset < 0 ? offset : _plain(text.substring(0, offset)).length;
+    int at(int offset) => offset < 0 ? offset : plainLines(text.substring(0, offset)).length;
     return TextEditingValue(
-      text: _plain(text),
+      text: plainLines(text),
       selection: selection.copyWith(baseOffset: at(selection.baseOffset), extentOffset: at(selection.extentOffset)),
     );
   }
@@ -163,10 +163,7 @@ class _Room extends TextInputFormatter {
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     if (newValue.text.length <= mostTypedLetters) return newValue;
     onFull();
-    if (oldValue.text.length >= mostTypedLetters) return oldValue;
-    final whole = newValue.text.codeUnitAt(mostTypedLetters - 1) & 0xFC00 != 0xD800;
-    final text = newValue.text.substring(0, whole ? mostTypedLetters : mostTypedLetters - 1);
-    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    return oldValue;
   }
 }
 

@@ -155,6 +155,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     },
     canvasIdHex: () => widget.canvasIdHex,
     editText: (id) => _texts.edit(id),
+    pasteText: (at, text) => _texts.paste(at, text),
   );
   late final CanvasTexts _texts = CanvasTexts(
     _host,
@@ -179,7 +180,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _host,
     activate: _drawing.activate,
     selectionBox: () => _selection.box,
-    mayPaste: () => _embeds.mayPaste,
+    mayPaste: _embeds.mayPaste,
     canPaste: _embeds.canPaste,
     paste: _embeds.pasteAt,
     pressTaken: _pressTaken,
@@ -732,7 +733,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             if (_feed.recordingAbove case final above?)
               Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
-          if (_embeds.external)
+          if (_embeds.acceptsImages)
             _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
           ?_pages.pullSlot(layout),
           _drawing.brushCursor(_pointers.position, cursor.kind),

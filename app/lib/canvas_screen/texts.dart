@@ -60,16 +60,39 @@ class CanvasTexts {
     if (on == null && !_place(at)) return;
     _press = (pointer: sample.pointer, at: at, on: on);
     if (on != null) return;
+    _open(_newBox(at, ''));
+  }
+
+  void _full() => _host.toasts.show('This text box is full. Go on in a new one.');
+
+  void paste(Offset at, String value) {
+    final text = plainLines(value);
+    if (text.length > mostTypedLetters) return _full();
+    if (typing || text.trim().isEmpty || !_place(at)) return;
+    final typed = _newBox(at, text);
+    final added = _store(typed);
+    typed.dispose();
+    if (added == null) {
+      _host.toasts.show("Canvelis couldn't add this text box.");
+      return;
+    }
+    activateSelect();
+    _host.controller.selectImages([added.id!]);
+    _host.frames.changed(FrameReason.text);
+  }
+
+  TypedText _newBox(Offset at, String text) {
     final frame = _host.feed.lastFrame!;
     final page = frame.pages.where((page) => _pageRect(page).contains(at)).firstOrNull;
     final paper = page?.paper.paperColor ?? frame.infinitePaper?.paperColor ?? 0xFFFFFFFF;
     final edge = math.min(_area.right, page == null ? double.infinity : _pageRect(page).right);
-    _open(TypedText(
+    return TypedText(
+      text: text,
       color: (isDarkPaper(paper) ? lightTextColor : darkTextColor).toARGB32(),
       size: textBoxSize,
       wrap: math.max(_leastRoom, edge - at.dx - _edgeGap),
       width: 0,
-    ));
+    );
   }
 
   bool _place(Offset at) => _host.controller.startText(at.dx, at.dy - _pressLift) || _host.controller.startText(at.dx, at.dy);
@@ -218,7 +241,7 @@ class CanvasTexts {
           at: Offset(x, y),
           scale: scale,
           onDone: _done,
-          onFull: () => _host.toasts.show('This text box is full. Go on in a new one.'),
+          onFull: _full,
         ),
       ]),
     ));

@@ -36,7 +36,8 @@ class EmbedClipboard {
   });
 
   static Future<bool> systemAvailable() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.linux) return false;
+    if (kIsWeb) return false;
+    if (defaultTargetPlatform != TargetPlatform.linux) return true;
     try {
       return await _discoveryChannel.invokeMethod<bool>('isAvailable') ?? false;
     } on MissingPluginException {
@@ -66,9 +67,14 @@ class EmbedClipboard {
   Future<bool> canPaste({required bool internal}) async {
     if (internal) return true;
     try {
+      if (defaultTargetPlatform != TargetPlatform.linux) {
+        return await Clipboard.hasStrings().timeout(_clipboardTimeout);
+      }
       final formats = await findFormats().timeout(_clipboardTimeout);
       return formats.any(
         (format) =>
+            format == 'UTF8_STRING' ||
+            format.startsWith('text/plain') ||
             _imageFormats.any(
               (image) => image.receiverFormats.contains(format),
             ) ||
@@ -94,10 +100,25 @@ class EmbedClipboard {
     return _writing;
   }
 
-  Future<List<ImageInput>?> readPaste({required bool internal}) async {
+  Future<List<ImageInput>?> readPaste({
+    required bool internal,
+    void Function(String)? onText,
+    bool images = true,
+  }) async {
     final token = _token;
     try {
       await _writing.timeout(_clipboardTimeout);
+      if (!images && (!internal || token == null)) {
+        final data = await Clipboard.getData(
+          Clipboard.kTextPlain,
+        ).timeout(_clipboardTimeout);
+        if (!identical(token, _token)) return const [];
+        if (data?.text case final text? when text.isNotEmpty) {
+          onText?.call(text);
+          return const [];
+        }
+        return null;
+      }
       final reader = await read().timeout(_clipboardTimeout);
       if (reader == null) return null;
       if (!identical(token, _token)) return const [];
@@ -110,16 +131,27 @@ class EmbedClipboard {
         return identical(token, _token) ? null : const [];
       }
       final files = await Future.wait([
-        for (final item in reader.items)
-          if (item.canProvide(Formats.fileUri))
-            readLocalImagePath(item, timeout: _clipboardTimeout),
+        if (images)
+          for (final item in reader.items)
+            if (item.canProvide(Formats.fileUri))
+              readLocalImagePath(item, timeout: _clipboardTimeout),
       ]);
       if (!identical(token, _token)) return const [];
       if (files.any((file) => file is ImagePath)) return files;
-      for (final format in _imageFormats) {
-        final image = await _readImage(reader, format);
-        if (!identical(token, _token)) return const [];
-        if (image != null) return [image];
+      if (images) {
+        for (final format in _imageFormats) {
+          final image = await _readImage(reader, format);
+          if (!identical(token, _token)) return const [];
+          if (image != null) return [image];
+        }
+      }
+      final text = await reader
+          .readValue(Formats.plainText)
+          .timeout(_clipboardTimeout);
+      if (!identical(token, _token)) return const [];
+      if (text != null && text.isNotEmpty) {
+        onText?.call(text);
+        return const [];
       }
       return files.isEmpty ? null : files;
     } catch (_) {

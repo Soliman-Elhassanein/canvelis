@@ -75,6 +75,7 @@ class CanvasEmbeds {
     required this.holdOnCanvas,
     required this.canvasIdHex,
     required this.editText,
+    required this.pasteText,
   }) {
     _windows;
   }
@@ -91,6 +92,7 @@ class CanvasEmbeds {
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
   final String? Function() canvasIdHex;
   final void Function(int id) editText;
+  final void Function(Offset, String) pasteText;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -104,6 +106,7 @@ class CanvasEmbeds {
       _host.controller.selectImages(ids);
       _host.spaceChanged();
     },
+    pasteText: pasteText,
     pastedHere: (
       prepare: preparePaste,
       done: () {
@@ -133,6 +136,7 @@ class CanvasEmbeds {
   )..addListener(() => _host.frames.changed(FrameReason.tools));
 
   bool get external => _intake.external;
+  bool get acceptsImages => _intake.acceptsImages;
 
   Future<void> findSystemClipboard() async {
     final available = await EmbedClipboard.systemAvailable();
@@ -141,12 +145,16 @@ class CanvasEmbeds {
     _host.frames.changed(FrameReason.tools);
   }
 
-  bool get mayPaste => external || _host.controller.canPaste;
-
   Future<bool> canPaste() async {
     final internal = _host.controller.canPaste;
     return internal || (external && await EmbedClipboard.system.canPaste(internal: internal));
   }
+
+  bool mayPaste(PointerDownEvent event) =>
+      (external || _host.controller.canPaste) &&
+      (event.kind != PointerDeviceKind.touch || accepts(event)) &&
+      !_pinned.any((embed) => (embed.kind == EmbedKind.web || embed.kind == EmbedKind.pdf) &&
+          embed.card(_host.feed.viewport!).contains(event.localPosition));
 
   Future<void> paste(Offset? at) =>
       _intake.paste(at != null && actions.area.contains(at)
