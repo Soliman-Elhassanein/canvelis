@@ -559,7 +559,10 @@ class CanvasEmbeds {
           final height = rect.width * window.height / window.width;
           final scroll = PdfScroll(layout, (page: layout.pages.first, down: 0, across: 0, zoom: 1),
               width: rect.width, height: height)..scrollBy(0, shift);
-          controller.setPdfView(id, scroll.place);
+          final page = reading?.page;
+          controller.setPdfView(id, page == null || page == scroll.place.page
+              ? scroll.place
+              : (page: page, down: 0, across: 0, zoom: 1));
         }
       }
       if (warned) _host.toasts.hide();
