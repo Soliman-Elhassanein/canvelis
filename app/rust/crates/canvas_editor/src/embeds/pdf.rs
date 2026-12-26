@@ -84,6 +84,27 @@ impl Session {
         Some((pdf, size))
     }
 
+    pub fn set_pdf_length(&mut self, id: u32, height: Option<f64>) -> bool {
+        if !self.embeds_idle() || !matches!(self.document.space, canvas_model::document::Space::Infinite { .. }) {
+            return false;
+        }
+        let Some((Some(scene), index)) = self.find_embed(id) else { return false; };
+        let embed = &self.embed_list_mut(Some(scene))[index];
+        let (EmbedContent::Pdf(pdf), EmbedPlace::Pinned { size, window, .. }) = (&embed.content, &embed.place) else { return false; };
+        let change = match (height, pdf.window_size) {
+            (Some(height), None) => {
+                let full_height = height * (size[0] / window);
+                if !canvas_model::embed::valid_pdf_length(*window, *size, full_height) { return false; }
+                EmbedChange::PdfLength { id, window_size: *size, full_height, expand: true }
+            }
+            (None, Some(window_size)) => EmbedChange::PdfLength { id, window_size, full_height: size[1], expand: false },
+            _ => return false,
+        };
+        self.apply_embed_change(&change, true);
+        self.record_edit(vec![], vec![change]);
+        true
+    }
+
     pub fn set_pdf_view(&mut self, id: u32, view: PdfView) -> bool {
         let Some(pdf) = self.pdf_mut(id) else { return false; };
         let moved = PdfEmbed { view, ..(**pdf).clone() };
@@ -95,7 +116,7 @@ impl Session {
 
     pub fn add_pdf(&mut self, name: &str, link: PdfLink, pages: Vec<PageRange>, rect: [f64; 4]) -> Option<u32> {
         let page = pages.first()?.first;
-        let pdf = PdfEmbed { link, pages, view: PdfView { page, down: 0.0, across: 0.0, zoom: 1.0 }, marks: Arc::default(), marks_stay: false };
+        let pdf = PdfEmbed { window_size: None, link, pages, view: PdfView { page, down: 0.0, across: 0.0, zoom: 1.0 }, marks: Arc::default(), marks_stay: false };
         if !self.can_add_floating(EmbedKind::Pdf, rect) || !pdf.is_valid() { return None; }
         let content = EmbedContent::Pdf(Arc::new(pdf));
         Some(self.add_floating("PDF", name, content, rect))
@@ -196,6 +217,64 @@ mod tests {
         assert!(session.float_embed(id));
         let EmbedPlace::Floating { rect, .. } = session.document.floating_embeds[0].place else { panic!("floating") };
         assert!(rect.iter().zip(RECT).all(|(a, b)| (a - b).abs() < 1e-6), "{rect:?}");
+    }
+
+    #[test]
+    fn full_length_preserves_the_window_through_history_copy_scale_and_float() {
+        let mut s = Session::default();
+        s.view.viewport = [1000.0, 800.0];
+        let id = add(&mut s, &[(0, 500)]).unwrap();
+        assert!(!s.set_pdf_length(id, Some(371000.0)));
+        assert!(s.pin_embed(id, RECT, None));
+        let window = s.infinite_scene().embeds[0].clone();
+        let steps = s.history.undo.len();
+        for h in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
+            assert!(!s.set_pdf_length(id, Some(h)));
+        }
+        assert!(s.set_pdf_length(id, Some(371000.0)));
+        assert_eq!(s.history.undo.len(), steps + 1);
+        assert_eq!(s.pdf_embed(id).unwrap().1, [540.0, 371000.0]);
+        s.undo();
+        assert_eq!(s.infinite_scene().embeds[0], window);
+        s.redo();
+        s.select_embeds(&[id]);
+        s.clone_selection();
+        let copy = s.interaction.select.embeds()[0];
+        assert_ne!(copy, id);
+        assert!(s.resize_pinned_embed(copy, [100.0, 110.0, 270.0, 185500.0], None, true));
+        assert!(s.set_pdf_length(copy, None));
+        assert_eq!(s.pdf_embed(copy).unwrap().1, [270.0, (500.0 - WINDOW_HEADER_PX) / 2.0]);
+        assert!(s.float_embed(id));
+        assert_eq!(s.pdf_embed(id).unwrap().1, [540.0, 500.0 - WINDOW_HEADER_PX]);
+        s.undo();
+        assert_eq!(s.pdf_embed(id).unwrap().1, [540.0, 371000.0]);
+        assert!(s.set_pdf_length(id, None));
+        assert_eq!(s.infinite_scene().embeds[0], window);
+    }
+
+    #[test]
+    fn a_pasted_column_keeps_its_window_and_layer_when_moved() {
+        let mut s = Session::default();
+        s.view.viewport = [1000.0, 800.0];
+        let id = add(&mut s, &[(0, 500)]).unwrap();
+        assert!(s.pin_embed(id, RECT, None));
+        assert!(s.set_pdf_length(id, Some(371000.0)));
+        s.select_embeds(&[id]);
+        assert!(s.copy_selection());
+        s.paste(300.0, 400.0);
+        let copy = s.interaction.select.embeds()[0];
+        assert_ne!(copy, id);
+        assert_eq!(s.pdf_embed(copy).unwrap().1, [540.0, 371000.0]);
+        assert!(s.reorder_embed(copy, crate::embeds::LayerStep::Bottom));
+        s.select_embeds(&[copy]);
+        s.transform_selection([0.0; 2], 2.0, 0.0, [10.0, 30.0]);
+        let rect = s.selected_embed_rects()[0].1;
+        assert!(s.set_pdf_length(copy, None));
+        let restored = s.selected_embed_rects()[0].1;
+        assert_eq!(restored[..3], rect[..3]);
+        assert_eq!(restored[3], 2.0 * (500.0 - WINDOW_HEADER_PX));
+        assert_eq!(s.infinite_scene().embeds[0].id, copy);
+        assert_eq!(s.pdf_embed(id).unwrap().1, [540.0, 371000.0]);
     }
 
     #[test]

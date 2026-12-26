@@ -53,6 +53,29 @@ double _difference(Uint8List a, Uint8List b) {
 void main() {
   setUpPdfWindows();
 
+  test('a full length PDF keeps fractional coordinates and reopens with its original window', () async {
+    final id = add(pages: [(0, 20000)]);
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    expect(core.setPdfView(id: id, page: 123, down: 0.25, across: 0.5, zoom: 2), isTrue);
+    final window = _card(id);
+    final canvas = List.filled(16, 1);
+    final before = await core.saveDocument(canvasId: canvas);
+    expect(core.setPdfLength(id: id, height: 10001000.375), isTrue);
+    final bytes = await core.saveDocument(canvasId: canvas);
+    expect(bytes[4], 15);
+    await core.openDocument(bytes: bytes);
+    expect(_card(id).fullLength, isTrue);
+    expect(core.resizePinnedEmbed(id: id, rect: [300, -10000000.25, 540, 10001000.375], commit: true), isTrue);
+    final page = _card(id).pictureRect;
+    expect(page.top, closeTo(-10000000.25, 0.1));
+    expect(page.bottom, closeTo(1000.125, 0.1));
+    core.undo();
+    expect(core.setPdfLength(id: id), isTrue);
+    expect(_card(id).rect, window.rect);
+    expect(core.pdfEmbed(id: id)!.page, 123);
+    expect(await core.saveDocument(canvasId: canvas), before);
+  });
+
   testWidgets('a pinned PDF scrolls in place, and its picture shows the pages where they were left', (tester) async {
     final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
     final place = _card(id).pictureRect;

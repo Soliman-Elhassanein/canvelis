@@ -11,6 +11,7 @@ use crate::session::{move_slot, History, SceneEvent, Session};
 
 pub enum EmbedChange {
     Marked(MarkChange),
+    PdfLength { id: u32, window_size: [f64; 2], full_height: f64, expand: bool },
     Shown { id: u32, before: EmbedContent, after: EmbedContent },
     Added(Option<u64>, usize, Embed),
     Removed(Option<u64>, usize, Embed),

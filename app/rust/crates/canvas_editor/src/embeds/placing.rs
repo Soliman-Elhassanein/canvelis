@@ -1,6 +1,6 @@
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
 use canvas_model::document::Space;
-use canvas_model::embed::{valid_size, Embed, EmbedPlace, FloatingState};
+use canvas_model::embed::{valid_size, Embed, EmbedContent, EmbedPlace, FloatingState};
 use canvas_model::order::{self, OrderKey};
 
 use crate::embeds::{page_width, pinned_part, pins_as_picture, swap_picture, window_around};
@@ -47,6 +47,19 @@ impl Session {
 
     pub(crate) fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
         match change {
+            EmbedChange::PdfLength { id, window_size, full_height, expand } => {
+                let Some((scene, index)) = self.find_embed(*id) else { return; };
+                let e = &mut self.embed_list_mut(scene)[index];
+                let (EmbedContent::Pdf(pdf), EmbedPlace::Pinned { size, .. }) = (&mut e.content, &mut e.place) else { return; };
+                let pdf = std::sync::Arc::make_mut(pdf);
+                if forward == *expand {
+                    pdf.window_size = Some(*window_size);
+                    size[1] = *full_height;
+                } else {
+                    *size = pdf.window_at(size[0]).unwrap();
+                    pdf.window_size = None;
+                }
+            }
             EmbedChange::Marked(change) => self.apply_mark_change(change, forward),
             EmbedChange::Renamed { id, before, after } => {
                 let Some((scene, index)) = self.find_embed(*id) else { return; };
@@ -92,6 +105,11 @@ impl Session {
         let before = std::mem::replace(&mut embed.place, place.clone());
         let order = embed.order.clone();
         let mut changes: Vec<_> = swap_picture(&mut embed, picture).into_iter().collect();
+        if let (EmbedContent::Pdf(pdf), EmbedPlace::Pinned { size, .. }) = (&mut embed.content, &before) {
+            if let Some(window_size) = std::sync::Arc::make_mut(pdf).window_size.take() {
+                changes.push(EmbedChange::PdfLength { id, window_size, full_height: size[1], expand: false });
+            }
+        }
         let after_index = match to {
             Some(pid) => self.scene_by_id_mut(pid).unwrap().place_embed(embed),
             None => {
@@ -115,8 +133,11 @@ impl Session {
         let Some(cam) = self.page_camera_for_id(pid) else { return false; };
         let vp = self.view.viewport;
         let Some(scene) = self.scene_by_id_mut(pid) else { return false; };
-        let Some((rect, window)) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id).map(|(e, r)| {
+        let Some((rect, window)) = scene.embed_rects(&cam, vp).find(|(e, _)| e.id == id).map(|(e, mut r)| {
             let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = e.place;
+            if let EmbedContent::Pdf(pdf) = &e.content {
+                if let Some([_, height]) = pdf.window_at(r[2]) { r[3] = height; }
+            }
             let window = page_width(window, r[2]);
             (window_around(r, e.content.has_window().then_some(window)), window)
         }) else {

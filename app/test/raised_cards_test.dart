@@ -88,14 +88,14 @@ EmbedFrame card({
   id: text ?? id,
   assetId: alpha ? 1 : 2,
   name: '',
-  rect: Float32List.fromList([left, top, side, side]),
+  rect: Float64List.fromList([left, top, side, side]),
   kind: text == null ? EmbedKind.image : EmbedKind.text,
   textStamp: 1,
   pageWidth: side,
   damaged: false,
   selected: drag,
   inkFrom: from,
-  seeThrough: alpha || text != null,
+  fullLength: false, seeThrough: alpha || text != null,
 );
 
 VisibleTile stroke(int id, int color, {bool marker = false, double start = 6}) {

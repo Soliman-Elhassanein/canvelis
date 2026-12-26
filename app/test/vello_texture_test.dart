@@ -1607,8 +1607,8 @@ void main() {
 
     for (final pages in [false, true]) {
       test('a raised live page on ${pages ? 'a page' : 'an endless canvas'} hides older ink and photos and shows later ink', () async {
-        EmbedFrame raised(int id, List<double> at, int from) => EmbedFrame(id: id, assetId: 5, name: '', rect: Float32List.fromList(at), kind: EmbedKind.image,
-            textStamp: 0, pageWidth: 340, damaged: false, selected: false, seeThrough: false, inkFrom: from);
+        EmbedFrame raised(int id, List<double> at, int from) => EmbedFrame(id: id, assetId: 5, name: '', rect: Float64List.fromList(at), kind: EmbedKind.image,
+            textStamp: 0, pageWidth: 340, damaged: false, selected: false, fullLength: false, seeThrough: false, inkFrom: from);
         FrameOut frame({bool send = false}) {
           final tiles = [box(1, 16, 20, 70, 26, send: send), box(2, 30, 34, 80, 40, color: red, send: send)];
           final cards = [raised(2, [20, 16, 24, 30], 1), raised(1, [36, 14, 28, 32], 1)];

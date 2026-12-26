@@ -11,6 +11,7 @@ pub const MAX_EMBEDS: usize = 200;
 pub const MAX_TEXTS: usize = 10_000;
 pub const MAX_TEXT_BYTES: usize = 200_000;
 pub const MAX_TEXT_SIZE: f64 = 1000.0;
+const MAX_PDF_HEIGHT: f64 = 1e8;
 const MAX_TEXT_HEIGHT: f64 = 1e8;
 pub const MAX_EMBED_BYTES: usize = 100 * 1024 * 1024;
 pub const MAX_NAME_BYTES: usize = 255;
@@ -89,6 +90,8 @@ impl EmbedContent {
             EmbedPlace::Floating { rect: [_, _, w, h], window, .. } => ([w, h], window),
         };
         valid_size(size) && match (self, place) {
+            (Self::Pdf(pdf), EmbedPlace::Pinned { .. }) if pdf.window_size.is_some() =>
+                pdf.window_at(size[0]).is_some_and(|saved| valid_pdf_length(window, saved, size[1])),
             (Self::Image { .. }, _) => valid_size([window, 1.0]),
             (Self::Text(_), EmbedPlace::Pinned { .. }) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
             (Self::Text(_), EmbedPlace::Floating { .. }) => false,
@@ -179,6 +182,11 @@ pub fn valid_address(address: &str) -> bool {
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     !host.is_empty() && !host.contains(['@', '\\']) && address.len() <= MAX_ADDRESS_BYTES
         && !address.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+pub fn valid_pdf_length(width: f64, saved: [f64; 2], height: f64) -> bool {
+    valid_size(saved) && valid_window(width, saved)
+        && (1.0..=MAX_PDF_HEIGHT).contains(&(width * height / saved[0]))
 }
 
 pub fn valid_window(width: f64, size: [f64; 2]) -> bool {

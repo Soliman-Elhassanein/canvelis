@@ -44,6 +44,9 @@ int? addPdf({
 PdfEmbedOut? pdfEmbed({required int id}) =>
     RustLib.instance.api.crateApiPdfEmbed(id: id);
 
+bool setPdfLength({required int id, double? height}) =>
+    RustLib.instance.api.crateApiSetPdfLength(id: id, height: height);
+
 bool setPdfView({
   required int id,
   required int page,
@@ -1200,7 +1203,8 @@ class EmbedFrame {
   final int textStamp;
   final EmbedKind kind;
   final double pageWidth;
-  final Float32List rect;
+  final Float64List rect;
+  final bool fullLength;
   final bool damaged;
   final bool selected;
   final int? inkFrom;
@@ -1214,6 +1218,7 @@ class EmbedFrame {
     required this.kind,
     required this.pageWidth,
     required this.rect,
+    required this.fullLength,
     required this.damaged,
     required this.selected,
     this.inkFrom,
@@ -1229,6 +1234,7 @@ class EmbedFrame {
       kind.hashCode ^
       pageWidth.hashCode ^
       rect.hashCode ^
+      fullLength.hashCode ^
       damaged.hashCode ^
       selected.hashCode ^
       inkFrom.hashCode ^
@@ -1246,6 +1252,7 @@ class EmbedFrame {
           kind == other.kind &&
           pageWidth == other.pageWidth &&
           rect == other.rect &&
+          fullLength == other.fullLength &&
           damaged == other.damaged &&
           selected == other.selected &&
           inkFrom == other.inkFrom &&
