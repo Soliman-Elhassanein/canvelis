@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "visual.h"
 #include "include/base/cef_callback.h"
 #include "include/base/cef_compiler_specific.h"
 #include "include/cef_app.h"
@@ -31,9 +32,12 @@
 
 namespace {
 
+bool visual = false;
+
 using Values = CefRefPtr<CefDictionaryValue>;
 
 void Say(const std::string& event, int id, Values values = nullptr) {
+  if (visual && event != "frame" && event != "ready" && event != "error" && event != "crashed" && event != "alive") return;
   static std::mutex lock;
   if (!values) values = CefDictionaryValue::Create();
   values->SetString("event", event);
@@ -88,13 +92,13 @@ const char* CursorName(cef_cursor_type_t type) {
 
 class Frame {
  public:
-  explicit Frame(int id) : id_(id), name_("/canvelis-web-" + std::to_string(getpid()) + "-" + std::to_string(id)) {}
+  explicit Frame(int id) : id_(id), name_(visual ? std::string(getenv("RUNTIME_DIRECTORY")) + "/frame" : "/canvelis-web-" + std::to_string(getpid()) + "-" + std::to_string(id)) {}
 
   ~Frame() {
     if (memory_) munmap(memory_, bytes_);
     if (file_ >= 0) {
       close(file_);
-      shm_unlink(name_.c_str());
+      if (!visual) shm_unlink(name_.c_str());
     }
   }
 
@@ -129,7 +133,10 @@ class Frame {
  private:
   bool Fit(size_t bytes) {
     if (bytes == bytes_) return true;
-    if (file_ < 0) file_ = shm_open(name_.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    if (file_ < 0) {
+      const int flags = O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC;
+      file_ = visual ? open(name_.c_str(), flags, 0600) : shm_open(name_.c_str(), flags, 0600);
+    }
     if (memory_) munmap(memory_, bytes_);
     memory_ = nullptr;
     bytes_ = 0;
@@ -158,6 +165,8 @@ class Page;
 std::map<int, CefRefPtr<Page>>& Pages();
 
 class Page : public CefClient,
+             public CefResourceRequestHandler,
+             public CefDownloadHandler,
              public CefRenderHandler,
              public CefLifeSpanHandler,
              public CefLoadHandler,
@@ -173,6 +182,19 @@ class Page : public CefClient,
 
   bool sign_in = false;
 
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return visual ? this : nullptr; }
+  bool CanDownload(CefRefPtr<CefBrowser>, const CefString&, const CefString&) override { return false; }
+
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+                                  CefRefPtr<CefCallback>) override {
+    const std::string url = request->GetURL();
+    return url.starts_with("data:") || url == "about:srcdoc" ? RV_CONTINUE : RV_CANCEL;
+  }
+
+  bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString&, const CefString&, int) override {
+    return visual;
+  }
+
   CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
@@ -183,11 +205,20 @@ class Page : public CefClient,
   CefRefPtr<CefDialogHandler> GetDialogHandler() override { return this; }
 
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefProcessId, CefRefPtr<CefProcessMessage> message) override {
-    auto values = CefDictionaryValue::Create();
+    if (visual) {
+      if (message->GetName() == "alive") Say("alive", id_);
+      if (message->GetName() == "error") {
+        auto values = CefDictionaryValue::Create();
+        values->SetString("text", message->GetArgumentList()->GetString(0).ToString16().substr(0, 200));
+        Say("error", id_, values);
+      }
+      return true;
+    }
     if (message->GetName() == "styled") {
       FinishStyling(message->GetArgumentList()->GetInt(0));
       return true;
     }
+    auto values = CefDictionaryValue::Create();
     values->SetString("text", message->GetArgumentList()->GetString(0));
     Say("copied", id_, values);
     return true;
@@ -198,6 +229,17 @@ class Page : public CefClient,
       if (what == "close") closed_early_ = true;
       return;
     }
+    if (visual && what == "ping") {
+      std::vector<CefString> frames;
+      browser_->GetFrameIdentifiers(frames);
+      for (const auto& name : frames) {
+        auto frame = browser_->GetFrameByIdentifier(name);
+        if (frame && !frame->IsMain()) frame->SendProcessMessage(PID_RENDERER, CefProcessMessage::Create("ping"));
+      }
+      return;
+    }
+    if (visual && what != "taken" && what != "size" && what != "move" && what != "press" && what != "wheel" &&
+        what != "touch" && what != "focus" && what != "close" && what != "key") return;
     auto host = browser_->GetHost();
     if (what == "taken") {
       if (frame_.Taken()) host->Invalidate(PET_VIEW);
@@ -248,7 +290,7 @@ class Page : public CefClient,
       key.native_key_code = with->GetInt("native");
       key.character = key.unmodified_character = static_cast<char16_t>(with->GetInt("character"));
       key.modifiers = with->GetInt("held");
-      host->SendKeyEvent(key);
+      if (!visual || !(key.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN | EVENTFLAG_COMMAND_DOWN))) host->SendKeyEvent(key);
     } else if (what == "insert") {
       host->ImeCommitText(with->GetString("text"), CefRange::InvalidRange(), 0);
     } else if (what == "cut") {
@@ -314,7 +356,7 @@ class Page : public CefClient,
   bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, int, const CefString& url, const CefString&,
                      CefLifeSpanHandler::WindowOpenDisposition, bool user_gesture, const CefPopupFeatures&, CefWindowInfo& window,
                      CefRefPtr<CefClient>& client, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (!user_gesture || opener_ || has_popup_) return true;
+    if (visual || !user_gesture || opener_ || has_popup_) return true;
     if (!sign_in) {
       if (IsWebAddress(url)) browser->GetMainFrame()->LoadURL(url);
       return true;
@@ -435,6 +477,7 @@ class Page : public CefClient,
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
       CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
       bool, bool, const CefString& initiator, bool&) override {
+    if (visual) return this;
     auto rules = blocking.load();
     if (!rules || !(rules->mask & 3) || request->GetResourceType() == RT_MAIN_FRAME) return nullptr;
     return new Filter(initiator);
@@ -446,8 +489,12 @@ class Page : public CefClient,
     if (old.Active(top) != next.Active(top)) browser_->Reload();
   }
 
-  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request, bool, bool) override {
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool, bool) override {
     const std::string url = request->GetURL();
+    if (visual) {
+      if (frame->IsMain()) return !url.starts_with("data:text/html") || std::exchange(opened_, true);
+      return url != "about:srcdoc" || std::exchange(framed_, true);
+    }
     return opener_ ? !IsPopupAddress(url) : !IsWebAddress(url);
   }
 
@@ -458,7 +505,7 @@ class Page : public CefClient,
 
   bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& origin, uint32_t wanted,
                                       CefRefPtr<CefMediaAccessCallback> callback) override {
-    if (wanted != CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE || asked_) {
+    if (visual || wanted != CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE || asked_) {
       callback->Cancel();
       return true;
     }
@@ -548,6 +595,8 @@ class Page : public CefClient,
   int view_width_ = 0;
   int view_height_ = 0;
   CefRefPtr<Page> opener_;
+  bool opened_ = false;
+  bool framed_ = false;
   bool has_popup_ = false;
   bool closed_early_ = false;
   CefRefPtr<CefBrowser> browser_;
@@ -607,6 +656,14 @@ class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProc
     line->AppendSwitchWithValue("ozone-platform", "headless");
     line->AppendSwitchWithValue("autoplay-policy", "document-user-activation-required");
     line->AppendSwitchWithValue("password-store", "basic");
+    if (visual) {
+      line->AppendSwitchWithValue("host-resolver-rules", "MAP * ~NOTFOUND");
+      line->AppendSwitchWithValue("force-webrtc-ip-handling-policy", "disable_non_proxied_udp");
+      line->AppendSwitchWithValue("js-flags", "--max-old-space-size=256");
+      line->AppendSwitch("disable-gpu");
+      line->AppendSwitch("disable-background-networking");
+      line->AppendSwitch("disable-extensions");
+    }
     line->AppendSwitchWithValue("disable-blink-features", "WebAuth");
   }
 
@@ -616,8 +673,17 @@ class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProc
 
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
 
+  void OnBrowserCreated(CefRefPtr<CefBrowser>, Values extra) override {
+    visual = extra && extra->GetBool("visual");
+  }
+
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefProcessId,
                                 CefRefPtr<CefProcessMessage> message) override {
+    if (visual) {
+      if (message->GetName() != "ping") return false;
+      frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create("alive"));
+      return true;
+    }
     if (message->GetName() != "style") return false;
     auto args = message->GetArgumentList();
     auto context = frame->GetV8Context();
@@ -637,7 +703,16 @@ class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProc
     return true;
   }
 
+  void OnUncaughtException(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context>,
+                           CefRefPtr<CefV8Exception> exception, CefRefPtr<CefV8StackTrace>) override {
+    if (!visual || frame->IsMain() || std::exchange(reported_, true)) return;
+    auto message = CefProcessMessage::Create("error");
+    message->GetArgumentList()->SetString(0, exception->GetMessage());
+    frame->SendProcessMessage(PID_BROWSER, message);
+  }
+
   void OnContextCreated(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefV8Context> context) override {
+    if (visual) return;
     CefRefPtr<CefV8Value> wrap;
     CefRefPtr<CefV8Exception> error;
     context->Eval(kRefusePasskeys, CefString(), 0, wrap, error);
@@ -646,6 +721,7 @@ class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProc
   }
 
  private:
+  bool reported_ = false;
   IMPLEMENT_REFCOUNTING(App);
 };
 
@@ -670,21 +746,29 @@ void Handle(std::string line) {
     return;
   }
   const std::string url = with->GetString("url");
-  if (!IsWebAddress(url)) return;
+  if (!IsWebAddress(url) || (visual && (!Pages().empty() || !url.starts_with("data:text/html")))) return;
   const std::string referer = with->GetString("referer");
   const double scale = with->GetType("scale") == VTYPE_INT ? with->GetInt("scale") : with->GetDouble("scale");
-  const bool with_referer = IsHttpAddress(referer);
+  const bool with_referer = !visual && IsHttpAddress(referer);
   CefRefPtr<Page> page = with_referer
       ? new Page(id, with->GetInt("width"), with->GetInt("height"), scale, url, referer)
       : new Page(id, with->GetInt("width"), with->GetInt("height"), scale);
-  page->sign_in = with->GetBool("signIn");
+  page->sign_in = !visual && with->GetBool("signIn");
   Pages()[id] = page;
   CefWindowInfo window;
   window.SetAsWindowless(0);
   CefBrowserSettings settings;
   settings.windowless_frame_rate = 60;
   settings.background_color = 0xFFFFFFFF;
-  CefBrowserHost::CreateBrowser(window, page, with_referer ? "" : url, settings, nullptr, nullptr);
+  Values extra;
+  if (visual) {
+    extra = CefDictionaryValue::Create();
+    extra->SetBool("visual", true);
+    settings.javascript_access_clipboard = STATE_DISABLED;
+    settings.javascript_dom_paste = STATE_DISABLED;
+    settings.local_storage = STATE_DISABLED;
+  }
+  CefBrowserHost::CreateBrowser(window, page, with_referer ? "" : url, settings, extra, nullptr);
 }
 
 void ReadCommands() {
@@ -724,24 +808,27 @@ NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
   CefRefPtr<App> app = new App;
   const int child = CefExecuteProcess(args, app, nullptr);
   if (child >= 0) return child;
-  if (argc != 3) return 2;
-  if (!CanSandbox()) {
+  visual = argc == 4 && std::string(argv[3]) == "--visual";
+  if (argc != 3 && !visual) return 2;
+  if (!CanSandbox() || (visual && !IsolateVisual())) {
     std::puts("{\"event\":\"unsafe\",\"id\":0}");
     return 3;
   }
   CefSettings settings;
+  if (visual) settings.uncaught_exception_stack_size = 1;
   settings.windowless_rendering_enabled = true;
   settings.multi_threaded_message_loop = true;
-  settings.persist_session_cookies = true;
+  settings.persist_session_cookies = !visual;
   settings.log_severity = LOGSEVERITY_ERROR;
   settings.command_line_args_disabled = true;
-  CefString(&settings.root_cache_path) = argv[1];
-  CefString(&settings.cache_path) = std::string(argv[1]) + "/Default";
+  CefString(&settings.root_cache_path) = visual ? getenv("RUNTIME_DIRECTORY") : argv[1];
+  if (!visual) CefString(&settings.cache_path) = std::string(argv[1]) + "/Default";
   CefString(&settings.accept_language_list) = argv[2];
   CefString(&settings.log_file) = "/dev/null";
   if (!CefInitialize(args, settings, app, nullptr)) return CefGetExitCode();
   Say("ready", 0);
   ReadCommands();
+  if (visual) _exit(0);
   CefPostTask(TID_UI, base::BindOnce(&CloseAll));
   {
     std::unique_lock<std::mutex> hold(open_lock);

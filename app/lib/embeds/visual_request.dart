@@ -1,0 +1,138 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../ai/answer.dart';
+import '../ai/client.dart';
+import '../ai/keys.dart';
+import '../ai/service.dart';
+import '../canvas_prefs.dart';
+
+class VisualDraft {
+  VisualDraft(this.target, this.prefs, this.changed, this.accept);
+
+  final int target;
+  final CanvasPrefs prefs;
+  final VoidCallback changed;
+  final bool Function((String, int, int), VisualAnswer) accept;
+  final words = TextEditingController();
+  final keys = AiKeys();
+  AiClient client = const AiClient();
+  bool ready = false;
+  bool memoryOnly = false;
+  bool details = false;
+  bool busy = false;
+  AiFault? fault;
+  VisualProgress? progress;
+  int seconds = 0;
+  Timer? _timer;
+  StreamSubscription<VisualEvent>? _stream;
+  int _generation = 0;
+
+  bool get waiting => _timer != null;
+  VisualRequest request(String code) {
+    final settings = prefs.settings;
+    return VisualRequest(
+      words.text,
+      code: code.isEmpty ? null : code,
+      service: settings.aiService,
+      model: settings.aiModel,
+    );
+  }
+
+  Future<void> refresh({bool saved = false}) async {
+    final ticket = ++_generation;
+    final settings = prefs.settings;
+    final service = settings.aiService;
+    try {
+      final found = await keys.read(service, address: service.customAddress ? settings.aiAddress : null);
+      if (ticket != _generation) return;
+      ready = service.customAddress || found.key != null;
+      memoryOnly = found.memoryOnly && found.key != null;
+      if (saved || !ready || fault == AiFault.storage) fault = null;
+    } on AiFault catch (error) {
+      if (ticket != _generation) return;
+      ready = false;
+      fault = error;
+    }
+    changed();
+  }
+
+  Future<void> send((String, int, int) before) async {
+    if (busy || words.text.trim().isEmpty || !ready) return;
+    final ticket = ++_generation;
+    final ask = request(before.$1);
+    final url = ask.service.customAddress ? prefs.settings.aiAddress : null;
+    busy = true;
+    fault = null;
+    progress = null;
+    seconds = 0;
+    changed();
+    try {
+      final found = await keys.read(ask.service, address: url);
+      if (ticket != _generation) return;
+      memoryOnly = found.memoryOnly;
+      if (!ask.service.customAddress && found.key == null) {
+        busy = false;
+        ready = false;
+        changed();
+        return;
+      }
+      _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        seconds = timer.tick;
+        changed();
+      });
+      _stream = client
+          .generate(ask, key: found.key ?? '', address: url)
+          .listen(
+            (event) {
+              if (ticket != _generation) return;
+              switch (event) {
+                case VisualProgress():
+                  progress = event;
+                  changed();
+                case VisualAnswer():
+                  stop();
+                  if (accept(before, event)) {
+                    words.clear();
+                    details = false;
+                  } else {
+                    fault = AiFault.incomplete;
+                  }
+                  changed();
+              }
+            },
+            onError: (Object error) {
+              if (ticket != _generation) return;
+              fault = error is AiFault ? error : AiFault.malformed;
+              stop();
+            },
+            onDone: () {
+              if (ticket != _generation) return;
+              fault = AiFault.incomplete;
+              stop();
+            },
+          );
+      changed();
+    } on AiFault catch (error) {
+      if (ticket != _generation) return;
+      fault = error;
+      stop();
+    }
+  }
+
+  void stop() {
+    _generation++;
+    _timer?.cancel();
+    _timer = null;
+    unawaited(_stream?.cancel());
+    _stream = null;
+    busy = false;
+    changed();
+  }
+
+  void dispose() {
+    stop();
+    words.dispose();
+  }
+}

@@ -13,6 +13,7 @@ class HelperPage extends WebPage {
   HelperPage(super.address, {WebHelper? helper}) : _helper = helper ?? WebHelper.shared;
 
   final WebHelper _helper;
+  Future<void> get stopped => _helper.idle;
   ValueChanged<HelperPage>? onPopup;
   VoidCallback? onClose;
 
@@ -70,9 +71,10 @@ class HelperPage extends WebPage {
 
   void _hear(WebEvent event) {
     if (disposed) return;
+    if (_helper.visual) onVisualEvent(event);
     switch (event) {
       case {'event': 'frame', 'memory': final String memory, 'width': final int width, 'height': final int height}:
-        unawaited(_show('/dev/shm$memory', width, height));
+        unawaited(_show(_helper.visual ? memory : '/dev/shm$memory', width, height));
       case {'event': 'state', 'loading': final bool loading, 'back': final bool back, 'forward': final bool forward}:
         follow(loading: loading, canGoBack: back, canGoForward: forward);
       case {'event': 'started'}:
@@ -106,8 +108,11 @@ class HelperPage extends WebPage {
     }
   }
 
+  @protected
+  void onVisualEvent(WebEvent event) {}
+
   void crash() {
-    if (onPopup != null || onClose != null) {
+    if (_helper.visual || onPopup != null || onClose != null) {
       if (_id case final id?) _helper.close(id);
       _id = null;
     }

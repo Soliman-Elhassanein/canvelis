@@ -23,6 +23,7 @@ pub enum ClipContent {
     Pdf(Arc<PdfEmbed>),
     Web { address: Arc<str>, picture: Option<IntakeItem> },
     Text(Arc<TextEmbed>),
+    Visual { versions: Arc<[Arc<str>]>, shown: u8, picture: Option<IntakeItem> },
 }
 
 impl ClipContent {
@@ -31,6 +32,7 @@ impl ClipContent {
             Self::Image(_) => EmbedKind::Image,
             Self::Pdf(_) => EmbedKind::Pdf,
             Self::Web { .. } => EmbedKind::Web,
+            Self::Visual { .. } => EmbedKind::Visual,
             Self::Text(_) => EmbedKind::Text,
         }
     }
@@ -72,6 +74,9 @@ impl Session {
             EmbedContent::Pdf(pdf) => ClipContent::Pdf(Arc::clone(pdf)),
             EmbedContent::Text(text) => ClipContent::Text(Arc::clone(text)),
             EmbedContent::Web { address, picture: Some(shown) } => ClipContent::Web { address: Arc::clone(address), picture: picture(*shown) },
+            EmbedContent::Visual { versions, shown, picture: asset } => ClipContent::Visual {
+                versions: versions.clone(), shown: *shown, picture: asset.and_then(picture),
+            },
             EmbedContent::Web { picture: None, .. } => return None,
         };
         let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
@@ -98,7 +103,7 @@ impl Session {
             let mut hashes: HashSet<_> = budget.hashes.into_iter().collect();
             let bytes: usize = places.iter()
                 .filter_map(|clip| match clip.content {
-                    ClipContent::Image(asset) | ClipContent::Web { picture: asset, .. } => asset.as_ref(),
+                    ClipContent::Image(asset) | ClipContent::Visual { picture: asset, .. } | ClipContent::Web { picture: asset, .. } => asset.as_ref(),
                     ClipContent::Pdf(_) | ClipContent::Text(_) => None,
                 })
                 .filter(|a| hashes.insert(a.sha256.to_vec())).map(|a| a.bytes.len()).sum();
@@ -123,6 +128,9 @@ impl Session {
             ClipContent::Web { address, picture } => EmbedContent::Web {
                 address: Arc::clone(address),
                 picture: Some(self.clip_asset(picture.as_ref())),
+            },
+            ClipContent::Visual { versions, shown, picture } => EmbedContent::Visual {
+                versions: versions.clone(), shown: *shown, picture: picture.as_ref().map(|item| self.clip_asset(Some(item))),
             },
             ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
             ClipContent::Text(text) => EmbedContent::Text(Arc::clone(text)),

@@ -8,8 +8,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../ai/client.dart';
 import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/autosave.dart';
@@ -39,11 +41,13 @@ import '../screens/canvas_toast.dart';
 import '../screens/command_bar.dart';
 import '../screens/inspector.dart';
 import '../screens/live_announcer.dart';
+import '../screens/settings_sheet.dart';
 import '../screens/unsaved_leave_dialog.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show FrameOut, Tool;
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
+import '../updates/app_updates.dart';
 import 'bookmarks.dart';
 import 'canvas_host.dart';
 import 'drawing.dart';
@@ -73,13 +77,18 @@ class CanvasScreen extends StatefulWidget {
     this.onRename,
     this.onUpdateSettings,
     this.onEnqueueSettings,
+    this.onPickFolder,
+    this.updates,
     this.onOpenPath,
     this.pickImageFile,
     this.pickExportLocation = pickSaveLocation,
     this.startPage = openWebPage,
+    this.startVisual = SealedPage.new,
     this.onRegisterQuitFlush,
   });
 
+  final Future<String?> Function()? onPickFolder;
+  final AppUpdates? updates;
   final RunRecords? records;
   final bool inkLayer;
   final FramePresenter Function(EmbedImages images)? presenter;
@@ -102,6 +111,7 @@ class CanvasScreen extends StatefulWidget {
   final Future<String?> Function()? pickImageFile;
   final PickSaveLocation pickExportLocation;
   final WebPage Function(String address) startPage;
+  final SealedPage Function(String code) startVisual;
   final ValueChanged<Future<void> Function()?>? onRegisterQuitFlush;
 
   @override
@@ -145,6 +155,22 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _navigation.resetPinchExit();
     },
   );
+  Future<void> _openAiSettings(AiClient client) => showSettingsSheet(
+    context: context,
+    initialSection: SettingsSection.ai,
+    aiClient: client,
+    initialSettings: _prefs.settings,
+    viewportWidth: MediaQuery.sizeOf(context).width,
+    updates: widget.updates,
+    onPickFolder: widget.onPickFolder ?? () async => null,
+    onSettingsChanged: (next) async {
+      final write = widget.onEnqueueSettings ?? widget.onUpdateSettings;
+      final saved = write == null ? next : await write(next);
+      if (mounted) _prefs.adopt(saved);
+      return saved;
+    },
+  );
+
   late final CanvasEmbeds _embeds = CanvasEmbeds(
     _host,
     undo: _undo,
@@ -154,6 +180,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     openList: () => _openInspector(InspectorSection.embeds),
     closeInspector: _closeInspector,
     startPage: widget.startPage,
+    startVisual: widget.startVisual,
+    openAiSettings: _openAiSettings,
     canvasHeld: () => _pointers.held,
     onHandle: (at) => _selection.onHandle(at),
     holdOnCanvas: (event, {required select}) {
@@ -610,7 +638,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       if (state != AppLifecycleState.inactive) _texts.finish();
       _embeds.settlePdfs();
       unawaited(_embeds.savePdfs());
-      unawaited(_controller.flush());
+      if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+        unawaited(_embeds.restVisual().then((_) => _controller.flush()));
+      } else {
+        unawaited(_controller.flush());
+      }
       _frames.changed(FrameReason.window);
     }
   }
@@ -723,7 +755,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           hasMinimized: minimized.isNotEmpty,
           inspectorOpen: _inspector != null,
         );
-        final map = _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
+        final map = _embeds.visualFillsPhone(viewport) || _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
         final gauge = _rust.zoomGauge();
         _selection.follow(frame);
         _drawing.follow(selected: _selection.count);
@@ -825,7 +857,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             ),
           _drawing.palette(layout),
           ?_drawing.popover(layout, paperColor: _paperColor(frame), onAddImage: _embeds.add, onAddPdf: _embeds.addPdf,
-              onAddWebsite: _embeds.addWebsite, onEmbeds: _embeds.openList),
+              onAddWebsite: _embeds.addWebsite, onAddVisual: _embeds.addVisual, onEmbeds: _embeds.openList),
           ?(_embeds.inkHint(layout) ?? _drawing.menuHint(layout)),
           if (_inspector case final section?)
             Positioned(
@@ -845,6 +877,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               )),
             ),
           ..._embeds.pdfPopups(layout),
+          ?_embeds.pinnedPrompt(),
           ?_embeds.searchBar(),
           ?_embeds.layerMenu(),
           if (_host.announcer.text.isNotEmpty) LiveRegion(text: _host.announcer.text),
