@@ -12,6 +12,22 @@ void main() {
   PdfScroll at(PdfPlace place, {double width = 540, double height = 500}) =>
       PdfScroll(layout, place, width: width, height: height);
 
+  test('a column locates first, middle and last pages at canvas scales', () {
+    final book = PdfLayout(List.generate(500, (i) => i), List.filled(500, (width: 516, height: 730)));
+    final scroll = PdfScroll(book, (page: 0, across: 0, down: 0, zoom: 1), width: 540, height: 500);
+    for (final i in [0, 249, 499]) {
+      for (final k in [1.0, 100.0]) {
+        scroll.column(540 * k, 300, 500, 50 * k, (742 * i + 20) * k);
+        final page = scroll.visible.single;
+        expect(page.index, i);
+        expect(page.top, closeTo(-8 * k, 0.00001));
+        expect(page.left, closeTo(-38 * k, 0.00001));
+      }
+    }
+    scroll.column(5.4, 5.4, 74.2, 0, 0);
+    expect(scroll.visible.map((spot) => spot.index), List.generate(10, (i) => i));
+  });
+
   test('a place survives being shown, at any size of window', () {
     for (final place in [
       (page: 4, down: 0.0, across: 0.0, zoom: 1.0),

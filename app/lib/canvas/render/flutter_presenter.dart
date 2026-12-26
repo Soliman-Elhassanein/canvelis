@@ -1901,7 +1901,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     if (roundEmbeds && shadows) paintCardShadow(canvas, card, viewport);
     canvas.save();
     if (roundEmbeds) canvas.clipRRect(card);
-    if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
+    if (frame.fullLength) {
+      embeds.paintColumn?.call(canvas, frame.id, rect, viewport, pixelRatio);
+    } else if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
       _paintSceneDamaged(canvas, rect, frame.picture);
     } else {
       embeds.paint(canvas, rect, frame.picture, damaged: frame.damaged, pixelRatio: pixelRatio);

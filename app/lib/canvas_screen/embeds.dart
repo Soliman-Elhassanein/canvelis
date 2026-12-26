@@ -52,7 +52,7 @@ Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut
   }
 
   for (final embed in pinned) {
-    if (!embed.text && !embed.damaged) add(embed.picture, embed.pictureRect.size);
+    if (!embed.fullLength && !embed.text && !embed.damaged) add(embed.picture, embed.pictureRect.size);
   }
   for (final embed in floating) {
     if (embed.state == FloatingState.open && embed.kind == EmbedKind.image && !embed.damaged) {
@@ -496,7 +496,7 @@ class CanvasEmbeds {
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
   void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected, required bool listOpen}) {
-    _windows.follow(frame.floatingEmbeds);
+    _windows.follow(frame.floatingEmbeds, columns: {for (final e in frame.pinnedEmbeds) if (e.fullLength) e.id});
     _host.images.follow(
         picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio), listed: {
       for (final embed in frame.floatingEmbeds)

@@ -79,7 +79,11 @@ class EmbedImages implements PictureHolder {
   final _outdated = <int>{};
   void Function()? onChanged;
   Future<ui.Image?> Function(int id, int side)? drawPdf;
+  void Function(ui.Canvas canvas, int id, ui.Rect rect, ui.Size viewport, double ratio)? paintColumn;
+
   final _listeners = <void Function()>[];
+
+  void pdfPageChanged() => _tell(FrameReason.pdfPage);
 
   void addListener(void Function() listener) => _listeners.add(listener);
 

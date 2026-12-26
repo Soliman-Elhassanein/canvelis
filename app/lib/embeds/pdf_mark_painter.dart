@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
+import '../canvas/render/vello_compose.dart' show VelloCanvas;
 import 'pdf_reading.dart';
 
 void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
@@ -13,9 +14,16 @@ void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
       for (final line in lines) {
         final rect = pdfPartRect(line, page);
         if (kind == PdfTextMarkKind.highlight) {
-          canvas.drawRect(rect, Paint()
-            ..color = color
-            ..blendMode = BlendMode.multiply);
+          if (canvas is VelloCanvas) {
+            canvas
+              ..saveLayer(null, Paint()..blendMode = BlendMode.multiply)
+              ..drawRect(rect, Paint()..color = color)
+              ..restore();
+          } else {
+            canvas.drawRect(rect, Paint()
+              ..color = color
+              ..blendMode = BlendMode.multiply);
+          }
         } else {
           final y = kind == PdfTextMarkKind.underline ? rect.bottom - point : rect.center.dy;
           canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), Paint()
@@ -24,6 +32,12 @@ void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
         }
       }
     case PdfInkMark(:final strokes, :final width, :final highlighter):
+      if (canvas is VelloCanvas) {
+        if (highlighter) canvas.saveLayer(null, Paint()..blendMode = BlendMode.multiply);
+        canvas.roundStroke(strokes.map((stroke) => stroke.map(at).toList()), width * page.width, color);
+        if (highlighter) canvas.restore();
+        return;
+      }
       final path = Path();
       for (final stroke in strokes) {
         final start = at(stroke.first);
@@ -42,6 +56,12 @@ void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
     case PdfNoteMark():
       final corner = at(mark.at);
       final shape = [for (final (x, y) in pdfNoteShape) corner + Offset(x, y) * (pdfNoteSide * point)];
+      if (canvas is VelloCanvas) {
+        canvas
+          ..fillPolygon(shape.take(pdfNoteSheetPoints), color)
+          ..fillPolygon(shape.skip(pdfNoteSheetPoints), const Color(0xffffffff));
+        return;
+      }
       canvas
         ..drawPath(Path()..addPolygon(shape.take(pdfNoteSheetPoints).toList(), true), Paint()..color = color)
         ..drawPath(Path()..addPolygon(shape.skip(pdfNoteSheetPoints).toList(), true),

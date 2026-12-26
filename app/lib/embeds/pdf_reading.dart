@@ -199,6 +199,10 @@ class PdfReading extends ChangeNotifier {
     final contents = pdf.contents;
     if (_scroll != null || contents == null || _size.isEmpty) return;
     _scroll = PdfScroll(pdfLayoutOf(parts, contents.sizes), _place, width: _size.width, height: _size.height);
+    if (column) {
+      pdf.rasters!.addListener(redraw);
+      _placeColumn();
+    }
     if (_early != Offset.zero) _unsaved = _scroll!.scrollBy(_early.dx, _early.dy);
     _drawnScale = _scale;
     _follow();
@@ -210,7 +214,32 @@ class PdfReading extends ChangeNotifier {
 
   double get _scale => (_scroll?.zoom ?? 1) * _size.width * _pixelRatio;
 
+  Rect? _column;
+  Offset _inset = Offset.zero;
+  bool get column => _column != null;
+
+  void showColumn(Rect rect, Rect visible, double ratio) {
+    final inset = visible.topLeft - rect.topLeft;
+    if (rect == _column && _size == visible.size && _inset == inset && _pixelRatio == ratio) return;
+    if (!column && _scroll != null) pdf.rasters!.addListener(redraw);
+    _column = rect;
+    _inset = inset;
+    _size = visible.size;
+    _pixelRatio = ratio;
+    if (_scroll == null) return _start();
+    _placeColumn();
+    _follow();
+  }
+
+  void _placeColumn() => _scroll!.column(_column!.width, _size.width, _size.height, _inset.dx, _inset.dy);
+
   void show(Size size, double pixelRatio, {bool enlarged = false}) {
+    if (column) {
+      pdf.rasters?.removeListener(redraw);
+      _column = null;
+      _scroll = null;
+      _size = Size.zero;
+    }
     _enlarged = enlarged;
     if (size == _size && pixelRatio == _pixelRatio || size.isEmpty) return;
     _size = size;
@@ -290,15 +319,18 @@ class PdfReading extends ChangeNotifier {
     final scroll = _scroll;
     final rasters = pdf.rasters;
     if (scroll == null || rasters == null || _drawnScale <= 0) return;
+    final scaling = column && _scale != _drawnScale;
     final width = math.max(1, (PdfLayout.pageWidth * _drawnScale).round());
     final spots = scroll.visible;
     pdf.wantMarks([for (final spot in spots) scroll.layout.pages[spot.index]]);
     rasters.want(this, [
-      for (final spot in spots) rasters.wholeKey(scroll.layout.pages[spot.index], width),
+      for (final spot in spots)
+        if (!scaling || rasters.whole(scroll.layout.pages[spot.index], width) != null)
+          rasters.wholeKey(scroll.layout.pages[spot.index], width),
       if (_drawnScale == _scale)
         for (final spot in spots) ...tilesOf(scroll, spot, rasters, _pixelRatio),
-    ], near: [
-      if (spots.isNotEmpty)
+    ], trim: column, near: [
+      if (!scaling && spots.isNotEmpty)
         for (final near in [spots.last.index + 1, spots.first.index - 1])
           if (near >= 0 && near < scroll.layout.pages.length) rasters.wholeKey(scroll.layout.pages[near], width),
     ]);
@@ -306,7 +338,12 @@ class PdfReading extends ChangeNotifier {
 
   @override
   void dispose() {
-    settleNow();
+    if (column) {
+      _settle?.cancel();
+      pdf.rasters?.removeListener(redraw);
+    } else {
+      settleNow();
+    }
     _disposed = true;
     _finder?.dispose();
     pdf
@@ -334,8 +371,9 @@ PdfLayout pdfLayoutOf(List<PdfPages> parts, List<PdfPageSize> sizes) {
 List<PdfRasterKey> tilesOf(PdfScroll scroll, PdfSpot spot, PdfRasters rasters, double pixelRatio) {
   final page = scroll.layout.pages[spot.index];
   final width = math.max(1, (spot.width * pixelRatio).round());
-  if (rasters.wholeWidth(page, width) >= width) return const [];
+  if (rasters.wholeWidth(page, width) >= width || width > 0x7fffffff) return const [];
   final height = rasters.heightOf(page, width);
+  if (height > 0x7fffffff) return const [];
   int tile(double at, int side) => (at * pixelRatio).clamp(0, side - 1).toInt() ~/ pdfTileSide;
   return [
     for (var row = tile(-spot.top, height); row <= tile(scroll.height - spot.top, height); row++)

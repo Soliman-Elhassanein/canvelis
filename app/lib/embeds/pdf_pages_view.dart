@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_text.dart';
+import '../canvas/render/vello_compose.dart' show VelloCanvas;
 import '../theme/brand.dart';
 import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
 import 'pdf_mark_painter.dart';
@@ -362,8 +363,14 @@ Rect pdfPageRect(PdfSpot spot, double ratio) {
   return Rect.fromLTWH(snap(spot.left), snap(spot.top), math.max(1, (spot.width * ratio).round()) / ratio, spot.height);
 }
 
-void paintPdfPaper(Canvas canvas, Rect rect) => canvas
-  ..drawRect(rect.shift(const Offset(0, 1)), Paint()
-    ..color = Colors.black.withValues(alpha: 0.2)
-    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5))
-  ..drawRect(rect, Paint()..color = Colors.white);
+void paintPdfPaper(Canvas canvas, Rect rect) {
+  if (canvas is VelloCanvas) {
+    canvas.drawCardShadow(RRect.fromRectAndRadius(rect, Radius.zero),
+        const BoxShadow(offset: Offset(0, 1), color: Color(0x33000000), blurRadius: 1.73));
+  } else {
+    canvas.drawRect(rect.shift(const Offset(0, 1)), Paint()
+      ..color = Colors.black.withValues(alpha: 0.2)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
+  }
+  canvas.drawRect(rect, Paint()..color = Colors.white);
+}

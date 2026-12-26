@@ -94,6 +94,14 @@ class PdfScroll {
     );
   }
 
+  void column(double pageWidth, double shownWidth, double shownHeight, double left, double top) {
+    width = shownWidth;
+    height = shownHeight;
+    zoom = pageWidth / width;
+    _x = left / pageWidth;
+    _y = top / pageWidth;
+  }
+
   void resize(double nextWidth, double nextHeight) {
     width = nextWidth;
     height = nextHeight;
