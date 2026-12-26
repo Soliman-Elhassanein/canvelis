@@ -1177,6 +1177,13 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
         meta.floating_embeds = reader.embeds(version, true, &mut left, &assets)?;
         meta.validate_embeds()?;
     }
+    if version == 5 && reader.bytes.len() == 16 {
+        let min = reader.f64()?;
+        let max = reader.f64()?;
+        if !(0.1..=16.0).contains(&min) || !(0.1..=16.0).contains(&max) || min >= max - 1e-6 {
+            return Err("invalid legacy zoom limits".to_string());
+        }
+    }
     if !reader.bytes.is_empty() {
         return Err(format!("{} unexpected bytes at the end", reader.bytes.len()));
     }
@@ -1817,6 +1824,35 @@ mod tests {
         let mut zero_pages = base_meta.clone();
         zero_pages.pages.clear();
         assert!(save(&[], &camera, &id, &bookmarks, &zero_pages).is_err());
+    }
+
+    #[test]
+    fn v5_accepts_only_valid_optional_zoom_limits() {
+        let (tiles, camera) = sample();
+        let mut bytes = save(&tiles, &camera, &[7; ID_BYTES], &[], &DocumentMeta::infinite_default()).unwrap();
+        let limits = |min: f64, max: f64| [min.to_le_bytes(), max.to_le_bytes()].concat();
+        let mut newer = bytes.clone();
+        newer.extend(limits(0.5, 8.0));
+        assert!(parse(&newer).is_err());
+
+        bytes.truncate(bytes.len() - 8);
+        bytes[4] = 5;
+        let end = bytes.len();
+        assert_eq!(parse(&bytes).unwrap().tiles[0].strokes.len(), 2);
+        for (min, max) in [(0.1, 16.0), (0.5, 8.0)] {
+            bytes.truncate(end);
+            bytes.extend(limits(min, max));
+            let parsed = parse(&bytes).unwrap();
+            assert_eq!(parsed.tiles[0].strokes[1].points, tiles[0].strokes[1].points);
+        }
+        assert!(parse(&bytes[..end + 8]).is_err());
+        bytes.push(0);
+        assert!(parse(&bytes).is_err());
+        for (min, max) in [(0.0, 0.0), (0.1, 17.0), (2.0, 1.0), (f64::NAN, 1.0), (1.0, 1.0000001)] {
+            bytes.truncate(end);
+            bytes.extend(limits(min, max));
+            assert!(parse(&bytes).is_err());
+        }
     }
 
     #[test]
