@@ -29,6 +29,31 @@ Future<void> _pullLeft(WidgetTester tester, int id, {required double by}) async 
 void main() {
   setUpPdfWindows();
 
+  testWidgets('PDF drags release native canvas ink on lift and cancel', (tester) async {
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester, inkLayer: true);
+    expect(calls, contains('setEnabled'));
+    final page = tester.getRect(find.byType(PdfPagesView));
+    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
+      calls.clear();
+      final drag = await tester.startGesture(page.center, kind: kind);
+      await drag.moveBy(const Offset(0, -60));
+      if (kind == PointerDeviceKind.touch) {
+        await drag.up();
+      } else {
+        await drag.cancel();
+      }
+      await tester.pump();
+      expect(calls, contains('clear'), reason: kind.name);
+    }
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('a window scrolls its own pages, says the real page number and reopens there', (tester) async {
     final id = add();
     await open(tester);
