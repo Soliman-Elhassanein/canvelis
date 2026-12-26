@@ -33,7 +33,7 @@ const PdfBook _book = (
 final _add = find.byKey(const ValueKey('pdf-add'));
 
 class _Engine extends RustEngine {
-  const _Engine(this.left);
+  _Engine(this.left);
 
   final int left;
 

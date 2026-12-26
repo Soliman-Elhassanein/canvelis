@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use canvas_model::embed::{embed_name, valid_size, Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState};
+use canvas_model::order::OrderKey;
 use canvas_model::pdf::{PageRange, PdfEmbed, PdfLink, PdfMark, PdfView, MAX_PDF_MARKS};
 
 use crate::embeds::{embed_lists, pinned_part};
@@ -105,7 +106,8 @@ impl Session {
         self.next_embed_id += 1;
         let embed = Embed {
             id, name: embed_name("PDF", name, id), content: EmbedContent::Pdf(Arc::new(pdf)),
-            place: EmbedPlace::Floating { rect, window: rect[2], state: FloatingState::Open }, damaged: false,
+            place: EmbedPlace::Floating { rect, window: rect[2], state: FloatingState::Open },
+            order: OrderKey::default(), damaged: false,
         };
         let floating = &mut self.document.floating_embeds;
         let added = EmbedChange::Added(None, floating.len(), embed.clone());

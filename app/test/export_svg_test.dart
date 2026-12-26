@@ -98,7 +98,7 @@ void main() {
       pages: [
         _page(width: 100, height: 100, sheets: [_sheet(10, 10, 90, 90, _paper(PaperPattern.blank))],
           embeds: const [ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35, pageWidth: 20,
-            sheet: 0, overflow: true, damaged: false)]),
+            sheet: 0, overflow: true, damaged: false, inkFrom: 0)]),
       ],
       droppedDeepInk: 0,
       unitPerPx: 1,
@@ -265,4 +265,132 @@ void main() {
     expect(svg, contains('stroke-linecap="round"'));
     expect('<g'.allMatches(svg).length, '</g>'.allMatches(svg).length);
   });
+
+  test('raised embed sits between same-color ink runs on infinite, sheet, and faint overflow passes', () {
+    final png = File('test/fixtures/embeds/clean/opaque.png').readAsBytesSync();
+    final image = [ExportImage(assetId: 1, jpeg: false, widthPx: 64, heightPx: 48, bytes: png)];
+
+    final infSvg = utf8.decode(writeSvg(ExportGeometry(
+      pages: [
+        _page(
+          width: 200,
+          height: 200,
+          embeds: const [ExportEmbed(assetId: 1, left: 40, top: 40, right: 120, bottom: 120, pageWidth: 80,
+            overflow: false, damaged: false, inkFrom: 1)],
+          mesh: Mesh(
+            vertices: Float32List(0),
+            indices: Uint32List(0),
+            outlinePoints: Float32List.fromList([
+              10, 50, 90, 50, 90, 70, 10, 70,
+              60, 80, 140, 80, 140, 100, 60, 100,
+            ]),
+            outlineCounts: Uint32List.fromList([4, 4]),
+          ),
+          strokes: [
+            _outlineRun(0xFFFF0000),
+            ExportStroke(
+              color: 0xFFFF0000,
+              highlighter: false,
+              sheet: null,
+              overflow: false,
+              indexStart: 0,
+              indexCount: 0,
+              outlineStart: 1,
+              outlineCount: 1,
+              outlinePointStart: 8,
+              bounds: Float32List.fromList([60, 80, 140, 100]),
+            ),
+          ],
+        ),
+      ],
+      droppedDeepInk: 0,
+      unitPerPx: 1,
+      stackWidth: 200,
+      stackHeight: 200,
+      images: image,
+    ), overlap: HighlighterOverlap.blend));
+    final infFirst = infSvg.indexOf('<path fill="#ff0000"');
+    final infCard = infSvg.indexOf('<use href="#embed-1"');
+    final infSecond = infSvg.indexOf('<path fill="#ff0000"', infFirst + 1);
+    expect(infFirst, greaterThan(0));
+    expect(infCard, greaterThan(infFirst));
+    expect(infSecond, greaterThan(infCard));
+
+    final pageSvg = utf8.decode(writeSvg(ExportGeometry(
+      pages: [
+        _page(
+          width: 200,
+          height: 200,
+          desk: 0xFFFFFFFF,
+          sheets: [_sheet(20, 20, 100, 180, _paper(PaperPattern.blank), edge: true)],
+          embeds: const [ExportEmbed(assetId: 1, left: 60, top: 40, right: 140, bottom: 120, pageWidth: 80,
+            sheet: 0, overflow: true, damaged: false, inkFrom: 1)],
+          mesh: Mesh(
+            vertices: Float32List(0),
+            indices: Uint32List(0),
+            outlinePoints: Float32List.fromList([
+              30, 50, 160, 50, 160, 70, 30, 70,
+              30, 80, 160, 80, 160, 100, 30, 100,
+            ]),
+            outlineCounts: Uint32List.fromList([4, 4]),
+          ),
+          strokes: [
+            _outlineRun(0xFFFF0000, sheet: 0, overflow: true),
+            ExportStroke(
+              color: 0xFFFF0000,
+              highlighter: false,
+              sheet: 0,
+              overflow: true,
+              indexStart: 0,
+              indexCount: 0,
+              outlineStart: 1,
+              outlineCount: 1,
+              outlinePointStart: 8,
+              bounds: Float32List.fromList([30, 80, 160, 100]),
+            ),
+          ],
+        ),
+      ],
+      droppedDeepInk: 0,
+      unitPerPx: 1,
+      stackWidth: 200,
+      stackHeight: 200,
+      images: image,
+    ), overlap: HighlighterOverlap.blend));
+    final (overflow, overEnd) = _groupBody(pageSvg, '<g opacity="0.32">');
+    final overFirst = overflow.indexOf('<path fill="#ff0000"');
+    final overCard = overflow.indexOf('<use href="#embed-1"');
+    final overSecond = overflow.indexOf('<path fill="#ff0000"', overFirst + 1);
+    expect(overFirst, greaterThanOrEqualTo(0));
+    expect(overCard, greaterThan(overFirst));
+    expect(overSecond, greaterThan(overCard));
+
+    final sheet = pageSvg.substring(overEnd);
+    final sheetFirst = sheet.indexOf('<path fill="#ff0000"');
+    final sheetCard = sheet.indexOf('<use href="#embed-1"');
+    final sheetSecond = sheet.indexOf('<path fill="#ff0000"', sheetFirst + 1);
+    expect(sheetFirst, greaterThanOrEqualTo(0));
+    expect(sheetCard, greaterThan(sheetFirst));
+    expect(sheetSecond, greaterThan(sheetCard));
+  });
+}
+
+(String, int) _groupBody(String svg, String opening) {
+  final start = svg.indexOf(opening);
+  final bodyStart = start + opening.length;
+  var depth = 1;
+  var i = bodyStart;
+  while (depth > 0) {
+    final open = svg.indexOf('<g', i);
+    final close = svg.indexOf('</g>', i);
+    if (open != -1 && open < close) {
+      depth++;
+      i = open + 2;
+    } else {
+      depth--;
+      if (depth == 0) return (svg.substring(bodyStart, close), close + 4);
+      i = close + 4;
+    }
+  }
+  throw StateError('Unclosed $opening');
 }

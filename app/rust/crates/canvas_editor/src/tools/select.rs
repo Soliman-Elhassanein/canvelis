@@ -4,6 +4,7 @@ use std::sync::Arc;
 use canvas_model::coords::Camera;
 use canvas_model::document::Space;
 use canvas_model::interaction::{DragState, Rest};
+use canvas_model::order::{self, OrderKey};
 use canvas_model::paper::page_camera_for;
 use canvas_model::scene::{AffineMap, Change, Scene, StrokeEdit, TileStroke};
 use canvas_model::shape::{curve, curve_bounds};
@@ -473,14 +474,26 @@ impl Session {
         };
         let Some((b, [w, h])) = self.selection_box() else { return (vec![], vec![], [0.0; 2]); };
         let at = [(b[0] + b[2] - w) / 2.0, (b[1] + b[3] - h) / 2.0];
-        let (copied, mut clips): (Vec<_>, Vec<_>) = scene
-            .screen_instances(&cam, self.view.viewport, &self.interaction.select.strokes, at)
-            .into_iter()
-            .map(|s| (s.tile_index, Clip::Ink(s)))
-            .unzip();
-        clips.extend(scene.embed_rects(&cam, self.view.viewport)
-            .filter(|(e, [_, _, w, h])| self.interaction.select.embeds.contains(&e.id) && canvas_model::embed::valid_size([*w, *h]))
-            .filter_map(|(e, [x, y, w, h])| self.embed_clip(e, [x - at[0], y - at[1], w, h])));
+        let mut entries = Vec::new();
+        let mut copied = Vec::new();
+        for ink in scene.screen_instances(&cam, self.view.viewport, &self.interaction.select.strokes, at) {
+            let (tile, index) = ink.tile_index;
+            let key = (scene.tiles()[tile].order.clone(), 1u8, tile, index);
+            copied.push(ink.tile_index);
+            entries.push((key, Clip::Ink(ink)));
+        }
+        let default_key = OrderKey::default();
+        for (idx, (e, [x, y, w, h])) in scene.embed_rects(&cam, self.view.viewport).enumerate() {
+            if !self.interaction.select.embeds.contains(&e.id) || !canvas_model::embed::valid_size([w, h]) {
+                continue;
+            }
+            let raised = e.order > default_key || scene.has_ink_below(&e.order);
+            if let Some(clip) = self.embed_clip(e, [x - at[0], y - at[1], w, h], raised) {
+                entries.push(((e.order.clone(), 0u8, idx, 0usize), clip));
+            }
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        let clips = entries.into_iter().map(|(_, clip)| clip).collect();
         (clips, copied, at)
     }
 
@@ -558,29 +571,55 @@ impl Session {
         let Some(pid) = target_page_id else { return; };
         let Some(cam) = self.page_camera_for_id(pid) else { return; };
         let Some(places) = self.place_embed_clips(clips, at, &cam) else { return; };
+        let mut ceiling = self.scene_by_id(pid).map(|scene| scene.highest_key()).unwrap_or_default();
+        for clip in clips {
+            if matches!(clip, Clip::Embed { raised: true, .. }) {
+                let Some(next) = order::after(&ceiling) else { return; };
+                ceiling = next;
+            }
+        }
         self.clear_selection();
-        let added = self.add_embed_clips(pid, places);
-        self.interaction.select.embeds = added.iter().filter_map(|change| match change {
-            EmbedChange::Added(_, _, embed) => Some(embed.id),
-            _ => None,
-        }).collect();
         let [w, h] = self.view.viewport;
         let anchor = cam.screen_to_canvas(at[0], at[1], w, h).at_level(cam.view_level);
         let zoom = cam.zoom as f32;
-        let Some(scene) = self.scene_by_id_mut(pid) else { return; };
+        let mut places = places.into_iter();
+        let mut added = Vec::new();
         let mut groups = HashMap::new();
         let mut changes = Vec::new();
         let mut sel = Vec::new();
         let mut scratch = Vec::new();
-        scene.start_fresh_tile();
+        self.scene_by_id_mut(pid).unwrap().start_fresh_tile();
         for clip in clips {
-            let Clip::Ink(ink) = clip else { continue; };
-            let group = *groups.entry(ink.group).or_insert_with(|| scene.new_group());
-            let change = scene.insert_shared(&anchor, ink.style, group, zoom, ink.pasted_at(zoom), &mut scratch);
-            sel.push(change.tile_index());
-            changes.push((pid, change));
+            match clip {
+                Clip::Embed { raised, .. } => {
+                    let placed = places.next().expect("place per embed clip");
+                    let key = {
+                        let scene = self.scene_by_id(pid).unwrap();
+                        if *raised {
+                            order::after(&scene.highest_key()).expect("checked above")
+                        } else {
+                            scene.order_for_new_embed(&placed.place)
+                        }
+                    };
+                    added.push(self.add_embed_clip(pid, placed, key));
+                    if *raised {
+                        self.scene_by_id_mut(pid).unwrap().start_fresh_tile();
+                    }
+                }
+                Clip::Ink(ink) => {
+                    let scene = self.scene_by_id_mut(pid).unwrap();
+                    let group = *groups.entry(ink.group).or_insert_with(|| scene.new_group());
+                    let change = scene.insert_shared(&anchor, ink.style, group, zoom, ink.pasted_at(zoom), &mut scratch);
+                    sel.push(change.tile_index());
+                    changes.push((pid, change));
+                }
+            }
         }
-        scene.start_fresh_tile();
+        self.scene_by_id_mut(pid).unwrap().start_fresh_tile();
+        self.interaction.select.embeds = added.iter().filter_map(|change| match change {
+            EmbedChange::Added(_, _, embed) => Some(embed.id),
+            _ => None,
+        }).collect();
         self.interaction.select.strokes = sel.into();
         self.interaction.select.page_id = pid;
         self.record_edit(changes, added);

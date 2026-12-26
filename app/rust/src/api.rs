@@ -27,7 +27,7 @@ use crate::pdf_copy;
 use crate::pdf_use;
 pub use canvas_editor::embeds::images::intake::{AddBudget, DecodeImage, SkipReason};
 pub use canvas_editor::embeds::images::{AddOutcome, AddStatus};
-pub use canvas_editor::embeds::{EmbedListItem, LayerStep};
+pub use canvas_editor::embeds::{EmbedListItem, LayerRoom, LayerStep};
 pub use canvas_editor::navigation::{BookmarkOut, MinimapPageRect, MinimapPin, MinimapSnapshot, MinimapUpdate, ZoomGaugeOut};
 pub use canvas_editor::pages::ImageAssetIn;
 pub use canvas_editor::{Corner, SelectMode, Tool};
@@ -227,6 +227,8 @@ pub struct EmbedFrame {
     pub rect: Vec<f32>,
     pub damaged: bool,
     pub selected: bool,
+    pub ink_from: Option<u32>,
+    pub see_through: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -324,7 +326,21 @@ pub struct InkMark {
 }
 
 #[derive(Clone, Debug)]
+pub struct ChangedInk {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub only_added: bool,
+}
+
+#[derive(Clone, Debug)]
+#[flutter_rust_bridge::frb]
 pub struct FrameOut {
+    pub tile_list: Option<u64>,
+    #[frb(default = false)]
+    pub tiles_changed_only: bool,
+    pub changed: Option<ChangedInk>,
     pub mark: Option<InkMark>,
     pub presentation_epoch: Option<u64>,
     pub view_revision: Option<u32>,
@@ -649,6 +665,12 @@ pub fn keep_typed(id: Option<u32>, text: String, color: u32, size: f64, wrap: f6
 #[flutter_rust_bridge::frb(mirror(LayerStep))]
 pub enum _LayerStep { Up, Down, Top, Bottom }
 
+#[flutter_rust_bridge::frb(mirror(LayerRoom))]
+pub struct _LayerRoom {
+    pub above: bool,
+    pub below: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FloatingEmbedOut {
     pub id: u32,
@@ -731,6 +753,9 @@ pub fn set_floating_embed_state(id: u32, state: FloatingState) -> bool {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn reorder_embed(id: u32, step: LayerStep) -> bool { session().reorder_embed(id, step) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn layer_room(id: u32) -> LayerRoom { session().layer_room(id) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn go_to_embed(id: u32, width: f64, height: f64, offset: Option<(f64, f64)>) -> bool {
@@ -1124,10 +1149,10 @@ pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
+pub fn frame(width: f64, height: f64, frame_interval_us: u64, held: Option<u64>) -> FrameOut {
     let mut frame = on_frame_path(
         |session| FrameRead::for_frame(session, width, height),
-        |frames, read| frames.frame(read, frame_interval_us),
+        |frames, read| frames.frame(read, frame_interval_us, held),
     );
     frame.keep_outlines_only();
     frame
@@ -1638,6 +1663,36 @@ mod tests {
     }
 
     #[test]
+    fn the_bounds_sent_with_a_tile_hold_all_of_its_ink() {
+        for (width, zoom) in [(0.5, 0.3), (3.0, 1.0), (40.0, 1.0), (40.0, 6.0), (8.0, 900.0)] {
+            let mut core = Canvas::default();
+            core.frame(1000.0, 800.0, 0);
+            core.set_pen_style(0xFF00_0000, width);
+            for (id, turn) in [(1, 0.4), (2, 1.3), (3, 2.8)] {
+                let at = |i: i32| [300.0 + 60.0 * f64::from(i) * f64::cos(turn / 2.0), 400.0 + 90.0 * f64::sin(turn * f64::from(i))];
+                core.pointer_down(id, at(0)[0], at(0)[1], Some(0.2), 0);
+                for i in 1..8 {
+                    core.pointer_move(id, at(i)[0], at(i)[1], Some(0.2 + 0.1 * i as f32), i as u64 * 8_000);
+                }
+                core.pointer_up(id, 80_000);
+            }
+            core.zoom_at(420.0, 430.0, zoom);
+            let mut points = 0;
+            for tile in core.frame(1000.0, 800.0, 0).tiles {
+                let mesh = tile.changed_mesh.expect("a tile zoomed to is sent anew");
+                for point in mesh.outline_points.chunks(2).chain(mesh.vertices.chunks(2)) {
+                    points += 1;
+                    let x = point[0] * tile.transform.scale + tile.transform.translate_x;
+                    let y = point[1] * tile.transform.scale + tile.transform.translate_y;
+                    let past = (tile.bounds[0] - x).max(tile.bounds[1] - y).max(x - tile.bounds[2]).max(y - tile.bounds[3]);
+                    assert!(past < 0.5, "{past} px past the bounds, width {width}, zoom {zoom}");
+                }
+            }
+            assert!(points > 0, "width {width}, zoom {zoom}");
+        }
+    }
+
+    #[test]
     fn mixed_drag_resize_nudge_and_restyle_use_joint_history() {
         let mut core = selection_canvas(true);
         select_picture_and_ink(&mut core);
@@ -1743,7 +1798,7 @@ mod tests {
         let frame = core.frame(1000.0, 800.0, 0);
         assert!(frame.floating_embeds.is_empty());
         assert_eq!(frame.pinned_embeds[0].rect, [200.0, 300.0, 64.0, 48.0]);
-        let Clip::Embed { content: ClipContent::Image(Some(item)), .. } = &core.clipboard[1] else { panic!("image clipboard"); };
+        let Clip::Embed { content: ClipContent::Image(Some(item)), .. } = &core.clipboard[0] else { panic!("image clipboard"); };
         assert!(std::sync::Arc::ptr_eq(&core.document.assets[0].bytes, &item.bytes));
         assert_eq!(core.history.undo.len(), 1);
         core.delete_selection();
@@ -2041,14 +2096,14 @@ mod tests {
     #[test]
     fn free_functions_expose_the_same_synchronous_contract() {
         load_scene(42, 0);
-        frame(1000.0, 800.0, 16_667);
+        frame(1000.0, 800.0, 16_667, None);
         set_prediction(false);
         pointer_down(1, 500.0, 400.0, None, 0);
         pointer_move(1, 520.0, 400.0, None, 10_000);
         pointer_up(1, 20_000);
         pan(1.0, 2.0);
         zoom_at(500.0, 400.0, 2.0);
-        assert_eq!(frame(1000.0, 800.0, 16_667).tiles.len(), 1);
+        assert_eq!(frame(1000.0, 800.0, 16_667, None).tiles.len(), 1);
         finish_stroke();
     }
 

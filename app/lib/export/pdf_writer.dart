@@ -217,10 +217,7 @@ class _PageWriter {
     for (var i = 0; i < page.sheets.length; i++) {
       _sheet(ops, i);
     }
-    _embeds(ops, null, ui.Rect.fromLTWH(0, 0, page.width, page.height));
-    for (final run in page.strokes) {
-      if (run.sheet == null) _stroke(ops, run, darkPaper: _darkPaper(null));
-    }
+    _layer(ops, null, ui.Rect.fromLTWH(0, 0, page.width, page.height));
     final resources = _resources();
     final content = file.stream('', ops.bytes());
     return file.add('<< /Type /Page /Parent $parent 0 R /MediaBox [0 0 ${_n(page.width)} ${_n(page.height)}] '
@@ -264,17 +261,17 @@ class _PageWriter {
   }
 
   void _fadedOverflow(_Ops ops) {
-    final runs = page.strokes.where((run) => run.overflow && run.sheet != null).toList();
-    final embeds = page.embeds.where((embed) => embed.overflow);
-    if (runs.isEmpty && embeds.isEmpty) return;
+    for (var i = 0; i < page.sheets.length; i++) {
+      if (page.strokes.any((run) => run.overflow && run.sheet == i) ||
+          page.embeds.any((embed) => embed.overflow && embed.sheet == i)) {
+        _fadedSheet(ops, i);
+      }
+    }
+  }
+
+  void _fadedSheet(_Ops ops, int sheet) {
     final form = _Ops();
-    final visible = ui.Rect.fromLTWH(0, 0, page.width, page.height);
-    for (final embed in embeds) {
-      _embed(form, embed, visible);
-    }
-    for (final run in runs) {
-      _stroke(form, run, darkPaper: _darkPaper(run.sheet));
-    }
+    _layer(form, sheet, ui.Rect.fromLTWH(0, 0, page.width, page.height), overflow: true);
     final id = file.reserve();
     final name = 'Fx${_xobjects.length}';
     _xobjects[name] = id;
@@ -313,10 +310,7 @@ class _PageWriter {
     );
     canvas.restore();
     _image(ops, sheet.paper, rect, visible);
-    _embeds(ops, index, visible);
-    for (final run in page.strokes) {
-      if (run.sheet == index) _stroke(ops, run, darkPaper: dark);
-    }
+    _layer(ops, index, visible);
     ops.raw('Q\n');
     if (sheet.edge) {
       ops
@@ -343,11 +337,23 @@ class _PageWriter {
     _drawImage(ops, id, whole, target.intersect(visible));
   }
 
-  void _embeds(_Ops ops, int? sheet, ui.Rect visible) {
+  void _layer(_Ops ops, int? sheet, ui.Rect visible, {bool overflow = false}) {
+    var next = 0;
+    void strokesUntil(int stop) {
+      while (next < stop && next < page.strokes.length) {
+        final run = page.strokes[next++];
+        if (run.sheet == sheet && (!overflow || run.overflow)) {
+          _stroke(ops, run, darkPaper: _darkPaper(run.sheet));
+        }
+      }
+    }
+
     for (final embed in page.embeds) {
-      if (embed.sheet != sheet) continue;
+      if (embed.sheet != sheet || (overflow && !embed.overflow)) continue;
+      strokesUntil(embed.inkFrom);
       _embed(ops, embed, visible);
     }
+    strokesUntil(page.strokes.length);
   }
 
   void _embed(_Ops ops, ExportEmbed embed, ui.Rect visible) {

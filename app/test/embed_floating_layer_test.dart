@@ -553,7 +553,7 @@ void main() {
     await tester.pump();
     expect(find.byType(LayerMenu), findsNothing);
 
-    final second = await floatImage(tester, zoom: 1, at: const Offset(300, 300));
+    final second = await floatImage(tester, zoom: 1, at: pictureRect(tester, first).topCenter);
     expect(floatingOrder(), [first, second]);
     await tester.tapAt(pictureRect(tester, first).bottomCenter.translate(0, -4));
     await tester.pump(const Duration(milliseconds: 100));

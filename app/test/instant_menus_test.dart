@@ -133,8 +133,8 @@ void main() {
       theme: CanvelisTheme.light(),
       home: Scaffold(
         body: pagesSection(
-          controller: CanvasController(const RustEngine()),
-          engine: const RustEngine(),
+          controller: CanvasController(RustEngine()),
+          engine: RustEngine(),
           canvasTitle: 'Notes',
           assetImages: const {},
           onMutated: () => mutated++,
