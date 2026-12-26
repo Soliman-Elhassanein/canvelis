@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:canvelis/ink_layer.dart';
 import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/brush_cursor.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/floating_palette.dart';
@@ -116,6 +117,142 @@ void main() {
   }
 
   Finder ring() => find.byType(StraightenedRing);
+
+  core.Tool selected(WidgetTester tester) => tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
+
+  const start = Offset(500, 300);
+  const stylus = PointerDeviceKind.stylus;
+  const delay = Duration(milliseconds: 500);
+
+  testWidgets('holding a stylus erases only after moving and restores each brush in one undo', (tester) async {
+    for (final brush in [core.Tool.draw, core.Tool.highlight]) {
+      await open(tester, settings: _settings.copyWith(eraserMode: EraserMode.stroke));
+      for (final x in [500.0, 580.0]) {
+        await lift(tester, await press(tester, [Offset(x, 260), Offset(x, 340)]));
+      }
+      final before = ink()!;
+      if (brush == core.Tool.highlight) await tool(tester, 'Highlighter');
+      final pen = await press(tester, [start, start + const Offset(4, 0)], kind: stylus);
+      await tester.pump(delay);
+      expect(selected(tester), core.Tool.eraseStroke);
+      expect(ink(), before);
+      await pen.moveTo(const Offset(620, 300));
+      await tester.pump(delay);
+      expect(ink(), isNull);
+      expect(ring(), findsNothing);
+      await lift(tester, pen);
+      expect(selected(tester), brush);
+      core.undo();
+      expect(ink(), before);
+      core.undo();
+      core.undo();
+      expect(core.canUndo(), isFalse);
+      expect(ink(), isNull);
+      await lift(tester, await press(tester, [start], kind: stylus));
+      expect(ink(), isNotNull);
+    }
+  });
+
+  testWidgets('dots, slow writing, other pointers and disabled holds keep writing', (tester) async {
+    await open(tester);
+    final dot = await press(tester, [start], kind: stylus);
+    await tester.pump(const Duration(milliseconds: 300));
+    await lift(tester, dot);
+    expect(ink(), isNotNull);
+    final slow = await press(tester, [start], kind: stylus);
+    for (final x in [2, 4, 6, 7, 0]) {
+      await slow.moveTo(start + Offset(x.toDouble(), 0));
+      await tester.pump(const Duration(milliseconds: 90));
+    }
+    await tester.pump(delay);
+    expect(selected(tester), core.Tool.draw);
+    await lift(tester, slow);
+    for (final kind in [stylus, PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.invertedStylus]) {
+      await open(tester, settings: _settings.copyWith(holdToErase: kind != stylus));
+      final point = await press(tester, [start], kind: kind);
+      await tester.pump(delay);
+      expect(selected(tester), core.Tool.draw);
+      await lift(tester, point);
+      if (kind == PointerDeviceKind.touch) await tester.pump(const Duration(seconds: 5));
+      expect(ink(), isNotNull);
+    }
+  });
+
+  testWidgets('the eraser cursor appears at 500 ms and interruptions end the temporary tool', (tester) async {
+    await open(tester, settings: _settings.copyWith(palmRejection: false));
+    for (final end in ['cancel', 'second', 'away', 'change']) {
+      final pen = await press(tester, [start, start + const Offset(6, 0)], kind: stylus);
+      await tester.pump(const Duration(milliseconds: 495));
+      expect(selected(tester), core.Tool.draw);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(selected(tester), core.Tool.erasePart);
+      final cursor = tester.widget<BrushCursorOverlay>(find.byType(BrushCursorOverlay));
+      expect(cursor.position.value, start + const Offset(6, 0));
+      expect(cursor.diameter, eraserCursorDiameterPx);
+      expect(find.descendant(of: find.byType(BrushCursorOverlay), matching: find.byType(CustomPaint)), findsOneWidget);
+      switch (end) {
+        case 'second':
+          final finger = await tester.startGesture(const Offset(700, 300), pointer: 77);
+          await finger.cancel();
+        case 'away':
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        case 'change':
+          await tool(tester, 'Highlighter');
+        case 'cancel':
+          await pen.cancel();
+      }
+      await tester.pump();
+      expect(selected(tester), end == 'change' ? core.Tool.highlight : core.Tool.draw);
+      if (end != 'cancel') await lift(tester, pen);
+      expect(core.canUndo(), isFalse);
+    }
+  });
+
+  testWidgets('a resting palm neither stops a hold nor ends the erasing', (tester) async {
+    await open(tester, settings: _settings.copyWith(eraserMode: EraserMode.stroke));
+    for (final palmFirst in [true, false]) {
+      await lift(tester, await press(tester, const [Offset(580, 260), Offset(580, 340)], kind: stylus));
+      Future<TestGesture> rest() => tester.startGesture(const Offset(700, 400), pointer: 77);
+      final early = palmFirst ? await rest() : null;
+      final pen = await press(tester, [start], kind: stylus);
+      await tester.pump(const Duration(milliseconds: 250));
+      final palm = early ?? await rest();
+      await tester.pump(delay);
+      expect(selected(tester), core.Tool.eraseStroke);
+      expect(tester.widget<BrushCursorOverlay>(find.byType(BrushCursorOverlay)).position.value, start);
+      await palm.moveBy(const Offset(3, 0));
+      await pen.moveTo(const Offset(620, 300));
+      await tester.pump();
+      await palm.up();
+      await tester.pump();
+      expect(selected(tester), core.Tool.eraseStroke);
+      await lift(tester, pen);
+      expect(ink(), isNull);
+      expect(selected(tester), core.Tool.draw);
+    }
+  });
+
+  testWidgets('a stationary hold clears quick ink without erasing or adding history', (tester) => on(TargetPlatform.android, () async {
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, (call) async {
+      if (call.method == 'setEnabled' || call.method == 'clear') calls.add('${call.method} ${call.arguments}');
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, null));
+    await open(tester, inkLayer: true);
+    await tester.pump();
+    final pen = await press(tester, [start], kind: stylus);
+    calls.clear();
+    await tester.pump(delay);
+    expect(calls, containsAllInOrder(['clear null', 'setEnabled false']));
+    await pen.moveTo(start);
+    await lift(tester, pen);
+    expect(calls.last, 'setEnabled true');
+    expect(core.canUndo(), isFalse);
+    expect(ink(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }));
 
   testWidgets('Shapes sits after the highlighter, opens its choice on a second press and remembers it', (tester) => on(TargetPlatform.linux, () async {
     final semantics = tester.ensureSemantics();
