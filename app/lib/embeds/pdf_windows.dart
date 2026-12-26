@@ -298,7 +298,7 @@ class PdfWindows {
 
   Iterable<PdfReading> get _pickedAway => [for (final id in _away) ?_windows[id]];
 
-  static bool _hasPick(PdfReading reading) => !reading.picker.isEmpty || reading.marking.note != null;
+  static bool _hasPick(PdfReading reading) => !reading.picker.isEmpty || reading.marking.note != null || reading.marking.edit != null;
 
   PdfReading? get picked => switch (_picked) {
     final reading? when _hasPick(reading) && !_pickedAway.contains(reading) => reading,
@@ -315,6 +315,10 @@ class PdfWindows {
   }
 
   bool unpick() {
+    if (picked case final reading? when reading.marking.edit != null) {
+      reading.marking.dismiss();
+      return true;
+    }
     if (picked case final reading? when !reading.picker.isEmpty) {
       reading.picker.clear();
       return true;
@@ -556,11 +560,14 @@ class _MarkStore implements PdfMarkStore {
 
   @override
   bool changeCanvasMarks(List<PdfChange> changes) {
-    final changed = _windows.controller.changePdfMarks(
-      _id,
-      remove: [for (final change in changes.whereType<RemovePdfMark>()) int.parse(change.mark.id)],
-      add: changes.whereType<AddPdfMark>().toList(),
-    );
+    final remove = [for (final change in changes.whereType<RemovePdfMark>()) int.parse(change.mark.id)];
+    final add = changes.whereType<AddPdfMark>().toList();
+    if (remove.length == 1 && add.length == 1 && add.single.mark.id == remove.single.toString()) {
+      final later = canvasMarks().skip(remove.single + 1).toList();
+      remove.addAll(later.map((change) => int.parse(change.mark.id)));
+      add.addAll(later.cast<AddPdfMark>());
+    }
+    final changed = _windows.controller.changePdfMarks(_id, remove: remove, add: add);
     if (changed) {
       _windows
         ..redrawLater(_id)

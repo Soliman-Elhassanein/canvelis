@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
+import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/values.dart';
 import '../canvas/render/embed_images.dart' show FloatingPicture, ListedPicture, PinnedPicture;
 import '../canvas/render/frame_owner.dart';
@@ -219,7 +220,8 @@ class CanvasEmbeds {
   }
 
   bool _copyText(PdfReading? reading) {
-    final text = reading?.picker.text;
+    final mark = reading?.marking.edit;
+    final text = mark is PdfTextMark ? mark.words : reading?.picker.text;
     if (text == null || text.isEmpty) return false;
     unawaited(Clipboard.setData(ClipboardData(text: text)));
     _host.announce('Text copied.');
@@ -227,6 +229,8 @@ class CanvasEmbeds {
   }
 
   bool _keepsNote(PdfReading reading, PointerDownEvent press) {
+    final view = reading.viewKey.currentContext?.findRenderObject() as RenderBox?;
+    if (view != null && reading.marking.pressesOpenNote(view.globalToLocal(press.position))) return true;
     final id = _windows.pinnedAs(reading);
     if (id == null) return false;
     final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;

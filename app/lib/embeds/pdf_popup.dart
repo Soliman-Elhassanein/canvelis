@@ -30,8 +30,14 @@ class PdfPopup extends StatelessWidget {
     listenable: reading,
     builder: (context, _) {
       final window = windowRect();
+      if (reading.marking.dragging) return const SizedBox.shrink();
       final note = reading.marking.note;
-      final beside = note != null ? reading.noteRect : reading.picker.picking ? null : reading.pickedRect;
+      final edit = reading.marking.edit;
+      final beside = switch ((note, edit)) {
+        (_?, _) => reading.noteRect,
+        (_, _?) => reading.editRect,
+        _ => reading.picker.picking ? null : reading.pickedRect,
+      };
       if (window == null || beside == null) return const SizedBox.shrink();
       return CustomSingleChildLayout(
         delegate: PdfPopupPlace(_onScreen(beside, window), below: note != null),
@@ -39,7 +45,7 @@ class PdfPopup extends StatelessWidget {
           key: const ValueKey('pdf-popup'),
           child: note != null
               ? _NoteCard(key: ObjectKey(note), note: note, onDone: reading.marking.closeNote, keepsNote: keepsNote)
-              : _buttons(context, _onScreen(beside, window)),
+              : _buttons(context, _onScreen(beside, window), edit),
         ),
       );
     },
@@ -55,42 +61,70 @@ class PdfPopup extends StatelessWidget {
     reading.picker.clear();
   }
 
-  Widget _buttons(BuildContext context, Rect text) {
-    VoidCallback mark(PdfTextMarkKind kind, {int? color}) =>
-        () => reading.marking.markText(kind, highlight: color ?? highlight);
-    return Wrap(children: [
-      PdfHeaderButton(Icons.content_copy, copyLabel, onCopy),
+  Widget _buttons(BuildContext context, Rect text, PdfMark? edit) {
+    final kind = edit is PdfTextMark ? edit.kind : null;
+    final hasText = edit is! PdfInkMark;
+    final current = edit is PdfInkMark || kind == PdfTextMarkKind.highlight ? edit!.color : highlight;
+    VoidCallback mark(PdfTextMarkKind next, {int? color}) => () {
+      if (edit == null) {
+        if (color != null) onHighlight(color);
+        reading.marking.markText(next, highlight: color ?? highlight);
+      } else {
+        reading.marking.changeMark(next, color ?? current);
+      }
+    };
+    Widget chosen(Widget icon, PdfTextMarkKind next) => kind != next ? icon : DecoratedBox(
+      decoration: BoxDecoration(
+        color: BrandTokens.of(context).ink.withValues(alpha: .14),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Padding(padding: const EdgeInsets.all(5), child: icon),
+    );
+    final buttons = Wrap(children: [
+      if (hasText) PdfHeaderButton(Icons.content_copy, copyLabel, onCopy),
       PdfRowMenu(
         beside: (overlay) => MatrixUtils.transformRect(context.findRenderObject()!.getTransformTo(overlay), text),
         button: (toggle, {required open}) => Row(mainAxisSize: MainAxisSize.min, children: [
           PdfHeaderButton.picture(
-            Stack(children: [
+            chosen(Stack(children: [
               const Icon(Icons.border_color),
-              Positioned(left: 2, right: 2, bottom: 0, height: 4, child: ColoredBox(color: Color(highlight))),
-            ]),
+              Positioned(left: 2, right: 2, bottom: 0, height: 4, child: ColoredBox(color: Color(current))),
+            ]), PdfTextMarkKind.highlight),
             'Highlight',
             mark(PdfTextMarkKind.highlight),
             width: 36,
+            selected: kind == PdfTextMarkKind.highlight,
           ),
           if (highlights.isNotEmpty) PdfHeaderButton(Icons.arrow_drop_down, 'Highlight color', toggle, width: 24, selected: open),
         ]),
         choices: (close) => [
           for (final (name, color) in highlights)
-            PdfHeaderButton.picture(_ColorDot(color: Color(color), chosen: color == highlight), name, () {
-              close();
-              onHighlight(color);
-              mark(PdfTextMarkKind.highlight, color: color)();
-            }, selected: color == highlight),
+            TapRegion(
+              groupId: reading,
+              child: PdfHeaderButton.picture(_ColorDot(color: Color(color), chosen: color == current), name, () {
+                close();
+                mark(PdfTextMarkKind.highlight, color: color)();
+              }, selected: color == current),
+            ),
         ],
       ),
-      PdfHeaderButton(Icons.format_underline, 'Underline', mark(PdfTextMarkKind.underline)),
-      PdfHeaderButton(Icons.format_strikethrough, 'Strikethrough', mark(PdfTextMarkKind.strikeOut)),
-      PdfHeaderButton(Icons.add_comment, 'Add note', reading.marking.addNote),
-      if (speaker case final speaker?) ...[
+      if (hasText) ...[
+        PdfHeaderButton.picture(chosen(const Icon(Icons.format_underline), PdfTextMarkKind.underline), 'Underline',
+            mark(PdfTextMarkKind.underline), selected: kind == PdfTextMarkKind.underline),
+        PdfHeaderButton.picture(chosen(const Icon(Icons.format_strikethrough), PdfTextMarkKind.strikeOut), 'Strikethrough',
+            mark(PdfTextMarkKind.strikeOut), selected: kind == PdfTextMarkKind.strikeOut),
+      ],
+      if (edit == null)
+        PdfHeaderButton(Icons.add_comment, 'Add note', reading.marking.addNote)
+      else
+        PdfHeaderButton.picture(Icon(Icons.delete_outline, color: BrandTokens.of(context).danger), 'Remove', reading.marking.replaceMark),
+      if (speaker case final speaker? when edit == null) ...[
         PdfHeaderButton(Icons.volume_up, 'Speak aloud', () => _say(speaker.speak)),
         PdfHeaderButton(Icons.play_circle_outline, 'Read from here', () => _say(speaker.readOn)),
       ],
     ]);
+    if (edit == null) return buttons;
+    return TapRegion(groupId: reading, onTapOutside: (_) => reading.marking.dismiss(), child: buttons);
   }
 }
 

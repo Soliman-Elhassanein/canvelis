@@ -108,7 +108,7 @@ class OpenPdf extends ChangeNotifier {
       if (_disposed) return;
       if (read.book.pageCount < 1) throw const FormatException('no pages');
       contents = read;
-      rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted), read.sizes, _shelf.work,
+      rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted, overlayNotes: true), read.sizes, _shelf.work,
           memory: _shelf.memory)..addListener(_drawn);
     } on PdfNeedsPassword {
       trouble = PdfTrouble.locked;
