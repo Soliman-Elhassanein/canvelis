@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -31,45 +32,81 @@ Future<void> performImageDrop(
   );
 }
 
-class CanvasImageDropRegion extends StatefulWidget {
-  const CanvasImageDropRegion({
+class CanvasDropRegion extends StatefulWidget {
+  const CanvasDropRegion({
     super.key,
     required this.area,
     required this.paletteBounds,
     required this.onDrop,
+    required this.onText,
+    required this.images,
   });
 
+  final bool images;
+  final void Function(Offset, String) onText;
   final Rect area;
   final Rect? Function() paletteBounds;
   final Future<void> Function(Offset, Future<List<ImageInput>> Function())
   onDrop;
 
   @override
-  State<CanvasImageDropRegion> createState() => _CanvasImageDropRegionState();
+  State<CanvasDropRegion> createState() => _CanvasDropRegionState();
 }
 
-class _CanvasImageDropRegionState extends State<CanvasImageDropRegion> {
-  Offset? _hintAt;
+class _CanvasDropRegionState extends State<CanvasDropRegion> {
+  (Offset, bool)? _hint;
 
-  void _showHint(Offset? point) {
-    if (mounted && _hintAt != point) setState(() => _hintAt = point);
+  void _showHint((Offset, bool)? hint) {
+    if (mounted && _hint != hint) setState(() => _hint = hint);
+  }
+
+  (Offset, bool)? _target(DropSession session, Offset point) {
+    if (!widget.area.contains(point) ||
+        !session.allowedOperations.contains(DropOperation.copy)) {
+      return null;
+    }
+    if (session.items.any((item) => item.canProvide(Formats.fileUri))) {
+      return widget.images ? (point, false) : null;
+    }
+    return session.items.any((item) => item.canProvide(Formats.plainText))
+        ? (point, true)
+        : null;
+  }
+
+  Future<void> _drop(PerformDropEvent event) async {
+    _showHint(null);
+    if (event.acceptedOperation != DropOperation.copy) return;
+    final target = _target(event.session, event.position.local);
+    if (target == null) return;
+    final (point, text) = target;
+    if (!text) return performImageDrop(widget.area, event, widget.onDrop);
+    final item = event.session.items.firstWhere(
+      (item) => item.canProvide(Formats.plainText),
+    );
+    final result = Completer<String?>();
+    final progress = item.dataReader?.getValue(
+      Formats.plainText,
+      result.complete,
+      onError: (_) => result.complete(null),
+    );
+    if (progress == null) return;
+    final value = await result.future;
+    if (mounted && value != null && value.isNotEmpty) {
+      widget.onText(point, value);
+    }
   }
 
   late final _region = DropRegion(
-    formats: const [Formats.fileUri],
+    formats: const [Formats.fileUri, Formats.plainText],
     hitTestBehavior: HitTestBehavior.translucent,
     onDropOver: (event) {
-      final point = event.position.local;
-      final accepted = canDropImages(widget.area, event.session, point);
-      _showHint(accepted ? point : null);
-      return accepted ? DropOperation.copy : DropOperation.none;
+      final target = _target(event.session, event.position.local);
+      _showHint(target);
+      return target == null ? DropOperation.none : DropOperation.copy;
     },
     onDropLeave: (_) => _showHint(null),
     onDropEnded: (_) => _showHint(null),
-    onPerformDrop: (event) {
-      _showHint(null);
-      return performImageDrop(widget.area, event, widget.onDrop);
-    },
+    onPerformDrop: _drop,
     child: const SizedBox.expand(),
   );
 
@@ -78,11 +115,12 @@ class _CanvasImageDropRegionState extends State<CanvasImageDropRegion> {
     fit: StackFit.expand,
     children: [
       _region,
-      if (_hintAt case final point? when widget.area.contains(point))
+      if (_hint case (final point, final text) when widget.area.contains(point))
         Positioned.fromRect(
           rect: widget.area,
           child: IgnorePointer(
             child: DropHint(
+              text: text,
               point: point - widget.area.topLeft,
               palette: widget.paletteBounds()?.shift(-widget.area.topLeft),
             ),
@@ -93,7 +131,14 @@ class _CanvasImageDropRegionState extends State<CanvasImageDropRegion> {
 }
 
 class DropHint extends StatelessWidget {
-  const DropHint({super.key, required this.point, this.palette});
+  const DropHint({
+    super.key,
+    required this.point,
+    this.palette,
+    this.text = false,
+  });
+
+  final bool text;
 
   final Rect? palette;
 
@@ -147,19 +192,19 @@ class DropHint extends StatelessWidget {
                 borderRadius: BorderRadius.circular(20),
                 color: selectionColor,
               ),
-              child: const Row(
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.add_photo_alternate_outlined,
                     color: Colors.white,
                     size: 18,
                   ),
-                  SizedBox(width: 8),
+                  const SizedBox(width: 8),
                   Flexible(
                     child: Text(
-                      'Drop to add images',
-                      style: TextStyle(
+                      text ? 'Drop to add text' : 'Drop to add images',
+                      style: const TextStyle(
                         color: Colors.white,
                         fontSize: 14,
                         fontWeight: FontWeight.w600,

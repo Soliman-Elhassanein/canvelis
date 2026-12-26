@@ -974,7 +974,7 @@ void _finalRegressionCases() {
     answer.complete(true);
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byType(CanvasImageDropRegion), findsOneWidget);
+    expect(find.byType(CanvasDropRegion), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

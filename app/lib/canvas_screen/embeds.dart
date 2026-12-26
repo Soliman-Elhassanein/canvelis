@@ -76,6 +76,8 @@ class CanvasEmbeds {
     required this.holdOnCanvas,
     required this.canvasIdHex,
     required this.editText,
+    required this.pasteText,
+    required this.dropText,
   }) {
     _windows;
   }
@@ -92,6 +94,8 @@ class CanvasEmbeds {
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
   final String? Function() canvasIdHex;
   final void Function(int id) editText;
+  final void Function(Offset, String) pasteText;
+  final void Function(Offset, String) dropText;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -105,6 +109,7 @@ class CanvasEmbeds {
       _host.controller.selectImages(ids);
       _host.spaceChanged();
     },
+    pasteText: pasteText,
     pastedHere: (
       prepare: preparePaste,
       done: () {
@@ -135,19 +140,32 @@ class CanvasEmbeds {
 
   bool get external => _intake.external;
 
+  bool acceptsDrops = false;
+
   Future<void> findSystemClipboard() async {
     final available = await EmbedClipboard.systemAvailable();
     if (!_host.mounted() || !available) return;
     _intake.external = true;
     _host.frames.changed(FrameReason.tools);
+    try {
+      const engine = MethodChannel('dev.irondash.engine_context');
+      acceptsDrops = await engine.invokeMethod<int>('getEngineHandle') != null;
+      if (_host.mounted() && acceptsDrops) _host.frames.changed(FrameReason.tools);
+    } on MissingPluginException {
+      return;
+    }
   }
-
-  bool get mayPaste => external || _host.controller.canPaste;
 
   Future<bool> canPaste() async {
     final internal = _host.controller.canPaste;
     return internal || (external && await EmbedClipboard.system.canPaste(internal: internal));
   }
+
+  bool mayPaste(PointerDownEvent event) =>
+      (external || _host.controller.canPaste) &&
+      (event.kind != PointerDeviceKind.touch || accepts(event)) &&
+      !_pinned.any((embed) => (embed.kind == EmbedKind.web || embed.kind == EmbedKind.pdf) &&
+          embed.card(_host.feed.viewport!).contains(event.localPosition));
 
   Future<void> paste(Offset? at) =>
       _intake.paste(at != null && actions.area.contains(at)
@@ -531,7 +549,9 @@ class CanvasEmbeds {
   );
 
   Widget dropRegion({required bool blocked, required Rect? Function() paletteBounds}) => Positioned.fill(
-    child: CanvasImageDropRegion(
+    child: CanvasDropRegion(
+      images: _intake.acceptsImages,
+      onText: dropText,
       area: blocked || _intake.busy ? Rect.zero : actions.area,
       paletteBounds: paletteBounds,
       onDrop: _intake.drop,
