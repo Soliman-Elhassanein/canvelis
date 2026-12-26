@@ -77,6 +77,12 @@ class _Helper implements WebHelper {
   }
 
   @override
+  Future<void> get idle => Future.value();
+
+  @override
+  void attach(int id, void Function(WebEvent event) hear) => throw UnsupportedError('Canvas pop-up');
+
+  @override
   void tell(int id, String what, [Map<String, Object?> values = const {}]) => said.add((what, values));
 
   @override

@@ -13,6 +13,9 @@ class HelperPage extends WebPage {
   HelperPage(super.address, {WebHelper? helper}) : _helper = helper ?? WebHelper.shared;
 
   final WebHelper _helper;
+  ValueChanged<HelperPage>? onPopup;
+  VoidCallback? onClose;
+
   int? _id;
   ({int width, int height, double scale})? _size;
   bool _visible = true;
@@ -42,7 +45,7 @@ class HelperPage extends WebPage {
     if (size == _size) return;
     _size = size;
     if (_id == null) {
-      _open();
+      if (trouble == null) _open();
     } else {
       tell('size', {'width': width, 'height': height, 'scale': scale});
     }
@@ -52,6 +55,7 @@ class HelperPage extends WebPage {
     final (:width, :height, :scale) = _size!;
     _id = _helper.open(_hear, {
       'url': address,
+      if (onPopup != null) 'signIn': true,
       'referer': ?webReferer(address),
       'width': width,
       'height': height,
@@ -75,8 +79,15 @@ class HelperPage extends WebPage {
         started();
       case {'event': 'failed'}:
         fail(WebTrouble.unreachable);
+      case {'event': 'popup', 'child': final int id}:
+        final child = HelperPage('about:blank', helper: _helper).._id = id;
+        _helper.attach(id, child._hear);
+        onPopup!(child);
+      case {'event': 'closed'}:
+        if (onPopup != null) crash();
+        onClose?.call();
       case {'event': 'crashed'}:
-        fail(WebTrouble.crashed);
+        crash();
       case {'event': 'broken', 'trouble': final WebTrouble trouble}:
         _id = null;
         fail(trouble);
@@ -93,6 +104,14 @@ class HelperPage extends WebPage {
       case {'event': 'ask'}:
         ask((allowed) => tell('answer', {'allow': allowed}));
     }
+  }
+
+  void crash() {
+    if (onPopup != null || onClose != null) {
+      if (_id case final id?) _helper.close(id);
+      _id = null;
+    }
+    fail(WebTrouble.crashed);
   }
 
   Future<void> _show(String path, int width, int height) async {
