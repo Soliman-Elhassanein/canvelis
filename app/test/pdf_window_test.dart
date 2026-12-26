@@ -73,6 +73,20 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('the selection bar goes below text near the PDF title bar', (tester) async {
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    final pages = find.byType(PdfPagesView);
+    final page = tester.getRect(pages);
+    await wheel(tester, page.center, 45);
+    await tester.dragFrom(page.topLeft + const Offset(60, 12), const Offset(115, 60), kind: PointerDeviceKind.mouse);
+    await wait(tester);
+    final line = tester.widget<PdfPagesView>(pages).reading.pickedRect!;
+    final bar = tester.getRect(find.byKey(const ValueKey('pdf-popup')));
+    expect(bar.top, closeTo(page.top + line.bottom + 8, .5));
+    await close(tester);
+  });
+
   testWidgets('select drags over words, copies them and lets go on Escape and on the next press', (tester) async {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     final copied = <String>[];
@@ -545,7 +559,12 @@ void main() {
       await wait(tester);
       final line = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading.pickedRect!;
       expect((line.left - 60).abs(), lessThan(12), reason: 'the text under the pointer is chosen at $zoom');
-      expect(tester.getRect(popup).bottom + 8, closeTo(page.top + line.top * zoom, .5), reason: 'the buttons sit on the chosen line');
+      final bar = tester.getRect(popup);
+      if (line.top * zoom >= bar.height + 8) {
+        expect(bar.bottom + 8, closeTo(page.top + line.top * zoom, .5));
+      } else {
+        expect(bar.top, closeTo(page.top + line.bottom * zoom + 8, .5));
+      }
       if (zoom < 1) {
         final field = find.byKey(const ValueKey('pdf-note'));
         await tester.tap(find.byTooltip('Add note'));
