@@ -597,8 +597,9 @@ class DeviceSettings {
     this.canvasFolder,
     this.defaultToolPosition,
     this.palmRejection = true,
-    this.fingerToPan = true,
+    this.fingerToPan = false,
     this.holdToStraighten = true,
+    this.holdToErase = true,
     this.penPopupShown = false,
     this.perCanvasPositions = const {},
     this.defaultPdfTool = PdfTool.select,
@@ -658,6 +659,7 @@ class DeviceSettings {
   final bool palmRejection;
   final bool fingerToPan;
   final bool holdToStraighten;
+  final bool holdToErase;
   final bool penPopupShown;
   final Map<String, ToolPosition> perCanvasPositions;
   final PdfTool defaultPdfTool;
@@ -755,6 +757,7 @@ class DeviceSettings {
     bool? palmRejection,
     bool? fingerToPan,
     bool? holdToStraighten,
+    bool? holdToErase,
     bool? penPopupShown,
     Map<String, ToolPosition>? perCanvasPositions,
     PdfTool? defaultPdfTool,
@@ -810,6 +813,7 @@ class DeviceSettings {
     palmRejection: palmRejection ?? this.palmRejection,
     fingerToPan: fingerToPan ?? this.fingerToPan,
     holdToStraighten: holdToStraighten ?? this.holdToStraighten,
+    holdToErase: holdToErase ?? this.holdToErase,
     penPopupShown: penPopupShown ?? this.penPopupShown,
     perCanvasPositions: perCanvasPositions ?? this.perCanvasPositions,
     defaultPdfTool: defaultPdfTool ?? this.defaultPdfTool,
@@ -865,7 +869,9 @@ class DeviceSettings {
     'defaultToolPosition': defaultToolPosition?.name,
     'palmRejection': palmRejection,
     'fingerToPan': fingerToPan,
+    'oneFingerChoice': true,
     'holdToStraighten': holdToStraighten,
+    'holdToErase': holdToErase,
     'penPopupShown': penPopupShown,
     'perCanvasPositions': {
       for (final entry in perCanvasPositions.entries) entry.key: entry.value.name,
@@ -971,8 +977,9 @@ class DeviceSettings {
       canvasFolder: json['canvasFolder'] is String ? json['canvasFolder'] as String : null,
       defaultToolPosition: _parsePosition(json['defaultToolPosition']),
       palmRejection: json['palmRejection'] is bool ? json['palmRejection'] as bool : true,
-      fingerToPan: json['fingerToPan'] is bool ? json['fingerToPan'] as bool : true,
+      fingerToPan: json['fingerToPan'] == true && (json['oneFingerChoice'] == true || json['penPopupShown'] == true),
       holdToStraighten: json['holdToStraighten'] is bool ? json['holdToStraighten'] as bool : true,
+      holdToErase: json['holdToErase'] is bool ? json['holdToErase'] as bool : true,
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),
       defaultPdfTool: PdfTool.values.asNameMap()[json['defaultPdfTool']] ?? PdfTool.select,

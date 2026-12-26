@@ -97,6 +97,7 @@ Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
     const group = XTypeGroup(
       label: 'Images',
       extensions: ['png', 'jpg', 'jpeg'],
+      uniformTypeIdentifiers: ['public.png', 'public.jpeg'],
     );
     final picked = await openFile(acceptedTypeGroups: [group]);
     path = picked?.path;
