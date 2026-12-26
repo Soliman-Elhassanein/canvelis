@@ -6,6 +6,7 @@ import 'package:canvelis/canvas/adapters/file_store.dart';
 import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/main.dart';
+import 'package:canvelis/screens/canvas_toast.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart';
@@ -327,6 +328,19 @@ void main() {
       expect(session.hasUnsavedChanges, isTrue);
       expect(find.text("Couldn't save your ink. We'll try again on your next edit."), findsOneWidget);
       expect(find.text('Try again'), findsOneWidget);
+      final warning = find.byType(CanvasToast);
+      expect(warning, findsOneWidget);
+      expect(find.descendant(of: warning, matching: find.byIcon(Icons.close)), findsOneWidget);
+      expect(tester.getTopLeft(warning).dx, lessThan(150));
+      expect(tester.getTopLeft(warning).dy, lessThan(150));
+      await tester.pump(const Duration(seconds: 15));
+      expect(warning, findsOneWidget);
+      File('${elsewhere.path}/moved.cnvl').renameSync(path);
+      await tester.runAsync(session.flush);
+      await tester.pump();
+      await tester.pump();
+      expect(session.hasUnsavedChanges, isFalse);
+      expect(warning, findsNothing);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       debugDefaultTargetPlatformOverride = null;

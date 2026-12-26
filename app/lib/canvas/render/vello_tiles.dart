@@ -713,7 +713,11 @@ class VelloFloating {
 
   InkPose get pose => poseAt(at);
 
-  InkPose poseAt(ui.Offset at) {
+  InkPose get geometryPose => _poseAt(at, null);
+
+  InkPose poseAt(ui.Offset at) => _poseAt(at, stretch);
+
+  InkPose _poseAt(ui.Offset at, Stretch? stretch) {
     final (cos, sin) = angle == 0 ? (scale, 0.0) : (scale * math.cos(angle), scale * math.sin(angle));
     final (sx, sy) = (stretch?.x ?? 1.0, stretch?.y ?? 1.0);
     return (at.dx, at.dy, cos * sx, -sin * sy, sin * sx, cos * sy);

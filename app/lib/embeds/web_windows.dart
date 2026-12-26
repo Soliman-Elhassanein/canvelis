@@ -50,6 +50,7 @@ class WebWindows implements PictureFile {
 
   void _warn() {
     for (final tab in _windows.values) {
+      if (tab.page?.choosingFiles == true) continue;
       if (memory.hidden && tab.live) _reopen.add(tab);
       if (memory.hidden || tab.resting) tab.close();
     }

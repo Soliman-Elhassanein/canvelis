@@ -68,6 +68,7 @@ void main() {
           tester,
           size,
           (context) => showExportSheet(
+            onToast: (message, {actionLabel, onAction}) => fail(message),
             context: context,
             viewportWidth: size.width,
             canvasName: 'Diagram',

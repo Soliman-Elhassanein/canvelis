@@ -46,6 +46,7 @@ class CanvasSpace {
 class CanvasHost {
   CanvasHost({
     required this.frames,
+    required this.toasts,
     required this.controller,
     required this.engine,
     required this.prefs,
@@ -79,7 +80,7 @@ class CanvasHost {
 
   final space = CanvasSpace();
   final announcer = LiveAnnouncer();
-  final toasts = CanvasToasts();
+  final CanvasToasts toasts;
   final focus = FocusNode(debugLabel: 'canvas');
   final stackKey = GlobalKey();
 
@@ -146,7 +147,6 @@ class CanvasHost {
 
   void dispose() {
     announcer.dispose();
-    toasts.dispose();
     focus.dispose();
   }
 }

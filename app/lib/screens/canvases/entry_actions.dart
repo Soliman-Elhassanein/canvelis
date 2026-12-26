@@ -22,7 +22,7 @@ extension _EntryActions on _CanvasesScreenState {
   }
 
   Future<void> _openCanvasOrShowInfo(FolderEntry entry, PreviewResult? preview, {Rect? origin}) async {
-    ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+    _toasts.hide();
     final state = CanvasFileState.of(entry.kind, preview?.status);
     if (state.canOpen) {
       await widget.onOpenCanvas(entry.path, origin: origin);
@@ -199,47 +199,44 @@ extension _EntryActions on _CanvasesScreenState {
 
   Future<void> _deleteToTrash(FolderEntry entry) async {
     if (_busyAction) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final root = widget.rootPath;
+    final toasts = _toasts;
     _setBusy(true);
     try {
-      final trashed = await _trash.moveToTrash(widget.rootPath, entry.path);
-      _evictPreviewsUnder(entry.path);
-      await _loadCurrentFolder();
-      if (!mounted) return;
-      messenger
-        ?..removeCurrentSnackBar()
-        ..showSnackBar(SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text('Moved "${trashed.displayName}" to Trash'),
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () {
-              unawaited(_undoDelete(trashed.id, trashed.displayName));
-            },
-          ),
-        ));
+      final trashed = await _trash.moveToTrash(root, entry.path);
+      if (mounted) {
+        _evictPreviewsUnder(entry.path);
+        await _loadCurrentFolder();
+      }
+      toasts.show(
+        'Moved "${trashed.displayName}" to Trash',
+        persistent: true,
+        actionLabel: 'Undo',
+        onAction: () => unawaited(_undoDelete(root, trashed.id, trashed.displayName)),
+      );
     } catch (error) {
-      if (mounted) _showMessage("Couldn't move \"${entry.name}\" to Trash: $error");
+      toasts.show("Couldn't move \"${entry.name}\" to Trash: $error");
     } finally {
       _setBusy(false);
     }
   }
 
-  Future<void> _undoDelete(String trashId, String name) async {
+  Future<void> _undoDelete(String root, String trashId, String name) async {
     try {
-      await _trash.restore(widget.rootPath, trashId);
+      await _trash.restore(root, trashId);
       if (mounted) await _loadCurrentFolder();
     } catch (error) {
-      if (mounted) _showMessage("Couldn't restore \"$name\": $error");
+      _toasts.show("Couldn't restore \"$name\": $error");
     }
   }
 
   Future<void> _openTrash() async {
     if (_busyAction) return;
-    ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+    _toasts.hide();
     await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
         builder: (_) => TrashScreen(
+          toasts: _toasts,
           rootPath: widget.rootPath,
           trashStore: _trash,
           previewCache: _previews,

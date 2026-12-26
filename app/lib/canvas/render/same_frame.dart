@@ -79,6 +79,7 @@ bool _sameSelection(SelectionOut? last, SelectionOut? next) =>
         listEquals(last.moved, next.moved) &&
         last.hasEmbed == next.hasEmbed &&
         last.hasInk == next.hasInk &&
+        last.paperColor == next.paperColor &&
         last.stretch == next.stretch;
 
 bool _sameEmbed(EmbedFrame last, EmbedFrame next) =>

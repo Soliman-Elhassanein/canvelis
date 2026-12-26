@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -35,6 +37,7 @@ import '../screens/canvas_controls.dart' show canvasViewSection;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
 import '../screens/canvas_shortcuts.dart';
+import '../screens/canvas_toast.dart';
 import '../screens/command_bar.dart';
 import '../screens/inspector.dart';
 import '../screens/live_announcer.dart';
@@ -65,6 +68,7 @@ class CanvasScreen extends StatefulWidget {
     this.presenter,
     this.engine,
     this.autosave,
+    this.toasts,
     this.title = 'Canvas',
     this.canvasIdHex,
     this.canvasPath,
@@ -91,6 +95,7 @@ class CanvasScreen extends StatefulWidget {
 
   final CanvasEngine Function(CanvasEngine engine)? engine;
   final Autosave? autosave;
+  final CanvasToasts? toasts;
   final String title;
   final String? canvasIdHex;
 
@@ -251,6 +256,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     final images = EmbedImages((id) => _rust.imageAssetBytes(id), frames: _frames);
     final records = widget.records ?? RunRecords.unlessRelease();
     _host = CanvasHost(
+      toasts: widget.toasts ?? CanvasToasts(),
       frames: _frames,
       controller: _controller,
       engine: _rust,
@@ -274,7 +280,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       if (mounted) _host.focus.requestFocus();
     });
     for (final shown in [_host.announcer, _host.toasts]) {
-      shown.addListener(() => _frames.changed(FrameReason.tools));
+      shown.addListener(_refreshTools);
     }
     _host.readSpace();
     _host.input = CanvasInput(
@@ -651,6 +657,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     } catch (error, stack) {
       logFailure('Saving the canvas on quit failed; closing anyway', error, stack);
     }
+    if (!kIsWeb && Platform.isLinux) _prefs.saveWaitingBrushes();
     await failuresWritten();
   }
 
@@ -660,6 +667,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     await _flushForQuit();
     return ui.AppExitResponse.exit;
   }
+
+  void _refreshTools() => _frames.changed(FrameReason.tools);
 
   @override
   void dispose() {
@@ -674,6 +683,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _pointers.cancelHold();
     _embeds.cancelIntake();
     _pointers.dispose();
+    _host.toasts.removeListener(_refreshTools);
+    if (widget.toasts == null) _host.toasts.dispose();
     _host.dispose();
     _embeds.dispose();
     _texts.dispose();

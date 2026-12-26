@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Completer, unawaited;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -26,6 +26,11 @@ Future<void> _withPlatform(TargetPlatform platform, Future<void> Function() body
   }
 }
 
+class _StuckSettings extends SettingsStore {
+  @override
+  final pendingSaves = Completer<void>().future;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
@@ -49,6 +54,7 @@ void main() {
     WidgetTester tester, {
     required Directory root,
     required Directory folder,
+    SettingsStore? store,
     Size size = const Size(1280, 800),
     ThemeChoice themeChoice = ThemeChoice.light,
   }) async {
@@ -64,7 +70,7 @@ void main() {
     );
     await tester.pumpWidget(CanvelisApp(
       initialSettings: settings,
-      settingsStore: SettingsStore(directory: '${root.path}/settings'),
+      settingsStore: store ?? SettingsStore(directory: '${root.path}/settings'),
       previewCache: PreviewCache(cacheDirectory: '${root.path}/cache'),
       journalDirectory: '${root.path}/journal',
       trashStore: TrashStore(),
@@ -117,6 +123,41 @@ void main() {
       });
     });
   }
+
+  testWidgets('a stalled settings write cannot prevent Linux quit', (tester) async {
+    final (root, folder, _, _) = await createWorkspace(tester);
+    await pumpDeskApp(tester, root: root, folder: folder, store: _StuckSettings());
+    ui.AppExitResponse? response;
+    unawaited(tester.binding.handleRequestAppExit().then((value) => response = value));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('exit-confirm-button')));
+    await tester.pump();
+    expect(response, isNull);
+    await tester.pump(const Duration(seconds: 1));
+    expect(response, ui.AppExitResponse.exit);
+  }, variant: const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux}), skip: !Platform.isLinux);
+
+  testWidgets('Linux quit saves a changed setting and pending pen choice', (tester) async {
+    final (root, folder, _, _) = await createWorkspace(tester);
+    await pumpDeskApp(tester, root: root, folder: folder);
+    await tester.tap(find.text('Notes').first);
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
+    await tester.tap(find.byTooltip('Hide minimap'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Pen'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('1.5 px'));
+    final exit = tester.binding.handleRequestAppExit();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byKey(const ValueKey('exit-confirm-button')));
+    ui.AppExitResponse? response;
+    unawaited(exit.then((value) => response = value));
+    await pumpUntil(tester, () => response != null);
+    expect(response, ui.AppExitResponse.exit);
+    final saved = await tester.runAsync(() => SettingsStore(directory: '${root.path}/settings').load());
+    expect((saved!.minimapVisible, saved.penWidth), (false, 1.5));
+  }, variant: const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux}), skip: !Platform.isLinux);
 
   testWidgets('on a canvas Cancel keeps ink unsaved and open, while Close saves before exiting', (tester) async {
     await _withPlatform(TargetPlatform.linux, () async {
