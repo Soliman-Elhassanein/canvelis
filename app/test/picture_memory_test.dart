@@ -521,8 +521,8 @@ void main() {
 
   test('photos in view are asked at the size they fill on the screen, the largest of each', () {
     EmbedFrame pinned(int id, List<double> rect, {EmbedKind kind = EmbedKind.image, bool damaged = false}) => EmbedFrame(
-        id: id, assetId: id, name: '', rect: Float32List.fromList(rect), kind: kind, textStamp: 0, pageWidth: 340,
-        damaged: damaged, selected: false, seeThrough: kind == EmbedKind.text);
+        id: id, assetId: id, name: '', rect: Float64List.fromList(rect), kind: kind, textStamp: 0, pageWidth: 340,
+        damaged: damaged, selected: false, fullLength: false, seeThrough: kind == EmbedKind.text);
     FloatingEmbedOut floating(int id, List<double> rect, {FloatingState state = FloatingState.open, EmbedKind kind = EmbedKind.image}) =>
         FloatingEmbedOut(id: id, assetId: id, name: '', rect: Float64List.fromList(rect), state: state, kind: kind,
             pageWidth: 340, damaged: false);

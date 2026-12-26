@@ -4,7 +4,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../canvas/app/values.dart';
+import '../canvas/render/frame_owner.dart';
 import '../src/rust/api.dart' show EmbedFrame;
+import 'pdf_reading.dart';
 import 'pinned_in_use.dart';
 
 class PagePresses {
@@ -22,7 +25,8 @@ class PagePresses {
   ({void Function(PointerSignalEvent event)? to, bool zooms, Duration time, Offset at})? _scroll;
   bool _maybePinch = false;
 
-  bool owns(PointerEvent event) => _held.containsKey(event.pointer);
+  int? _selecting;
+  bool owns(PointerEvent event) => _selecting == event.pointer || _held.containsKey(event.pointer);
 
   EmbedFrame? _pressedAt(Offset at) => switch (pageAt(at)) {
     final page? when inUse.takesPresses(page) => page,
@@ -58,8 +62,78 @@ class PagePresses {
   MapEntry<int, ({_PageHit hit, PointerEvent last})>? get _touch =>
       _held.entries.where((held) => held.value.last.kind == PointerDeviceKind.touch).firstOrNull;
 
+  void _pan(double dx, double dy) {
+    inUse.pdfs.controller.pan(-dx, -dy);
+    inUse.pdfs.frames.changed(FrameReason.view);
+  }
+
+  void _column(PointerEvent event, _PageHit hit, int id) {
+    final pdfs = inUse.pdfs;
+    final reading = pdfs.readingOf(id);
+    final at = event.localPosition;
+    if (event is PointerSignalEvent) {
+      final scroll = event is PointerScrollEvent && !_zooms(event) && !pdfs.engine.inkAboveEmbed(at.dx, at.dy);
+      takesSignal(event, scroll ? (next) {
+        if (next is! PointerScrollEvent) return;
+        pdfs.lastTouched = id;
+        _pan(next.scrollDelta.dx, next.scrollDelta.dy);
+      } : null);
+      return;
+    }
+    final end = event is PointerUpEvent || event is PointerCancelEvent;
+    final selecting = _selecting == event.pointer;
+    if (end && selecting) _selecting = null;
+    if (reading == null || reading.scroll == null || reading.columnView == null) return;
+    final local = at - reading.columnView!.topLeft;
+    if (event is PointerDownEvent) {
+      _scroll = null;
+      if (event.buttons != kPrimaryButton || !accepts(event) || _selecting != null) return;
+      final tool = pdfs.controller;
+      final hand = tool.handSelected;
+      if (!hand && (tool.tool != CanvasTool.select || event.kind == PointerDeviceKind.touch)) return;
+      if (pdfs.engine.inkAboveEmbed(at.dx, at.dy)) return;
+      pdfs.lastTouched = id;
+      hit.reading = reading;
+      if (hand) return;
+      _selecting = event.pointer;
+      inUse.release();
+      inUse.focusCanvas();
+      pdfs.unpick();
+      if (tool.selectionCount != 0) {
+        tool.clearSelection();
+        pdfs.frames.changed(FrameReason.selection);
+      }
+      reading.pressNote(local, event.pointer);
+      return;
+    }
+    if (hit.reading != reading) return;
+    final distance = (at - hit.localPosition).distance;
+    if (!selecting) {
+      if (distance > 8) hit.reading = null;
+      if (event is PointerUpEvent && hit.reading != null) reading.followLink(local);
+      return;
+    }
+    final marking = reading.marking;
+    if (event.pointer == marking.notePointer) {
+      if (end) {
+        marking.endNote(cancel: event is PointerCancelEvent);
+      } else if (marking.dragging || distance > 8) {
+        marking.dragNote(local);
+      }
+    } else if (event is PointerMoveEvent) {
+      reading.dragPick(hit.localPosition - reading.columnView!.topLeft, local,
+          viewportHeight: hit.target.size.height, pan: (dy) => _pan(0, dy));
+    } else if (end) {
+      reading.stopPicking();
+      if (event is PointerCancelEvent) return reading.picker.clear();
+      if (reading.picker.picking) return reading.picker.finish();
+      reading.click(local, event.timeStamp, twice: true, links: false);
+    }
+  }
+
   void _handle(PointerEvent event, _PageHit hit) {
     final page = hit.page;
+    if (page != null && page.fullLength) return _column(event, hit, page.id);
     switch (event) {
       case PointerDownEvent():
         _scroll = null;
@@ -140,7 +214,7 @@ class RenderPageGate extends RenderProxyBox {
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
     final page = presses.pageAt(position);
     final inside = BoxHitTestResult();
-    final path = page != null && child!.hitTest(inside, position: position) ? inside.path.toList() : const <HitTestEntry>[];
+    final path = page != null && !page.fullLength && child!.hitTest(inside, position: position) ? inside.path.toList() : const <HitTestEntry>[];
     for (final entry in page != null && presses.inUse.takesPresses(page) ? path : const <HitTestEntry>[]) {
       final HitTestEntry? seen = switch (entry.target) {
         final RenderTapRegion region => BoxHitTestEntry(region, position),
@@ -153,7 +227,7 @@ class RenderPageGate extends RenderProxyBox {
         return true;
       });
     }
-    result.add(_PageHit(this, position, path.isEmpty ? null : page, path));
+    result.add(_PageHit(this, position, path.isEmpty && page?.fullLength != true ? null : page, path));
     return false;
   }
 
@@ -164,6 +238,7 @@ class RenderPageGate extends RenderProxyBox {
 class _PageHit extends BoxHitTestEntry {
   _PageHit(super.target, super.localPosition, this.page, this.path);
 
+  PdfReading? reading;
   final EmbedFrame? page;
   final List<HitTestEntry> path;
 

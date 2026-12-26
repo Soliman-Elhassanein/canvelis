@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -23,7 +22,7 @@ void openCanvasExport(
   required CanvasPrefs prefs,
   required String title,
   required String? canvasPath,
-  required Future<ui.Image?> Function(int id, int side)? drawPdf,
+  required DrawPdf drawPdf,
   required PickSaveLocation pickLocation,
   required ShowCanvasToast onToast,
   required VoidCallback onPrefsChanged,

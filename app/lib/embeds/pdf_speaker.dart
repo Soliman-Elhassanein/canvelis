@@ -23,6 +23,7 @@ class PdfSpeaker extends ChangeNotifier {
   Object? _run;
 
   int get page => _page;
+  bool get inColumn => _reading?.column == true;
   bool get paused => _run == null;
   bool speaksIn(PdfReading reading) => _reading == reading;
 
@@ -63,6 +64,14 @@ class PdfSpeaker extends ChangeNotifier {
     unawaited(_go(run));
   }
 
+  void _follow(int next) {
+    final reading = _reading!;
+    if (page == next || reading.columnView == null) return;
+    final scroll = reading.scroll!;
+    final visible = scroll.visible.map((spot) => scroll.layout.pages[spot.index]);
+    if (visible.contains(page) && !visible.contains(next)) reading.goTo(next);
+  }
+
   Future<void> _go(Object run) async {
     while (true) {
       while (_next < _parts.length) {
@@ -83,6 +92,8 @@ class PdfSpeaker extends ChangeNotifier {
       _ahead.removeAt(0);
       _parts = parts;
       _next = 0;
+      if (parts.isEmpty) continue;
+      _follow(page);
       _page = page;
       notifyListeners();
     }

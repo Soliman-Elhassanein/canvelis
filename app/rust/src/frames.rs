@@ -245,7 +245,8 @@ fn pinned_frames(
         EmbedFrame {
             id: embed.id, name: embed.name.clone(), asset_id: embed.content.asset_id().unwrap_or(0), text_stamp: embed.content.text().map_or(0, |text| text.stamp), kind: embed.content.kind(), damaged: embed.damaged, selected,
             page_width: match embed.place { EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. } => window },
-            rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
+            rect: rect.map(|v| v.clamp(-1e30, 1e30)).to_vec(),
+            full_length: matches!(&embed.content, canvas_model::embed::EmbedContent::Pdf(pdf) if pdf.window_size.is_some()),
             ink_from,
             bar_ink_from,
             see_through,
@@ -649,8 +650,8 @@ impl Frames {
 
             has_overflow |= pinned_embeds.iter().any(|e| {
                 let (x, y, w, h) = (e.rect[0], e.rect[1], e.rect[2], e.rect[3]);
-                x < clamp_rect[0] || y < clamp_rect[1]
-                    || x + w > clamp_rect[2] || y + h > clamp_rect[3]
+                x < f64::from(clamp_rect[0]) || y < f64::from(clamp_rect[1])
+                    || x + w > f64::from(clamp_rect[2]) || y + h > f64::from(clamp_rect[3])
             });
             page_entries.push(PageFrameOut {
                 pinned_embeds,

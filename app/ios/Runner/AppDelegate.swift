@@ -24,6 +24,21 @@ import webview_flutter_wkwebview
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "Speech") {
       speech = Speech(messenger: registrar.messenger())
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OpenUrl") {
+      FlutterMethodChannel(name: "canvelis/updates", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler { call, result in
+          guard call.method == "openUrl" else {
+            result(FlutterMethodNotImplemented)
+            return
+          }
+          guard let address = call.arguments as? String, let url = URL(string: address),
+                let scheme = url.scheme, ["http", "https", "mailto"].contains(scheme) else {
+            result(false)
+            return
+          }
+          UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
+        }
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WebPicture") {
       FlutterMethodChannel(name: "canvelis/web_page", binaryMessenger: registrar.messenger())
         .setMethodCallHandler { call, result in

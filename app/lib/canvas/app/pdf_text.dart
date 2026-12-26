@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 typedef PdfSpan = ({int first, int count});
 typedef PdfPart = ({double left, double top, double right, double bottom});
+typedef PdfLink = ({PdfPart bounds, int? page, Uri? address});
 typedef PdfMatch = ({int page, int first, int count, List<PdfPart> lines});
 
 const _hyphen = 0x02;

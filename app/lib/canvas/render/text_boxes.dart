@@ -176,7 +176,7 @@ class _TextLayer {
     final seen = (Offset.zero & viewport).deflate(1);
     var found = 0;
     bool moved(double was, double now, double shift) => (was * scale + shift - now).abs() > 0.1;
-    bool visible(Float32List rect) => math.max(rect[2], rect[3]) * scale > 1.01 &&
+    bool visible(Float64List rect) => math.max(rect[2], rect[3]) * scale > 1.01 &&
         seen.overlaps(Rect.fromLTWH(rect[0] * scale + move.shift.dx, rect[1] * scale + move.shift.dy, rect[2] * scale, rect[3] * scale));
     for (final frame in frames) {
       final old = drawn[frame.id];

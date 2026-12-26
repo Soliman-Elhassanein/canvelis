@@ -1,5 +1,6 @@
 import 'package:canvelis/canvas/adapters/helper_page.dart';
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
+import 'package:canvelis/canvas/adapters/web_blocking.dart';
 import 'package:canvelis/canvas/adapters/web_helper.dart';
 import 'package:canvelis/canvas/adapters/web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
@@ -27,6 +28,8 @@ import 'support/pump.dart';
 class _Page extends WebPage {
   _Page(super.address);
 
+  @override
+  bool choosingFiles = false;
   final asked = <String>[];
   final answers = <bool>[];
 
@@ -219,6 +222,53 @@ void main() {
       await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example'))));
     }
 
+    testWidgets('the shield gives the address its room back when all switches are off', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      try {
+        await show(tester);
+        for (final width in [375.0, 410.0, 820.0, 1280.0]) {
+          tester.view.physicalSize = Size(width, 700);
+          await tester.pump();
+          final address = find.byKey(const ValueKey('web-address'));
+          final room = tester.getSize(address).width;
+          expect(find.byTooltip('Website blocking'), findsNothing);
+          webBlocking.toggle(1);
+          await tester.pump();
+          expect(find.byTooltip('Website blocking'), includesBlocking ? findsOneWidget : findsNothing);
+          if (includesBlocking && width == 410) expect(tester.getSize(address).width, lessThan(room));
+          webBlocking.toggle(1);
+          await tester.pump();
+          expect(find.byTooltip('Website blocking'), findsNothing);
+          expect(tester.getSize(address).width, room);
+        }
+      } finally {
+        if (webBlocking.enabled) webBlocking.toggle(1);
+      }
+    }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android}));
+
+    testWidgets('the shield follows the current host after a redirect', (tester) async {
+      webBlocking.toggle(1);
+      try {
+        await show(tester);
+        await tester.tap(find.text('Open a.example'));
+        await tester.pump();
+        await tester.tap(find.byTooltip('Website blocking'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Turn off blocking for a.example'));
+        await tester.pumpAndSettle();
+        expect(webBlocking.allows('a.example'), isTrue);
+        page.redirect('https://b.example/');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Website blocking'));
+        await tester.pumpAndSettle();
+        expect(find.text('Turn off blocking for b.example'), findsOneWidget);
+      } finally {
+        if (webBlocking.allows('a.example')) webBlocking.toggleHost('a.example');
+        webBlocking.toggle(1);
+      }
+    }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android}), skip: !includesBlocking);
+
     testWidgets('the address shrinks to a button first, then Back and Forward go, and the name stays', (tester) async {
       await show(tester);
       tester.view.devicePixelRatio = 1;
@@ -401,6 +451,12 @@ void main() {
     expect(tab.page, isNull);
     expect(windows.memory.used, 0);
     tab.open();
+    final choosing = tab.page! as _Page;
+    choosing.choosingFiles = true;
+    windows.memory.relieve(hidden: true);
+    windows.memory.resume();
+    expect(tab.page, same(choosing));
+    choosing.choosingFiles = false;
     windows.memory.relieve(hidden: true);
     expect(tab.page, isNull);
     windows.memory.resume();

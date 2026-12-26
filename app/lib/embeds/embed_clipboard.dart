@@ -68,7 +68,12 @@ class EmbedClipboard {
     if (internal) return true;
     try {
       if (defaultTargetPlatform != TargetPlatform.linux) {
-        return await Clipboard.hasStrings().timeout(_clipboardTimeout);
+        if (await Clipboard.hasStrings().timeout(_clipboardTimeout)) {
+          return true;
+        }
+        if (defaultTargetPlatform != TargetPlatform.android) return false;
+        final reader = await read().timeout(_clipboardTimeout);
+        return reader != null && _imageFormats.any(reader.canProvide);
       }
       final formats = await findFormats().timeout(_clipboardTimeout);
       return formats.any(
@@ -108,7 +113,10 @@ class EmbedClipboard {
     final token = _token;
     try {
       await _writing.timeout(_clipboardTimeout);
-      if (!images && (!internal || token == null)) {
+      if ((!internal || token == null) &&
+          (!images ||
+              defaultTargetPlatform == TargetPlatform.android &&
+                  await Clipboard.hasStrings().timeout(_clipboardTimeout))) {
         final data = await Clipboard.getData(
           Clipboard.kTextPlain,
         ).timeout(_clipboardTimeout);

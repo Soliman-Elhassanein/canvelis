@@ -197,6 +197,7 @@ void main() {
       store.save(reloaded.copyWith(palmRejection: true)),
       throwsA(isA<SettingsSaveException>()),
     );
+    await expectLater(store.pendingSaves, completes);
     await Process.run('chmod', ['600', store.path!]);
     await store.save(reloaded.copyWith(palmRejection: true));
     expect((await SettingsStore(directory: root.path).load()).palmRejection, isTrue);

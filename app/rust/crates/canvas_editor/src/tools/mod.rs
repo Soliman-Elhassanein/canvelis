@@ -102,7 +102,7 @@ impl Session {
         if self.interaction.select.gesture().is_some() {
             return self.finish_select();
         }
-        let erased = self.interaction.eraser.take_changes();
+        let erased = self.take_erase_changes();
         let changes = self.finish_draw().unwrap_or(erased);
         if !changes.is_empty() {
             self.record_strokes(changes);

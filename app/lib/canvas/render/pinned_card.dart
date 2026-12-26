@@ -6,6 +6,7 @@ import '../../theme/brand.dart' show embedRadius, embedShadows;
 import 'vello_compose.dart' show VelloCanvas;
 
 const embedBarHeight = 49.0;
+const pinnedUseWidth = 80.0;
 const _smallestBar = 24.0;
 
 Rect? embedBar(Rect picture, double zoom, Size screen) {
@@ -67,6 +68,8 @@ extension PinnedInFrame on FrameOut {
   List<EmbedFrame> get pinned => [...pinnedEmbeds, for (final page in pages) ...page.pinnedEmbeds];
 }
 
+final _barHeightLimits = Expando<double>();
+
 extension PinnedCard on EmbedFrame {
   bool get text => kind == EmbedKind.text;
 
@@ -74,7 +77,20 @@ extension PinnedCard on EmbedFrame {
 
   double get pageZoom => pageZoomOf(rect[2], pageWidth);
 
-  Rect? bar(Size viewport) => embedBar(pictureRect, pageZoom, viewport);
+  set barHeightLimit(double height) => _barHeightLimits[this] = height;
 
-  RRect card(Size viewport) => embedCard(bar(viewport)?.expandToInclude(pictureRect) ?? pictureRect);
+  Rect? bar(Size viewport, {bool inUse = false}) {
+    final picture = pictureRect;
+    final minimum = kind == EmbedKind.pdf && !fullLength ? pinnedUseWidth : text ? _smallestBar : 56.0;
+    if (!text && !inUse && (picture.width < minimum || picture.height < embedBarHeight)) return null;
+    final limit = text || fullLength
+        ? _barHeightLimits[this] ?? (text ? embedBarHeight : picture.width / 8)
+        : picture.height / 4;
+    final layoutWidth = kind == EmbedKind.pdf && !fullLength ? 4 * pinnedUseWidth : minimum;
+    final height = math.min(limit, embedBarHeight * math.min(1.0, picture.width / layoutWidth));
+    if (height <= 0) return null;
+    return Rect.fromLTWH(picture.left, picture.top - height, picture.width, height);
+  }
+
+  RRect card(Size viewport, {bool inUse = false}) => embedCard(bar(viewport, inUse: inUse)?.expandToInclude(pictureRect) ?? pictureRect);
 }

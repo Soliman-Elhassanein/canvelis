@@ -121,6 +121,24 @@ class VelloCanvas implements ui.Canvas {
     ];
   }
 
+  void fillPolygon(Iterable<ui.Offset> points, ui.Color color) =>
+      _contours(color.toARGB32(), [[for (final p in points) ...[p.dx, p.dy]]]);
+
+  void roundStroke(Iterable<List<ui.Offset>> strokes, double width, ui.Color color) {
+    final contours = <List<double>>[];
+    for (final stroke in strokes) {
+      ui.Offset? previous;
+      for (final point in stroke) {
+        contours.add(_circle(point, width / 2));
+        if (previous != null && previous != point) {
+          contours.add(_segment(previous, point, width / 2));
+        }
+        previous = point;
+      }
+    }
+    _contours(color.toARGB32(), contours);
+  }
+
   void drawInk(VelloInk ink) {
     if (refused != null) return;
     var contour = 0;
@@ -269,13 +287,16 @@ class VelloCanvas implements ui.Canvas {
     final color = _color(paint);
     if (color == null) return;
     final half = paint.strokeWidth / 2;
-    final length = (p2 - p1).distance;
     if (half <= 0 || paint.strokeCap != ui.StrokeCap.butt) return _refuse('hairline or capped line');
-    if (length == 0) return;
-    final along = (p2 - p1) / length;
+    if (p1 == p2) return;
+    _contours(color, [_segment(p1, p2, half)]);
+  }
+
+  static List<double> _segment(ui.Offset p1, ui.Offset p2, double half) {
+    final along = (p2 - p1) / (p2 - p1).distance;
     final across = ui.Offset(-along.dy, along.dx) * half;
     final (a, b, c, d) = (p1 + across, p2 + across, p2 - across, p1 - across);
-    _contours(color, [[a.dx, a.dy, b.dx, b.dy, c.dx, c.dy, d.dx, d.dy]]);
+    return [a.dx, a.dy, d.dx, d.dy, c.dx, c.dy, b.dx, b.dy];
   }
 
   @override

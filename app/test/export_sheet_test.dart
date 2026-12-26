@@ -61,13 +61,15 @@ void main() {
     Future<bool> Function(String path)? showInFolder,
   }) async {
     final h = host ?? _Host();
+    final toasts = CanvasToasts();
+    addTearDown(toasts.dispose);
     if (!hasInk) h.look = (_) => const ExportSummary(hasInk: false, pngSize: (2360, 1640));
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       theme: dark ? CanvelisTheme.dark() : CanvelisTheme.light(),
-      home: Scaffold(body: Builder(builder: (context) => Center(child: TextButton(
+      home: Scaffold(body: PageToastArea(toasts: toasts, child: Builder(builder: (context) => Center(child: TextButton(
         onPressed: () => showExportSheet(
           context: context,
           viewportWidth: size.width,
@@ -79,12 +81,12 @@ void main() {
           start: h.start,
           pickLocation: h.pick,
           initialDirectory: initialDirectory,
-          onToast: onToast,
+          onToast: onToast ?? toasts.show,
           onSavedDirectory: onSavedDirectory,
           showInFolder: showInFolder,
         ),
         child: const Text('open'),
-      )))),
+      ))))),
     ));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
@@ -370,7 +372,7 @@ void main() {
     await pressExport(tester);
     expect(host.picks, ['Diagram.png']);
     expect(find.byType(ExportSheet), findsNothing);
-    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byType(CanvasToast), findsNothing);
   });
 
   group('writes', () {
@@ -491,7 +493,7 @@ void main() {
     setUp(() async => root = await Directory.systemTemp.createTemp('canvelis-sheet-toast-'));
     tearDown(() async => root.delete(recursive: true));
 
-    testWidgets('routes saved, failed with Try again, and cancelled through onToast without SnackBar',
+    testWidgets('routes saved, failed with Try again, and cancelled through onToast',
         (tester) async {
       final sub = Directory('${root.path}/exports')..createSync();
       final host = _Host()..place = (name) => '${sub.path}/$name';
@@ -510,7 +512,7 @@ void main() {
         },
       );
       await pressExport(tester, until: () => host.toasts.isNotEmpty);
-      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byType(CanvasToast), findsNothing);
       expect(host.initialDirs, [root.path]);
       expect(host.savedDirs, [sub.path]);
       expect(host.toasts.single.$1, 'Exported Diagram.png');
@@ -532,7 +534,7 @@ void main() {
       );
       await chooseFormat(tester, 'Canvelis file');
       await pressExport(tester, until: () => failHost.toasts.isNotEmpty);
-      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byType(CanvasToast), findsNothing);
       expect(failHost.savedDirs, isEmpty);
       expect(failHost.toasts.single.$1, 'Diagram.cnvl was not saved. Choose a different file name.');
       expect(failHost.toasts.single.$2, 'Try again');
@@ -548,7 +550,6 @@ void main() {
     testWidgets('omits Show in folder and directory saving for Android content URIs', (tester) async {
       final host = _Host()..toasts;
       showExportResult(
-        null,
         (
           const ExportSaved('Diagram.pdf', 'content://com.android.externalstorage.documents/document/42'),
           ExportJob(ExportFormat.pdf, 'Diagram.pdf', Future.value(Uint8List.fromList([1]))),
@@ -579,7 +580,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('export-cancel')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byType(CanvasToast), findsNothing);
       expect(host.savedDirs, isEmpty);
       expect(host.toasts.single.$1, 'Export cancelled');
       expect(host.toasts.single.$2, isNull);

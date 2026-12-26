@@ -27,6 +27,7 @@ import android.view.PointerIcon
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.MimeTypeMap
 import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
 import androidx.graphics.surface.SurfaceControlCompat
 import androidx.input.motionprediction.MotionEventPredictor
@@ -44,6 +45,7 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_STORAGE_ACCESS = 4502
         private const val REQUEST_PICK_PDF = 4503
         private const val REQUEST_MICROPHONE = 4504
+        private const val REQUEST_WEB_FILES = 4505
     }
 
     private data class Point(val x: Float, val y: Float, val pressure: Float)
@@ -60,6 +62,7 @@ class MainActivity : FlutterActivity() {
     private var speech: Speech? = null
     private var pendingCreateDocument: MethodChannel.Result? = null
     private var pendingStorageAccess: MethodChannel.Result? = null
+    private var pendingWebFiles: MethodChannel.Result? = null
     private var pendingPdf: MethodChannel.Result? = null
     private var pendingMicrophone: MethodChannel.Result? = null
     private val exportExecutor = Executors.newSingleThreadExecutor()
@@ -73,6 +76,7 @@ class MainActivity : FlutterActivity() {
     private var penMode = false
     private var canvasTop: Float? = null
     private var paletteBounds: List<Double>? = null
+    private var pdfPages = emptyList<android.graphics.RectF>()
     private val points = mutableListOf<Point>()
     private val renderedSamples = mutableListOf<Map<String, Any?>>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -123,7 +127,7 @@ class MainActivity : FlutterActivity() {
                             when (uri.scheme) {
                                 "market" -> intent.setPackage("com.android.vending")
                                 "appmarket" -> intent.setPackage("com.huawei.appmarket")
-                                "https" -> Unit
+                                "http", "https", "mailto" -> Unit
                                 else -> error("Unsupported update link")
                             }
                             startActivity(intent)
@@ -143,6 +147,26 @@ class MainActivity : FlutterActivity() {
                         finishStorageAccess()
                         pendingStorageAccess = result
                         requestStorageAccess()
+                    }
+                    "pickWebFiles" -> {
+                        if (pendingWebFiles != null) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        val types = webFileTypes(call.argument<List<String>>("types").orEmpty())
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = types.singleOrNull() ?: "*/*"
+                            if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, call.argument<Boolean>("multiple") == true)
+                        }
+                        pendingWebFiles = result
+                        try {
+                            startActivityForResult(intent, REQUEST_WEB_FILES)
+                        } catch (error: ActivityNotFoundException) {
+                            pendingWebFiles = null
+                            result.success(null)
+                        }
                     }
                     "pickPdf" -> {
                         pendingPdf?.success(null)
@@ -172,6 +196,7 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        registerPageOptions(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/web_page")
             .setMethodCallHandler { call, result ->
                 val page = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, (call.arguments as Number).toLong())
@@ -194,6 +219,12 @@ class MainActivity : FlutterActivity() {
                 }
                 "setCanvasTop" -> {
                     canvasTop = (call.arguments as Number).toFloat()
+                    result.success(null)
+                }
+                "setPdfPages" -> {
+                    pdfPages = call.arguments<List<Double>>().orEmpty().chunked(4).map { (l, t, r, b) ->
+                        android.graphics.RectF(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
+                    }
                     result.success(null)
                 }
                 "setPaletteBounds" -> {
@@ -362,9 +393,28 @@ class MainActivity : FlutterActivity() {
         return "other"
     }
 
+    private fun webFileTypes(accepted: List<String>): List<String> = accepted.map { entry ->
+        val type = entry.trim().lowercase()
+        when {
+            type.startsWith(".") -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.drop(1)) ?: return emptyList()
+            '/' in type -> type
+            else -> return emptyList()
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQUEST_STORAGE_ACCESS) {
             finishStorageAccess()
+            return
+        }
+        if (requestCode == REQUEST_WEB_FILES) {
+            val pending = pendingWebFiles ?: return
+            pendingWebFiles = null
+            val selection = data.takeIf { resultCode == Activity.RESULT_OK }
+            val files = selection?.clipData?.let { clip ->
+                List(clip.itemCount) { clip.getItemAt(it).uri }
+            } ?: listOfNotNull(selection?.data)
+            pending.success(files.filter { it?.scheme == "content" }.map { it.toString() })
             return
         }
         if (requestCode == REQUEST_PICK_PDF) {
@@ -453,6 +503,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        findFlutterView(window.decorView)?.requestFocus()
         surface = SurfaceView(this).apply {
             setZOrderOnTop(true)
             holder.setFormat(PixelFormat.TRANSLUCENT)
@@ -557,7 +608,7 @@ class MainActivity : FlutterActivity() {
                 val dy = (y / density - cy) / ry
                 dx * dx + dy * dy <= 1
             } ?: false
-            val inCanvas = y >= top && !overPalette &&
+            val inCanvas = y >= top && !overPalette && pdfPages.none { it.contains(x / density, y / density) } &&
                 event.buttonState and MotionEvent.BUTTON_TERTIARY == 0
             activePointer = if (inCanvas &&
                 (!penMode || event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS))

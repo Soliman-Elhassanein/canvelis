@@ -9,6 +9,7 @@ class CanvasKeyActions {
   const CanvasKeyActions({
     required this.delete,
     required this.closeOrClear,
+    required this.searchPdf,
     required this.previousView,
     required this.fitAll,
     required this.stepPage,
@@ -28,6 +29,7 @@ class CanvasKeyActions {
   final VoidCallback delete;
 
   final VoidCallback closeOrClear;
+  final VoidCallback searchPdf;
   final VoidCallback previousView;
   final VoidCallback fitAll;
   final void Function(int delta) stepPage;
@@ -62,6 +64,7 @@ Map<ShortcutActivator, VoidCallback> canvasShortcuts(
     for (final key in keysOf(AppShortcuts.text)) key: () => on.tool(Tool.text),
     for (final key in keysOf(AppShortcuts.delete)) key: on.delete,
     for (final key in keysOf(AppShortcuts.closeOrClear)) key: on.closeOrClear,
+    for (final key in keysOf(AppShortcuts.searchPdf)) key: on.searchPdf,
     for (final key in keysOf(AppShortcuts.previousView)) key: on.previousView,
     for (final key in keysOf(AppShortcuts.fitAll)) key: on.fitAll,
     for (final key in keysOf(AppShortcuts.previousPage)) key: () => on.stepPage(-1),

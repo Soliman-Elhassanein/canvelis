@@ -3,12 +3,13 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry, TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'app_directories.dart';
 import 'canvas_screen/canvas_screen.dart';
 import 'canvas/adapters/rust_engine.dart';
+import 'canvas/adapters/web_blocking.dart';
 import 'canvas/app/autosave.dart';
 import 'canvas/render/vello_texture.dart';
 import 'canvas_folder.dart';
@@ -17,6 +18,7 @@ import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/file_store.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'previews.dart';
+import 'screens/canvas_toast.dart';
 import 'screens/canvases.dart';
 import 'screens/first_run.dart';
 import 'screens/new_canvas_screen.dart';
@@ -45,6 +47,22 @@ Future<void> main(List<String> args) async {
     return;
   }
   await locateAppDirectories();
+  if (includesBlocking) {
+    if (supportsBlocking && platform.dataDirectory() != null) await webBlocking.load(platform.dataDirectory()!);
+    LicenseRegistry.addLicense(() async* {
+      yield const LicenseEntryWithLineBreaks(['EasyList', 'EasyPrivacy', 'Brave Shorts', 'adblock'], '''EasyList and EasyPrivacy © The EasyList authors
+https://easylist.to/easylist/easylist.txt
+https://easylist.to/easylist/easyprivacy.txt
+Unmodified, CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/
+
+YouTube Shorts © Brave Software, Inc.
+https://github.com/brave/adblock-lists/blob/master/brave-lists/yt-shorts.txt
+adblock 0.14.0 © the adblock-rust contributors
+https://static.crates.io/crates/adblock/adblock-0.14.0.crate
+Unmodified, MPL 2.0 https://mozilla.org/MPL/2.0/
+''');
+    });
+  }
   startFailureLog();
   final (updates, startAction) = await AppUpdates.start();
   if (startAction == StartAction.exitNow) exit(0);
@@ -59,11 +77,9 @@ Future<void> main(List<String> args) async {
   final store = SettingsStore();
   final settings = await store.load();
   updates?.autoUpdate = settings.autoUpdate;
-  final messenger = GlobalKey<ScaffoldMessengerState>();
   runApp(CanvelisApp(
     initialSettings: settings,
     settingsStore: store,
-    messenger: messenger,
     updates: updates,
   ));
 }
@@ -79,13 +95,16 @@ Future<FileStore> openCanvasAtPath(
   String? journalDirectory,
   void Function(core.SaveStatus status)? onSaveOutcome,
 }) async {
-  final messenger = GlobalKey<ScaffoldMessengerState>();
+  final toasts = CanvasToasts();
   late final FileStore session;
   session = FileStore(
     journalDirectory: journalDirectory,
-    onSaveOutcome: onSaveOutcome,
+    onSaveOutcome: (status) {
+      if (status == core.SaveStatus.saved) toasts.clearSaveFailure();
+      onSaveOutcome?.call(status);
+    },
     onSaveFailure: (error, stack) {
-      _showSaveFailure(messenger, error, stack, () => session.flush());
+      _showSaveFailure(toasts, error, stack, session.flush);
     },
   );
   final result = await session.openPath(path);
@@ -94,7 +113,7 @@ Future<FileStore> openCanvasAtPath(
   final canvasIdHex = session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
   _runCanvasApp(
     autosave: opened ? session.autosave : null,
-    messenger: messenger,
+    toasts: toasts,
     openFailureMessage: switch (result) {
       CanvasOpenResult.opened => null,
       CanvasOpenResult.notFound => _openNotFoundMessage,
@@ -108,25 +127,18 @@ Future<FileStore> openCanvasAtPath(
 }
 
 void _showSaveFailure(
-  GlobalKey<ScaffoldMessengerState> messenger,
+  CanvasToasts toasts,
   Object error,
   StackTrace stack,
-  Future<void>? Function() retry,
+  Future<void> Function() retry,
 ) {
   logFailure('Saving the canvas failed', error, stack);
-  messenger.currentState
-    ?..removeCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: const Text("Couldn't save your ink. We'll try again on your next edit."),
-      action: SnackBarAction(label: 'Try again', onPressed: () {
-        unawaited(retry());
-      }),
-    ));
+  toasts.saveFailed(() => unawaited(retry()));
 }
 
 void _runCanvasApp({
   required Autosave? autosave,
-  required GlobalKey<ScaffoldMessengerState> messenger,
+  required CanvasToasts toasts,
   String? openFailureMessage,
   String title = 'Canvas',
   String? canvasIdHex,
@@ -134,16 +146,12 @@ void _runCanvasApp({
 }) {
   runApp(SpikeApp(
     autosave: autosave,
-    messenger: messenger,
+    toasts: toasts,
     title: title,
     canvasIdHex: canvasIdHex,
     canvasPath: canvasPath,
   ));
-  if (openFailureMessage != null) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      messenger.currentState?.showSnackBar(SnackBar(content: Text(openFailureMessage)));
-    });
-  }
+  if (openFailureMessage != null) toasts.show(openFailureMessage);
 }
 
 void startCanvasSession() {
@@ -156,7 +164,6 @@ class CanvelisApp extends StatefulWidget {
     super.key,
     required this.initialSettings,
     required this.settingsStore,
-    this.messenger,
     this.previewCache,
     this.pickDirectory,
     this.pickCanvasFile,
@@ -170,7 +177,6 @@ class CanvelisApp extends StatefulWidget {
 
   final DeviceSettings initialSettings;
   final SettingsStore settingsStore;
-  final GlobalKey<ScaffoldMessengerState>? messenger;
   final PreviewCache? previewCache;
   final Future<String?> Function()? pickDirectory;
   final Future<String?> Function()? pickCanvasFile;
@@ -187,8 +193,7 @@ class CanvelisApp extends StatefulWidget {
 }
 
 class _CanvelisAppState extends State<CanvelisApp> {
-  late final GlobalKey<ScaffoldMessengerState> _messenger =
-      widget.messenger ?? GlobalKey<ScaffoldMessengerState>();
+  final _toasts = CanvasToasts();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late DeviceSettings _settings = widget.initialSettings;
   late DeviceSettings _lastSavedSettings = widget.initialSettings;
@@ -258,21 +263,30 @@ class _CanvelisAppState extends State<CanvelisApp> {
             ),
           );
           if (confirmed != true) return ui.AppExitResponse.cancel;
-          await _activeCanvasFlush?.call();
-          await widget.updates?.onExit();
-          return ui.AppExitResponse.exit;
+          return await _finishExit();
         } finally {
           _confirmingExit = false;
         }
       }
     }
+    return _finishExit();
+  }
+
+  Future<ui.AppExitResponse> _finishExit() async {
     await _activeCanvasFlush?.call();
+    if (!kIsWeb && Platform.isLinux) {
+      await widget.settingsStore.pendingSaves.timeout(const Duration(seconds: 1), onTimeout: () {
+        logFailure('Saving settings on quit timed out');
+      });
+      await failuresWritten();
+    }
     await widget.updates?.onExit();
     return ui.AppExitResponse.exit;
   }
 
   @override
   void dispose() {
+    _toasts.dispose();
     _exitListener?.dispose();
     super.dispose();
   }
@@ -381,15 +395,18 @@ class _CanvelisAppState extends State<CanvelisApp> {
     late final FileStore session;
     session = FileStore(
       journalDirectory: widget.journalDirectory,
-      onSaveFailure: (error, stack) => _showSaveFailure(_messenger, error, stack, () => session.flush()),
+      onSaveOutcome: (status) {
+        if (session == _activeSession && status == core.SaveStatus.saved) _toasts.clearSaveFailure();
+      },
+      onSaveFailure: (error, stack) {
+        if (session == _activeSession) {
+          _showSaveFailure(_toasts, error, stack, session.flush);
+        } else {
+          logFailure('Saving the canvas failed', error, stack);
+        }
+      },
     );
     return session;
-  }
-
-  void _showMessage(String message) {
-    _messenger.currentState
-      ?..removeCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<String> _describeOpenFailure(String path) async {
@@ -421,7 +438,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       final result = await session.openPath(path);
       if (!mounted) return;
       if (result != CanvasOpenResult.opened) {
-        _showMessage(await _describeOpenFailure(path));
+        _toasts.show(await _describeOpenFailure(path));
         return;
       }
       final parentDir = LibraryPaths.rawParent(path) ?? File(path).parent.path;
@@ -488,7 +505,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         await _requestStorageAccess();
         if (!mounted) return;
         if (!CanvasFolder.canSaveIn(folderPath)) {
-          _showMessage(CanvasFolder.cannotSaveMessage);
+          _toasts.show(CanvasFolder.cannotSaveMessage);
           return;
         }
       }
@@ -501,7 +518,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       await session.flush();
       if (!mounted) return;
       if (!File(nextPath).existsSync()) {
-        _showMessage("Couldn't create a new canvas.");
+        _toasts.show("Couldn't create a new canvas.");
         return;
       }
       setState(() {
@@ -514,7 +531,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       });
       _rememberRecent(nextPath, _activeCanvasIdHex);
     } on Exception catch (error) {
-      if (mounted) _showMessage("Couldn't create a new canvas: $error");
+      if (mounted) _toasts.show("Couldn't create a new canvas: $error");
     } finally {
       _openingCanvas = false;
     }
@@ -550,6 +567,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   }
 
   void _closeActiveCanvas() {
+    _toasts.clearSaveFailure();
     setState(() {
       _activeSession = null;
       _activeTitle = null;
@@ -570,6 +588,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (activeSession != null) {
       return CanvasScreen(
         key: ValueKey(activeSession),
+        toasts: _toasts,
         autosave: activeSession.autosave,
         inkLayer: widget.inkLayer,
         title: _activeTitle ?? 'Canvas',
@@ -595,6 +614,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       );
     }
     return CanvasesScreen(
+      toasts: _toasts,
       rootPath: folder,
       initialFolder: _currentFolder ?? folder,
       settings: _settings,
@@ -630,7 +650,6 @@ class _CanvelisAppState extends State<CanvelisApp> {
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: 'Canvelis',
-      scaffoldMessengerKey: _messenger,
       theme: CanvelisTheme.light(),
       darkTheme: CanvelisTheme.dark(),
       themeMode: switch (_settings.themeChoice) {
@@ -657,25 +676,25 @@ class SpikeApp extends StatelessWidget {
   const SpikeApp({
     super.key,
     this.autosave,
-    this.messenger,
+    this.toasts,
     this.title = 'Canvas',
     this.canvasIdHex,
     this.canvasPath,
   });
 
   final Autosave? autosave;
-  final GlobalKey<ScaffoldMessengerState>? messenger;
+  final CanvasToasts? toasts;
   final String title;
   final String? canvasIdHex;
   final String? canvasPath;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    scaffoldMessengerKey: messenger,
     theme: CanvelisTheme.light(),
     darkTheme: CanvelisTheme.dark(),
     builder: (context, child) => VelloGlCollector(child: child ?? const SizedBox.shrink()),
     home: CanvasScreen(
+      toasts: toasts,
       autosave: autosave,
       title: title,
       canvasIdHex: canvasIdHex,

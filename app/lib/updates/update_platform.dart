@@ -14,6 +14,7 @@ Uri releaseNotes(String version) => Uri.https(
 
 Future<bool> openUpdateTarget(String target, {bool runInstaller = false}) async {
   try {
+    if (Platform.isIOS) return await androidUpdates.invokeMethod<bool>('openUrl', target) ?? false;
     if (Platform.isAndroid) {
       await androidUpdates.invokeMethod<void>('openUrl', target);
       return true;

@@ -23,6 +23,8 @@ class PdfLayout {
   final List<double> _starts;
   final List<double> _heights;
 
+  late final double shortestPageHeight = _heights.reduce(math.min);
+
   double get height => _starts.last + gap;
 
   int indexAt(double y) {
@@ -92,6 +94,14 @@ class PdfScroll {
       across: _x.clamp(0.0, 1.0),
       zoom: zoom,
     );
+  }
+
+  void column(double pageWidth, double shownWidth, double shownHeight, double left, double top) {
+    width = shownWidth;
+    height = shownHeight;
+    zoom = pageWidth / width;
+    _x = left / pageWidth;
+    _y = top / pageWidth;
   }
 
   void resize(double nextWidth, double nextHeight) {
