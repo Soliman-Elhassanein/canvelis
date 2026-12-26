@@ -290,7 +290,11 @@ class _CanvelisAppState extends State<CanvelisApp> {
 
   Future<String?> _pickFile() async {
     if (widget.pickCanvasFile != null) return widget.pickCanvasFile!();
-    const typeGroup = XTypeGroup(label: 'Canvelis canvases', extensions: ['cnvl']);
+    const typeGroup = XTypeGroup(
+      label: 'Canvelis canvases',
+      extensions: ['cnvl'],
+      uniformTypeIdentifiers: ['com.canvelis.canvelis.canvas'],
+    );
     final picked = await openFile(acceptedTypeGroups: [typeGroup]);
     return picked?.path;
   }
