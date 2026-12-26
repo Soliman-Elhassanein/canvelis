@@ -335,6 +335,13 @@ class _Shown {
   bool used = false;
 }
 
+({double scale, double x, double y})? inkMoved(InkMark? from, InkMark? to) {
+  if (from == null || to == null || from.id != to.id) return null;
+  final scale = to.scale / from.scale;
+  final x = to.x - from.x * scale, y = to.y - from.y * scale;
+  return scale.isFinite && scale > 0 && x.isFinite && y.isFinite ? (scale: scale, x: x, y: y) : null;
+}
+
 typedef _Motion = ({Matrix4? transform, ui.FilterQuality filter, ui.Rect? kept, Set<BigInt> wrong, bool exposed, bool urgent});
 
 typedef _Piece = ({VisibleTile tile, InkMark mark, int turn, BigInt? base});
@@ -802,7 +809,7 @@ class VelloTexture implements PictureHolder {
       ? const []
       : [
           for (final (:tile, :mark, turn: _, base: _) in _added)
-            if (_moved(mark, _mark) case final moved?)
+            if (inkMoved(mark, _mark) case final moved?)
               VisibleTile(
                 id: tile.id,
                 transform: core.Transform(
@@ -1042,7 +1049,7 @@ class VelloTexture implements PictureHolder {
     ui.Rect? bounds;
     for (final (:area, :mark, turn: _) in _changes) {
       if (area.onlyAdded) continue;
-      final moved = _moved(mark, wanted.mark);
+      final moved = inkMoved(mark, wanted.mark);
       if (moved == null) return false;
       final box = ui.Rect.fromLTRB(
         (area.left * moved.scale + moved.x) * ratio,
@@ -1190,16 +1197,9 @@ class VelloTexture implements PictureHolder {
     return null;
   }
 
-  static ({double scale, double x, double y})? _moved(InkMark? from, InkMark? to) {
-    if (from == null || to == null || from.id != to.id) return null;
-    final scale = to.scale / from.scale;
-    final x = to.x - from.x * scale, y = to.y - from.y * scale;
-    return scale.isFinite && scale > 0 && x.isFinite && y.isFinite ? (scale: scale, x: x, y: y) : null;
-  }
-
   _Motion? _motionPlacement(_Key? from, _Key wanted, {bool record = true}) {
     if (from == null) return _reject('no_shown', record);
-    final moved = _moved(from.mark, wanted.mark);
+    final moved = inkMoved(from.mark, wanted.mark);
     if (moved == null) return _reject('other_canvas', record);
     if (from.ratio != wanted.ratio) return _reject('ratio', record);
     if (!from.sameTints(wanted)) return _reject('tint', record);
