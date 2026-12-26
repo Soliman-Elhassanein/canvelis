@@ -172,6 +172,7 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        registerPageOptions(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/web_page")
             .setMethodCallHandler { call, result ->
                 val page = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, (call.arguments as Number).toLong())

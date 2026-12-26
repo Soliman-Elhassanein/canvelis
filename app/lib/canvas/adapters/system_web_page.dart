@@ -6,6 +6,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import '../app/web_address.dart';
+import 'web_blocking.dart';
 import 'web_page.dart';
 
 class SystemWebPage extends WebPage {
@@ -32,7 +33,18 @@ class SystemWebPage extends WebPage {
       onUrlChange: (change) => unawaited(_settle(address: change.url)),
       onWebResourceError: _failed,
     ));
+    if (includesBlocking && !disposed && controller.platform is AndroidWebViewController) {
+      webBlocking.addListener(_updateBlocking);
+      if (webBlocking.enabled) await _updateBlocking();
+    }
     if (!disposed) go(address);
+  }
+
+  Future<void> _updateBlocking() async {
+    await const MethodChannel('canvelis/web_blocking').invokeMethod<void>('configure', {
+      'id': _id,
+      ...webBlocking.configuration,
+    });
   }
 
   Future<void> _settle({String? address, bool? loading}) async {
@@ -108,6 +120,7 @@ class SystemWebPage extends WebPage {
 
   @override
   void dispose() {
+    if (includesBlocking && controller.platform is AndroidWebViewController) webBlocking.removeListener(_updateBlocking);
     unawaited(controller.loadRequest(Uri.parse('about:blank')));
     super.dispose();
   }

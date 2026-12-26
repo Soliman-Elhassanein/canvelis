@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/theme/brand.dart';
@@ -32,30 +31,29 @@ void main() {
 
   Finder tab(SettingsSection section) => find.byKey(ValueKey('settings-tab-${section.name}'));
 
-  testWidgets('website switches are independent on Linux at each size and brightness', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-    try {
-      for (final width in [375.0, 820.0, 1280.0]) {
-        for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
-          await open(tester, Size(width, 800), theme);
-          await tester.tap(tab(SettingsSection.websites));
-          await tester.pumpAndSettle();
-          for (final title in ['Block ads', 'Block known third-party trackers', 'Hide YouTube Shorts']) {
-            final label = find.text(title);
-            await tester.tap(label);
-            await tester.pumpAndSettle();
-            expect(tester.widgetList<SwitchListTile>(find.byType(SwitchListTile)).where((tile) => tile.value), hasLength(1));
-            await tester.tap(label);
-            await tester.pumpAndSettle();
+  testWidgets('website switches at each size and brightness', (tester) async {
+    for (final width in [375.0, 820.0, 1280.0]) {
+      for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
+        await open(tester, Size(width, 800), theme);
+        await tester.tap(tab(SettingsSection.websites));
+        await tester.pumpAndSettle();
+        for (final title in ['Block ads', 'Block known third-party trackers', 'Hide YouTube Shorts']) {
+          final label = find.text(title);
+          if (const bool.fromEnvironment('GOOGLE_PLAY')) {
+            expect(label, findsNothing);
+            continue;
           }
-          expect(tester.takeException(), isNull);
-          await tester.pumpWidget(const SizedBox());
+          await tester.tap(label);
+          await tester.pumpAndSettle();
+          expect(tester.widgetList<SwitchListTile>(find.byType(SwitchListTile)).where((tile) => tile.value), hasLength(1));
+          await tester.tap(label);
+          await tester.pumpAndSettle();
         }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
       }
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
     }
-  });
+  }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android}));
 
   testWidgets('wide screens list the sections on the left, open on General and switch pages', (tester) async {
     for (final size in const [Size(820, 1180), Size(1180, 820), Size(1440, 900)]) {
