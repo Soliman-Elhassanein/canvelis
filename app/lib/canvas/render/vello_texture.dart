@@ -335,6 +335,13 @@ class _Shown {
   bool used = false;
 }
 
+({double scale, double x, double y})? inkMoved(InkMark? from, InkMark? to) {
+  if (from == null || to == null || from.id != to.id) return null;
+  final scale = to.scale / from.scale;
+  final x = to.x - from.x * scale, y = to.y - from.y * scale;
+  return scale.isFinite && scale > 0 && x.isFinite && y.isFinite ? (scale: scale, x: x, y: y) : null;
+}
+
 typedef _Motion = ({Matrix4? transform, ui.FilterQuality filter, ui.Rect? kept, Set<BigInt> wrong, bool exposed, bool urgent});
 
 typedef _Piece = ({VisibleTile tile, InkMark mark, int turn, BigInt? base});
@@ -464,6 +471,9 @@ class VelloTexture implements PictureHolder {
   int _maxSide = 8192;
   int _budgetBytes = 0;
   int _slots = 3;
+  List<VisibleTile>? _lastTiles;
+  List<VisibleTile>? _lastPieces;
+  VelloStyle? _lastStyle;
   double? _lastRatio;
 
   bool writing = false;
@@ -803,7 +813,7 @@ class VelloTexture implements PictureHolder {
       ? const []
       : [
           for (final (:tile, :mark, turn: _, base: _) in _added)
-            if (_moved(mark, _mark) case final moved?)
+            if (inkMoved(mark, _mark) case final moved?)
               VisibleTile(
                 id: tile.id,
                 transform: core.Transform(
@@ -909,63 +919,77 @@ class VelloTexture implements PictureHolder {
       _changes.add((turn: _turn, mark: mark, area: changed));
     }
     _added.removeWhere((piece) => oldest == null || piece.turn <= oldest.turn);
-    if (mark != null) {
-      _added.addAll([for (final tile in visible) if (tile.addedMesh != null) (tile: tile, mark: mark, turn: _turn, base: tile.base)]);
-    }
     final pieces = floating?.pieces ?? const <VisibleTile>[];
-    var anyChanged = false;
-    var allKnown = pieces.isEmpty && _ink.length == visible.length;
-    for (final tile in visible) {
-      if (tile.changedMesh != null) {
-        anyChanged = true;
-        _ink[tile.id] = _built(tile, style, tile.contentGeneration);
-      } else if (tile.clonedFrom case final srcId?
-          when tile.contentGeneration == null || _ink[tile.id]?.generation != tile.contentGeneration) {
-        final src = _ink[srcId];
-        if (src != null) {
+    final previous = _main.wanted;
+    final reuse = previous != null && identical(visible, _lastTiles) && identical(pieces, _lastPieces) &&
+        _lastStyle?.overlap == style.overlap && identical(_lastStyle?.darkPaper, style.darkPaper) &&
+        previous.ratio == ratio && previous.mark == mark && changed == null &&
+        identical(previous.pages.of, pages.of) && listEquals(previous.pages.rects, pages.rects) &&
+        _size(ratio) == (previous.width, previous.height);
+    if (!reuse) {
+      _lastTiles = visible;
+      _lastPieces = pieces;
+      _lastStyle = style;
+      if (mark != null) {
+        _added.addAll([for (final tile in visible) if (tile.addedMesh != null) (tile: tile, mark: mark, turn: _turn, base: tile.base)]);
+      }
+      var anyChanged = false;
+      var allKnown = pieces.isEmpty && _ink.length == visible.length;
+      for (final tile in visible) {
+        if (tile.changedMesh != null) {
           anyChanged = true;
-          _ink[tile.id] = _copied(src, tile, style);
+          _ink[tile.id] = _built(tile, style, tile.contentGeneration);
+        } else if (tile.clonedFrom case final srcId?
+            when tile.contentGeneration == null || _ink[tile.id]?.generation != tile.contentGeneration) {
+          final src = _ink[srcId];
+          if (src != null) {
+            anyChanged = true;
+            _ink[tile.id] = _copied(src, tile, style);
+          } else {
+            allKnown = false;
+          }
+        } else if (_ink[tile.id] case final ink?) {
+          if (!_glowFits(ink.glow, style)) {
+            anyChanged = true;
+            _ink[tile.id] = _built(ink.glow!.source, style, ink.generation);
+          }
         } else {
           allKnown = false;
         }
-      } else if (_ink[tile.id] case final ink?) {
-        if (!_glowFits(ink.glow, style)) {
+      }
+      for (final tile in pieces) {
+        if (tile.changedMesh != null) {
           anyChanged = true;
-          _ink[tile.id] = _built(ink.glow!.source, style, ink.generation);
+          _ink[tile.id] = _built(tile, style, tile.contentGeneration);
         }
-      } else {
-        allKnown = false;
       }
-    }
-    for (final tile in pieces) {
-      if (tile.changedMesh != null) {
-        anyChanged = true;
-        _ink[tile.id] = _built(tile, style, tile.contentGeneration);
+      if (anyChanged || !allKnown) {
+        final seen = <BigInt>{
+          for (final tile in visible) tile.id,
+          for (final tile in pieces) tile.id,
+        };
+        _ink.removeWhere((id, _) => !seen.contains(id));
       }
-    }
-    if (anyChanged || !allKnown) {
-      final seen = <BigInt>{
-        for (final tile in visible) tile.id,
-        for (final tile in pieces) tile.id,
-      };
-      _ink.removeWhere((id, _) => !seen.contains(id));
     }
     final drawable = pieces.every((piece) => _ink[piece.id]?.tile != null);
+    final stillExact = reuse && _exact && identical(_main.covering, _main.shown);
     final main = _main..covering = null;
     _mainTransform = null;
     _mainFilter = ui.FilterQuality.none;
     _mainKept = null;
     _exact = _whole = false;
-    main.wanted = drawable
-        ? _keyFor(visible, ratio, resting: [for (final piece in pieces) (piece.id, _ink[piece.id]!.version)])
-        : null;
+    if (!reuse) {
+      main.wanted = drawable
+          ? _keyFor(visible, ratio, resting: [for (final piece in pieces) (piece.id, _ink[piece.id]!.version)])
+          : null;
+    }
     if (main.wanted == null) main.busyReplies = 0;
     _float.covering = null;
     _draggedPose = null;
     _held = _holdScreen(visible, ratio, floating, rested, view);
     if (_held) return;
     final shown = main.shown;
-    if (shown != null && shown.key.same(main.wanted)) {
+    if (shown != null && (stillExact || shown.key.same(main.wanted))) {
       _mainSettle?.cancel();
       _mainSettle = null;
       _lastMotionWanted = null;
@@ -1043,7 +1067,7 @@ class VelloTexture implements PictureHolder {
     ui.Rect? bounds;
     for (final (:area, :mark, turn: _) in _changes) {
       if (area.onlyAdded) continue;
-      final moved = _moved(mark, wanted.mark);
+      final moved = inkMoved(mark, wanted.mark);
       if (moved == null) return false;
       final box = ui.Rect.fromLTRB(
         (area.left * moved.scale + moved.x) * ratio,
@@ -1191,16 +1215,9 @@ class VelloTexture implements PictureHolder {
     return null;
   }
 
-  static ({double scale, double x, double y})? _moved(InkMark? from, InkMark? to) {
-    if (from == null || to == null || from.id != to.id) return null;
-    final scale = to.scale / from.scale;
-    final x = to.x - from.x * scale, y = to.y - from.y * scale;
-    return scale.isFinite && scale > 0 && x.isFinite && y.isFinite ? (scale: scale, x: x, y: y) : null;
-  }
-
   _Motion? _motionPlacement(_Key? from, _Key wanted, {bool record = true}) {
     if (from == null) return _reject('no_shown', record);
-    final moved = _moved(from.mark, wanted.mark);
+    final moved = inkMoved(from.mark, wanted.mark);
     if (moved == null) return _reject('other_canvas', record);
     if (from.ratio != wanted.ratio) return _reject('ratio', record);
     if (!from.sameTints(wanted)) return _reject('tint', record);
@@ -1952,6 +1969,8 @@ class DirectVelloTiles extends VelloTiles {
   final VelloTiles? fallback;
   VelloTexture? texture;
   ChangedInk? changed;
+  List<VisibleTile>? _lastCommitted;
+  List<VisibleTile>? _lastPieces;
   final _fallbackContent = <BigInt, VisibleTile>{};
   bool _fallbackActive = false;
   bool _hadDirectCoverage = false;
@@ -2068,58 +2087,73 @@ class DirectVelloTiles extends VelloTiles {
   }
 
   @override
-  void update(List<VisibleTile> visible, double ratio, {VelloStyle style = const VelloStyle()}) {
+  void update(List<VisibleTile> visible, double ratio, {VelloStyle style = const VelloStyle(), VisibleTile? stroke, bool darkStroke = false}) {
     usedInLastPaint = false;
     _directDraws = 0;
     _gpuReadbackDraws = 0;
     _cpuReadbackDraws = 0;
     _misses = 0;
-    final live = visible.isNotEmpty && visible.last.id == VelloTiles.liveId;
+    if (stroke == null && !identical(visible, _lastCommitted) && visible.isNotEmpty && visible.last.id == VelloTiles.liveId) {
+      stroke = visible.last;
+      visible = visible.sublist(0, visible.length - 1);
+    }
+    final live = stroke != null;
     texture?.writing = live;
-    texture?.update(live ? visible.sublist(0, visible.length - 1) : visible, ratio,
+    texture?.update(visible, ratio,
         floating: _floating, rested: _rested, view: _view, mark: _mark, changed: changed, pages: _pages, style: style);
     changed = null;
+    final same = identical(visible, _lastCommitted);
+    _lastCommitted = visible;
     final fallback = this.fallback;
     if (fallback == null) return;
     final pieces = _floating?.pieces ?? const <VisibleTile>[];
-    var fbSame = pieces.isEmpty && _fallbackContent.length == visible.length;
-    for (final tile in visible) {
-      if (tile.changedMesh != null) {
-        _fallbackContent[tile.id] = tile;
-        fbSame = false;
-      } else if (tile.clonedFrom case final srcId?) {
-        final src = _fallbackContent[srcId];
-        if (src != null) {
-          _fallbackContent[tile.id] = VisibleTile(
-            id: tile.id,
-            transform: tile.transform,
-            bounds: tile.bounds,
-            changedMesh: src.changedMesh,
-            changedStyles: src.changedStyles,
-            contentGeneration: tile.contentGeneration,
-          );
+    if (!same || !identical(pieces, _lastPieces)) {
+      _lastPieces = pieces;
+      var fbSame = pieces.isEmpty && _fallbackContent.length == visible.length;
+      for (final tile in visible) {
+        if (tile.changedMesh != null) {
+          _fallbackContent[tile.id] = tile;
+          fbSame = false;
+        } else if (tile.clonedFrom case final srcId?) {
+          final src = _fallbackContent[srcId];
+          if (src != null) {
+            _fallbackContent[tile.id] = VisibleTile(
+              id: tile.id,
+              transform: tile.transform,
+              bounds: tile.bounds,
+              changedMesh: src.changedMesh,
+              changedStyles: src.changedStyles,
+              contentGeneration: tile.contentGeneration,
+            );
+          }
+          fbSame = false;
+        } else if (fbSame && !_fallbackContent.containsKey(tile.id)) {
+          fbSame = false;
         }
-        fbSame = false;
-      } else if (fbSame && !_fallbackContent.containsKey(tile.id)) {
-        fbSame = false;
       }
-    }
-    if (!fbSame) {
-      final ids = {
-        for (final tile in visible) tile.id,
-        for (final piece in pieces) piece.id,
-      };
-      _fallbackContent.removeWhere((id, _) => !ids.contains(id));
+      if (!fbSame) {
+        final ids = {
+          for (final tile in visible) tile.id,
+          for (final piece in pieces) piece.id,
+        };
+        _fallbackContent.removeWhere((id, _) => !ids.contains(id));
+      }
     }
     final covers = texture?.covering ?? false;
     _hadDirectCoverage = _hadDirectCoverage || covers;
     if (covers || (!_hadDirectCoverage && (texture?.eligible ?? false))) {
       if (_fallbackActive || live || _fallbackLive) {
-        fallback.update(live ? [visible.last] : const [], ratio, style: style);
+        fallback.update(live ? [stroke] : const [], ratio,
+            style: darkStroke ? VelloStyle(overlap: style.overlap, darkPaper: {VelloTiles.liveId}) : style);
       }
       _fallbackActive = false;
       _fallbackLive = live;
       return;
+    }
+    if (live) {
+      visible = [...visible, stroke];
+      _fallbackContent[stroke.id] = stroke;
+      if (darkStroke) style = VelloStyle(overlap: style.overlap, darkPaper: {...style.darkPaper, stroke.id});
     }
     fallback.update(
       _fallbackActive

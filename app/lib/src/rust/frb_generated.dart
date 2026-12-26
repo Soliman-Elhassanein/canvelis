@@ -270,6 +270,7 @@ abstract class RustLibApi extends BaseApi {
     required double width,
     required double height,
     required BigInt frameIntervalUs,
+    BigInt? held,
   });
 
   bool crateApiGestureActive();
@@ -2094,6 +2095,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required double width,
     required double height,
     required BigInt frameIntervalUs,
+    BigInt? held,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -2102,6 +2104,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_f_64(width, serializer);
           sse_encode_f_64(height, serializer);
           sse_encode_u_64(frameIntervalUs, serializer);
+          sse_encode_opt_box_autoadd_u_64(held, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
         },
         codec: SseCodec(
@@ -2109,7 +2112,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiFrameConstMeta,
-        argValues: [width, height, frameIntervalUs],
+        argValues: [width, height, frameIntervalUs, held],
         apiImpl: this,
       ),
     );
@@ -2117,7 +2120,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiFrameConstMeta => const TaskConstMeta(
     debugName: "frame",
-    argNames: ["width", "height", "frameIntervalUs"],
+    argNames: ["width", "height", "frameIntervalUs", "held"],
   );
 
   @override
@@ -6056,32 +6059,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FrameOut dco_decode_frame_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 21)
-      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
+    if (arr.length != 23)
+      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
     return FrameOut(
-      changed: dco_decode_opt_box_autoadd_changed_ink(arr[0]),
-      mark: dco_decode_opt_box_autoadd_ink_mark(arr[1]),
-      presentationEpoch: dco_decode_opt_box_autoadd_u_64(arr[2]),
-      viewRevision: dco_decode_opt_box_autoadd_u_32(arr[3]),
-      rested: dco_decode_opt_box_autoadd_rested_ink(arr[4]),
-      pinnedEmbeds: dco_decode_list_embed_frame(arr[5]),
-      floatingEmbeds: dco_decode_list_floating_embed_out(arr[6]),
-      tiles: dco_decode_list_visible_tile(arr[7]),
-      activeMesh: dco_decode_mesh(arr[8]),
-      activeStyle: dco_decode_opt_box_autoadd_style_run(arr[9]),
-      activeTransform: dco_decode_opt_box_autoadd_transform(arr[10]),
-      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[11]),
-      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[12]),
-      selection: dco_decode_opt_box_autoadd_selection_out(arr[13]),
-      spaceKind: dco_decode_space_kind(arr[14]),
-      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[15]),
+      tileList: dco_decode_opt_box_autoadd_u_64(arr[0]),
+      tilesChangedOnly: dco_decode_bool(arr[1]),
+      changed: dco_decode_opt_box_autoadd_changed_ink(arr[2]),
+      mark: dco_decode_opt_box_autoadd_ink_mark(arr[3]),
+      presentationEpoch: dco_decode_opt_box_autoadd_u_64(arr[4]),
+      viewRevision: dco_decode_opt_box_autoadd_u_32(arr[5]),
+      rested: dco_decode_opt_box_autoadd_rested_ink(arr[6]),
+      pinnedEmbeds: dco_decode_list_embed_frame(arr[7]),
+      floatingEmbeds: dco_decode_list_floating_embed_out(arr[8]),
+      tiles: dco_decode_list_visible_tile(arr[9]),
+      activeMesh: dco_decode_mesh(arr[10]),
+      activeStyle: dco_decode_opt_box_autoadd_style_run(arr[11]),
+      activeTransform: dco_decode_opt_box_autoadd_transform(arr[12]),
+      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[13]),
+      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[14]),
+      selection: dco_decode_opt_box_autoadd_selection_out(arr[15]),
+      spaceKind: dco_decode_space_kind(arr[16]),
+      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[17]),
       infinitePattern: dco_decode_opt_box_autoadd_infinite_pattern_frame(
-        arr[16],
+        arr[18],
       ),
-      pages: dco_decode_list_page_frame_out(arr[17]),
-      activePageIndex: dco_decode_u_32(arr[18]),
-      pageCount: dco_decode_u_32(arr[19]),
-      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[20]),
+      pages: dco_decode_list_page_frame_out(arr[19]),
+      activePageIndex: dco_decode_u_32(arr[20]),
+      pageCount: dco_decode_u_32(arr[21]),
+      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[22]),
     );
   }
 
@@ -8471,6 +8476,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   FrameOut sse_decode_frame_out(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_tileList = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_tilesChangedOnly = sse_decode_bool(deserializer);
     var var_changed = sse_decode_opt_box_autoadd_changed_ink(deserializer);
     var var_mark = sse_decode_opt_box_autoadd_ink_mark(deserializer);
     var var_presentationEpoch = sse_decode_opt_box_autoadd_u_64(deserializer);
@@ -8499,6 +8506,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_pageCount = sse_decode_u_32(deserializer);
     var var_lastPageBottomY = sse_decode_opt_box_autoadd_f_32(deserializer);
     return FrameOut(
+      tileList: var_tileList,
+      tilesChangedOnly: var_tilesChangedOnly,
       changed: var_changed,
       mark: var_mark,
       presentationEpoch: var_presentationEpoch,
@@ -11359,6 +11368,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_frame_out(FrameOut self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_u_64(self.tileList, serializer);
+    sse_encode_bool(self.tilesChangedOnly, serializer);
     sse_encode_opt_box_autoadd_changed_ink(self.changed, serializer);
     sse_encode_opt_box_autoadd_ink_mark(self.mark, serializer);
     sse_encode_opt_box_autoadd_u_64(self.presentationEpoch, serializer);

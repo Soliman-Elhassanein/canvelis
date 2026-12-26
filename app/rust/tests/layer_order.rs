@@ -19,7 +19,7 @@ fn fresh(space_kind: SpaceKind) {
         cover: CoverSpecOut::none(),
         assets: vec![],
     });
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
 }
 
 fn draw_line(id: u64, x0: f64, y0: f64, x1: f64, y1: f64) {
@@ -28,7 +28,7 @@ fn draw_line(id: u64, x0: f64, y0: f64, x1: f64, y1: f64) {
     pointer_down(id, x0, y0, Some(0.5), t);
     pointer_move(id, x1, y1, Some(0.5), t + 100);
     pointer_up(id, t + 200);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
 }
 
 fn draw_line_flat(id: u64, x0: f64, y0: f64, x1: f64, y1: f64) {
@@ -37,7 +37,7 @@ fn draw_line_flat(id: u64, x0: f64, y0: f64, x1: f64, y1: f64) {
     pointer_down(id, x0, y0, None, t);
     pointer_move(id, x1, y1, None, t + 100);
     pointer_up(id, t + 200);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
 }
 
 fn add_image_at(x: f64, y: f64) -> u32 {
@@ -256,14 +256,14 @@ fn add_named_image(file: &str, rect: [f64; 4]) -> u32 {
     let item = intake_bytes(bytes, add_budget(&ticket), None).unwrap().item.unwrap();
     let id = add_images(&ticket, vec![item]).added[0];
     assert!(resize_pinned_embed(id, rect.to_vec(), None, true));
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     id
 }
 
 fn add_text_box(rect: [f64; 4]) -> u32 {
     assert!(start_text(rect[0], rect[1]));
     let id = add_text("note".into(), 0xFF00_0000, 18.0, 0.0, rect[2], rect[3]).unwrap();
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     id
 }
 
@@ -276,7 +276,7 @@ fn sweep(tool: Tool, id: u64, x0: f64, y0: f64, x1: f64, y1: f64) {
         pointer_move(id, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, None, t + step * 500);
     }
     pointer_up(id, t + 6_000);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
 }
 
 fn tap_select(id: u64, x: f64, y: f64) -> FrameOut {
@@ -285,7 +285,7 @@ fn tap_select(id: u64, x: f64, y: f64) -> FrameOut {
     let t = id * 10_000;
     pointer_down(id, x, y, None, t);
     pointer_up(id, t + 200);
-    frame(W, H, 8_333)
+    frame(W, H, 8_333, None)
 }
 
 fn area_select(mode: SelectMode, id: u64, [l, t_y, r, b]: [f64; 4]) -> FrameOut {
@@ -304,7 +304,7 @@ fn area_select(mode: SelectMode, id: u64, [l, t_y, r, b]: [f64; 4]) -> FrameOut 
         pointer_move(id, l, b, None, t + 900);
         pointer_up(id, t + 1_200);
     }
-    frame(W, H, 8_333)
+    frame(W, H, 8_333, None)
 }
 
 fn stroke_points_x(bytes: &[u8]) -> Vec<(f32, f32)> {
@@ -447,7 +447,7 @@ fn eraser_leaves_hidden_ink_alone_in_both_modes_and_keeps_edge_undo_and_cancel()
     pointer_down(30, 450.0, 400.0, None, 300_000);
     pointer_move(30, 650.0, 400.0, None, 301_000);
     cancel_stroke();
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     assert_eq!(save_document(ID.to_vec()).unwrap(), before, "cancelled erase changes nothing");
 
     fresh(SpaceKind::Infinite);
@@ -565,9 +565,9 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
 
     fresh(SpaceKind::Pages);
     add_page(true);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     jump_to_page(0, 1);
-    let page_rect = frame(W, H, 8_333).pages[0].rect_screen.clone();
+    let page_rect = frame(W, H, 8_333, None).pages[0].rect_screen.clone();
     let cx = f64::from(page_rect[0] + page_rect[2]) * 0.5;
     let cy = f64::from(page_rect[1] + page_rect[3]) * 0.5;
     draw_line(1, cx - 25.0, cy, cx + 25.0, cy);
@@ -596,7 +596,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     assert_eq!(save_document(ID.to_vec()).unwrap(), before_overflow_erase, "overflow card shields eraser");
 
     assert!(jump_to_page(1, 1));
-    let page2_rect = frame(W, H, 8_333).pages[1].rect_screen.clone();
+    let page2_rect = frame(W, H, 8_333, None).pages[1].rect_screen.clone();
     let p2x = f64::from(page2_rect[0] + page2_rect[2]) * 0.5;
     let p2y = f64::from(page2_rect[1] + page2_rect[3]) * 0.5;
     draw_line(57, p2x - 25.0, p2y, p2x + 25.0, p2y);
@@ -611,7 +611,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     fresh(SpaceKind::Infinite);
     draw_line(1, 510.0, 400.0, 590.0, 400.0);
     area_select(SelectMode::Rectangle, 60, [490.0, 380.0, 610.0, 420.0]);
-    let sel_box = frame(W, H, 8_333).selection.unwrap().bounds;
+    let sel_box = frame(W, H, 8_333, None).selection.unwrap().bounds;
     let rx = f64::from(sel_box[0] + sel_box[2]) * 0.5;
     let ry_top = f64::from(sel_box[1]) - 40.0;
     pointer_down(61, rx, ry_top, None, 610_000);
@@ -631,7 +631,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     for zoom in [6.0, 30.0] {
         fresh(SpaceKind::Infinite);
         assert!(set_zoom_log10(zoom, false));
-        frame(W, H, 8_333);
+        frame(W, H, 8_333, None);
         draw_line(1, 610.0, 400.0, 670.0, 400.0);
         let zcard = add_named_image("opaque.png", [580.0, 340.0, 120.0, 120.0]);
         assert!(reorder_embed(zcard, LayerStep::Top));
@@ -724,7 +724,7 @@ fn layer_room_reports_touching_ink_and_embeds_on_endless_and_pages() {
 
     assert!(reorder_embed(card, LayerStep::Top));
     assert_eq!(layer_room(card), LayerRoom { above: false, below: true });
-    let raised = frame(W, H, 8_333);
+    let raised = frame(W, H, 8_333, None);
     assert_eq!(raised.pinned_embeds.iter().find(|e| e.id == card).unwrap().ink_from, Some(1));
     assert_eq!(raised.pinned_embeds.iter().find(|e| e.id == alone).unwrap().ink_from, None);
 
@@ -745,6 +745,6 @@ fn layer_room_reports_touching_ink_and_embeds_on_endless_and_pages() {
     assert_eq!(layer_room(p), LayerRoom { above: true, below: false });
     assert!(reorder_embed(p, LayerStep::Top));
     assert_eq!(layer_room(p), LayerRoom { above: false, below: true });
-    let paged = frame(W, H, 8_333);
+    let paged = frame(W, H, 8_333, None);
     assert_eq!(paged.pages[0].pinned_embeds[0].ink_from, Some(1));
 }

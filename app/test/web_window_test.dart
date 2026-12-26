@@ -265,7 +265,7 @@ void main() {
 
   testWidgets('shared pictures count live websites and close resting ones on warning', (tester) async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
-    const engine = RustEngine();
+    final engine = RustEngine();
     final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: [100, 100, 400, 300])!;
     final windows = WebWindows(engine: engine, controller: CanvasController(engine), start: _Page.new,
         sites: _Sites(), accepts: (_) => true, frames: Frames());
@@ -291,7 +291,7 @@ void main() {
 
   testWidgets('a minimized website keeps running and a closed one ends', (tester) async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
-    const engine = RustEngine();
+    final engine = RustEngine();
     final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: [100, 100, 400, 300])!;
     late _Page page;
     final windows = WebWindows(engine: engine, controller: CanvasController(engine), start: (address) => page = _Page(address),
