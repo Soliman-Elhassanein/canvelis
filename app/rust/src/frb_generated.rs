@@ -5317,6 +5317,7 @@ const _: fn() = || {
         let ExportEmbed = None::<crate::export::ExportEmbed>.unwrap();
         let _: u32 = ExportEmbed.asset_id;
         let _: Option<u32> = ExportEmbed.pdf;
+        let _: Option<f64> = ExportEmbed.pdf_window_height;
         let _: Option<crate::api::TextEmbed> = ExportEmbed.text;
         let _: f64 = ExportEmbed.page_width;
         let _: f64 = ExportEmbed.left;
@@ -5916,6 +5917,7 @@ impl SseDecode for crate::export::ExportEmbed {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_assetId = <u32>::sse_decode(deserializer);
         let mut var_pdf = <Option<u32>>::sse_decode(deserializer);
+        let mut var_pdfWindowHeight = <Option<f64>>::sse_decode(deserializer);
         let mut var_text = <Option<crate::api::TextEmbed>>::sse_decode(deserializer);
         let mut var_pageWidth = <f64>::sse_decode(deserializer);
         let mut var_left = <f64>::sse_decode(deserializer);
@@ -5929,6 +5931,7 @@ impl SseDecode for crate::export::ExportEmbed {
         return crate::export::ExportEmbed {
             asset_id: var_assetId,
             pdf: var_pdf,
+            pdf_window_height: var_pdfWindowHeight,
             text: var_text,
             page_width: var_pageWidth,
             left: var_left,
@@ -9058,6 +9061,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::export::ExportEmbed> {
         [
             self.0.asset_id.into_into_dart().into_dart(),
             self.0.pdf.into_into_dart().into_dart(),
+            self.0.pdf_window_height.into_into_dart().into_dart(),
             self.0.text.into_into_dart().into_dart(),
             self.0.page_width.into_into_dart().into_dart(),
             self.0.left.into_into_dart().into_dart(),
@@ -11122,6 +11126,7 @@ impl SseEncode for crate::export::ExportEmbed {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.asset_id, serializer);
         <Option<u32>>::sse_encode(self.pdf, serializer);
+        <Option<f64>>::sse_encode(self.pdf_window_height, serializer);
         <Option<crate::api::TextEmbed>>::sse_encode(self.text, serializer);
         <f64>::sse_encode(self.page_width, serializer);
         <f64>::sse_encode(self.left, serializer);

@@ -444,7 +444,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         prefs: _prefs,
         title: widget.title,
         canvasPath: widget.canvasPath,
-        drawPdf: _host.images.drawPdf,
+        drawPdf: _embeds.pdfWindows.exportPictures,
         pickLocation: widget.pickExportLocation,
         onToast: _host.toasts.show,
         onPrefsChanged: () => _frames.changed(FrameReason.tools));

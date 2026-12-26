@@ -84,6 +84,13 @@ impl EmbedContent {
 
     pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. } | Self::Text(_)) }
 
+    pub fn pdf_window(&self, width: f64) -> Option<[f64; 2]> {
+        match self {
+            Self::Pdf(pdf) => pdf.window_at(width),
+            _ => None,
+        }
+    }
+
     pub fn fits(&self, place: &EmbedPlace) -> bool {
         let (size, window) = match *place {
             EmbedPlace::Pinned { size, window, .. } => (size, window),

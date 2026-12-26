@@ -5831,21 +5831,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExportEmbed dco_decode_export_embed(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return ExportEmbed(
       assetId: dco_decode_u_32(arr[0]),
       pdf: dco_decode_opt_box_autoadd_u_32(arr[1]),
-      text: dco_decode_opt_box_autoadd_text_embed(arr[2]),
-      pageWidth: dco_decode_f_64(arr[3]),
-      left: dco_decode_f_64(arr[4]),
-      top: dco_decode_f_64(arr[5]),
-      right: dco_decode_f_64(arr[6]),
-      bottom: dco_decode_f_64(arr[7]),
-      sheet: dco_decode_opt_box_autoadd_u_32(arr[8]),
-      overflow: dco_decode_bool(arr[9]),
-      damaged: dco_decode_bool(arr[10]),
-      inkFrom: dco_decode_u_32(arr[11]),
+      pdfWindowHeight: dco_decode_opt_box_autoadd_f_64(arr[2]),
+      text: dco_decode_opt_box_autoadd_text_embed(arr[3]),
+      pageWidth: dco_decode_f_64(arr[4]),
+      left: dco_decode_f_64(arr[5]),
+      top: dco_decode_f_64(arr[6]),
+      right: dco_decode_f_64(arr[7]),
+      bottom: dco_decode_f_64(arr[8]),
+      sheet: dco_decode_opt_box_autoadd_u_32(arr[9]),
+      overflow: dco_decode_bool(arr[10]),
+      damaged: dco_decode_bool(arr[11]),
+      inkFrom: dco_decode_u_32(arr[12]),
     );
   }
 
@@ -8197,6 +8198,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_assetId = sse_decode_u_32(deserializer);
     var var_pdf = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_pdfWindowHeight = sse_decode_opt_box_autoadd_f_64(deserializer);
     var var_text = sse_decode_opt_box_autoadd_text_embed(deserializer);
     var var_pageWidth = sse_decode_f_64(deserializer);
     var var_left = sse_decode_f_64(deserializer);
@@ -8210,6 +8212,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return ExportEmbed(
       assetId: var_assetId,
       pdf: var_pdf,
+      pdfWindowHeight: var_pdfWindowHeight,
       text: var_text,
       pageWidth: var_pageWidth,
       left: var_left,
@@ -11188,6 +11191,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.assetId, serializer);
     sse_encode_opt_box_autoadd_u_32(self.pdf, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.pdfWindowHeight, serializer);
     sse_encode_opt_box_autoadd_text_embed(self.text, serializer);
     sse_encode_f_64(self.pageWidth, serializer);
     sse_encode_f_64(self.left, serializer);

@@ -363,9 +363,11 @@ impl Session {
         }
         let infinite_zoom = self.document.infinite_zoom;
         let Some((Some(page_id), index)) = self.find_embed(id) else { return false; };
-        let EmbedPlace::Pinned { origin, size, .. } = &self.embed_list_mut(Some(page_id))[index].place else {
+        let embed = &self.embed_list_mut(Some(page_id))[index];
+        let EmbedPlace::Pinned { origin, size, .. } = &embed.place else {
             return false;
         };
+        let size = embed.content.pdf_window(size[0]).unwrap_or(*size);
         let mut scale = (width / size[0]).min(height / size[1]) * 0.85;
         if !infinite_zoom {
             let maximum = cell_scale(origin.level, 0, NORMAL_MAX_MAG);

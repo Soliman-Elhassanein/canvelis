@@ -220,6 +220,25 @@ mod tests {
     }
 
     #[test]
+    fn full_length_frames_the_window_and_keeps_distant_content() {
+        let mut s = Session::default();
+        s.view.viewport = [1000.0, 800.0];
+        let id = add(&mut s, &[(0, 500)]).unwrap();
+        assert!(s.pin_embed(id, RECT, None));
+        let bounds = |s: &Session| s.infinite_scene().fit_bounds(&s.view.camera).unwrap().2;
+        let window = bounds(&s);
+        assert!(s.go_to_embed(id, 1000.0, 800.0, [0.0; 2]));
+        let camera = s.view.camera.clone();
+        assert!(s.set_pdf_length(id, Some(371000.0)));
+        assert_eq!(bounds(&s), window);
+        assert!(s.go_to_embed(id, 1000.0, 800.0, [0.0; 2]));
+        assert_eq!(s.view.camera, camera);
+        let other = add(&mut s, &[(0, 1)]).unwrap();
+        assert!(s.pin_embed(other, [600.0, 300000.0, 540.0, 500.0], None));
+        assert!(bounds(&s)[3] > 100000.0);
+    }
+
+    #[test]
     fn full_length_preserves_the_window_through_history_copy_scale_and_float() {
         let mut s = Session::default();
         s.view.viewport = [1000.0, 800.0];

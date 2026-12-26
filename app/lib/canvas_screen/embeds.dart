@@ -206,6 +206,8 @@ class CanvasEmbeds {
     _websites.followHistory();
   }
 
+  PdfWindows get pdfWindows => _windows;
+
   Future<void> savePdfs() => _windows.save();
 
   Future<bool> mayLeavePdfs(Future<UnsavedLeaveAction?> Function() ask) async {
