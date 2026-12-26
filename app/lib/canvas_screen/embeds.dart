@@ -1019,6 +1019,8 @@ class CanvasEmbeds {
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
 
+  Iterable<WebTab> get visibleTabs => _websites.visibleTabs;
+
   void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected, required bool listOpen}) {
     _layout = layout;
     _windows.follow(frame.floatingEmbeds, columns: {for (final e in frame.pinnedEmbeds) if (e.fullLength) e.id});
