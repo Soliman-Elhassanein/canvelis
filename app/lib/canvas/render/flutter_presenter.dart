@@ -285,7 +285,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         }
         continue;
       }
-      _pictures[tile.id] = _RetainedInk(mesh, tile.changedStyles);
+      _pictures[tile.id] = _RetainedInk(mesh, tile.changedStyles, box: _ownBox(tile));
       _picturesRecorded++;
       if (tile.contentGeneration case final generation?) {
         _retained[tile.id] = (generation: generation, darkPaper: darkPaper, overlap: overlap);
@@ -1157,6 +1157,13 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           ];
   }
 
+  static ui.Rect? _ownBox(core.VisibleTile tile) {
+    final core.VisibleTile(:bounds, transform: core.Transform(:scale, :translateX, :translateY)) = tile;
+    if (bounds.length != 4 || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) return null;
+    return ui.Rect.fromLTRB((bounds[0] - translateX) / scale, (bounds[1] - translateY) / scale,
+        (bounds[2] - translateX) / scale, (bounds[3] - translateY) / scale);
+  }
+
   static ui.Rect _placedBox((core.Transform, _RetainedInk) ink) {
     final (core.Transform(:scale, :translateX, :translateY), picture) = ink;
     final box = picture.box;
@@ -2000,11 +2007,12 @@ class CanvasPainter extends CustomPainter {
 }
 
 class _RetainedInk {
-  _RetainedInk(this.mesh, this.styles) : box = _boxOf(mesh);
+  _RetainedInk(this.mesh, this.styles, {ui.Rect? box}) : _knownBox = box;
 
   final Mesh mesh;
   final List<core.StyleRun>? styles;
-  final ui.Rect box;
+  final ui.Rect? _knownBox;
+  late final box = _knownBox ?? _boxOf(mesh);
   ({HighlighterOverlap overlap, bool darkPaper, VelloInk? ink})? _converted;
   (VelloInk, List<(ui.Path, ui.Paint)>)? _highlighters;
 
