@@ -1777,12 +1777,14 @@ fn wire__crate__api__frame_impl(
             let api_width = <f64>::sse_decode(&mut deserializer);
             let api_height = <f64>::sse_decode(&mut deserializer);
             let api_frame_interval_us = <u64>::sse_decode(&mut deserializer);
+            let api_held = <Option<u64>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::frame(
                     api_width,
                     api_height,
                     api_frame_interval_us,
+                    api_held,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -6239,6 +6241,8 @@ impl SseDecode for crate::export::FontPart {
 impl SseDecode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_tileList = <Option<u64>>::sse_decode(deserializer);
+        let mut var_tilesChangedOnly = <bool>::sse_decode(deserializer);
         let mut var_changed = <Option<crate::api::ChangedInk>>::sse_decode(deserializer);
         let mut var_mark = <Option<crate::api::InkMark>>::sse_decode(deserializer);
         let mut var_presentationEpoch = <Option<u64>>::sse_decode(deserializer);
@@ -6262,6 +6266,8 @@ impl SseDecode for crate::api::FrameOut {
         let mut var_pageCount = <u32>::sse_decode(deserializer);
         let mut var_lastPageBottomY = <Option<f32>>::sse_decode(deserializer);
         return crate::api::FrameOut {
+            tile_list: var_tileList,
+            tiles_changed_only: var_tilesChangedOnly,
             changed: var_changed,
             mark: var_mark,
             presentation_epoch: var_presentationEpoch,
@@ -9417,6 +9423,8 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::export::FontPart>>
 impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.tile_list.into_into_dart().into_dart(),
+            self.tiles_changed_only.into_into_dart().into_dart(),
             self.changed.into_into_dart().into_dart(),
             self.mark.into_into_dart().into_dart(),
             self.presentation_epoch.into_into_dart().into_dart(),
@@ -11353,6 +11361,8 @@ impl SseEncode for crate::export::FontPart {
 impl SseEncode for crate::api::FrameOut {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<u64>>::sse_encode(self.tile_list, serializer);
+        <bool>::sse_encode(self.tiles_changed_only, serializer);
         <Option<crate::api::ChangedInk>>::sse_encode(self.changed, serializer);
         <Option<crate::api::InkMark>>::sse_encode(self.mark, serializer);
         <Option<u64>>::sse_encode(self.presentation_epoch, serializer);

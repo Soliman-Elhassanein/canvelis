@@ -335,7 +335,11 @@ pub struct ChangedInk {
 }
 
 #[derive(Clone, Debug)]
+#[flutter_rust_bridge::frb]
 pub struct FrameOut {
+    pub tile_list: Option<u64>,
+    #[frb(default = false)]
+    pub tiles_changed_only: bool,
     pub changed: Option<ChangedInk>,
     pub mark: Option<InkMark>,
     pub presentation_epoch: Option<u64>,
@@ -1149,10 +1153,10 @@ pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn frame(width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
+pub fn frame(width: f64, height: f64, frame_interval_us: u64, held: Option<u64>) -> FrameOut {
     let mut frame = on_frame_path(
         |session| FrameRead::for_frame(session, width, height),
-        |frames, read| frames.frame(read, frame_interval_us),
+        |frames, read| frames.frame(read, frame_interval_us, held),
     );
     frame.keep_outlines_only();
     frame
@@ -2096,14 +2100,14 @@ mod tests {
     #[test]
     fn free_functions_expose_the_same_synchronous_contract() {
         load_scene(42, 0);
-        frame(1000.0, 800.0, 16_667);
+        frame(1000.0, 800.0, 16_667, None);
         set_prediction(false);
         pointer_down(1, 500.0, 400.0, None, 0);
         pointer_move(1, 520.0, 400.0, None, 10_000);
         pointer_up(1, 20_000);
         pan(1.0, 2.0);
         zoom_at(500.0, 400.0, 2.0);
-        assert_eq!(frame(1000.0, 800.0, 16_667).tiles.len(), 1);
+        assert_eq!(frame(1000.0, 800.0, 16_667, None).tiles.len(), 1);
         finish_stroke();
     }
 

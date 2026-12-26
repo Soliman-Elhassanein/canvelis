@@ -161,7 +161,7 @@ void main() {
       ..physicalSize = _view
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    const engine = RustEngine();
+    final engine = RustEngine();
     final images = EmbedImages(engine.imageAssetBytes);
     final key = GlobalKey();
     final controller = CanvasController(engine);
