@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:pdfium_flutter/pdfium_flutter.dart' as pdf;
 
+import '../../storage_access.dart' show storageAccessChannel;
 import '../app/pdf_layout.dart';
 import '../app/pdf_marks.dart';
 import '../app/pdf_pages.dart';
@@ -21,8 +22,9 @@ typedef PdfRasterArea = ({int page, int pageWidth, int pageHeight, int left, int
 const _keptPages = 4;
 
 class _OpenDocument {
-  _OpenDocument(this.document, this.password, this.stamp);
+  _OpenDocument(this.file, this.document, this.password, this.stamp);
 
+  final String file;
   final pdf.FPDF_DOCUMENT document;
   final String? password;
   PdfStamp stamp;
@@ -61,15 +63,34 @@ T _asked<T>(T Function() work) {
 Future<PdfBook> readPdfBook(String path, {String? password}) =>
     PdfWorker.shared.run(() => _asked(() => withDocument(path, password, _bookOf)));
 
-Future<PdfContents> openPdf(String path, {String? password}) => PdfWorker.shared.run(() => _asked(() {
-  _open.remove(path)?.close();
-  final document = openDocument(path, password);
-  _open[path] = _OpenDocument(document, password, pdfStamp(path));
-  final readOnly = File(path).statSync().mode & 0x92 == 0 || pdfium.FPDF_GetDocPermissions(document) & 32 == 0;
-  return (book: _bookOf(document), sizes: _sizesOf(document), readOnly: readOnly);
-}));
 
-Future<void> closePdf(String path) => PdfWorker.shared.run(() => _open.remove(path)?.close());
+Future<PdfContents> openPdf(String path, {String? password}) async {
+  final uri = path.startsWith('content://');
+  final file = uri ? await storageAccessChannel.invokeMethod<String>('openPdf', path) : path;
+  if (file == null) throw const PdfMissing();
+  try {
+    return await PdfWorker.shared.run(() => _asked(() {
+      _open.remove(path)?.close();
+      final document = openDocument(file, password);
+      final stamp = pdfStamp(file);
+      _open[path] = _OpenDocument(file, document, password, stamp);
+      final readOnly = !uri && File(file).statSync().mode & 0x92 == 0 || pdfium.FPDF_GetDocPermissions(document) & 32 == 0;
+      return (book: _bookOf(document), sizes: _sizesOf(document), readOnly: readOnly);
+    }));
+  } catch (_) {
+    if (uri) await storageAccessChannel.invokeMethod<void>('closePdf', file);
+    rethrow;
+  }
+}
+
+Future<void> closePdf(String path) async {
+  final file = await PdfWorker.shared.run(() {
+    final open = _open.remove(path);
+    open?.close();
+    return open?.file;
+  });
+  if (file != null && path.startsWith('content://')) await storageAccessChannel.invokeMethod<void>('closePdf', file);
+}
 
 Future<Uint8List> renderPdf(String path, PdfRasterArea area, {bool Function()? wanted, bool overlayNotes = false}) async {
   final pixels = await PdfWorker.shared.run(() => _render(path, area, overlayNotes: overlayNotes), wanted: wanted);
@@ -149,7 +170,7 @@ Future<void> changePdf(String path, List<PdfChange> changes) => PdfWorker.shared
 
 Future<void> savePdf(String path, List<PdfChange> changes) => PdfWorker.shared.run(() {
   final open = _documentAt(path);
-  open.stamp = savePdfMarks(path, changes, expected: open.stamp, password: open.password);
+  open.stamp = savePdfMarks(open.file, changes, expected: open.stamp, password: open.password);
 });
 
 PdfBook _bookOf(pdf.FPDF_DOCUMENT document) => (

@@ -242,7 +242,7 @@ class OpenPdf extends ChangeNotifier {
     _disposed = true;
     _idle?.cancel();
     rasters?.dispose();
-    unawaited(closePdf(path));
+    unawaited(path.startsWith('content://') ? ready.then((_) => closePdf(path)) : closePdf(path));
     super.dispose();
   }
 }

@@ -6,6 +6,7 @@ import 'package:canvelis/canvas/adapters/pdf_marks_file.dart';
 import 'package:canvelis/canvas/adapters/pdf_reader.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/pdfium.dart';
@@ -55,6 +56,29 @@ void main() {
       return failure.problem;
     }
   }
+
+  testWidgets('a persisted document URI reopens the original after a save', (tester) async {
+    const uri = 'content://com.android.providers.downloads.documents/document/123';
+    const channel = MethodChannel('canvelis/storage');
+    final path = copy('reading');
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      expect(call.arguments, call.method == 'openPdf' ? uri : path);
+      return call.method == 'openPdf' ? path : null;
+    });
+    await tester.runAsync(() async {
+      await openPdf(uri);
+      final change = AddPdfMark(2, _marks.last);
+      await changePdf(uri, [change]);
+      await savePdf(uri, [change]);
+      await closePdf(uri);
+      await openPdf(uri);
+      expect((await readPdfMarks(uri, [2])).single.single.id, 'note');
+      await closePdf(uri);
+    });
+    expect(calls, ['openPdf', 'closePdf', 'openPdf', 'closePdf']);
+  });
 
   test('viewer raster leaves our note to the overlay and restores the PDF for other readers', () async {
     final path = copy('reading');

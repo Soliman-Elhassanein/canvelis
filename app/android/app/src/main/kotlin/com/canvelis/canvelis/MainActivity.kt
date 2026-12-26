@@ -63,6 +63,7 @@ class MainActivity : FlutterActivity() {
     private var pendingCreateDocument: MethodChannel.Result? = null
     private var pendingStorageAccess: MethodChannel.Result? = null
     private var pendingWebFiles: MethodChannel.Result? = null
+    private val pickedPdf = PickedPdf(this)
     private var pendingPdf: MethodChannel.Result? = null
     private var pendingMicrophone: MethodChannel.Result? = null
     private val exportExecutor = Executors.newSingleThreadExecutor()
@@ -168,12 +169,27 @@ class MainActivity : FlutterActivity() {
                             result.success(null)
                         }
                     }
+                    "openPdf", "closePdf" -> {
+                        exportExecutor.execute {
+                            val path = runCatching {
+                                val key = call.arguments as String
+                                if (call.method == "openPdf") pickedPdf.reopen(Uri.parse(key))
+                                else {
+                                    pickedPdf.close(key)
+                                    null
+                                }
+                            }.getOrNull()
+                            runOnUiThread { result.success(path) }
+                        }
+                    }
                     "pickPdf" -> {
                         pendingPdf?.success(null)
                         pendingPdf = result
                         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
                             type = "application/pdf"
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                         }
                         try {
                             startActivityForResult(intent, REQUEST_PICK_PDF)
@@ -426,7 +442,7 @@ class MainActivity : FlutterActivity() {
                 return
             }
             exportExecutor.execute {
-                val picked = runCatching { PickedPdf(this).open(uri) }
+                val picked = runCatching { pickedPdf.open(uri) }
                 runOnUiThread {
                     picked.fold(pending::success) { pending.error("cannot_read", it.message, null) }
                 }
@@ -697,6 +713,7 @@ class MainActivity : FlutterActivity() {
         pendingCreateDocument = null
         exportChannel?.setMethodCallHandler(null)
         exportChannel = null
+        exportExecutor.execute { pickedPdf.dispose() }
         exportExecutor.shutdown()
         renderer?.release(cancelPending = true)
         renderer = null
