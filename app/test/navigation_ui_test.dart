@@ -107,6 +107,7 @@ void main() {
     expect(sink.zooms, isEmpty);
     expect(sink.pans, isNotEmpty);
 
+    input.fingerToPan = true;
     sink.draws = 0;
     send(InputKind.down, pointer: 20, device: InputDevice.pen, x: 50, y: 50);
     send(InputKind.up, pointer: 20, device: InputDevice.pen, x: 60, y: 50);
