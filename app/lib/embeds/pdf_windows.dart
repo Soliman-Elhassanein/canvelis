@@ -35,6 +35,7 @@ class PdfWindows {
       required this.press, required this.cursor, required this.pen, required this.tool, required this.chooseTool, required this.saveFailed,
       required this.find, required this.cannotSpeak}) {
     images.drawPdf = _picture;
+    images.paintColumn = _paintColumn;
   }
 
   final RustEngine engine;
@@ -50,6 +51,8 @@ class PdfWindows {
   final void Function(OpenPdf pdf, Object error) saveFailed;
   final void Function(int id, String path) find;
 
+  late final ValueChanged<int> search;
+  int? lastTouched;
   final VoidCallback cannotSpeak;
   late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
 
@@ -92,9 +95,11 @@ class PdfWindows {
       onSettled: (place) {
         if (controller.setPdfView(id, place)) redrawLater(id);
       },
+      find: () => search(id),
       onPick: () => _pickIn(reading),
       marks: _MarkStore(this, id, _pathOf(embed)),
     )..addListener(() {
+      if (reading.column) images.pdfPageChanged();
       final now = _hasPick(reading);
       if (now == picked) return;
       picked = now;
@@ -157,6 +162,7 @@ class PdfWindows {
   void _scroll(int id, void Function(PdfReading reading) by) {
     if (_disposed || inUse(id) || engine.pdfEmbed(id) == null) return;
     final reading = _windows[id] ??= _start(id);
+    lastTouched = id;
     by(reading);
     final timer = _scrolled[id];
     _scrolled[id] = Timer(_scrollRests, () => unawaited(_restScrolled(id)));
@@ -243,6 +249,7 @@ class PdfWindows {
     _forgetScroll(id);
     _used.add(id);
     if (_focused != id) controller.clearSelection();
+    lastTouched = id;
     _focused = id;
     (_windows[id] ??= _start(id)).focus.requestFocus();
     frames.changed(FrameReason.pdfPage);
@@ -437,13 +444,31 @@ class PdfWindows {
     }
   }
 
-  void follow(List<FloatingEmbedOut> embeds) {
+  void _paintColumn(Canvas canvas, int id, Rect rect, Size viewport, double ratio) {
+    final visible = rect.intersect(Offset.zero & viewport);
+    if (visible.isEmpty || _disposed) return;
+    canvas.drawRect(visible, Paint()..color = BrandTokens.light.desk);
+    if (!_windows.containsKey(id) && engine.pdfEmbed(id) == null) return;
+    final reading = _windows[id] ??= _start(id);
+    reading.showColumn(rect, visible, ratio);
+    if (reading.scroll == null) {
+      canvas.drawRect(visible, Paint()..color = const Color(0xffffffff));
+      return;
+    }
+    canvas
+      ..save()
+      ..translate(visible.left, visible.top);
+    PdfPagesPainter(reading).paint(canvas, visible.size);
+    canvas.restore();
+  }
+
+  void follow(List<FloatingEmbedOut> embeds, {Set<int> columns = const {}}) {
     for (final id in [..._used, ..._scrolled.keys]) {
       if (embeds.any((e) => e.id == id) || engine.pdfEmbed(id) == null) _rest(id);
     }
     _built.removeWhere((id, _) => !_windows.containsKey(id));
     if (_windows.isEmpty) return;
-    final open = {for (final e in embeds) if (e.pdf && e.state == FloatingState.open) e.id, ..._used, ..._scrolled.keys};
+    final open = {...columns, for (final e in embeds) if (e.pdf && e.state == FloatingState.open) e.id, ..._used, ..._scrolled.keys};
     final gone = [for (final id in _windows.keys) if (!open.contains(id)) id];
     if (gone.isEmpty) return;
     final readings = [for (final id in gone) _windows.remove(id)!];
@@ -578,6 +603,7 @@ class PdfWindows {
   void dispose() {
     _gone.complete();
     images.drawPdf = null;
+    images.paintColumn = null;
     _scrolled.keys.toList().forEach(_forgetScroll);
     for (final reading in _windows.values) {
       _finish(reading);

@@ -7,6 +7,7 @@ import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pdf_reading.dart';
 import 'package:canvelis/embeds/pdf_window.dart';
+import 'package:canvelis/embeds/pdf_search_bar.dart';
 import 'package:canvelis/settings.dart' show PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/theme/brand.dart' show pdfLineColor;
@@ -840,6 +841,73 @@ void main() {
     await wait(tester);
     expect(core.pdfEmbed(id: id)!.page, 7);
     expect(find.text('Writing back'), findsNothing);
+    await close(tester);
+  });
+
+  for (final count in [0, 2]) {
+    testWidgets('Ctrl F explains the choice with $count PDFs', (tester) async {
+      for (var i = 0; i < count; i++) {
+        add();
+      }
+      await open(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await wait(tester, 3);
+      expect(find.text(count == 0 ? 'No PDF in view to search.' : 'Click the PDF you want to search.'), findsOneWidget);
+      await close(tester);
+    });
+  }
+
+  testWidgets('the search button focuses the field and Cmd F returns to the last of two PDFs', (tester) async {
+    add();
+    final id = add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    final field = find.byKey(const ValueKey('pdf-search-field'));
+    await tester.tap(find.descendant(of: window(id), matching: find.byTooltip('Search')));
+    await wait(tester, 3);
+    expect(tester.widget<TextField>(field).focusNode!.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await wait(tester, 3);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await wait(tester, 3);
+    expect(tester.widget<TextField>(field).focusNode!.hasPrimaryFocus, isTrue);
+    await tester.enterText(field, 'evict');
+    await wait(tester, 40);
+    expect(find.text('1 of 8'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('Ctrl F keeps search on the screen across twenty steps and Escape closes it', (tester) async {
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await wait(tester, 3);
+    final field = find.byKey(const ValueKey('pdf-search-field'));
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    final bar = find.byType(PdfSearchBar);
+    final start = tester.getRect(bar);
+    expect(start.top, lessThan(30));
+    await tester.enterText(field, 'evict');
+    await wait(tester, 40);
+    for (var i = 0; i < 20; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(find.text('${(i + 1) % 8 + 1} of 8'), findsOneWidget);
+      expect(tester.getRect(bar), start);
+    }
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(find.text('4 of 8'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await wait(tester, 3);
+    expect(field, findsNothing);
     await close(tester);
   });
 

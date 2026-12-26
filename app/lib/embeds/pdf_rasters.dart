@@ -35,7 +35,7 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
   final _images = <PdfRasterKey, ui.Image>{};
   final _stale = <PdfRasterKey>{};
   final _failed = <PdfRasterKey>{};
-  final _wants = <Object, ({List<PdfRasterKey> inView, List<PdfRasterKey> near})>{};
+  final _wants = <Object, ({List<PdfRasterKey> inView, List<PdfRasterKey> near, bool trim})>{};
   late final _work = VelloScheduler<PdfRasterKey>(_order, _draw, maxActive: 1);
   int _bytes = 0;
   int _making = 0;
@@ -59,15 +59,29 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
 
   PdfRasterKey wholeKey(int page, int width) => (page: page, width: wholeWidth(page, width), column: -1, row: -1);
 
-  void want(Object owner, List<PdfRasterKey> inView, {List<PdfRasterKey> near = const []}) {
+  void want(Object owner, List<PdfRasterKey> inView, {List<PdfRasterKey> near = const [], bool trim = false}) {
     if (_disposed) return;
-    _wants[owner] = (inView: inView, near: near);
+    final previous = _wants[owner];
+    _wants[owner] = (inView: inView, near: near, trim: trim);
+    if (trim || previous?.trim == true) _trim();
     _startWaiting();
+  }
+
+  void _trim({int? page}) {
+    for (final key in _images.keys.toList()) {
+      if (page != null && key.page != page) continue;
+      if (_wanted(key)) continue;
+      if (key.column < 0 && _wants.values.any((want) =>
+          want.inView.any((next) => next.page == key.page && next.column < 0 && !_images.containsKey(next)))) {
+        continue;
+      }
+      _drop(key);
+    }
   }
 
   void release(Object owner) {
     if (_disposed) return;
-    _wants.remove(owner);
+    if (_wants.remove(owner)?.trim == true) _trim();
     _startWaiting();
   }
 
@@ -130,16 +144,18 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
         final old = _images[key];
         final extra = area.width * area.height * 4 - (old == null ? 0 : old.width * old.height * 4);
         final shown = _shown(key);
+        final trim = _wants.values.any((want) => want.trim);
         if (!memory.room(extra, shown ? Kept.shown : Kept.near) && !shown) return;
         _making = extra;
         final image = await pdfAreaImage(await _render(area, wanted: () => !_disposed && !memory.hidden && _wanted(key)), area);
         _making = 0;
-        if (_disposed || memory.hidden) {
+        if (_disposed || memory.hidden || trim && !_wanted(key)) {
           image.dispose();
           return;
         }
         _drop(key);
         _images[key] = image;
+        if (trim && key.column < 0) _trim(page: key.page);
         _bytes += image.width * image.height * 4;
         if (version != _redrawn[key.page]) _stale.add(key);
         memory.room(0, shown ? Kept.shown : Kept.near);

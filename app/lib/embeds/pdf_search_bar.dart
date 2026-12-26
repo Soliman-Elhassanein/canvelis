@@ -4,85 +4,76 @@ import 'package:flutter/services.dart';
 import '../theme/brand.dart';
 import 'pdf_finder.dart';
 
-class PdfSearchBar extends StatefulWidget {
-  const PdfSearchBar({super.key, required this.finder, required this.narrow, required this.onClose});
+class PdfSearchBar extends StatelessWidget {
+  const PdfSearchBar({super.key, required this.finder, required this.focus, required this.onClose});
 
   final PdfFinder finder;
-  final bool narrow;
+  final FocusNode focus;
   final VoidCallback onClose;
 
-  @override
-  State<PdfSearchBar> createState() => _PdfSearchBarState();
-}
-
-class _PdfSearchBarState extends State<PdfSearchBar> {
-  final _focus = FocusNode();
-
-  @override
-  void dispose() {
-    _focus.dispose();
-    super.dispose();
-  }
-
   String get _count {
-    final finder = widget.finder;
     if (finder.empty) return '';
-    if (finder.current case final at?) return '${at + 1}${widget.narrow ? '/' : ' of '}${finder.matches.length}';
+    if (finder.current case final at?) return '${at + 1} of ${finder.matches.length}';
     return finder.searching ? 'Searching' : 'No matches';
   }
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final finder = widget.finder;
     return ListenableBuilder(
       listenable: finder,
       builder: (context, _) {
         final found = finder.matches.isNotEmpty;
-        return Row(children: [
-          widget.narrow
-              ? const SizedBox(width: 12)
-              : SizedBox(width: 48, height: 48, child: Icon(Icons.search, color: t.ink)),
-          Expanded(
-            child: DefaultTextEditingShortcuts(
-              child: CallbackShortcuts(
-                bindings: {
-                  const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
-                  const SingleActivator(LogicalKeyboardKey.enter, shift: true): () => finder.step(-1),
-                },
-                child: TextField(
-                  key: const ValueKey('pdf-search-field'),
-                  focusNode: _focus,
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  style: TextStyle(fontSize: 15, color: t.ink),
-                  decoration: InputDecoration(
-                    hintText: 'Search',
-                    hintStyle: TextStyle(color: t.graphite),
-                    isDense: true,
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                  onChanged: finder.type,
-                  onSubmitted: (_) {
-                    finder.step(1);
-                    _focus.requestFocus();
+        return TextFieldTapRegion(child: Material(
+          color: t.surface,
+          elevation: 4,
+          shape: StadiumBorder(side: BorderSide(color: t.line)),
+          child: Row(children: [
+            const SizedBox(width: 14),
+            Icon(Icons.search, size: 20, color: t.ink),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DefaultTextEditingShortcuts(
+                child: CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.enter): () => finder.step(1),
+                    const SingleActivator(LogicalKeyboardKey.escape): onClose,
+                    const SingleActivator(LogicalKeyboardKey.enter, shift: true): () => finder.step(-1),
                   },
+                  child: TextField(
+                    key: const ValueKey('pdf-search-field'),
+                    focusNode: focus,
+                    textInputAction: TextInputAction.search,
+                    style: TextStyle(fontSize: 15, color: t.ink),
+                    decoration: InputDecoration(
+                      hintText: 'Search',
+                      hintStyle: TextStyle(color: t.graphite),
+                      isDense: true,
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    onChanged: finder.type,
+                    onSubmitted: (_) {
+                      finder.step(1);
+                      focus.requestFocus();
+                    },
+                  ),
                 ),
               ),
             ),
-          ),
-          Semantics(
-            liveRegion: true,
-            child: Text(_count, style: TextStyle(fontSize: 13, color: t.graphite)),
-          ),
-          PdfHeaderButton(Icons.keyboard_arrow_up, 'Previous match', found ? () => finder.step(-1) : null),
-          PdfHeaderButton(Icons.keyboard_arrow_down, 'Next match', found ? () => finder.step(1) : null),
-          PdfHeaderButton(Icons.close, 'Close search', widget.onClose),
-        ]);
+            Semantics(
+              liveRegion: true,
+              child: Text(_count, style: TextStyle(fontSize: 13, color: t.graphite)),
+            ),
+            const SizedBox(width: 2),
+            PdfHeaderButton(Icons.keyboard_arrow_up, 'Previous match', found ? () => finder.step(-1) : null, width: 44),
+            PdfHeaderButton(Icons.keyboard_arrow_down, 'Next match', found ? () => finder.step(1) : null, width: 44),
+            PdfHeaderButton(Icons.close, 'Close search', onClose, width: 44),
+          ]),
+        ));
       },
     );
   }

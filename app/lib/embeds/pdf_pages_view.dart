@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_text.dart';
+import '../canvas/render/vello_compose.dart' show VelloCanvas;
 import '../theme/brand.dart';
 import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
 import 'pdf_mark_painter.dart';
@@ -68,6 +69,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     final marks = press == PdfPress.draw || press == PdfPress.erase;
     _fling.stop();
     _reading.focus.requestFocus();
+    _mayFollowLink = _held.isEmpty && event.buttons & kMiddleMouseButton == 0;
     _pressed = event.localPosition;
     _hold?.cancel();
     _reading.marking.dismiss();
@@ -108,6 +110,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   int? _picking;
   int? _marking;
   bool _erasing = false;
+  bool _mayFollowLink = false;
   Offset _pressed = Offset.zero;
   Offset _pointer = Offset.zero;
   ({Duration time, Offset at})? _lastClick;
@@ -162,6 +165,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     } else {
       _reading.picker.clear();
       _reading.marking.openMark(event.localPosition);
+      if (_mayFollowLink && _reading.marking.edit == null) _reading.followLink(event.localPosition);
     }
   }
 
@@ -181,7 +185,10 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       }
       return;
     }
-    if ((event.localPosition - _pressed).distance > _slop) _hold?.cancel();
+    if ((event.localPosition - _pressed).distance > _slop) {
+      _mayFollowLink = false;
+      _hold?.cancel();
+    }
     final from = _held[event.pointer];
     if (from == null) return;
     final to = event.localPosition;
@@ -279,8 +286,15 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       },
       child: MouseRegion(
         cursor: widget.cursor,
-        child: RepaintBoundary(
-          child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading)),
+        child: ListenableBuilder(
+          listenable: _reading,
+          child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading))),
+          builder: (_, child) => Stack(fit: StackFit.expand, children: [
+            child!,
+            if (widget.cursor != SystemMouseCursors.precise)
+              for (final hit in _reading.visibleLinks)
+                Positioned.fromRect(rect: hit.rect, child: const MouseRegion(cursor: SystemMouseCursors.click)),
+          ]),
         ),
       ),
     );
@@ -362,8 +376,14 @@ Rect pdfPageRect(PdfSpot spot, double ratio) {
   return Rect.fromLTWH(snap(spot.left), snap(spot.top), math.max(1, (spot.width * ratio).round()) / ratio, spot.height);
 }
 
-void paintPdfPaper(Canvas canvas, Rect rect) => canvas
-  ..drawRect(rect.shift(const Offset(0, 1)), Paint()
-    ..color = Colors.black.withValues(alpha: 0.2)
-    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5))
-  ..drawRect(rect, Paint()..color = Colors.white);
+void paintPdfPaper(Canvas canvas, Rect rect) {
+  if (canvas is VelloCanvas) {
+    canvas.drawCardShadow(RRect.fromRectAndRadius(rect, Radius.zero),
+        const BoxShadow(offset: Offset(0, 1), color: Color(0x33000000), blurRadius: 1.73));
+  } else {
+    canvas.drawRect(rect.shift(const Offset(0, 1)), Paint()
+      ..color = Colors.black.withValues(alpha: 0.2)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
+  }
+  canvas.drawRect(rect, Paint()..color = Colors.white);
+}

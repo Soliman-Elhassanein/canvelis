@@ -76,6 +76,37 @@ void main() {
     expect(await core.saveDocument(canvasId: canvas), before);
   });
 
+  testWidgets('search brings an offscreen PDF back at the same zoom and records the view', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await wait(tester);
+    final field = find.byKey(const ValueKey('pdf-search-field'));
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    final zoom = core.zoomReadout();
+    final pan = await tester.startGesture(const Offset(1050, 500), kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+    await pan.moveBy(const Offset(-330, 0));
+    await pan.up();
+    await wait(tester, 5);
+    await tester.enterText(field, 'evict');
+    await wait(tester, 40);
+    expect(_card(id).pictureRect.left, closeTo(-30, 1));
+    final far = await tester.startGesture(const Offset(1050, 500), kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+    await far.moveBy(const Offset(-2000, 0));
+    await far.up();
+    await wait(tester, 5);
+    expect(core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero).pinned, isEmpty);
+    await tester.tap(find.byTooltip('Next match'));
+    await wait(tester, 10);
+    expect(_card(id).pictureRect.left, closeTo(8, 1));
+    expect(core.zoomReadout(), zoom);
+    expect(core.viewBack(), isTrue);
+    expect(core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero).pinned, isEmpty);
+    await close(tester);
+  });
+
+
   testWidgets('a pinned PDF scrolls in place, and its picture shows the pages where they were left', (tester) async {
     final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
     final place = _card(id).pictureRect;

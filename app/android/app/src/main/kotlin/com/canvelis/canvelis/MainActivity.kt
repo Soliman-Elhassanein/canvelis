@@ -123,7 +123,7 @@ class MainActivity : FlutterActivity() {
                             when (uri.scheme) {
                                 "market" -> intent.setPackage("com.android.vending")
                                 "appmarket" -> intent.setPackage("com.huawei.appmarket")
-                                "https" -> Unit
+                                "http", "https", "mailto" -> Unit
                                 else -> error("Unsupported update link")
                             }
                             startActivity(intent)

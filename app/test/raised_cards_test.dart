@@ -149,6 +149,22 @@ void main() {
     return addText(text: 'Hi', color: 0xff0020ff, size: 20, wrap: 0, width: 40, height: 40)!;
   }
 
+  test('a raised PDF repaints between earlier and later ink when the page arrives', () async {
+    var color = const ui.Color(0xffffffff);
+    photos.paintColumn = (canvas, id, rect, viewport, ratio) => canvas.drawRect(rect, ui.Paint()..color = color);
+    final book = EmbedFrame(id: 1, assetId: 0, name: '', kind: EmbedKind.pdf, textStamp: 0,
+        rect: Float64List.fromList([8, -100000, 80, 200000]), pageWidth: 540, damaged: false,
+        selected: false, inkFrom: 1, fullLength: true, seeThrough: false);
+    final frame = infinite([stroke(1, 0xff2040c0), stroke(2, 0xff409020, start: 40)], images: [book]);
+    List<int> pixel(Uint8List bytes, int x) => bytes.sublist((128 * 60 + x) * 4, (128 * 60 + x) * 4 + 3);
+    expect(pixel(await shot(frame), 24), [255, 255, 255]);
+    color = const ui.Color(0xff80a0b0);
+    photos.pdfPageChanged();
+    final bytes = await shot(frame);
+    expect(pixel(bytes, 24), [128, 160, 176]);
+    expect(pixel(bytes, 60), [64, 144, 32]);
+  });
+
   for (final paper in [white, dark]) {
     for (final pages in [false, true]) {
       test('raised solid photo with later pen and highlighter on ${pages ? 'page' : 'canvas'} ${paper.paperColor}', () async {
