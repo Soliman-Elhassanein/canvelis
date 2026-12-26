@@ -23,7 +23,7 @@ void main() {
         await openCanvas(tester, size: size, dark: dark);
         await key(tester, LogicalKeyboardKey.keyT);
         await press(tester, size.center(Offset.zero) - const Offset(90, 0));
-        const words = 'Notes for today';
+        const words = 'Notes for today\nSecond line';
         await type(tester, words);
         await key(tester, LogicalKeyboardKey.escape);
         await key(tester, LogicalKeyboardKey.escape);
@@ -58,7 +58,7 @@ void main() {
     await key(tester, LogicalKeyboardKey.keyT);
     const at = Offset(420, 400);
     await press(tester, at);
-    await type(tester, 'Hi');
+    await type(tester, 'Hello\nHi');
     await key(tester, LogicalKeyboardKey.escape);
     await key(tester, LogicalKeyboardKey.escape);
     final title = find.byKey(ValueKey('pinned-bar-${onlyText(tester).id}'));
@@ -66,7 +66,7 @@ void main() {
     expect(before.width, closeTo(onlyText(tester).pictureRect.width, .01));
     await key(tester, LogicalKeyboardKey.keyT);
     await press(tester, at);
-    await type(tester, 'A longer line of text');
+    await type(tester, 'A longer line of text\nHi');
     expect(tester.getRect(title), before);
     await key(tester, LogicalKeyboardKey.escape);
     await key(tester, LogicalKeyboardKey.escape);

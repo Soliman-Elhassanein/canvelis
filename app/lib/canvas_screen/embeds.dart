@@ -677,7 +677,7 @@ class CanvasEmbeds {
         controller.setPdfView(id, opened.place);
         shift = -opened.shift;
       } else {
-        final top = rect.top < 0 ? 74 + embedBarHeight * current.pageZoom : rect.top;
+        final top = rect.top < 0 ? 74 + embedBarHeight : rect.top;
         shift = top - rect.top;
         if (layout != null && layout.pages.isNotEmpty) {
           final height = rect.width * window.height / window.width;
@@ -770,7 +770,7 @@ class CanvasEmbeds {
       onLength: _host.space.pages ? null : _toggleLength,
       onCorner: _cornerPressed,
       titleOf: _title,
-      textButton: (embed) => _background(embed.id, embed.pageWidth, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
+      textButton: (embed) => _background(embed.id, embed.pictureRect.width, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
       barInk: _host.pictures?.barInk,
       onHold: _holdPinned,
       onSignal: onSignal,

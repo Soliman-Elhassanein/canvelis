@@ -164,7 +164,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     ),
   );
 
-  bool _overUsed(Offset at) => _used?.card(widget.viewport).outerRect.contains(at) ?? false;
+  bool _overUsed(Offset at) => _used != null && _shape(_used!).outerRect.contains(at);
 
   void _signal(PointerSignalEvent event) {
     if (!widget.presses.takesSignal(event, _overUsed(event.localPosition) ? (_) {} : null)) widget.onSignal(event);
@@ -179,7 +179,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     final EmbedTitle(:key, :name, :onRename) = widget.titleOf(embed.id, embed.name);
     final title = EmbedTitle(key: key, name: name, onRename: onRename, onPress: (event) => _hold(embed, event));
     if (!embed.kind.windowed) {
-      return EmbedBar(title: title, children: [if (embed.text) ?widget.textButton?.call(embed)]);
+      return EmbedBar(title: title, children: [if (embed.text && embed.pictureRect.width >= 112) ?widget.textButton?.call(embed)]);
     }
     return embed.pdf
         ? _inUse.pdfs.bar(embed.id, title, PinnedUse(
@@ -207,13 +207,14 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     if (event is PointerUpEvent || event is PointerCancelEvent) _held = null;
   }
 
-  Widget _column(EmbedFrame embed) {
+  Widget _column(EmbedFrame embed, List<RRect> covering) {
     final title = widget.titleOf(embed.id, embed.name);
     return Positioned.fill(
       key: ValueKey('pdf-column-${embed.id}'),
       child: PdfColumn(
         embed: embed,
         viewport: widget.viewport,
+        decorate: (bar, child) => _surface(embed, bar, covering, child),
         reading: _inUse.pdfs.columnReading(embed.id),
         title: EmbedTitle(key: title.key, name: title.name, onRename: title.onRename, onPress: (event) => _hold(embed, event)),
         collapse: () => widget.onLength!(embed),
@@ -222,28 +223,31 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     );
   }
 
-  Widget _bar(EmbedFrame embed, Rect bar, Iterable<RRect> covering) => Positioned.fromRect(
+  Widget _bar(EmbedFrame embed, Rect bar, List<RRect> covering) => Positioned.fromRect(
     key: ValueKey('pinned-bar-${embed.id}'),
     rect: bar,
-    child: ClipPath(
-      clipper: _Uncovered(embed.card(widget.viewport), [for (final card in covering) card], bar.topLeft),
-      child: CustomPaint(
-        foregroundPainter: widget.barInk?.call(embed, bar),
-        child: scaledEmbedBar(bar, TapRegion(
-          groupId: pinnedEmbedGroup,
-          child: Listener(
-            onPointerDown: (_) {
-              if (embed.id != _inUse.id) _inUse.release();
-            },
-            child: Material(child: _barOf(embed)),
-          ),
-        )),
+    child: _surface(embed, bar, covering, TapRegion(
+      groupId: pinnedEmbedGroup,
+      child: Listener(
+        onPointerDown: (_) {
+          if (embed.id != _inUse.id) _inUse.release();
+        },
+        child: Material(child: _barOf(embed)),
       ),
-    ),
+    )),
   );
 
+  Widget _surface(EmbedFrame embed, Rect bar, List<RRect> covering, Widget child) => ClipPath(
+    clipper: _Uncovered(_shape(embed), covering, bar.topLeft),
+    child: CustomPaint(foregroundPainter: widget.barInk?.call(embed, bar), child: child),
+  );
+
+  bool _needsDone(EmbedFrame embed) => embed.pdf && !embed.fullLength && _inUse.pdfs.inUse(embed.id);
+
+  RRect _shape(EmbedFrame embed) => embed.card(widget.viewport, inUse: _needsDone(embed));
+
   Widget _ring(EmbedFrame embed) {
-    final shape = embed.card(widget.viewport);
+    final shape = _shape(embed);
     return Positioned.fromRect(
       key: const ValueKey('pinned-ring'),
       rect: pinnedOnPixels(shape.outerRect, widget.pixelRatio).inflate(_ringGap + _ringWidth),
@@ -270,8 +274,9 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
       onPointerPanZoomEnd: _touchpad,
       child: Stack(children: [
         for (final (index, embed) in widget.embeds.indexed)
-          if (embed.fullLength) _column(embed)
-          else if (embed.bar(widget.viewport) case final bar?) _bar(embed, bar, widget.embeds.skip(index + 1).map((above) => above.card(widget.viewport))),
+          if (embed.fullLength) _column(embed, widget.embeds.skip(index + 1).map(_shape).toList())
+          else if (embed.bar(widget.viewport, inUse: _needsDone(embed)) case final bar?)
+            _bar(embed, bar, widget.embeds.skip(index + 1).map(_shape).toList()),
         ...widget.chrome,
         if (_used case final embed?) _ring(embed),
         if (pullable case final embed? when !embed.fullLength)
