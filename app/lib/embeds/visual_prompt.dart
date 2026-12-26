@@ -15,30 +15,33 @@ class VisualPrompt extends StatelessWidget {
   final VisualWindows windows;
   final VisualDraft draft;
 
-  static double room(VisualDraft draft) => draft.details
-      ? 396
-      : draft.waiting
-      ? 144
-      : 246;
-
-  static Widget below(VisualWindows windows, VisualDraft draft, Rect box, double height) => Positioned(
-    left: box.left,
-    top: box.bottom,
-    width: box.width,
-    child: TapRegion(
-      key: const ValueKey('visual-prompt'),
-      groupId: pinnedEmbedGroup,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: math.max(0, height)),
-        child: box.width >= 310
-            ? VisualPrompt(windows, draft, key: ObjectKey(draft))
-            : SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: SizedBox(width: 310, child: VisualPrompt(windows, draft, key: ObjectKey(draft))),
-              ),
+  static Widget below(VisualWindows windows, VisualDraft draft, Rect box, Rect area) {
+    final width = math.min(math.max(0.0, area.width), math.max(draft.details ? 460.0 : 310.0, box.width));
+    return Positioned(
+      left: box.left.clamp(area.left, math.max(area.left, area.right - width)),
+      top: box.bottom,
+      width: width,
+      child: TapRegion(
+        key: const ValueKey('visual-prompt'),
+        groupId: pinnedEmbedGroup,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: math.max(0, area.bottom - box.bottom)),
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (event) {
+              if (event.depth != 0 || windows.prompt != draft) return false;
+              final height = event.metrics.extentTotal;
+              if (height != draft.height) {
+                draft.height = height;
+                draft.changed();
+              }
+              return false;
+            },
+            child: VisualPrompt(windows, draft, key: ObjectKey(draft)),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _small(String text) => Text(text, style: const TextStyle(fontSize: 12, height: 1.4));
 

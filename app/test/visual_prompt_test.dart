@@ -62,11 +62,15 @@ void _joined(WidgetTester tester) {
   final box = tester.getRect(find.byType(VisualBox));
   final prompt = tester.getRect(find.byKey(const ValueKey('visual-prompt')));
   expect(prompt.top, closeTo(box.bottom, .01));
-  expect(prompt.left, closeTo(box.left, .01));
-  expect(prompt.width, closeTo(box.width, .01));
+  final width = tester.view.physicalSize.width / tester.view.devicePixelRatio;
+  expect(prompt.left, greaterThanOrEqualTo(0));
+  expect(prompt.right, lessThanOrEqualTo(width));
+  expect(prompt.right, greaterThan(box.left));
+  expect(prompt.left, lessThan(box.right));
+  expect(prompt.width, greaterThanOrEqualTo(310));
 }
 
-Future<_Client> _open(WidgetTester tester, int width, {bool saved = true, bool dark = false}) async {
+Future<_Client> _open(WidgetTester tester, int width, {bool saved = true, bool dark = false, double scale = 1}) async {
   const channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
   String? value = saved ? 'fake-secret' : null;
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
@@ -80,6 +84,7 @@ Future<_Client> _open(WidgetTester tester, int width, {bool saved = true, bool d
     size: Size(width.toDouble(), 812),
     settings: _settings,
     dark: dark,
+    uiScale: scale,
     startVisual: helper == null ? _Page.new : (code) => SealedPage(code, program: helper),
   );
   await _tap(tester, find.byKey(const ValueKey('dock-more-options')));
@@ -275,6 +280,94 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     }, skip: !Platform.isLinux);
   }
+
+  testWidgets('keep a change that arrives during a stroke', (tester) async {
+    final client = await _open(tester, 820);
+    final id = core.listEmbeds().single.id;
+    core.setVisualCode(id: id, code: _code);
+    coreChanged(tester);
+    await frames(tester);
+    await tester.enterText(field, 'make it green');
+    await _tap(tester, find.text('Change it'));
+    core.pointerDown(id: BigInt.one, x: 12, y: 20, tUs: BigInt.one);
+    expect(core.gestureActive(), isTrue);
+    const green = '<html>green</html>';
+    client.stream.add(VisualAnswer(green, null, null, null));
+    unawaited(client.stream.close());
+    await frames(tester);
+    expect(core.visual(id: id)!.$1, _code);
+    core.pointerUp(id: BigInt.one, tUs: BigInt.two);
+    coreChanged(tester);
+    await frames(tester);
+    expect(core.visual(id: id), (green, 1, 2));
+    expect(client.calls, 1);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('a changed version keeps the words and explains the conflict', (tester) async {
+    final client = await _open(tester, 820);
+    final id = core.listEmbeds().single.id;
+    await tester.enterText(field, _words);
+    await _tap(tester, find.text('Make it'));
+    expect(core.setVisualCode(id: id, code: _code), isTrue);
+    client.stream.add(VisualAnswer('<html>late</html>', null, null, null));
+    await frames(tester);
+    expect(core.visual(id: id)!.$1, _code);
+    expect(find.textContaining('The visual changed'), findsOneWidget);
+    expect(find.text(_words), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('small visual keeps its whole prompt on screen', (tester) async {
+    await _open(tester, 820);
+    final id = core.listEmbeds().single.id;
+    core.setVisualCode(id: id, code: _code);
+    expect(core.pinEmbed(id: id, shown: [610, 350, 150, 200]), isTrue);
+    coreChanged(tester);
+    await frames(tester);
+    await _tap(tester, find.text('What is sent'));
+    final panel = tester.getRect(find.byKey(const ValueKey('visual-prompt')));
+    expect(panel.width, greaterThanOrEqualTo(310));
+    expect(panel.right, lessThanOrEqualTo(820));
+    expect(panel.top, closeTo(tester.getBottomLeft(find.byType(VisualBox)).dy, .01));
+    expect(tester.getBottomRight(find.textContaining('16,000 tokens')).dy, lessThanOrEqualTo(panel.bottom));
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('the last line of the floating note fits after an error at maximum scale', (tester) async {
+    final client = await _open(tester, 375, scale: maxUiScale);
+    final id = core.listEmbeds().single.id;
+    core.setVisualCode(id: id, code: _code);
+    coreChanged(tester);
+    await frames(tester);
+    await tester.enterText(field, 'make it green');
+    await _tap(tester, find.text('Change it'));
+    client.stream.addError(AiFault.incomplete);
+    await frames(tester);
+    final panel = tester.getRect(find.byKey(const ValueKey('visual-prompt')));
+    expect(panel.left, greaterThanOrEqualTo(0));
+    expect(panel.right, lessThanOrEqualTo(375));
+    expect(panel.bottom, lessThanOrEqualTo(812));
+    expect(tester.getBottomRight(find.textContaining('Goes to')).dy, lessThanOrEqualTo(panel.bottom));
+    expect(find.text('make it green'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('a scaled down box leaves room for the expanded note', (tester) async {
+    final client = await _open(tester, 820, scale: maxUiScale);
+    final id = core.listEmbeds().single.id;
+    expect(core.moveFloatingEmbed(id: id, rect: [360, 110, 150, 180], width: 560, commit: true), isTrue);
+    coreChanged(tester);
+    await frames(tester);
+    await tester.enterText(field, _words);
+    await _tap(tester, find.text('Make it'));
+    client.stream.add(VisualAnswer(_code, null, null, null));
+    await frames(tester);
+    await _tap(tester, find.text('What is sent'));
+    final panel = tester.getRect(find.byKey(const ValueKey('visual-prompt')));
+    expect(tester.getBottomRight(find.textContaining('16,000 tokens')).dy, lessThanOrEqualTo(panel.bottom));
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
 
   testWidgets('keyboard leaves the phone prompt reachable', (tester) async {
     await _open(tester, 375);

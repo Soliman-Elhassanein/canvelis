@@ -29,6 +29,10 @@ enum AiFault implements Exception {
   refused,
   empty,
   incomplete,
+  noPage,
+  multiplePages,
+  changed,
+  saveFailed,
   tooLarge,
   storage,
 }

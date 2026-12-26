@@ -14,7 +14,8 @@ class VisualDraft {
   final int target;
   final CanvasPrefs prefs;
   final VoidCallback changed;
-  final bool Function((String, int, int), VisualAnswer) accept;
+  final Future<AiFault?> Function((String, int, int), VisualAnswer, bool Function()) accept;
+  double? height;
   final words = TextEditingController();
   final keys = AiKeys();
   AiClient client = const AiClient();
@@ -85,21 +86,23 @@ class VisualDraft {
       _stream = client
           .generate(ask, key: found.key ?? '', address: url)
           .listen(
-            (event) {
+            (event) async {
               if (ticket != _generation) return;
               switch (event) {
                 case VisualProgress():
                   progress = event;
                   changed();
                 case VisualAnswer():
-                  stop();
-                  if (accept(before, event)) {
+                  unawaited(_stream?.cancel());
+                  _stream = null;
+                  final error = await accept(before, event, () => ticket == _generation);
+                  if (ticket != _generation) return;
+                  fault = error;
+                  if (error == null) {
                     words.clear();
                     details = false;
-                  } else {
-                    fault = AiFault.incomplete;
                   }
-                  changed();
+                  stop();
               }
             },
             onError: (Object error) {
@@ -109,7 +112,7 @@ class VisualDraft {
             },
             onDone: () {
               if (ticket != _generation) return;
-              fault = AiFault.incomplete;
+              fault = AiFault.malformed;
               stop();
             },
           );

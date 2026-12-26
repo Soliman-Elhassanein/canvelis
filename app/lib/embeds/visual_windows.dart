@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 
 import '../ai/client.dart';
+import '../ai/service.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
@@ -71,17 +72,18 @@ class VisualWindows {
     cancel();
     if (id != target) unawaited(rest());
     promptFocus.requestFocus();
-    prompt = VisualDraft(target, prefs, _changed, (before, answer) {
-      if (_disposed || prompt?.target != target || engine.visual(target) != before ||
-          !engine.saveVisual(target, answer.code, first: before.$1.isEmpty)) {
-        return false;
+    prompt = VisualDraft(target, prefs, _changed, (before, answer, current) async {
+      while (current() && engine.gestureActive()) {
+        await frames.drawn;
       }
+      if (!current() || engine.visual(target) != before) return AiFault.changed;
+      if (!engine.saveVisual(target, answer.code, first: before.$1.isEmpty)) return AiFault.saveFailed;
       final last = page?.picture.value?.clone();
       _receipts[(target, sha256.convert(utf8.encode(answer.code)))] = (prompt!.words.text, answer.dollars);
       edited();
       _run(target, answer.code);
       previous = last;
-      return true;
+      return null;
     });
     unawaited(prompt!.refresh());
     _changed();
