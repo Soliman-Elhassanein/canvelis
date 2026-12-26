@@ -4,6 +4,7 @@ mod layers;
 mod pdf;
 mod placing;
 mod text;
+mod visual;
 mod web;
 
 use canvas_model::document::Space;

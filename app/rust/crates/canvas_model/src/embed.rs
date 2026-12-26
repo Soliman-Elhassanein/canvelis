@@ -7,6 +7,8 @@ use crate::order::OrderKey;
 use crate::pdf::PdfEmbed;
 
 pub const MAX_EMBEDS: usize = 200;
+pub const MAX_VISUAL_BYTES: usize = 200_000;
+pub const MAX_VISUAL_VERSIONS: usize = 5;
 pub const MAX_TEXTS: usize = 10_000;
 pub const MAX_TEXT_BYTES: usize = 200_000;
 pub const MAX_TEXT_SIZE: f64 = 1000.0;
@@ -39,6 +41,7 @@ pub enum EmbedContent {
     Pdf(Arc<PdfEmbed>),
     Web { address: Arc<str>, picture: Option<u32> },
     Text(Arc<TextEmbed>),
+    Visual { versions: Arc<[Arc<str>]>, shown: u8, picture: Option<u32> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +79,7 @@ pub enum EmbedKind {
     Pdf,
     Web,
     Text,
+    Visual,
 }
 
 impl EmbedContent {
@@ -85,6 +89,7 @@ impl EmbedContent {
             Self::Pdf(_) => EmbedKind::Pdf,
             Self::Web { .. } => EmbedKind::Web,
             Self::Text(_) => EmbedKind::Text,
+            Self::Visual { .. } => EmbedKind::Visual,
         }
     }
 
@@ -123,7 +128,7 @@ impl EmbedContent {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
             Self::Pdf(_) | Self::Text(_) => None,
-            Self::Web { picture, .. } => *picture,
+            Self::Web { picture, .. } | Self::Visual { picture, .. } => *picture,
         }
     }
 }

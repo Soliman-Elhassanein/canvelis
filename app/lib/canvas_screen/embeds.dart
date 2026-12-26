@@ -55,6 +55,7 @@ import 'canvas_host.dart';
 Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut> floating, double pixelRatio) {
   final sizes = <int, Size>{};
   void add(int picture, Size size) {
+    if (picture == 0) return;
     final asked = size * pixelRatio;
     if (asked.longestSide >= (sizes[picture]?.longestSide ?? 0)) sizes[picture] = asked;
   }
@@ -63,7 +64,7 @@ Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut
     if (!embed.fullLength && !embed.text && !embed.damaged) add(embed.picture, embed.pictureRect.size);
   }
   for (final embed in floating) {
-    if (embed.state == FloatingState.open && embed.kind == EmbedKind.image && !embed.damaged) {
+    if (embed.state == FloatingState.open && (embed.kind == EmbedKind.image || embed.kind == EmbedKind.visual) && !embed.damaged) {
       add(embed.picture, Size(embed.rect[2], embed.rect[3]));
     }
   }
@@ -854,7 +855,7 @@ class CanvasEmbeds {
     _host.images.follow(
         picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio), listed: {
       for (final embed in frame.floatingEmbeds)
-        if (embed.kind.windowed || embed.state == FloatingState.minimized && embed.kind == EmbedKind.image) embed.picture,
+        if (embed.kind.windowed || embed.state == FloatingState.minimized && (embed.kind == EmbedKind.image || embed.kind == EmbedKind.visual)) embed.picture,
       if (listOpen)
         for (final item in _host.engine.listEmbeds()) if (item.kind != EmbedKind.text) item.picture,
     });
@@ -863,7 +864,7 @@ class CanvasEmbeds {
     _pinned = [
       for (final embed in (_host.feed.visibleFrame ?? frame).pinned)
         if (!floating.contains(embed.id) && switch (embed.kind) {
-          EmbedKind.image || EmbedKind.text => true,
+          EmbedKind.image || EmbedKind.visual || EmbedKind.text => true,
           EmbedKind.pdf => _host.engine.pdfEmbed(embed.id) != null,
           EmbedKind.web => _host.engine.webAddress(embed.id) != null,
         })

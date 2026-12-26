@@ -17,13 +17,13 @@ class PinnedInUse {
   int? get id => websites.used ?? pdfs.focused;
 
   bool takesPresses(EmbedFrame embed) => switch (embed.kind) {
-    EmbedKind.image || EmbedKind.text => false,
+    EmbedKind.image || EmbedKind.visual || EmbedKind.text => false,
     EmbedKind.pdf => pdfs.inUse(embed.id),
     EmbedKind.web => true,
   };
 
   bool scrolls(EmbedFrame embed) => switch (embed.kind) {
-    EmbedKind.image || EmbedKind.text => false,
+    EmbedKind.image || EmbedKind.visual || EmbedKind.text => false,
     EmbedKind.pdf => pdfs.scrolls(embed.id),
     EmbedKind.web => websites.scrolls(embed.id),
   };
