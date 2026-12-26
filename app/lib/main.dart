@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, LicenseRegistry, TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show LicenseRegistry, TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'app_directories.dart';
@@ -14,6 +14,7 @@ import 'canvas/app/autosave.dart';
 import 'canvas/render/vello_texture.dart';
 import 'canvas_folder.dart';
 import 'library_paths.dart';
+import 'licences.dart';
 import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/file_store.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
@@ -49,20 +50,8 @@ Future<void> main(List<String> args) async {
   await locateAppDirectories();
   if (includesBlocking) {
     if (supportsBlocking && platform.dataDirectory() != null) await webBlocking.load(platform.dataDirectory()!);
-    LicenseRegistry.addLicense(() async* {
-      yield const LicenseEntryWithLineBreaks(['EasyList', 'EasyPrivacy', 'Brave Shorts', 'adblock'], '''EasyList and EasyPrivacy © The EasyList authors
-https://easylist.to/easylist/easylist.txt
-https://easylist.to/easylist/easyprivacy.txt
-Unmodified, CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/
-
-YouTube Shorts © Brave Software, Inc.
-https://github.com/brave/adblock-lists/blob/master/brave-lists/yt-shorts.txt
-adblock 0.14.0 © the adblock-rust contributors
-https://static.crates.io/crates/adblock/adblock-0.14.0.crate
-Unmodified, MPL 2.0 https://mozilla.org/MPL/2.0/
-''');
-    });
   }
+  LicenseRegistry.addLicense(bundledLicences);
   startFailureLog();
   final (updates, startAction) = await AppUpdates.start();
   if (startAction == StartAction.exitNow) exit(0);
