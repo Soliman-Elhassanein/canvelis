@@ -14,7 +14,7 @@ use canvas_model::view::ViewState;
 use crate::embeds::images::{embed_asset_ids, IntakeItem};
 use crate::embeds::Clip;
 use crate::history::UndoAction;
-use crate::navigation::{MinimapInkCache, MinimapSnapshot};
+use crate::navigation::MinimapInkCache;
 use crate::tools::{Interaction, SelectMode, Tool, Tools};
 
 const PAGES_MAX_MARGIN_FRAC: f64 = 0.20;
@@ -44,7 +44,6 @@ pub struct View {
     pub nav_rev: u64,
     pub minimap_content_rev: u64,
     pub minimap_ink_rev: u64,
-    pub minimap_cache: Option<(u64, [u64; 3], MinimapSnapshot)>,
     pub minimap_ink_cache: Option<MinimapInkCache>,
     pub active_page_idx: usize,
     pub needs_initial_fit: bool,
@@ -88,7 +87,6 @@ impl Default for Session {
                 nav_rev: 0,
                 minimap_content_rev: 0,
                 minimap_ink_rev: 0,
-                minimap_cache: None,
                 minimap_ink_cache: None,
                 active_page_idx: 0,
                 needs_initial_fit: false,
@@ -171,13 +169,11 @@ impl Session {
     pub fn bump_nav(&mut self) {
         self.view.nav_rev = self.view.nav_rev.wrapping_add(1);
         self.view.minimap_content_rev = self.view.minimap_content_rev.wrapping_add(1);
-        self.view.minimap_cache = None;
         self.view.minimap_ink_cache = None;
     }
 
     pub(crate) fn bump_camera_nav(&mut self) {
         self.view.nav_rev = self.view.nav_rev.wrapping_add(1);
-        self.view.minimap_cache = None;
     }
 
     pub fn space_kind(&self) -> SpaceKind {

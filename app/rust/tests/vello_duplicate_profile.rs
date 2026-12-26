@@ -96,7 +96,7 @@ fn million_stroke_navigation_rust_core_profile() {
         let dir = if i < 20 { 1.0 } else { -1.0 };
         pan(dir * 4.0, dir * 2.0);
         let (us, out) = time_us(|| frame(W, H, 8_333));
-        let (mm_us, _) = time_us(|| minimap_snapshot(1.4));
+        let (mm_us, _) = time_us(|| minimap_update(1.4, 0));
         pan_us.push(us);
         minimap_us.push(mm_us);
         pan_tiles = out.tiles.len();

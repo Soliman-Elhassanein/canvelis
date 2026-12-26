@@ -946,10 +946,6 @@ pub fn can_view_back() -> bool { session().can_view_back() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn navigation_revision() -> u64 { session().navigation_revision() }
 #[flutter_rust_bridge::frb(sync)]
-pub fn minimap_snapshot(aspect: f64) -> MinimapSnapshot {
-    session().minimap_snapshot(aspect)
-}
-#[flutter_rust_bridge::frb(sync)]
 pub fn minimap_update(aspect: f64, known_ink_rev: u64) -> MinimapUpdate {
     session().minimap_update(aspect, known_ink_rev)
 }
@@ -3410,7 +3406,7 @@ mod selection_tests {
         core.restyle_selection(false, Some(0xD93025), None, true);
         assert!(core.navigation_revision() > rev_before_restyle);
         assert!(
-            core.minimap_snapshot(168.0 / 120.0).strokes.iter().any(|s| s.color == 0xFFD9_3025),
+            core.minimap_update(168.0 / 120.0, 0).snapshot.unwrap().strokes.iter().any(|s| s.color == 0xFFD9_3025),
             "merged restyle invalidates minimap cache cleanly",
         );
         core.undo();
@@ -3428,7 +3424,7 @@ mod selection_tests {
         }
         assert_eq!(core.view.view_history.len(), MAX_VIEW_HISTORY, "view history caps cleanly at 20");
         assert_eq!(core.history.undo.len(), ink_undo, "navigation never changes drawing undo");
-        let snapshot = core.minimap_snapshot(168.0 / 120.0);
+        let snapshot = core.minimap_update(168.0 / 120.0, 0).snapshot.unwrap();
         assert!(snapshot.has_ink);
         assert!(snapshot.can_view_back);
         assert!(snapshot.strokes.iter().any(|s| s.color == 0xFF1E_64E8));
@@ -3480,12 +3476,12 @@ mod selection_tests {
         let screen = reopened.view.camera.canvas_to_screen(&target_pos, 375.0, 740.0);
         near([screen[0], screen[1], 0.0, 0.0], [187.5, 370.0, 0.0, 0.0]);
 
-        let snap = reopened.minimap_snapshot(140.0 / 100.0);
+        let snap = reopened.minimap_update(140.0 / 100.0, 0).snapshot.unwrap();
         assert_eq!(snap.pins.len(), 1);
         assert_eq!(snap.pins[0].name, "Formulas");
         reopened.fit_all();
         assert!(
-            reopened.minimap_snapshot(140.0 / 100.0).pins.iter().any(|p| p.name == "Formulas"),
+            reopened.minimap_update(140.0 / 100.0, 0).snapshot.unwrap().pins.iter().any(|p| p.name == "Formulas"),
             "bookmark pin stays within minimap extent even after Fit all frames ink elsewhere",
         );
         assert!(reopened.delete_bookmark(0));
@@ -3500,13 +3496,13 @@ mod selection_tests {
         core.set_pen_style(0xD93025, 4.0);
         gesture(&mut core, &[[400.0, 300.0], [700.0, 300.0], [700.0, 500.0]]);
 
-        let above = core.minimap_snapshot(1.4);
+        let above = core.minimap_update(1.4, 0).snapshot.unwrap();
         assert_eq!(above.strokes.len(), 1);
         assert_eq!(above.strokes[0].points.len(), 6, "L-shape polyline keeps all 3 vertices");
         let w_above = above.vp_right - above.vp_left;
 
         core.zoom_at(720.0, 450.0, 1.0 / 1.02);
-        let below_tiny = core.minimap_snapshot(1.4);
+        let below_tiny = core.minimap_update(1.4, 0).snapshot.unwrap();
         assert_eq!(core.view.camera.view_level, -1);
         let w_below_tiny = below_tiny.vp_right - below_tiny.vp_left;
         assert!(
@@ -3518,7 +3514,7 @@ mod selection_tests {
         core.home();
         core.zoom_at(720.0, 450.0, 1.0 / 1.5);
         assert_eq!(core.view.camera.view_level, -1);
-        let out_1_5x = core.minimap_snapshot(1.4);
+        let out_1_5x = core.minimap_update(1.4, 0).snapshot.unwrap();
         let stroke_span_x = out_1_5x.strokes[0].points[2] - out_1_5x.strokes[0].points[0];
         assert!(stroke_span_x > 0.12, "stroke must stay full-scale at -1.5x, got span {stroke_span_x}");
         let vp_w = out_1_5x.vp_right - out_1_5x.vp_left;
@@ -3552,7 +3548,7 @@ mod selection_tests {
             core.view.camera.view_level = view_level;
             core.view.camera.zoom = zoom;
             core.bump_nav();
-            let snap = core.minimap_snapshot(1.4);
+            let snap = core.minimap_update(1.4, 0).snapshot.unwrap();
             assert!(snap.has_ink);
             assert_eq!(
                 snap.strokes.len(),
@@ -3789,7 +3785,7 @@ mod pages_paper_tests {
 
         stroke_points(&mut core, 1, &[[r[0] as f64 - 25.0, 400.0], [r[2] as f64 - 10.0, 400.0]]);
         assert!(!core.can_undo());
-        assert!(!core.minimap_snapshot(1.4).has_ink);
+        assert!(!core.minimap_update(1.4, 0).snapshot.unwrap().has_ink);
 
         let cx = f64::from((r[0] + r[2]) * 0.5);
         let cy = f64::from((r[1] + r[3]) * 0.5);
@@ -4384,7 +4380,7 @@ mod pages_paper_tests {
         assert_eq!(core.list_pages()[0].page_id, red_bm_page_id);
         assert_eq!(core.bookmarks().len(), 1);
 
-        let snap = core.minimap_snapshot(1.4);
+        let snap = core.minimap_update(1.4, 0).snapshot.unwrap();
         assert_eq!(snap.page_rects.len(), 3);
         assert_eq!(snap.pins.len(), 1);
     }

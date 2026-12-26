@@ -947,7 +947,7 @@ void main() {
           final texture = direct.texture!;
           final beforeId = texture.targetId;
           final beforePath = window.actualInkPath;
-          final beforeStrokes = core.minimapSnapshot(aspect: 1).strokes.length;
+          final beforeStrokes = core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length;
 
           final lossWatch = Stopwatch()..start();
           if (beforeId != null) await core.velloDirectClose(target: beforeId);
@@ -973,7 +973,7 @@ void main() {
             }
           }
           final recoveryMs = lossWatch.elapsedMilliseconds;
-          final afterStrokes = core.minimapSnapshot(aspect: 1).strokes.length;
+          final afterStrokes = core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length;
           return {
             'before_target_id': beforeId,
             'after_target_id': texture.targetId,
