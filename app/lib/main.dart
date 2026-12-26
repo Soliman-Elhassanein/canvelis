@@ -147,7 +147,7 @@ void _runCanvasApp({
 }
 
 void startCanvasSession() {
-  const RustEngine().loadBlank();
+  RustEngine().loadBlank();
   runApp(const SpikeApp());
 }
 

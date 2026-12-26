@@ -5,6 +5,7 @@ import '../../src/rust/scene.dart';
 import '../../src/rust/stroke.dart';
 
 bool sameFrame(FrameOut last, FrameOut next) =>
+    next.changed == null &&
     last.mark == next.mark &&
     last.presentationEpoch == next.presentationEpoch &&
     last.viewRevision == next.viewRevision &&
@@ -23,7 +24,9 @@ bool sameFrame(FrameOut last, FrameOut next) =>
     _all(last.pages, next.pages, _samePage) &&
     last.activePageIndex == next.activePageIndex &&
     last.pageCount == next.pageCount &&
-    last.lastPageBottomY == next.lastPageBottomY;
+    last.lastPageBottomY == next.lastPageBottomY &&
+    last.tileList == next.tileList &&
+    last.tilesChangedOnly == next.tilesChangedOnly;
 
 bool _all<T>(List<T> last, List<T> next, bool Function(T last, T next) same) {
   if (last.length != next.length) return false;
@@ -87,7 +90,9 @@ bool _sameEmbed(EmbedFrame last, EmbedFrame next) =>
     last.pageWidth == next.pageWidth &&
     listEquals(last.rect, next.rect) &&
     last.damaged == next.damaged &&
-    last.selected == next.selected;
+    last.selected == next.selected &&
+    last.inkFrom == next.inkFrom &&
+    last.seeThrough == next.seeThrough;
 
 bool _sameWindow(FloatingEmbedOut last, FloatingEmbedOut next) =>
     last.id == next.id &&

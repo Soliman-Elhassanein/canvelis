@@ -12,7 +12,7 @@ import 'scene.dart';
 import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`, `web_picture`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -242,6 +242,9 @@ bool setFloatingEmbedState({required int id, required FloatingState state}) =>
 
 bool reorderEmbed({required int id, required LayerStep step}) =>
     RustLib.instance.api.crateApiReorderEmbed(id: id, step: step);
+
+LayerRoom layerRoom({required int id}) =>
+    RustLib.instance.api.crateApiLayerRoom(id: id);
 
 bool goToEmbed({
   required int id,
@@ -571,10 +574,12 @@ FrameOut frame({
   required double width,
   required double height,
   required BigInt frameIntervalUs,
+  BigInt? held,
 }) => RustLib.instance.api.crateApiFrame(
   width: width,
   height: height,
   frameIntervalUs: frameIntervalUs,
+  held: held,
 );
 
 Future<Uint8List> saveDocument({required List<int> canvasId}) =>
@@ -976,6 +981,41 @@ class CanvasSpaceInfo {
           cover == other.cover;
 }
 
+class ChangedInk {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final bool onlyAdded;
+
+  const ChangedInk({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+    required this.onlyAdded,
+  });
+
+  @override
+  int get hashCode =>
+      left.hashCode ^
+      top.hashCode ^
+      right.hashCode ^
+      bottom.hashCode ^
+      onlyAdded.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChangedInk &&
+          runtimeType == other.runtimeType &&
+          left == other.left &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom &&
+          onlyAdded == other.onlyAdded;
+}
+
 class CheckResult {
   final String name;
   final String depth;
@@ -1166,6 +1206,8 @@ class EmbedFrame {
   final Float32List rect;
   final bool damaged;
   final bool selected;
+  final int? inkFrom;
+  final bool seeThrough;
 
   const EmbedFrame({
     required this.id,
@@ -1177,6 +1219,8 @@ class EmbedFrame {
     required this.rect,
     required this.damaged,
     required this.selected,
+    this.inkFrom,
+    required this.seeThrough,
   });
 
   @override
@@ -1189,7 +1233,9 @@ class EmbedFrame {
       pageWidth.hashCode ^
       rect.hashCode ^
       damaged.hashCode ^
-      selected.hashCode;
+      selected.hashCode ^
+      inkFrom.hashCode ^
+      seeThrough.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1204,7 +1250,9 @@ class EmbedFrame {
           pageWidth == other.pageWidth &&
           rect == other.rect &&
           damaged == other.damaged &&
-          selected == other.selected;
+          selected == other.selected &&
+          inkFrom == other.inkFrom &&
+          seeThrough == other.seeThrough;
 }
 
 enum EmbedKind { image, pdf, web, text }
@@ -1316,6 +1364,9 @@ class FloatingEmbedOut {
 enum FloatingState { open, minimized, closed }
 
 class FrameOut {
+  final BigInt? tileList;
+  final bool tilesChangedOnly;
+  final ChangedInk? changed;
   final InkMark? mark;
   final BigInt? presentationEpoch;
   final int? viewRevision;
@@ -1338,6 +1389,9 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    this.tileList,
+    this.tilesChangedOnly = false,
+    this.changed,
     this.mark,
     this.presentationEpoch,
     this.viewRevision,
@@ -1362,6 +1416,9 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      tileList.hashCode ^
+      tilesChangedOnly.hashCode ^
+      changed.hashCode ^
       mark.hashCode ^
       presentationEpoch.hashCode ^
       viewRevision.hashCode ^
@@ -1388,6 +1445,9 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          tileList == other.tileList &&
+          tilesChangedOnly == other.tilesChangedOnly &&
+          changed == other.changed &&
           mark == other.mark &&
           presentationEpoch == other.presentationEpoch &&
           viewRevision == other.viewRevision &&
@@ -1508,6 +1568,24 @@ class IntakeResult {
           needsDecode == other.needsDecode &&
           sha256 == other.sha256 &&
           cost == other.cost;
+}
+
+class LayerRoom {
+  final bool above;
+  final bool below;
+
+  const LayerRoom({required this.above, required this.below});
+
+  @override
+  int get hashCode => above.hashCode ^ below.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LayerRoom &&
+          runtimeType == other.runtimeType &&
+          above == other.above &&
+          below == other.below;
 }
 
 enum LayerStep { up, down, top, bottom }

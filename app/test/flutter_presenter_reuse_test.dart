@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
@@ -136,9 +138,110 @@ SelectionOut _liftedSelection(BigInt tileId, {BigInt? generation}) => SelectionO
       lifted: [VisibleTile(base: BigInt.one, id: tileId, transform: _id, bounds: _zeroBounds, contentGeneration: generation)],
     );
 
+class _CountedTiles extends ListBase<VisibleTile> {
+  _CountedTiles(this.tile);
+  final VisibleTile tile;
+  int reads = 0;
+
+  @override
+  int get length => 1;
+
+  @override
+  set length(int value) => throw UnsupportedError('fixed');
+
+  @override
+  VisibleTile operator [](int index) {
+    reads++;
+    return tile;
+  }
+
+  @override
+  void operator []=(int index, VisibleTile value) => throw UnsupportedError('fixed');
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+
+  test('held ink is consumed once and unchanged lists skip presenter and texture reads', () async {
+    newCanvas();
+    final engine = RustEngine();
+    engine.frame(120, 120, 8333);
+    pointerDown(id: BigInt.one, x: 20, y: 20, tUs: BigInt.zero);
+    pointerMove(id: BigInt.one, x: 60, y: 60, tUs: BigInt.from(1000));
+    pointerUp(id: BigInt.one, tUs: BigInt.from(2000));
+    final first = engine.frame(120, 120, 8333);
+    expect(first.tiles.single.changedMesh, isNotNull);
+    final clean = engine.frame(120, 120, 8333);
+    expect(clean.tiles.single.changedMesh, isNull);
+    expect(clean.tiles.single.addedMesh, isNull);
+    expect(engine.frame(120, 120, 8333).tiles, same(clean.tiles));
+
+    final texture = VelloTexture(frames: Frames(), core: _DirectTestCore(), transport: _DirectTestTransport())
+      ..orderAllows = true
+      ..viewport = _size;
+    await texture.open();
+    final direct = DirectVelloTiles(Frames())..texture = texture;
+    final presenter = TilePictures(vello: direct, onRetainedAcks: (_) {})..viewport = _size;
+    addTearDown(presenter.dispose);
+    presenter.update(first);
+    final tiles = _CountedTiles(clean.tiles.single);
+    final light = _frame(tiles);
+    presenter.update(light);
+    tiles.reads = 0;
+    presenter.update(light);
+    expect(tiles.reads, 0);
+    final dark = _frame(tiles, paper: _darkPaper);
+    tiles.reads = 0;
+    presenter.update(dark);
+    expect(tiles.reads, greaterThan(0));
+    texture.update(tiles, 1);
+    expect(texture.eligible, isTrue);
+    tiles.reads = 0;
+    texture.update(tiles, 1);
+    expect(tiles.reads, 0);
+    direct.relieve();
+    presenter.update(dark);
+    expect(tiles.reads, greaterThan(0));
+    expect(await _pixelAt(presenter, dark, 40, 40), isNot(_darkPaper.paperColor));
+  });
+
+  test('writing keeps the committed list while the live stroke moves', () async {
+    newCanvas();
+    final engine = RustEngine();
+    engine.frame(120, 120, 8333);
+    final texture = VelloTexture(frames: Frames(), core: _DirectTestCore(), transport: _DirectTestTransport())
+      ..orderAllows = true
+      ..viewport = _size;
+    await texture.open();
+    final direct = DirectVelloTiles(Frames(), fallback: VelloTiles(Frames(), preferGpu: false))..texture = texture;
+    addTearDown(direct.dispose);
+    pointerDown(id: BigInt.one, x: 20, y: 20, tUs: BigInt.zero);
+    pointerMove(id: BigInt.one, x: 60, y: 60, tUs: BigInt.from(1000));
+    pointerUp(id: BigInt.one, tUs: BigInt.from(2000));
+    direct.update(engine.frame(120, 120, 8333).tiles, 1);
+    await pumpEventQueue();
+    final clean = engine.frame(120, 120, 8333);
+    final committed = _CountedTiles(clean.tiles.single);
+    direct.update(committed, 1);
+    committed.reads = 0;
+    pointerDown(id: BigInt.two, x: 25, y: 25, tUs: BigInt.from(3000));
+    for (final x in [45, 65]) {
+      pointerMove(id: BigInt.two, x: x.toDouble(), y: 45, tUs: BigInt.from(4000 + x));
+      final live = engine.frame(120, 120, 8333);
+      expect(live.tiles, same(clean.tiles));
+      direct.update(committed, 1, stroke: VisibleTile(
+        id: VelloTiles.liveId, transform: live.activeTransform!, changedMesh: live.activeMesh,
+        changedStyles: [live.activeStyle!], bounds: _zeroBounds,
+      ));
+      expect(texture.exactCovering, isTrue);
+      expect(committed.reads, 0);
+    }
+    pointerUp(id: BigInt.two, tUs: BigInt.from(5000));
+    final lift = engine.frame(120, 120, 8333);
+    expect(lift.tiles.single.changedMesh, isNotNull);
+    expect(engine.frame(120, 120, 8333).tiles.single.addedMesh, isNull);
+  });
 
   test('lifted drop with changedMesh always re-records mixed triangle runs without stale pixels', () async {
     final presenter = TilePictures()..viewport = _size;

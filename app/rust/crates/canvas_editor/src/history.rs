@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use canvas_model::document::{DocumentBookmark, Page, Space};
 use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
+use canvas_model::order::OrderKey;
 use canvas_model::paper::PaperSpec;
 use canvas_model::scene::Change;
 
@@ -15,10 +16,14 @@ pub enum EmbedChange {
     Removed(Option<u64>, usize, Embed),
     Placed {
         id: u32, before: EmbedPlace, after: EmbedPlace,
+        before_order: OrderKey, after_order: OrderKey,
         before_scene: Option<u64>, after_scene: Option<u64>,
         before_index: usize, after_index: usize,
     },
-    Reordered { id: u32, scene: Option<u64>, from: usize, to: usize },
+    Reordered {
+        id: u32, scene: Option<u64>, from: usize, to: usize,
+        before_order: OrderKey, after_order: OrderKey,
+    },
     Renamed { id: u32, before: String, after: String },
 }
 
@@ -96,6 +101,7 @@ impl Session {
     }
 
     pub(crate) fn apply_undo_action(&mut self, action: &mut UndoAction, forward: bool) {
+        let inserted = matches!(action, UndoAction::PageInserted { .. });
         match action {
             UndoAction::Outside(step) => self.history.outside_steps.push((*step, forward)),
             UndoAction::Edit { strokes, embeds } => {
@@ -129,63 +135,31 @@ impl Session {
                     *default_paper = if forward { after.clone() } else { before.clone() };
                 }
             }
-            UndoAction::PageInserted { index, slot, removed_bookmarks } => {
-                if forward {
-                    let taken = slot.take().expect("slot missing on redo insert");
-                    let at = {
-                        let Space::Pages { pages, .. } = &mut self.document.space else { return; };
-                        let at = (*index).min(pages.len());
-                        pages.insert(at, taken);
-                        at
-                    };
-                    let restored_bm = std::mem::take(removed_bookmarks);
-                    self.restore_bookmarks(&restored_bm);
-                    self.view.active_page_idx = at;
-                    self.frame_page_internal(at, 0, false);
-                } else {
-                    let removed_and_len = {
-                        let Space::Pages { pages, .. } = &mut self.document.space else { return; };
-                        (*index < pages.len()).then(|| (pages.remove(*index), pages.len()))
-                    };
-                    if let Some((removed, new_len)) = removed_and_len {
-                        self.scene_events.push(SceneEvent::PageRemoved(removed.id));
-                        *removed_bookmarks = self.remove_bookmarks_for_page(removed.id);
-                        *slot = Some(removed);
-                        let target = (*index).min(new_len.saturating_sub(1));
-                        self.view.active_page_idx = target;
-                        self.frame_page_internal(target, 0, false);
-                    }
-                }
-            }
-            UndoAction::PageDeleted { index, slot, removed_bookmarks } => {
-                if forward {
-                    let removed_and_len = {
-                        let Space::Pages { pages, .. } = &mut self.document.space else { return; };
-                        (*index < pages.len() && pages.len() > 1)
-                            .then(|| (pages.remove(*index), pages.len()))
-                    };
-                    if let Some((removed, new_len)) = removed_and_len {
-                        self.scene_events.push(SceneEvent::PageRemoved(removed.id));
-                        *removed_bookmarks = self.remove_bookmarks_for_page(removed.id);
-                        *slot = Some(removed);
-                        let target = (*index).min(new_len - 1);
-                        self.view.active_page_idx = target;
-                        self.frame_page_internal(target, 0, false);
-                    }
-                } else {
-                    let restored = slot.take().expect("slot missing on undo delete");
-                    let at = if let Space::Pages { pages, .. } = &mut self.document.space {
-                        let at = (*index).min(pages.len());
-                        pages.insert(at, restored);
-                        at
+            UndoAction::PageInserted { index, slot, removed_bookmarks }
+            | UndoAction::PageDeleted { index, slot, removed_bookmarks } => {
+                let target = if forward == inserted {
+                    let page = slot.take().expect(if forward {
+                        "slot missing on redo insert"
                     } else {
-                        return;
-                    };
-                    let restored_bm = std::mem::take(removed_bookmarks);
-                    self.restore_bookmarks(&restored_bm);
-                    self.view.active_page_idx = at;
-                    self.frame_page_internal(at, 0, false);
-                }
+                        "slot missing on undo delete"
+                    });
+                    let Space::Pages { pages, .. } = &mut self.document.space else { return; };
+                    let at = (*index).min(pages.len());
+                    pages.insert(at, page);
+                    self.restore_bookmarks(&std::mem::take(removed_bookmarks));
+                    at
+                } else {
+                    let Space::Pages { pages, .. } = &mut self.document.space else { return; };
+                    if *index >= pages.len() || (forward && pages.len() == 1) { return; }
+                    let removed = pages.remove(*index);
+                    let target = (*index).min(pages.len().saturating_sub(1));
+                    self.scene_events.push(SceneEvent::PageRemoved(removed.id));
+                    *removed_bookmarks = self.remove_bookmarks_for_page(removed.id);
+                    *slot = Some(removed);
+                    target
+                };
+                self.view.active_page_idx = target;
+                self.frame_page_internal(target, 0, false);
             }
             UndoAction::PageMoved { from, to } => {
                 let (src, dst) = if forward { (*from, *to) } else { (*to, *from) };

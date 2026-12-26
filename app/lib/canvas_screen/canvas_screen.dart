@@ -105,7 +105,7 @@ class CanvasScreen extends StatefulWidget {
 
 class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver {
   static const _quitSaveTimeout = Duration(seconds: 5);
-  static const _rust = RustEngine();
+  final _rust = RustEngine();
   static final _rendererPolicy = RendererPolicy.fromEnvironment();
 
   late final CanvasHost _host;
