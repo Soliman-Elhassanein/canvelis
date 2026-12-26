@@ -213,8 +213,7 @@ type EmbedMarks<'a> = (u64, &'a [u32], Option<([f64; 2], f64, [f64; 2])>);
 fn pinned_frames(
     scene: &Scene,
     assets: &[canvas_model::asset::ImageAsset],
-    camera: &Camera,
-    viewport: [f64; 2],
+    (camera, viewport): (&Camera, [f64; 2]),
     pid: u64,
     marks: EmbedMarks,
     tiles: &[VisibleTile],
@@ -453,7 +452,7 @@ impl Frames {
         if document.space_kind == SpaceKind::Infinite {
             let tiles: Vec<VisibleTile> = plan.scenes.into_iter().flat_map(|scene| scene.tiles).map(VisibleTile::from).collect();
             let patched = self.patches.resolve(0, &document.scene);
-            let pinned_embeds = pinned_frames(&document.scene, &document.assets, &view.camera, view.viewport, 0, marks, &tiles, &patched);
+            let pinned_embeds = pinned_frames(&document.scene, &document.assets, (&view.camera, view.viewport), 0, marks, &tiles, &patched);
             let paper = &document.default_paper;
             let infinite_pattern = (paper.pattern != PaperPattern::Blank)
                 .then(|| infinite_pattern(&view.camera, [width, height], paper.effective_spacing_mm()).into());
@@ -515,7 +514,7 @@ impl Frames {
             let h_px = page.height_mm * PX_PER_MM;
             let tiles: Vec<VisibleTile> = scene_plan.tiles.into_iter().map(VisibleTile::from).collect();
             let patched = self.patches.resolve(page.id, &page.scene);
-            let pinned_embeds = pinned_frames(&page.scene, &document.assets, page_cam, [width, height], page.id, marks, &tiles, &patched);
+            let pinned_embeds = pinned_frames(&page.scene, &document.assets, (page_cam, [width, height]), page.id, marks, &tiles, &patched);
             let screen_bound = |v: f64, fallback: f64| {
                 if v.is_finite() { v.clamp(-1e6, width.max(height) + 1e6) as f32 } else { fallback as f32 }
             };
