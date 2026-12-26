@@ -123,7 +123,7 @@ void main() {
 
   test('after a pen down one finger pans and pen still draws', () {
     final sink = RecordingSink();
-    final input = CanvasInput(sink);
+    final input = CanvasInput(sink, fingerToPan: true);
     input.consume(sample(1, InputKind.down, device: InputDevice.pen));
     input.consume(sample(2, InputKind.up, device: InputDevice.pen));
     sink.calls.clear();

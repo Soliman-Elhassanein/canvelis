@@ -131,9 +131,9 @@ class CanvasFeed {
     if (samples.isNotEmpty) controller.edited();
   }
 
-  void cancel() {
+  void cancel({bool keepPenContact = false}) {
     _queue.takeCutoff();
-    input.cancel();
+    input.cancel(keepPenContact: keepPenContact);
     endQuiet();
   }
 
