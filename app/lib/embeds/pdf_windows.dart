@@ -53,7 +53,7 @@ class PdfWindows {
   final VoidCallback cannotSpeak;
   late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
 
-  late final _shelf = PdfShelf(frames.work, saveFailed: saveFailed, opened: _opened);
+  late final _shelf = PdfShelf(frames.work, memory: images.memory, saveFailed: saveFailed, opened: _opened);
   final _windows = <int, PdfReading>{};
   final _built = <int, PdfWindow>{};
 

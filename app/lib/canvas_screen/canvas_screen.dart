@@ -575,16 +575,21 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   @override
   void didHaveMemoryPressure() {
-    if (_host.pictures case final pictures?) {
-      pictures.vello?.relieve();
-      pictures.composer?.relieve();
-      pictures.relieve();
+    final hidden = !SchedulerBinding.instance.framesEnabled;
+    _feed.memory.relieve(hidden: hidden);
+    if (hidden) {
+      _host.pictures?.relieve();
+      _feed.invalidatePresentation();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final away = state != AppLifecycleState.resumed;
+    if (SchedulerBinding.instance.framesEnabled && _feed.memory.hidden) {
+      _feed.memory.resume();
+      _frames.changed(FrameReason.window);
+    }
     _feed.pause(away: away);
     if (away) {
       _pointers.drain();

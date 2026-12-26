@@ -11,6 +11,10 @@ abstract interface class PictureHolder {
   void letGo(Kept rank, int bytes);
 }
 
+abstract interface class PictureFile implements PictureHolder {
+  int get shownBytes;
+}
+
 class PictureMemory {
   PictureMemory({int? limit}) : _limit = limit ?? _limitWithoutCard, _fixed = limit != null;
 
@@ -23,6 +27,12 @@ class PictureMemory {
   final bool _fixed;
   final _holders = <PictureHolder>{};
   int _limit;
+  bool _hidden = false;
+  bool get hidden => _hidden;
+  final _onResume = <PictureHolder, void Function()>{};
+  final _onWarning = <PictureHolder, void Function()>{};
+
+  int get _files => _holders.whereType<PictureFile>().fold(0, (sum, holder) => sum + holder.shownBytes);
 
   int gpuShare = 0;
   int inkNeed = 0;
@@ -36,17 +46,47 @@ class PictureMemory {
 
   int get _besideGpu => math.max(0, limit - gpuShare);
 
-  int get photoLimit => math.max(limit ~/ 2, _besideGpu - math.min(inkNeed, _besideGpu ~/ 2));
+  int get photoLimit => math.max(0, math.max<int>(limit ~/ 2, _besideGpu - math.min(inkNeed, _besideGpu ~/ 2)) - _files);
 
-  int get inkLimit => math.max(0, _besideGpu - photoNeed);
+  int get inkLimit => math.max(0, _besideGpu - photoNeed - _files);
 
   int get used => _holders.fold(0, (sum, holder) => sum + holder.bytes);
 
-  void join(PictureHolder holder) => _holders.add(holder);
+  void join(PictureHolder holder, {void Function()? onResume, void Function()? onWarning}) {
+    _holders.add(holder);
+    if (onResume != null) _onResume[holder] = onResume;
+    if (onWarning != null) _onWarning[holder] = onWarning;
+  }
 
-  void leave(PictureHolder holder) => _holders.remove(holder);
+  void leave(PictureHolder holder) {
+    _holders.remove(holder);
+    _onResume.remove(holder);
+    _onWarning.remove(holder);
+  }
+
+  void relieve({required bool hidden}) {
+    _hidden = hidden;
+    for (final rank in Kept.values) {
+      if (!hidden && rank == Kept.shown) break;
+      for (final holder in _holders) {
+        holder.letGo(rank, holder.bytes);
+      }
+    }
+    for (final warn in _onWarning.values) {
+      warn();
+    }
+  }
+
+  void resume() {
+    if (!_hidden) return;
+    _hidden = false;
+    for (final resume in _onResume.values) {
+      resume();
+    }
+  }
 
   bool room(int bytes, Kept rank) {
+    if (hidden) return false;
     for (final lower in Kept.values.take(rank.index)) {
       for (final holder in _holders) {
         final over = used + bytes - limit;
