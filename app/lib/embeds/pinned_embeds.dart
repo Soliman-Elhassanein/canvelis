@@ -38,6 +38,7 @@ class PinnedEmbeds extends StatefulWidget {
     required this.accepts,
     required this.controls,
     required this.onResize,
+    required this.onCorner,
     required this.titleOf,
     this.textButton,
     this.barInk,
@@ -57,6 +58,7 @@ class PinnedEmbeds extends StatefulWidget {
   final bool Function(PointerDownEvent event) accepts;
   final Widget Function(Widget child) controls;
   final ResizePinned onResize;
+  final bool Function(EmbedFrame embed, PointerDownEvent event) onCorner;
   final CustomPainter? Function(EmbedFrame embed, Rect bar)? barInk;
   final Widget Function(EmbedFrame)? textButton;
   final EmbedTitle Function(int id, String name) titleOf;
@@ -111,6 +113,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
   void _pullDown(EmbedFrame embed, EmbedCorner corner, PointerDownEvent event) {
     if (_pull != null || !widget.accepts(event)) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
+    if (widget.onCorner(embed, event)) return;
     _pull = _Pull(embed, corner, event.pointer, event.localPosition, widget.onResize);
   }
 

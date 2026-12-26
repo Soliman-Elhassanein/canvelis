@@ -146,6 +146,43 @@ void main() {
     expect(written, 'Hello');
   });
 
+  for (final (words, tool) in [('Hi', LogicalKeyboardKey.keyS), ('A few more words here', LogicalKeyboardKey.keyS)]) {
+    testWidgets('a double press anywhere on "$words" starts typing', (tester) async {
+      await openCanvas(tester);
+      await write(tester, words);
+      await key(tester, tool);
+      final box = onlyText(tester);
+      final area = Rect.fromLTWH(box.rect[0], box.rect[1], box.rect[2], box.rect[3]);
+      for (final (across, down) in [(0.5, 0.5), (0.05, 0.1), (0.95, 0.9), (0.05, 0.9), (0.95, 0.1)]) {
+        await press(tester, outside);
+        await press(tester, outside);
+        await press(tester, Offset(area.left + area.width * across, area.top + area.height * down), times: 2);
+        expect(field, findsOneWidget, reason: 'at $across, $down');
+        await key(tester, LogicalKeyboardKey.escape);
+        await press(tester, Offset(area.left + area.width * across, area.top + area.height * down), times: 2);
+        expect(field, findsOneWidget, reason: 'when selected, at $across, $down');
+      }
+    });
+  }
+
+  testWidgets('typing starts where the words were pressed, past grey marks and line gaps', (tester) async {
+    await openCanvas(tester);
+    const words = '# Title\n\nOne **bold** word\n\n- first\n- second\n\nLast line';
+    await write(tester, words);
+    await key(tester, LogicalKeyboardKey.escape);
+    for (final (part, into) in [('Title', 2), ('One', 0), ('bold', 2), (' word', 3), ('second', 4), ('Last line', 9)]) {
+      await press(tester, outside);
+      await press(tester, outside);
+      final box = onlyText(tester);
+      final layout = laidOut(box);
+      final block = layout.blocks.firstWhere((block) => block.text.contains(part));
+      final at = block.at + block.painter.getOffsetForCaret(TextPosition(offset: block.text.indexOf(part) + into), Rect.zero) +
+          Offset(0, block.painter.height / 2);
+      await press(tester, Offset(box.rect[0], box.rect[1]) + at, times: 2);
+      expect(tester.widget<TextField>(field).controller!.selection, TextSelection.collapsed(offset: words.indexOf(part) + into), reason: part);
+    }
+  });
+
   testWidgets('undo and redo work inside the field while typing', (tester) async {
     await openCanvas(tester);
     await key(tester, LogicalKeyboardKey.keyT);

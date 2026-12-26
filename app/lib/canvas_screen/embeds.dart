@@ -77,6 +77,9 @@ class CanvasEmbeds {
     required this.holdOnCanvas,
     required this.canvasIdHex,
     required this.editText,
+    required this.pasteText,
+    required this.dropText,
+    required this.joinText,
   }) {
     _windows;
   }
@@ -92,7 +95,10 @@ class CanvasEmbeds {
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
   final String? Function() canvasIdHex;
-  final void Function(int id, {Color? paper, Offset? local}) editText;
+  final void Function(int id, {Offset? at, Offset? local, Color? paper}) editText;
+  final void Function(Offset, String) pasteText;
+  final void Function(Offset, String) dropText;
+  final void Function(int id, String text) joinText;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -106,6 +112,7 @@ class CanvasEmbeds {
       _host.controller.selectImages(ids);
       _host.spaceChanged();
     },
+    pasteText: pasteText,
     pastedHere: (
       prepare: preparePaste,
       done: () {
@@ -136,19 +143,32 @@ class CanvasEmbeds {
 
   bool get external => _intake.external;
 
+  bool acceptsDrops = false;
+
   Future<void> findSystemClipboard() async {
     final available = await EmbedClipboard.systemAvailable();
     if (!_host.mounted() || !available) return;
     _intake.external = true;
     _host.frames.changed(FrameReason.tools);
+    try {
+      const engine = MethodChannel('dev.irondash.engine_context');
+      acceptsDrops = await engine.invokeMethod<int>('getEngineHandle') != null;
+      if (_host.mounted() && acceptsDrops) _host.frames.changed(FrameReason.tools);
+    } on MissingPluginException {
+      return;
+    }
   }
-
-  bool get mayPaste => external || _host.controller.canPaste;
 
   Future<bool> canPaste() async {
     final internal = _host.controller.canPaste;
     return internal || (external && await EmbedClipboard.system.canPaste(internal: internal));
   }
+
+  bool mayPaste(PointerDownEvent event) =>
+      (external || _host.controller.canPaste) &&
+      (event.kind != PointerDeviceKind.touch || accepts(event)) &&
+      !_pinned.any((embed) => (embed.kind == EmbedKind.web || embed.kind == EmbedKind.pdf) &&
+          embed.card(_host.feed.viewport!).contains(event.localPosition));
 
   Future<void> paste(Offset? at) =>
       _intake.paste(at != null && actions.area.contains(at)
@@ -320,7 +340,10 @@ class CanvasEmbeds {
     return _websites.renewPictures();
   }
 
-  bool pressTaken(PointerDownEvent event, {required bool alone}) {
+  bool _cornerPressed(EmbedFrame embed, PointerDownEvent event) => embed.text &&
+      pressTaken(event, (_host.stackKey.currentContext!.findRenderObject()! as RenderBox).globalToLocal(event.position), alone: true);
+
+  bool pressTaken(PointerDownEvent event, Offset at, {required bool alone}) {
     final last = _lastPress;
     _lastPress = null;
     final tool = _host.controller;
@@ -331,10 +354,10 @@ class CanvasEmbeds {
       _lastPress = event;
       return false;
     }
-    final embed = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
+    final embed = _pinned.where((embed) => embed.pictureRect.contains(at)).lastOrNull;
     if (embed == null) return false;
     if (embed.text) {
-      editText(embed.id);
+      editText(embed.id, at: at);
       return true;
     }
     if (!embed.pdf) return false;
@@ -425,6 +448,7 @@ class CanvasEmbeds {
       accepts: accepts,
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
+      onCorner: _cornerPressed,
       titleOf: _title,
       textButton: (embed) => _background(embed.id, embed.pageWidth, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
       barInk: _host.pictures?.barInk,
@@ -536,8 +560,15 @@ class CanvasEmbeds {
     onDelete: actions.delete,
   );
 
+  Widget textDrop(int id, Size size) => acceptsDrops
+      ? CanvasDropRegion(images: false, onText: (_, text) => joinText(id, text), area: Offset.zero & size,
+          paletteBounds: () => null, onDrop: _intake.drop)
+      : const SizedBox.shrink();
+
   Widget dropRegion({required bool blocked, required Rect? Function() paletteBounds}) => Positioned.fill(
-    child: CanvasImageDropRegion(
+    child: CanvasDropRegion(
+      images: _intake.acceptsImages,
+      onText: dropText,
       area: blocked || _intake.busy ? Rect.zero : actions.area,
       paletteBounds: paletteBounds,
       onDrop: _intake.drop,
@@ -569,6 +600,7 @@ class CanvasEmbeds {
       webWindow: _websites.window,
       textOf: _host.engine.textEmbed,
       textButton: _background,
+      textDrop: textDrop,
       editText: (id, local) => editText(id, paper: paper, local: local),
       paper: paper,
       typing: typing,

@@ -118,6 +118,7 @@ class FloatingLayer extends StatefulWidget {
     required this.controls,
     this.textOf,
     this.textButton,
+    this.textDrop,
     this.editText,
     this.paper = Colors.white,
     this.typing,
@@ -130,6 +131,7 @@ class FloatingLayer extends StatefulWidget {
   final List<FloatingEmbedOut> embeds;
   final TextEmbed? Function(int id)? textOf;
   final Widget Function(int id, double width, int? color)? textButton;
+  final Widget Function(int id, Size size)? textDrop;
   final void Function(int id, Offset? at)? editText;
   final Color paper;
   final int? typing;
@@ -408,7 +410,8 @@ class FloatingLayerState extends State<FloatingLayer> {
     ),
   );
 
-  Widget _image(FloatingEmbedOut embed, Rect? strip) {
+  Widget _image(FloatingEmbedOut embed, FloatingFit fit) {
+    final strip = fit.strip;
     final text = embed.kind == EmbedKind.text ? widget.textOf?.call(embed.id) : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (strip != null)
@@ -421,7 +424,7 @@ class FloatingLayerState extends State<FloatingLayer> {
         ),
       Expanded(
         key: ValueKey('floating-picture-${embed.id}'),
-        child: text == null ? _picture(embed) : _input(embed, Semantics(
+        child: text == null ? _picture(embed) : Stack(fit: StackFit.expand, children: [_input(embed, Semantics(
           label: '${embed.name}, floating, ${text.text}',
           onTap: () => widget.editText?.call(embed.id, null),
           child: ColoredBox(
@@ -431,7 +434,7 @@ class FloatingLayerState extends State<FloatingLayer> {
               painter: widget.typing == embed.id ? null : _Words(text, embed.pageWidth, widget.paper),
             ),
           ),
-        ), pull: _Pull.words),
+        ), pull: _Pull.words), ?widget.textDrop?.call(embed.id, fit.rect.size)]),
       ),
     ]);
   }
@@ -474,7 +477,7 @@ class FloatingLayerState extends State<FloatingLayer> {
             top: floatingGripHeight,
             right: 0,
             bottom: 0,
-            child: _keyboardTarget(embed.id, _frame(rect, focused, t, !embed.kind.windowed ? _image(embed, fit.strip) : _window(embed, fit)),
+            child: _keyboardTarget(embed.id, _frame(rect, focused, t, !embed.kind.windowed ? _image(embed, fit) : _window(embed, fit)),
                 node: _pictureFocus.putIfAbsent(embed.id, FocusNode.new)),
           ),
           _corner(embed, _Pull.resize, rect.width),
