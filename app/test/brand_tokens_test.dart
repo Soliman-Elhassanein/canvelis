@@ -2,7 +2,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:canvelis/theme/brand.dart';
-import 'package:flutter/painting.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _allowed = {
@@ -65,5 +66,29 @@ void main() {
         test('$label >= 3:1', () => expect(contrast(fg, bg), greaterThanOrEqualTo(3.0)));
       }
     });
+  }
+
+  for (final platform in [TargetPlatform.linux, TargetPlatform.android]) {
+    for (final (name, build, t) in [
+      ('light', CanvelisTheme.light, BrandTokens.light),
+      ('dark', CanvelisTheme.dark, BrandTokens.dark),
+    ]) {
+      test('$name theme defaults on ${platform.name}', () {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          final theme = build();
+          expect(theme.visualDensity, VisualDensity.standard);
+          final iconStyle = theme.iconButtonTheme.style!;
+          expect(iconStyle.minimumSize!.resolve(const {}), const Size(48, 48));
+          expect(iconStyle.foregroundColor!.resolve(const {}), t.ink);
+          expect(theme.dialogTheme.backgroundColor, t.surface);
+          expect(theme.dialogTheme.surfaceTintColor, Colors.transparent);
+          expect(theme.popupMenuTheme.color, t.surface);
+          expect(theme.popupMenuTheme.surfaceTintColor, Colors.transparent);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+    }
   }
 }

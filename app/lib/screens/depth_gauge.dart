@@ -186,7 +186,6 @@ class DepthGauge extends StatelessWidget {
           child: IconButton(
             key: const ValueKey('gauge-minimap-handle'),
             tooltip: minimapOpen ? 'Hide minimap' : 'Show minimap',
-            style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(_button, _button)),
             icon: Icon(minimapOpen ? Icons.map : Icons.map_outlined, color: t.ink, size: 20,
               semanticLabel: minimapOpen ? 'Hide minimap' : 'Show minimap'),
             onPressed: onToggleMinimap,
@@ -206,7 +205,6 @@ class DepthGauge extends StatelessWidget {
           child: IconButton(
             key: const ValueKey('gauge-add-flag'),
             tooltip: 'Add bookmark',
-            style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(_button, _button)),
             icon: Icon(Icons.bookmark_add_outlined, color: t.ink, size: 20, semanticLabel: 'Add bookmark'),
             onPressed: onAddBookmark,
           ),
@@ -219,7 +217,6 @@ class DepthGauge extends StatelessWidget {
             key: const ValueKey('gauge-menu'),
             tooltip: 'View',
             popUpAnimationStyle: AnimationStyle.noAnimation,
-            style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(_button, _button)),
             icon: Icon(Icons.more_horiz, color: t.ink, size: 20, semanticLabel: 'View'),
             onSelected: onAction,
             itemBuilder: (_) => [

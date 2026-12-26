@@ -154,10 +154,6 @@ class _CanvasToastState extends State<CanvasToast> {
                   IconButton(
                     key: const ValueKey('canvas-toast-dismiss'),
                     tooltip: 'Dismiss',
-                    style: IconButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      minimumSize: const Size(48, 48),
-                    ),
                     icon: Icon(
                       Icons.close,
                       size: 18,

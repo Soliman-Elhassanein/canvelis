@@ -59,7 +59,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   final void Function(List<RetainedTileAck>)? onRetainedAcks;
   final EmbedImages embeds;
   final bool _ownsEmbeds;
-  final texts = TextBoxes();
+  late final texts = TextBoxes(memory: embeds.memory);
   final _textImages = <String, ui.Image>{};
   @override
   double pixelRatio = 1;
@@ -1064,7 +1064,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         if (activeTile != null && page.activeTransform != null) paintActive(canvas);
       });
     }
-    final edges = (covers || tiles?.showsFloating == true) && _paintUnderTexture(ink, frame, ratio);
+    final edges = (covers || tiles?.canPaintFloating == true) && _paintUnderTexture(ink, frame, ratio);
     if (tiles != null) {
       if (infinite || covers) paintTiles(ink, committed);
       if (covers && !infinite) _paintCardsPastEdges(frame, ratio);
@@ -1580,6 +1580,14 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   }
 
   void relieve() {
+    for (final image in _damagedImages.values) {
+      image.dispose();
+    }
+    _damagedImages.clear();
+    for (final image in _textImages.values) {
+      image.dispose();
+    }
+    _textImages.clear();
     texts.relieve();
     screenUpload.invalidate();
     _outlineImage?.image.dispose();
@@ -1838,14 +1846,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     composer?.dispose();
     _outlineImage?.image.dispose();
     _outlineImage = null;
-    for (final image in _damagedImages.values) {
-      image.dispose();
-    }
-    _damagedImages.clear();
-    for (final image in _textImages.values) {
-      image.dispose();
-    }
-    _textImages.clear();
     texts.dispose();
     screenUpload.dispose();
     if (_ownsEmbeds) embeds.dispose();

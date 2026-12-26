@@ -534,8 +534,7 @@ class FloatingLayerState extends State<FloatingLayer> {
       bar.top + (2 ~/ columns) * _barHeight, _barHeight, _barHeight);
     Widget button(IconData icon, String tooltip, String label, VoidCallback onPressed, {FocusNode? focus}) => IconButton(
       focusNode: focus,
-      style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48),
-        fixedSize: const Size(48, 48)),
+      style: IconButton.styleFrom(fixedSize: const Size(48, 48)),
       icon: Icon(icon, color: t.ink, semanticLabel: label),
       tooltip: tooltip,
       onPressed: onPressed,

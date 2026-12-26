@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/app/pdf_layout.dart';
+import '../canvas/render/picture_memory.dart';
 import '../canvas/render/vello_scheduler.dart';
 
 const pdfTileSide = 1024;
@@ -21,13 +22,15 @@ Future<ui.Image> pdfAreaImage(Uint8List pixels, PdfRasterArea area) {
   return image.future;
 }
 
-class PdfRasters extends ChangeNotifier {
-  PdfRasters(this._render, this._sizes, this._order, {this.budget = 64 << 20});
+class PdfRasters extends ChangeNotifier implements PictureFile {
+  PdfRasters(this._render, this._sizes, this._order, {required this.memory}) {
+    memory.join(this, onResume: _startWaiting);
+  }
 
   final RenderPdfArea _render;
   final List<PdfPageSize> _sizes;
   final WorkOrder _order;
-  final int budget;
+  final PictureMemory memory;
 
   final _images = <PdfRasterKey, ui.Image>{};
   final _stale = <PdfRasterKey>{};
@@ -35,6 +38,16 @@ class PdfRasters extends ChangeNotifier {
   final _wants = <Object, ({List<PdfRasterKey> inView, List<PdfRasterKey> near})>{};
   late final _work = VelloScheduler<PdfRasterKey>(_order, _draw, maxActive: 1);
   int _bytes = 0;
+  int _making = 0;
+
+  @override
+  int get bytes => _bytes + _making;
+
+  bool _shown(PdfRasterKey key) => _wants.values.any((want) => want.inView.contains(key));
+
+  @override
+  int get shownBytes => _images.entries.where((entry) => _shown(entry.key))
+      .fold(_making, (sum, entry) => sum + entry.value.width * entry.value.height * 4);
   bool _disposed = false;
 
   int heightOf(int page, int width) => math.max(1, (width * _sizes[page].height / _sizes[page].width).round());
@@ -56,7 +69,6 @@ class PdfRasters extends ChangeNotifier {
     if (_disposed) return;
     _wants.remove(owner);
     _startWaiting();
-    _trim();
   }
 
   void _startWaiting() => _work.want(
@@ -64,7 +76,7 @@ class PdfRasters extends ChangeNotifier {
     near: [for (final want in _wants.values) ...want.near.where(_missing)],
   );
 
-  bool _missing(PdfRasterKey key) => !_failed.contains(key) && (!_images.containsKey(key) || _stale.contains(key));
+  bool _missing(PdfRasterKey key) => !memory.hidden && !_failed.contains(key) && (!_images.containsKey(key) || _stale.contains(key));
 
   ui.Image? whole(int page, int width) {
     final exact = _images[wholeKey(page, width)];
@@ -115,8 +127,14 @@ class PdfRasters extends ChangeNotifier {
       final version = _redrawn[key.page];
       try {
         final area = areaOf(key);
-        final image = await pdfAreaImage(await _render(area, wanted: () => !_disposed && _wanted(key)), area);
-        if (_disposed) {
+        final old = _images[key];
+        final extra = area.width * area.height * 4 - (old == null ? 0 : old.width * old.height * 4);
+        final shown = _shown(key);
+        if (!memory.room(extra, shown ? Kept.shown : Kept.near) && !shown) return;
+        _making = extra;
+        final image = await pdfAreaImage(await _render(area, wanted: () => !_disposed && !memory.hidden && _wanted(key)), area);
+        _making = 0;
+        if (_disposed || memory.hidden) {
           image.dispose();
           return;
         }
@@ -124,12 +142,14 @@ class PdfRasters extends ChangeNotifier {
         _images[key] = image;
         _bytes += image.width * image.height * 4;
         if (version != _redrawn[key.page]) _stale.add(key);
-        _trim();
+        memory.room(0, shown ? Kept.shown : Kept.near);
         notifyListeners();
       } catch (error, stack) {
-        if (_disposed || !_wanted(key)) return;
+        if (_disposed || memory.hidden || !_wanted(key)) return;
         log('Drawing a PDF page failed', error: error, stackTrace: stack);
         _failed.add(key);
+      } finally {
+        _making = 0;
       }
     }
   }
@@ -142,16 +162,20 @@ class PdfRasters extends ChangeNotifier {
     image.dispose();
   }
 
-  void _trim() {
+  @override
+  void letGo(Kept rank, int bytes) {
+    final most = _bytes - bytes;
     for (final key in _images.keys.toList()) {
-      if (_bytes <= budget) return;
-      if (!_wanted(key)) _drop(key);
+      if (_bytes <= most) return;
+      final kept = _shown(key) ? Kept.shown : _wanted(key) ? Kept.near : Kept.spare;
+      if (kept == rank) _drop(key);
     }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    memory.leave(this);
     _work.close();
     _wants.clear();
     _images.keys.toList().forEach(_drop);

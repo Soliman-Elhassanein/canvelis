@@ -499,7 +499,7 @@ class VelloComposer implements PictureHolder {
       this.keepFor = 120, PictureMemory? memory})
       : memory = memory ?? PictureMemory(),
         compositor = compositor ?? BridgeCompositor(preferGpu: preferGpu) {
-    this.memory.join(this);
+    this.memory.join(this, onWarning: relieve);
   }
 
   static const Object screen = _Screen();
@@ -612,7 +612,7 @@ class VelloComposer implements PictureHolder {
   int Function(ui.Image) get idOf => _idOf;
 
   void _start() {
-    if (_busy != null || _disposed) return;
+    if (_busy != null || _disposed || memory.hidden) return;
     for (final MapEntry(key: slot, value: view) in _views.entries) {
       if (!view.needed || (_writing && slot != screen)) continue;
       final scene = view.wanted!;
@@ -682,7 +682,7 @@ class VelloComposer implements PictureHolder {
       _leave();
       return;
     }
-    _forget(keep: _wantedImages, olderThan: _clock - keepFor);
+    _forget(keep: memory.hidden ? const {} : _wantedImages, olderThan: _clock - keepFor, limit: memory.hidden ? 0 : null);
     _busy = null;
     final view = _views[slot];
     final current = view != null && _wants(slot, scene);
@@ -718,7 +718,8 @@ class VelloComposer implements PictureHolder {
   void relieve() {
     if (_disposed) return;
     for (final MapEntry(key: slot, value: view) in _views.entries) {
-      if (slot != screen) view.dispose();
+      if (memory.hidden) view.wanted = null;
+      if (memory.hidden || slot != screen) view.dispose();
     }
     _forget(keep: {...?_views[screen]?.wanted?.images.keys, ...?_busy?.$2.images.keys}, limit: 0);
     unawaited(compositor.trim().catchError((Object _) {}));

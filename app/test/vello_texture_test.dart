@@ -2456,6 +2456,21 @@ void main() {
         expect((texture.exactCovering, texture.floatingLayer), (true, null));
       });
 
+      test('a grab of everything keeps the highlighters until the floating image is up', () async {
+        final glow = _ink(2, x: 40, y: 10, color: 0xfff5c518, highlighter: true);
+        await settle(still(tiles: [tile(1), glow]));
+        await settle(still());
+        Future<bool> shows(FrameOut frame) async =>
+            (await colors((c) => presenter.paint(c, frame, pixelRatio: 1, selectionChrome: false), [(45, 15)])).single != paper;
+        expect(await shows(still()), isTrue);
+
+        core.answer = null;
+        final grab = drag(lifted: [tile(1), tile(2, x: 40, y: 10)], tiles: [], dx: 0, view: 1);
+        presenter.update(grab);
+        expect((texture.coversFloating, texture.floatingLayer), (true, null));
+        expect(await shows(grab), isTrue);
+      });
+
       for (final again in [false, true]) {
         test('highlighters stay with the image that shows their pens${again ? ' when grabbed again' : ''}', () async {
           const spots = [(45, 15), (67, 15)];
@@ -2912,6 +2927,34 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(transport.presented.last.width, 120, reason: 'a card with room again gets the picture');
     await texture.dispose();
+  });
+
+  testWidgets('shared pictures keep the main texture until a second warning inside the cooldown', (tester) async {
+    final texture = await opened();
+    texture.show([_ink(1)], 1);
+    await tester.pump();
+    texture.memory.relieve(hidden: false);
+    expect(texture.opened, isTrue);
+    await tester.pump(texture.pressureCooldown);
+    texture.memory.relieve(hidden: false);
+    expect(texture.opened, isTrue);
+    texture.memory.relieve(hidden: false);
+    expect(texture.opened, isFalse);
+    await texture.dispose();
+  });
+
+  testWidgets('shared pictures stay gone after a hidden warning until shown', (tester) async {
+    final texture = await opened();
+    addTearDown(texture.dispose);
+    texture.show([_ink(1)], 1);
+    await tester.pump();
+    texture.memory.relieve(hidden: true);
+    expect(texture.bytes, 0);
+    await tester.pump(texture.pressureCooldown * 2);
+    expect(core.opens, 1);
+    texture.memory.resume();
+    await tester.pump();
+    expect(core.opens, 2);
   });
 
   test('a large card reserves at most half the picture limit', () async {
