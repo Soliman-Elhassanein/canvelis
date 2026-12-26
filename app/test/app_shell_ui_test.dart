@@ -537,7 +537,9 @@ void main() {
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 11);
     await pumpUntilFound(tester, find.text('Pen detected'));
     final switches = tester.widgetList<SwitchListTile>(find.descendant(of: find.byType(Dialog), matching: find.byType(SwitchListTile)));
-    expect(switches, hasLength(2));
+    expect(switches, hasLength(1));
+    expect(switches.single.title, isA<Text>().having((title) => title.data, 'text', 'Palm rejection'));
+    expect(find.byType(OneFingerChoice), findsOneWidget);
     expect(switches.map((tile) => tile.activeThumbColor), everyElement(isNull));
     expect(core.canUndo(), isTrue);
 
