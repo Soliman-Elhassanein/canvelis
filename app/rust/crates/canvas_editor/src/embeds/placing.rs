@@ -47,6 +47,7 @@ impl Session {
 
     pub(crate) fn apply_embed_change(&mut self, change: &EmbedChange, forward: bool) {
         match change {
+            EmbedChange::Outside(step) => self.history.outside_steps.push((*step, forward)),
             EmbedChange::PdfLength { id, window_size, full_height, expand } => {
                 let Some((scene, index)) = self.find_embed(*id) else { return; };
                 let e = &mut self.embed_list_mut(scene)[index];

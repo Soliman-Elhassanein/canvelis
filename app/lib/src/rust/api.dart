@@ -64,6 +64,16 @@ bool setPdfView({
 List<PdfMarkData> pdfMarks({required int id}) =>
     RustLib.instance.api.crateApiPdfMarks(id: id);
 
+BigInt? finishPdfErase({
+  required int id,
+  required List<int> remove,
+  required bool outside,
+}) => RustLib.instance.api.crateApiFinishPdfErase(
+  id: id,
+  remove: remove,
+  outside: outside,
+);
+
 bool changePdfMarks({
   required int id,
   required List<int> remove,

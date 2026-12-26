@@ -4,7 +4,7 @@ use canvas_model::embed::{EmbedContent, EmbedKind, EmbedPlace};
 use canvas_model::pdf::{PageRange, PdfEmbed, PdfLink, PdfMark, PdfView, MAX_PDF_MARKS};
 
 use crate::embeds::{embed_lists, pinned_part};
-use crate::history::{EmbedChange, UndoAction};
+use crate::history::EmbedChange;
 use crate::session::Session;
 
 pub struct MarkChange {
@@ -24,7 +24,28 @@ impl Session {
 
     pub fn change_pdf_marks(&mut self, id: u32, remove: &[u32], add: Vec<PdfMark>) -> bool {
         if !self.embeds_idle() { return false; }
-        let Some(pdf) = self.pdf_mut(id) else { return false; };
+        let Some(change) = self.edit_marks(id, remove, add) else { return false; };
+        self.record_edit(vec![], vec![change]);
+        true
+    }
+
+    pub fn finish_pdf_erase(&mut self, id: u32, remove: &[u32], outside: bool) -> Option<u64> {
+        let strokes = self.interaction.eraser.take_changes();
+        let mut embeds = Vec::new();
+        if !remove.is_empty() {
+            embeds.extend(self.edit_marks(id, remove, vec![]));
+        }
+        let step = outside.then(|| {
+            let (step, change) = self.outside_change();
+            embeds.push(change);
+            step
+        });
+        self.record_edit(strokes, embeds);
+        step
+    }
+
+    fn edit_marks(&mut self, id: u32, remove: &[u32], add: Vec<PdfMark>) -> Option<EmbedChange> {
+        let pdf = self.pdf_mut(id)?;
         let mut removed: Vec<_> = remove.iter()
             .filter_map(|&index| Some((index as usize, pdf.marks.get(index as usize)?.clone())))
             .collect();
@@ -32,12 +53,11 @@ impl Session {
         removed.dedup_by_key(|(index, _)| *index);
         let fits = pdf.marks.len() - removed.len() + add.len() <= MAX_PDF_MARKS;
         if removed.is_empty() && add.is_empty() || !fits || !add.iter().all(|mark| pdf.shows(mark.page) && mark.is_valid()) {
-            return false;
+            return None;
         }
         let change = MarkChange { id, removed, added: add };
         self.apply_mark_change(&change, true);
-        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Marked(change)] });
-        true
+        Some(EmbedChange::Marked(change))
     }
 
     pub(crate) fn apply_mark_change(&mut self, change: &MarkChange, forward: bool) {

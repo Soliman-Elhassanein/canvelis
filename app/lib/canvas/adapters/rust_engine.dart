@@ -209,6 +209,9 @@ class RustEngine implements CanvasEngine {
   @override
   bool keepPdfMarksInCanvas(int id, {required bool stay}) => core.keepPdfMarksInCanvas(id: id, stay: stay);
 
+  int? finishPdfErase(int id, List<int> remove, {required bool outside}) =>
+      core.finishPdfErase(id: id, remove: remove, outside: outside)?.toInt();
+
   @override
   int recordOutsideChange() => core.recordOutsideChange().toInt();
 

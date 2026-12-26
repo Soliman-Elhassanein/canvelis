@@ -571,6 +571,11 @@ pub fn pdf_marks(id: u32) -> Vec<PdfMarkData> {
 }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn finish_pdf_erase(id: u32, remove: Vec<u32>, outside: bool) -> Option<u64> {
+    session().finish_pdf_erase(id, &remove, outside)
+}
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn change_pdf_marks(id: u32, remove: Vec<u32>, add: Vec<PdfMarkData>) -> bool {
     session().change_pdf_marks(id, &remove, add.into_iter().map(PdfMark::from).collect())
 }
