@@ -1,15 +1,28 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { appTests, runSteps } from './gates.mjs';
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
 
-test('GitHub runs every step of the gates and every part of the app tests', () => {
+test('GitHub runs every step of the gates and every app test file exactly once', () => {
   const workflow = read('../.github/workflows/gates.yml');
   const steps = [...read('gates.mjs').matchAll(/\{ name: '([^']+)', cmd:/g)].map((match) => match[1]);
   assert.ok(steps.length > 0);
   for (const step of steps) assert.ok(workflow.includes(`"${step}"`), `${step} is missing from gates.yml`);
 
-  const parts = [...workflow.matchAll(/part: (\d+)\/(\d+)/g)].map((match) => [Number(match[1]), Number(match[2])]);
-  assert.deepEqual(parts, parts.map((_, i) => [i + 1, parts.length]));
+  const parts = [...workflow.matchAll(/"flutter test".*part: (\d+\/\d+)/g)].map((match) => match[1]);
+  assert.deepEqual(parts, parts.map((_, i) => `${i + 1}/${parts.length}`));
+  const files = readdirSync(new URL('../app/test', import.meta.url), { recursive: true })
+    .filter((file) => file.endsWith('_test.dart'));
+  assert.deepEqual(parts.flatMap(appTests).sort(), files.sort());
+});
+
+test('a failed step survives completion of the other steps', async () => {
+  const rows = await runSteps([
+    { name: 'rust core', cmd: 'exit 1' },
+    { name: 'rust lint', cmd: 'exit 0' },
+    { name: 'flutter test', cmd: 'exit 0' },
+  ]);
+  assert.deepEqual(rows.map(({ result }) => result), ['FAIL', 'PASS', 'PASS']);
 });
