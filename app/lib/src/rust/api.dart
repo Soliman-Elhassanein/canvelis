@@ -574,10 +574,12 @@ FrameOut frame({
   required double width,
   required double height,
   required BigInt frameIntervalUs,
+  BigInt? held,
 }) => RustLib.instance.api.crateApiFrame(
   width: width,
   height: height,
   frameIntervalUs: frameIntervalUs,
+  held: held,
 );
 
 Future<Uint8List> saveDocument({required List<int> canvasId}) =>
@@ -1362,6 +1364,8 @@ class FloatingEmbedOut {
 enum FloatingState { open, minimized, closed }
 
 class FrameOut {
+  final BigInt? tileList;
+  final bool tilesChangedOnly;
   final ChangedInk? changed;
   final InkMark? mark;
   final BigInt? presentationEpoch;
@@ -1385,6 +1389,8 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    this.tileList,
+    this.tilesChangedOnly = false,
     this.changed,
     this.mark,
     this.presentationEpoch,
@@ -1410,6 +1416,8 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      tileList.hashCode ^
+      tilesChangedOnly.hashCode ^
       changed.hashCode ^
       mark.hashCode ^
       presentationEpoch.hashCode ^
@@ -1437,6 +1445,8 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          tileList == other.tileList &&
+          tilesChangedOnly == other.tilesChangedOnly &&
           changed == other.changed &&
           mark == other.mark &&
           presentationEpoch == other.presentationEpoch &&

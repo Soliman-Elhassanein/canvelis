@@ -13,12 +13,13 @@ use canvas_model::order::OrderKey;
 use canvas_model::paper::{infinite_pattern, page_camera_for, page_rects, PaperPattern, SpaceKind, PX_PER_MM};
 use canvas_model::scene::{embeds_touch, large_enough, tile_touches_embed, Scene};
 use canvas_model::view::ViewState;
-use canvas_render::{Floating, FrameInput, Scheduler};
+use canvas_render::{Floating, FrameInput, RenderPlan, ScenePlan, Scheduler};
 
 use crate::api::{ChangedInk, EmbedFrame, FloatingEmbedOut, FrameOut, InkMark, PageFrameOut, PaperSpecOut, RestedInk, ScreenPoint, SelectionOut, Stretch};
 use crate::scene::{StyleRun, Transform, VisibleTile};
 use crate::stroke::Mesh;
 
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct FrameRead {
     events: Vec<SceneEvent>,
     presentation_history_epoch: u64,
@@ -299,7 +300,14 @@ type Producer = crate::lock_hooks::Paused<MeshProducer>;
 
 #[derive(Default)]
 pub(crate) struct Frames {
+    #[cfg(test)]
+    planned_tiles: usize,
     scheduler: Scheduler<Producer>,
+    planned: std::sync::Weak<DocumentSnapshot>,
+    lift: Option<(u64, Option<[f64; 2]>)>,
+    layout: Vec<ScenePlan<MeshTile>>,
+    list: Option<u64>,
+    sheets: Vec<(u64, Vec<VisibleTile>)>,
     patches: PatchCache,
     pub(crate) active_mesh: Mesh,
     presentation_scene_epoch: u64,
@@ -339,10 +347,13 @@ impl Frames {
 
     fn catch_up(&mut self, events: &[SceneEvent]) {
         for event in events {
+            self.planned = Default::default();
             match *event {
                 SceneEvent::Replaced => {
                     self.presentation_scene_epoch = self.presentation_scene_epoch.wrapping_add(1);
                     self.scheduler.clear();
+                    self.list = None;
+                    self.sheets.clear();
                     self.patches.clear();
                     self.mark = None;
                 }
@@ -358,21 +369,25 @@ impl Frames {
 
     pub(crate) fn invalidate_tiles(&mut self, read: &FrameRead) {
         self.catch_up(&read.events);
+        self.planned = Default::default();
         self.scheduler.invalidate(&read.input());
     }
 
     pub(crate) fn acknowledge_retained_tiles(&mut self, read: &FrameRead, acks: &[(u64, u64)]) {
         self.catch_up(&read.events);
+        self.planned = Default::default();
         self.scheduler.acknowledge_retained_tiles(acks);
     }
 
     pub(crate) fn defer_meshes(&mut self, read: &FrameRead, tiles: Vec<u64>) {
         self.catch_up(&read.events);
+        self.planned = Default::default();
         self.scheduler.defer(&read.input(), tiles);
     }
 
     pub(crate) fn visible_tiles(&mut self, read: &FrameRead) -> Vec<VisibleTile> {
         self.catch_up(&read.events);
+        self.planned = Default::default();
         self.scheduler.tiles(&read.input()).into_iter().map(VisibleTile::from).collect()
     }
 
@@ -430,15 +445,80 @@ impl Frames {
         place(*id, at)
     }
 
-    pub(crate) fn frame(&mut self, read: FrameRead, frame_interval_us: u64) -> FrameOut {
+    pub(crate) fn frame(&mut self, read: FrameRead, frame_interval_us: u64, held: Option<u64>) -> FrameOut {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         self.catch_up(&read.events);
         if std::mem::replace(&mut self.history_epoch, read.presentation_history_epoch) != read.presentation_history_epoch {
+            self.planned = Default::default();
             self.scheduler.history_stepped();
         }
+        let lift = read.interaction.drag.as_ref().map(|drag| (drag.id, drag.stretch));
+        let reuse = self.planned.as_ptr() == Arc::as_ptr(&read.document) && self.lift == lift
+            && self.shown_view.as_ref().is_some_and(|(camera, size)| camera == &read.view.camera && *size == read.view.viewport);
+        self.lift = lift;
+        let mut plan = if reuse {
+            RenderPlan { scenes: std::mem::take(&mut self.layout), changed: None }
+        } else {
+            self.scheduler.plan(&read.input())
+        };
+        #[cfg(test)]
+        { self.planned_tiles += plan.scenes.iter().map(|s| s.tiles.len()).sum::<usize>(); }
+        let mut frame = self.compose(&read, frame_interval_us, &mut plan, reuse);
+        self.layout = plan.scenes;
+        let partial = held.is_some() && held == self.list;
+        self.list = Some(NEXT.fetch_add(1, Ordering::Relaxed));
+        frame.tile_list = self.list;
+        if reuse {
+            frame.tiles_changed_only = partial;
+            if !partial {
+                frame.tiles.clone_from(&self.sheets[0].1);
+                for (page, (_, tiles)) in frame.pages.iter_mut().zip(&self.sheets[1..]) {
+                    page.tiles.clone_from(tiles);
+                }
+            }
+        } else {
+            self.planned = Arc::downgrade(&read.document);
+            self.send_tiles(&mut frame, partial);
+        }
+        frame
+    }
+
+    fn send_tiles(&mut self, frame: &mut FrameOut, partial: bool) {
+        let sheets = std::iter::once((0, &frame.tiles))
+            .chain(frame.pages.iter().map(|page| (page.page_id, &page.tiles)));
+        frame.tiles_changed_only = partial && self.sheets.len() == frame.pages.len() + 1
+            && sheets.zip(&self.sheets).all(|((page, tiles), (old_page, old))| {
+                page == *old_page && tiles.len() == old.len()
+                    && tiles.iter().zip(old).all(|(a, b)| a.id == b.id && a.transform == b.transform)
+            });
+        self.sheets = std::iter::once((0, &mut frame.tiles))
+            .chain(frame.pages.iter_mut().map(|page| (page.page_id, &mut page.tiles)))
+            .enumerate().map(|(i, (page, tiles))| {
+                if tiles.iter().any(|tile| tile.content_generation.is_none() || tile.cloned_from.is_some()) {
+                    self.planned = Default::default();
+                }
+                let clean = tiles.iter().map(|tile| VisibleTile {
+                    id: tile.id, transform: tile.transform, bounds: tile.bounds.clone(),
+                    content_generation: tile.content_generation, cloned_from: tile.cloned_from, base: tile.base,
+                    changed_mesh: None, changed_styles: None, added_mesh: None, added_styles: None, added_after: None,
+                }).collect();
+                if frame.tiles_changed_only {
+                    let mut old = self.sheets[i].1.iter();
+                    tiles.retain(|tile| {
+                        let before = old.next().unwrap();
+                        tile.content_generation.is_none() || tile.changed_mesh.is_some() || tile.added_mesh.is_some() || tile.added_after.is_some()
+                            || tile.content_generation != before.content_generation || tile.cloned_from != before.cloned_from
+                            || tile.base != before.base || tile.bounds != before.bounds
+                    });
+                }
+                (page, clean)
+            }).collect();
+    }
+
+    fn compose(&mut self, read: &FrameRead, frame_interval_us: u64, plan: &mut RenderPlan<MeshTile>, reuse: bool) -> FrameOut {
         let presentation_epoch = Some(self.presentation_scene_epoch.wrapping_add(read.presentation_history_epoch));
         let view_revision = Some(self.view_revision(&read.view));
         let rested = read.interaction.rested.map(|Rest { at: [x, y], linear: [xx, xy, yx, yy] }| RestedInk { x, y, xx, xy, yx, yy });
-        let plan = self.scheduler.plan(&read.input());
         let changed = plan.changed.map(|area| {
             let [left, top, right, bottom] = area.bounds;
             ChangedInk { left, top, right, bottom, only_added: area.only_added }
@@ -450,9 +530,10 @@ impl Frames {
         let live = interaction.live.as_ref();
 
         if document.space_kind == SpaceKind::Infinite {
-            let tiles: Vec<VisibleTile> = plan.scenes.into_iter().flat_map(|scene| scene.tiles).map(VisibleTile::from).collect();
+            let tiles: Vec<VisibleTile> = plan.scenes.iter_mut().flat_map(|scene| scene.tiles.drain(..)).map(VisibleTile::from).collect();
             let patched = self.patches.resolve(0, &document.scene);
-            let pinned_embeds = pinned_frames(&document.scene, &document.assets, (&view.camera, view.viewport), 0, marks, &tiles, &patched);
+            let pinned_embeds = pinned_frames(&document.scene, &document.assets, (&view.camera, view.viewport), 0, marks,
+                if reuse { &self.sheets[0].1 } else { &tiles }, &patched);
             let paper = &document.default_paper;
             let infinite_pattern = (paper.pattern != PaperPattern::Blank)
                 .then(|| infinite_pattern(&view.camera, [width, height], paper.effective_spacing_mm()).into());
@@ -460,6 +541,8 @@ impl Frames {
                 self.active_stroke_frame(live, &view.camera, width, height, frame_interval_us);
             let selection = self.selection_out(interaction);
             return FrameOut {
+                tile_list: None,
+                tiles_changed_only: false,
                 changed,
                 mark: Some(self.mark(&view.camera, view.viewport)),
                 presentation_epoch,
@@ -506,15 +589,16 @@ impl Frames {
         });
 
         let mut page_entries = Vec::with_capacity(plan.scenes.len());
-        for scene_plan in plan.scenes {
+        for (i, scene_plan) in plan.scenes.iter_mut().enumerate() {
             let page = &pages[scene_plan.index];
             let page_cam = &scene_plan.camera;
             let [tl0, tl1, br0, br1] = scene_plan.screen;
             let w_px = page.width_mm * PX_PER_MM;
             let h_px = page.height_mm * PX_PER_MM;
-            let tiles: Vec<VisibleTile> = scene_plan.tiles.into_iter().map(VisibleTile::from).collect();
+            let tiles: Vec<VisibleTile> = scene_plan.tiles.drain(..).map(VisibleTile::from).collect();
             let patched = self.patches.resolve(page.id, &page.scene);
-            let pinned_embeds = pinned_frames(&page.scene, &document.assets, (page_cam, [width, height]), page.id, marks, &tiles, &patched);
+            let pinned_embeds = pinned_frames(&page.scene, &document.assets, (page_cam, [width, height]), page.id, marks,
+                if reuse { &self.sheets[i + 1].1 } else { &tiles }, &patched);
             let screen_bound = |v: f64, fallback: f64| {
                 if v.is_finite() { v.clamp(-1e6, width.max(height) + 1e6) as f32 } else { fallback as f32 }
             };
@@ -584,6 +668,8 @@ impl Frames {
 
         let selection = self.selection_out(interaction);
         FrameOut {
+            tile_list: None,
+            tiles_changed_only: false,
             changed,
             mark: Some(self.mark(cam, view.viewport)),
             presentation_epoch,
@@ -686,7 +772,7 @@ impl std::ops::DerefMut for Canvas {
 impl Canvas {
     pub(crate) fn frame(&mut self, width: f64, height: f64, frame_interval_us: u64) -> FrameOut {
         let read = FrameRead::for_frame(&mut self.session, width, height);
-        self.frames.frame(read, frame_interval_us)
+        self.frames.frame(read, frame_interval_us, None)
     }
 }
 
@@ -798,6 +884,118 @@ mod tests {
         canvas.pointer_down(id, x0, y0, None, t);
         canvas.pointer_move(id, x1, y1, None, t + 100);
         canvas.pointer_up(id, t + 200);
+    }
+
+    fn next(canvas: &mut Canvas, held: Option<u64>) -> FrameOut {
+        let read = FrameRead::for_frame(&mut canvas.session, W, H);
+        canvas.frames.frame(read, 8_333, held)
+    }
+
+    #[test]
+    fn writing_skips_planning_and_lift_sends_only_the_edited_tile() {
+        let mut canvas = endless();
+        for id in 1..=128 {
+            canvas.infinite_scene_mut().start_fresh_tile();
+            draw_line(&mut canvas, id, 300.0, 300.0, 310.0, 310.0);
+        }
+        let first = next(&mut canvas, None);
+        assert_eq!(first.tiles.len(), 128);
+        canvas.pointer_down(129, 300.0, 300.0, None, 129000);
+        canvas.pointer_move(129, 310.0, 310.0, None, 129100);
+        let writing = next(&mut canvas, first.tile_list);
+        assert!(writing.tiles_changed_only && writing.tiles.is_empty());
+        assert_eq!(canvas.frames.planned_tiles, 128);
+        canvas.pointer_up(129, 129200);
+        let lifted = next(&mut canvas, writing.tile_list);
+        assert!(lifted.tiles_changed_only);
+        assert_eq!(lifted.tiles.len(), 1);
+        assert_eq!(lifted.tiles[0].id, first.tiles.last().unwrap().id);
+        assert!(lifted.tiles[0].changed_mesh.is_some());
+    }
+
+    #[test]
+    fn held_tiles_match_full_plans_through_edits_and_lost_frames() {
+        for mut canvas in [endless(), pages()] {
+            let mut reference = Frames::default();
+            let mut generations = HashMap::new();
+            let mut held = None;
+            let mut lists: Vec<Vec<VisibleTile>> = Vec::new();
+            let mut seed = 174_u64;
+            let mut lifted = false;
+            let mut lost = false;
+            for id in 1..=300 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let x = 400.0 + ((seed >> 32) % 140) as f64;
+                let t = id * 1000;
+                match (seed >> 24) % 12 {
+                    0 => canvas.pan(5.0, -3.0),
+                    1 => canvas.zoom_at(x, 400.0, if seed & 1 == 0 { 1.1 } else { 0.9 }),
+                    2 => canvas.undo(),
+                    3 => {
+                        canvas.set_tool(Tool::EraseStroke);
+                        canvas.pointer_down(id, x, 390.0, None, t);
+                        canvas.pointer_move(id, x, 430.0, None, t + 100);
+                        canvas.pointer_up(id, t + 200);
+                    }
+                    4 => {
+                        canvas.set_tool(Tool::Select);
+                        canvas.set_select_mode(canvas_editor::SelectMode::Rectangle);
+                        canvas.clear_selection();
+                        canvas.pointer_down(id, 320.0, 300.0, None, t);
+                        canvas.pointer_move(id, 650.0, 500.0, None, t + 100);
+                        canvas.pointer_up(id, t + 200);
+                        if let Some(([l, top, r, b], _)) = canvas.selection_box() {
+                            canvas.pointer_down(id, (l + r) / 2.0, (top + b) / 2.0, None, t + 300);
+                            canvas.pointer_move(id, x, 420.0, None, t + 400);
+                        }
+                    }
+                    5 if canvas.space_kind() == SpaceKind::Pages => { canvas.jump_to_page((seed & 1) as u32, 1); }
+                    6..=9 => draw_line(&mut canvas, id, x, 400.0, x + 20.0, 410.0),
+                    _ => {}
+                }
+                let read = FrameRead::for_frame(&mut canvas.session, W, H);
+                lifted |= read.interaction.drag.is_some();
+                reference.planned = Default::default();
+                let full = reference.frame(read.clone(), 8_333, None);
+                let sent = canvas.frames.frame(read, 8_333, held);
+                canvas.pointer_up(id, t + 500);
+                if lost { assert!(!sent.tiles_changed_only); }
+                lost = seed % 7 == 0;
+                if lost { continue; }
+                held = sent.tile_list;
+                let sheets = |frame: FrameOut| std::iter::once(frame.tiles)
+                    .chain(frame.pages.into_iter().map(|page| page.tiles)).collect::<Vec<_>>();
+                if sent.tiles_changed_only {
+                    let updates = sheets(sent);
+                    assert_eq!(lists.len(), updates.len());
+                    for (tiles, changes) in lists.iter_mut().zip(updates) {
+                        for tile in tiles.iter_mut() {
+                            tile.changed_mesh = None;
+                            tile.changed_styles = None;
+                            tile.added_mesh = None;
+                            tile.added_styles = None;
+                            tile.added_after = None;
+                        }
+                        for tile in changes {
+                            let at = tiles.iter().position(|old| old.id == tile.id).unwrap();
+                            tiles[at] = tile;
+                        }
+                    }
+                } else {
+                    lists = sheets(sent);
+                }
+                let mut expected = sheets(full);
+                for (sheet, actual) in expected.iter_mut().zip(&lists) {
+                    for (tile, got) in sheet.iter_mut().zip(actual) {
+                        if let Some(generation) = tile.content_generation {
+                            tile.content_generation = *generations.entry(generation).or_insert(got.content_generation);
+                        }
+                    }
+                }
+                assert_eq!(lists, expected, "step {id}");
+            }
+            assert!(lifted);
+        }
     }
 
     fn ink_from(embeds: &[EmbedFrame], id: u32) -> Option<u32> {

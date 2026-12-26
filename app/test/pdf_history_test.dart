@@ -213,7 +213,7 @@ void main() {
 
   testWidgets('a file opened again gives every PDF of it a new picture', (tester) async {
     final id = _pin(_left);
-    const engine = RustEngine();
+    final engine = RustEngine();
     final images = EmbedImages(engine.imageAssetBytes);
     final windows = PdfWindows(
       engine: engine, controller: CanvasController(engine), images: images, folder: () => '${folder.path}/PDFs', frames: Frames(),
