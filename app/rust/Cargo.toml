@@ -11,6 +11,7 @@ edition = "2021"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
+adblock = { version = "=0.14.0", optional = true, default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 canvas_format = { path = "crates/canvas_format" }
 canvas_editor = { path = "crates/canvas_editor" }
 canvas_export = { path = "crates/canvas_export" }
@@ -34,6 +35,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 canvelis_core = { path = ".", features = ["lock-hooks"] }
 
 [features]
+default = ["blocking"]
+blocking = ["dep:adblock"]
 update-test = []
 lock-hooks = []
 

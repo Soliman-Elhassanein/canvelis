@@ -1,0 +1,7 @@
+cargo:
+  debug:
+    extra_flags: [--no-default-features]
+  profile:
+    extra_flags: [--no-default-features]
+  release:
+    extra_flags: [--no-default-features]

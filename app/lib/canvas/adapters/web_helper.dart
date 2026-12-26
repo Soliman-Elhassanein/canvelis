@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'local_store_io.dart';
 import 'web_page.dart';
+import 'web_blocking.dart';
 
 typedef WebEvent = Map<String, Object?>;
 
@@ -13,7 +14,13 @@ class WebHelper {
       : _program = program ?? '${File(Platform.resolvedExecutable).parent.path}/web/canvelis_web',
         _profile = profile ?? '${dataDirectory()}/web';
 
-  static final shared = WebHelper();
+  static final shared = WebHelper().._followSettings();
+
+  void _followSettings() {
+    if (includesBlocking && supportsBlocking) {
+      webBlocking.addListener(() => tell(0, 'blocking', webBlocking.configuration));
+    }
+  }
 
   static const _startTries = 6;
   static const _tryAgainAfter = Duration(seconds: 1);
@@ -115,7 +122,12 @@ class WebHelper {
       }
     });
     final trouble = await ready.future;
-    if (trouble == null) _process = process;
+    if (trouble == null) {
+      _process = process;
+      if (includesBlocking && supportsBlocking && webBlocking.enabled) {
+        _write(0, 'blocking', webBlocking.configuration);
+      }
+    }
     return trouble;
   }
 

@@ -8,6 +8,7 @@ import 'package:webview_windows/webview_windows.dart';
 import '../canvas/adapters/helper_page.dart';
 import '../canvas/adapters/system_web_page.dart';
 import '../canvas/adapters/web_page.dart';
+import '../canvas/adapters/web_blocking.dart';
 import '../canvas/adapters/windows_web_page.dart';
 import '../canvas/app/web_address.dart';
 import '../theme/brand.dart';
@@ -163,11 +164,12 @@ class _WebBarState extends State<WebBar> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) => ListenableBuilder(
-    listenable: _tab,
+    listenable: includesBlocking && supportsBlocking ? Listenable.merge([_tab, webBlocking]) : _tab,
     builder: (context, _) {
       final page = _tab.page;
       final microphone = _tab.microphoneAllowed && _tab.attended;
-      final room = constraints.maxWidth - 3 * _button - (microphone ? _button : 0);
+      final shield = includesBlocking && supportsBlocking && webBlocking.enabled;
+      final room = constraints.maxWidth - (shield ? 4 : 3) * _button - (microphone ? _button : 0);
       final wide = room >= _roomForBoth;
       final tight = room < _roomForName + _button;
       final back = page != null && page.canGoBack;
@@ -188,6 +190,7 @@ class _WebBarState extends State<WebBar> {
         else
           PdfHeaderButton(Icons.language, 'Change the address', _type, key: const ValueKey('web-address')),
         if (microphone) _MicrophoneButton(tab: _tab),
+        if (includesBlocking && shield) _Shield(Uri.tryParse(page?.currentAddress ?? address)?.host ?? ''),
       ];
       if (widget.title case final title?) {
         return EmbedBar(title: title, named: wide || !_typing, children: controls);
@@ -252,6 +255,35 @@ class _Notice extends StatelessWidget {
             ]),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _Shield extends StatelessWidget {
+  const _Shield(this.host);
+
+  final String host;
+
+  @override
+  Widget build(BuildContext context) {
+    final paused = webBlocking.allows(host);
+    final available = host.isNotEmpty;
+    return MenuAnchor(
+      menuChildren: [
+        TapRegion(
+          groupId: pinnedEmbedGroup,
+          child: MenuItemButton(
+            onPressed: () => webBlocking.toggleHost(host),
+            child: Text(paused ? 'Restore blocking for $host' : 'Turn off blocking for $host'),
+          ),
+        ),
+      ],
+      builder: (context, menu, _) => PdfHeaderButton(
+        available && !paused ? Icons.shield : Icons.shield_outlined,
+        'Website blocking',
+        available ? () => menu.isOpen ? menu.close() : menu.open() : null,
+        selected: menu.isOpen,
       ),
     );
   }

@@ -1,5 +1,6 @@
 import 'package:canvelis/canvas/adapters/helper_page.dart';
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
+import 'package:canvelis/canvas/adapters/web_blocking.dart';
 import 'package:canvelis/canvas/adapters/web_helper.dart';
 import 'package:canvelis/canvas/adapters/web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
@@ -16,6 +17,7 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -218,6 +220,57 @@ void main() {
       addTearDown(tab.dispose);
       await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example'))));
     }
+
+    testWidgets('the shield gives the address its room back when all switches are off', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      try {
+        await show(tester);
+        for (final width in [375.0, 410.0, 820.0, 1280.0]) {
+          tester.view.physicalSize = Size(width, 700);
+          await tester.pump();
+          final address = find.byKey(const ValueKey('web-address'));
+          final room = tester.getSize(address).width;
+          expect(find.byTooltip('Website blocking'), findsNothing);
+          webBlocking.toggle(1);
+          await tester.pump();
+          expect(find.byTooltip('Website blocking'), findsOneWidget);
+          if (width == 410) expect(tester.getSize(address).width, lessThan(room));
+          webBlocking.toggle(1);
+          await tester.pump();
+          expect(find.byTooltip('Website blocking'), findsNothing);
+          expect(tester.getSize(address).width, room);
+        }
+      } finally {
+        if (webBlocking.enabled) webBlocking.toggle(1);
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('the shield follows the current host after a redirect', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      webBlocking.toggle(1);
+      try {
+        await show(tester);
+        await tester.tap(find.text('Open a.example'));
+        await tester.pump();
+        await tester.tap(find.byTooltip('Website blocking'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Turn off blocking for a.example'));
+        await tester.pumpAndSettle();
+        expect(webBlocking.allows('a.example'), isTrue);
+        page.redirect('https://b.example/');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Website blocking'));
+        await tester.pumpAndSettle();
+        expect(find.text('Turn off blocking for b.example'), findsOneWidget);
+      } finally {
+        if (webBlocking.allows('a.example')) webBlocking.toggleHost('a.example');
+        webBlocking.toggle(1);
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
 
     testWidgets('the address shrinks to a button first, then Back and Forward go, and the name stays', (tester) async {
       await show(tester);
