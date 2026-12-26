@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +15,16 @@ import '../screens/hold_to_paste.dart';
 import '../screens/hold_to_straighten.dart';
 import '../src/rust/api.dart' show Tool;
 import 'canvas_host.dart';
+
+class _EraseHold {
+  _EraseHold(this.down, VoidCallback switchTool)
+      : rest = down, timer = Timer(const Duration(milliseconds: 500), switchTool);
+
+  final PointerDownEvent down;
+  final Timer timer;
+  PointerEvent? rest;
+  Tool? previousBrush;
+}
 
 class CanvasPointerInput {
   CanvasPointerInput(
@@ -56,7 +68,35 @@ class CanvasPointerInput {
   bool get grabbing => panning || (_hand && _pointers.handDragging);
   bool get quickSelecting => _pointers.quickSelect != null;
 
+  _EraseHold? _erase;
+
+  bool get temporarilyErasing => _erase?.previousBrush != null;
+
+  void _stopEraseHold({bool restore = true}) {
+    final hold = _erase;
+    if (hold == null) return;
+    hold.timer.cancel();
+    _erase = null;
+    if (restore && hold.previousBrush != null) activate(hold.previousBrush);
+  }
+
+  void otherPointerDown(PointerDownEvent event) {
+    if (_erase?.down.pointer != event.pointer && !_isPalm(event)) _stopEraseHold();
+  }
+
+  bool _isPalm(PointerEvent event) => event.kind == PointerDeviceKind.touch && _host.settings.palmRejection;
+
+  void _switchToEraser() {
+    final hold = _erase!;
+    hold.previousBrush = _tool;
+    _host.feed.cancel(keepPenContact: true);
+    activate(_host.settings.eraserMode.tool);
+    _erase = hold;
+    _pointers.track(hold.rest!);
+  }
+
   void toolChanging() {
+    _stopEraseHold(restore: false);
     cancelHold();
     drain(keepPenContact: true);
     _host.feed
@@ -71,6 +111,7 @@ class CanvasPointerInput {
   void cancelHold() => _hold.cancel();
 
   void drain({bool keepPenContact = false}) {
+    _stopEraseHold();
     _pointers.dropMiddle();
     _host.feed.drain(keepPenContact: keepPenContact);
   }
@@ -107,6 +148,7 @@ class CanvasPointerInput {
   }
 
   void _down(PointerDownEvent event) {
+    if (!_isPalm(event)) _stopEraseHold();
     cancelHold();
     if (pages.owns(event)) return;
     if (pages.takeTouchFor(event) case final first?) _down(first);
@@ -123,7 +165,9 @@ class CanvasPointerInput {
     final alone = !held;
     if (_pointers.hold(event, hand: _hand)) _host.frames.changed(FrameReason.tools);
     _enqueue(event, InputKind.down, nowUs());
-    if (alone && press != CanvasPress.quickSelect) _startLongPress(event);
+    if (press == CanvasPress.quickSelect) return;
+    if (alone || _host.settings.palmRejection) _startEraseHold(event);
+    if (alone) _startLongPress(event);
   }
 
   void hold(PointerEvent event, {required VoidCallback select}) {
@@ -145,6 +189,19 @@ class CanvasPointerInput {
   }
 
   void _move(PointerMoveEvent event) {
+    final hold = _erase;
+    if (hold != null && hold.down.pointer == event.pointer) {
+      if (CanvasPointers.isSecondary(event)) {
+        _stopEraseHold();
+      } else if (!temporarilyErasing) {
+        hold.rest = event;
+        if ((event.localPosition - hold.down.localPosition).distance > HoldToStraighten.slopPx) _stopEraseHold();
+      } else if (hold.rest case final rest?) {
+        if (event.localPosition == rest.localPosition) return;
+        _enqueue(rest, InputKind.down, nowUs());
+        hold.rest = null;
+      }
+    }
     final move = _pointers.move(event, lockPan: _host.input.lockPan, hand: _hand, selectTool: _tool == Tool.select);
     if (move.changed) _host.frames.changed(FrameReason.tools);
     if (!move.follow) return;
@@ -157,9 +214,17 @@ class CanvasPointerInput {
     if (release.changed) _host.frames.changed(FrameReason.tools);
     if (!release.held) return;
     _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, nowUs());
+    if (event.pointer == _erase?.down.pointer) _stopEraseHold();
     if (release.quick) return;
     _hold.track(event);
     if (release.selectHand && !_hand) activate(null);
+  }
+
+  void _startEraseHold(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.stylus && !_hand && (_tool == Tool.draw || _tool == Tool.highlight) &&
+        _host.settings.holdToErase) {
+      _erase = _EraseHold(event, _switchToEraser);
+    }
   }
 
   void _startLongPress(PointerDownEvent event) {
@@ -230,7 +295,10 @@ class CanvasPointerInput {
     ),
   ));
 
-  void dispose() => _pointers.dispose();
+  void dispose() {
+    _stopEraseHold(restore: false);
+    _pointers.dispose();
+  }
 }
 
 class _Areas extends CustomClipper<Path> {
