@@ -449,8 +449,8 @@ class RaisedCards {
         if (!blocked && group.inkFrom < from) {
           for (var t = group.inkFrom; t < from; t++) {
             final tile = tiles[t];
-            if (_tileTouchesBoxes(tile, group.bounds, group.boxes, darkPaper, overlap, inkOf) ||
-                _tileTouchesBoxes(tile, box, [box], darkPaper, overlap, inkOf)) {
+            if (tileTouchesBoxes(tile, group.bounds, group.boxes, darkPaper, overlap, inkOf) ||
+                tileTouchesBoxes(tile, box, [box], darkPaper, overlap, inkOf)) {
               blocked = true;
               break;
             }
@@ -609,7 +609,7 @@ class RaisedCards {
       final tile = tiles[i];
       if (cached.includedTokens.containsKey(tile.id)) continue;
       if (inkOf(tile.id) == null) continue;
-      if (_tileTouchesBoxes(tile, itemBounds, cardBoxes, darkPaper, overlap, inkOf)) {
+      if (tileTouchesBoxes(tile, itemBounds, cardBoxes, darkPaper, overlap, inkOf)) {
         return false;
       }
     }
@@ -629,6 +629,32 @@ class RaisedCards {
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     final includedTokens = <BigInt, Object>{};
+    final hasInk = paintLaterInk(canvas, laterTiles, itemBounds: itemBounds, cardBoxes: cardBoxes,
+        recordedArea: recordedArea, darkPaper: darkPaper, overlap: overlap, inkOf: inkOf, includedTokens: includedTokens);
+    return _InkRecording(
+      picture: recorder.endRecording(),
+      hasInk: hasInk,
+      mark: _frameMark,
+      presentationEpoch: _presentationEpoch,
+      darkPaper: darkPaper,
+      overlap: overlap,
+      recordedArea: recordedArea,
+      includedTokens: includedTokens,
+      pendingChanged: false,
+    );
+  }
+
+  static bool paintLaterInk(
+    ui.Canvas canvas,
+    List<VisibleTile> laterTiles, {
+    required ui.Rect itemBounds,
+    required List<ui.Rect> cardBoxes,
+    required ui.Rect recordedArea,
+    required bool darkPaper,
+    required HighlighterOverlap overlap,
+    required RaisedTileInk? Function(BigInt id) inkOf,
+    Map<BigInt, Object>? includedTokens,
+  }) {
     var hasInk = false;
 
     for (final tile in laterTiles) {
@@ -706,20 +732,10 @@ class RaisedCards {
         }
       }
       if (saved) canvas.restore();
-      if (emittedForTile) includedTokens[tile.id] = tileInk.token;
+      if (emittedForTile) includedTokens?[tile.id] = tileInk.token;
     }
 
-    return _InkRecording(
-      picture: recorder.endRecording(),
-      hasInk: hasInk,
-      mark: _frameMark,
-      presentationEpoch: _presentationEpoch,
-      darkPaper: darkPaper,
-      overlap: overlap,
-      recordedArea: recordedArea,
-      includedTokens: includedTokens,
-      pendingChanged: false,
-    );
+    return hasInk;
   }
 
   static void _drawRecordedInk(ui.Canvas canvas, _InkRecording recording, _Moved moved) {
@@ -764,7 +780,7 @@ class RaisedCards {
     return local.isFinite ? local : null;
   }
 
-  static bool _tileTouchesBoxes(
+  static bool tileTouchesBoxes(
     VisibleTile tile,
     ui.Rect bounds,
     List<ui.Rect> boxes,

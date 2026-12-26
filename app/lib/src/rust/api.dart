@@ -1210,6 +1210,7 @@ class EmbedFrame {
   final bool damaged;
   final bool selected;
   final int? inkFrom;
+  final int? barInkFrom;
   final bool seeThrough;
 
   const EmbedFrame({
@@ -1223,6 +1224,7 @@ class EmbedFrame {
     required this.damaged,
     required this.selected,
     this.inkFrom,
+    this.barInkFrom,
     required this.seeThrough,
   });
 
@@ -1238,6 +1240,7 @@ class EmbedFrame {
       damaged.hashCode ^
       selected.hashCode ^
       inkFrom.hashCode ^
+      barInkFrom.hashCode ^
       seeThrough.hashCode;
 
   @override
@@ -1255,6 +1258,7 @@ class EmbedFrame {
           damaged == other.damaged &&
           selected == other.selected &&
           inkFrom == other.inkFrom &&
+          barInkFrom == other.barInkFrom &&
           seeThrough == other.seeThrough;
 }
 

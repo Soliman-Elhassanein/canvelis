@@ -5878,6 +5878,7 @@ impl SseDecode for crate::api::EmbedFrame {
         let mut var_damaged = <bool>::sse_decode(deserializer);
         let mut var_selected = <bool>::sse_decode(deserializer);
         let mut var_inkFrom = <Option<u32>>::sse_decode(deserializer);
+        let mut var_barInkFrom = <Option<u32>>::sse_decode(deserializer);
         let mut var_seeThrough = <bool>::sse_decode(deserializer);
         return crate::api::EmbedFrame {
             id: var_id,
@@ -5890,6 +5891,7 @@ impl SseDecode for crate::api::EmbedFrame {
             damaged: var_damaged,
             selected: var_selected,
             ink_from: var_inkFrom,
+            bar_ink_from: var_barInkFrom,
             see_through: var_seeThrough,
         };
     }
@@ -9015,6 +9017,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::EmbedFrame {
             self.damaged.into_into_dart().into_dart(),
             self.selected.into_into_dart().into_dart(),
             self.ink_from.into_into_dart().into_dart(),
+            self.bar_ink_from.into_into_dart().into_dart(),
             self.see_through.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -11104,6 +11107,7 @@ impl SseEncode for crate::api::EmbedFrame {
         <bool>::sse_encode(self.damaged, serializer);
         <bool>::sse_encode(self.selected, serializer);
         <Option<u32>>::sse_encode(self.ink_from, serializer);
+        <Option<u32>>::sse_encode(self.bar_ink_from, serializer);
         <bool>::sse_encode(self.see_through, serializer);
     }
 }

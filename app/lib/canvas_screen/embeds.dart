@@ -421,6 +421,7 @@ class CanvasEmbeds {
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
       titleOf: _title,
+      barInk: _host.pictures?.barInk,
       onHold: _holdPinned,
       onSignal: onSignal,
       onTouchpad: onTouchpad,

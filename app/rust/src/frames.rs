@@ -228,12 +228,11 @@ fn pinned_frames(
         if let (true, Some((p, k, d))) = (selected, drag) {
             rect = [p[0] + k * (rect[0] - p[0]) + d[0], p[1] + k * (rect[1] - p[1]) + d[1], rect[2] * k, rect[3] * k];
         }
-        let ink_from = patched.contains(&embed.id).then(|| {
-            while tile_pos < tiles.len() && scene.tiles()[(tiles[tile_pos].id & 0xFFFF_FFFF) as usize].order < embed.order {
-                tile_pos += 1;
-            }
-            tile_pos as u32
-        });
+        while tile_pos < tiles.len() && scene.tiles()[(tiles[tile_pos].id & 0xFFFF_FFFF) as usize].order < embed.order {
+            tile_pos += 1;
+        }
+        let ink_from = patched.contains(&embed.id).then_some(tile_pos as u32);
+        let bar_ink_from = (tile_pos != 0).then_some(tile_pos as u32);
         let see_through = match embed.content.kind() {
             canvas_model::embed::EmbedKind::Text => true,
             canvas_model::embed::EmbedKind::Image if !embed.damaged => embed
@@ -248,6 +247,7 @@ fn pinned_frames(
             page_width: match embed.place { EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. } => window },
             rect: rect.map(|v| v.clamp(-1e30, 1e30) as f32).to_vec(),
             ink_from,
+            bar_ink_from,
             see_through,
         }
     }).collect()

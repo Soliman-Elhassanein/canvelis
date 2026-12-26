@@ -39,6 +39,7 @@ class PinnedEmbeds extends StatefulWidget {
     required this.controls,
     required this.onResize,
     required this.titleOf,
+    this.barInk,
     required this.onHold,
     required this.onSignal,
     required this.onTouchpad,
@@ -55,6 +56,7 @@ class PinnedEmbeds extends StatefulWidget {
   final bool Function(PointerDownEvent event) accepts;
   final Widget Function(Widget child) controls;
   final ResizePinned onResize;
+  final CustomPainter? Function(EmbedFrame embed, Rect bar)? barInk;
   final EmbedTitle Function(int id, String name) titleOf;
   final void Function(int id, PointerEvent event) onHold;
   final void Function(PointerSignalEvent event) onSignal;
@@ -192,15 +194,18 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     rect: bar,
     child: ClipPath(
       clipper: _Uncovered(embed.card(widget.viewport), [for (final card in covering) card], bar.topLeft),
-      child: scaledEmbedBar(bar, TapRegion(
-        groupId: pinnedEmbedGroup,
-        child: Listener(
-          onPointerDown: (_) {
-            if (embed.id != _inUse.id) _inUse.release();
-          },
-          child: Material(child: _barOf(embed)),
-        ),
-      )),
+      child: CustomPaint(
+        foregroundPainter: widget.barInk?.call(embed, bar),
+        child: scaledEmbedBar(bar, TapRegion(
+          groupId: pinnedEmbedGroup,
+          child: Listener(
+            onPointerDown: (_) {
+              if (embed.id != _inUse.id) _inUse.release();
+            },
+            child: Material(child: _barOf(embed)),
+          ),
+        )),
+      ),
     ),
   );
 

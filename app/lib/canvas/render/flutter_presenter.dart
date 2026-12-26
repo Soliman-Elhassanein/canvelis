@@ -1691,6 +1691,45 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
         if (embed.inkFrom != null && !_within(embed.card(viewport).outerRect, _rectOf(page))) embed,
   ];
 
+  CustomPainter? barInk(EmbedFrame embed, ui.Rect bar) {
+    final frame = screenFrame;
+    if (frame == null || !bar.overlaps(ui.Offset.zero & viewport)) return null;
+    final page = frame.pages.where((page) => page.pinnedEmbeds.contains(embed)).firstOrNull;
+    final tiles = page?.tiles ?? frame.tiles;
+    final from = embed.barInkFrom ?? embed.inkFrom ?? 0;
+    final rect = page == null ? null : _rectOf(page);
+    final live = _liveOf(frame);
+    final wet = live != null && live.page == rect && _placedBox((live.transform, live.ink)).overlaps(bar);
+    if (!wet && from >= tiles.length) return null;
+    final paper = page?.paper ?? frame.infinitePaper;
+    final dark = paper != null && isDarkPaper(paper.paperColor);
+    RaisedTileInk? inkOf(BigInt id) {
+      final ink = id == VelloTiles.liveId ? live?.ink : _pictures[id];
+      return ink == null ? null : (token: ink, box: ink.box, inkFor: ink.inkFor);
+    }
+
+    List<core.VisibleTile>? crossing;
+    void include(core.VisibleTile tile) {
+      if (RaisedCards.tileTouchesBoxes(tile, bar, [bar], dark, overlap, inkOf)) (crossing ??= []).add(tile);
+    }
+    for (var i = from; i < tiles.length; i++) {
+      final tile = tiles[i];
+      final bounds = tile.bounds;
+      if (bounds.length == 4 && (bounds[2] < bar.left || bounds[0] > bar.right || bounds[3] < bar.top || bounds[1] > bar.bottom)) continue;
+      include(tile);
+    }
+    if (wet) include(core.VisibleTile(id: VelloTiles.liveId, transform: live.transform, bounds: _noBounds));
+    final shown = crossing;
+    if (shown == null) return null;
+    return _BarInk(bar, (canvas) {
+      void draw(ui.Canvas canvas, bool faint) {
+        RaisedCards.paintLaterInk(canvas, shown, itemBounds: bar, cardBoxes: [bar], recordedArea: bar,
+            darkPaper: dark, overlap: overlap, inkOf: inkOf);
+      }
+      _keepToPage(canvas, frame, rect, draw, past: rect != null && !_within(bar, rect));
+    });
+  }
+
   RaisedTileInk? _raisedInkOf(BigInt id) {
     final retained = _pictureShows.containsKey(id) ? _pictureShows[id] : _pictures[id];
     if (retained == null) return null;
@@ -2130,6 +2169,26 @@ void paintGlow(ui.Canvas canvas, List<Glow> glow) {
     draw((paint) => together(paint) && paint.color == color, (_) => flat);
     canvas.restore();
   }
+}
+
+class _BarInk extends CustomPainter {
+  _BarInk(this.bar, this.draw);
+
+  final ui.Rect bar;
+  final void Function(ui.Canvas) draw;
+
+  @override
+  void paint(ui.Canvas canvas, ui.Size size) {
+    canvas
+      ..save()
+      ..clipRect(ui.Offset.zero & size, doAntiAlias: false)
+      ..translate(-bar.left, -bar.top);
+    draw(canvas);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_BarInk oldDelegate) => true;
 }
 
 class RecordingPainter extends CustomPainter {

@@ -5808,8 +5808,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   EmbedFrame dco_decode_embed_frame(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return EmbedFrame(
       id: dco_decode_u_32(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -5821,7 +5821,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       damaged: dco_decode_bool(arr[7]),
       selected: dco_decode_bool(arr[8]),
       inkFrom: dco_decode_opt_box_autoadd_u_32(arr[9]),
-      seeThrough: dco_decode_bool(arr[10]),
+      barInkFrom: dco_decode_opt_box_autoadd_u_32(arr[10]),
+      seeThrough: dco_decode_bool(arr[11]),
     );
   }
 
@@ -8164,6 +8165,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_damaged = sse_decode_bool(deserializer);
     var var_selected = sse_decode_bool(deserializer);
     var var_inkFrom = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_barInkFrom = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_seeThrough = sse_decode_bool(deserializer);
     return EmbedFrame(
       id: var_id,
@@ -8176,6 +8178,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       damaged: var_damaged,
       selected: var_selected,
       inkFrom: var_inkFrom,
+      barInkFrom: var_barInkFrom,
       seeThrough: var_seeThrough,
     );
   }
@@ -11177,6 +11180,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.damaged, serializer);
     sse_encode_bool(self.selected, serializer);
     sse_encode_opt_box_autoadd_u_32(self.inkFrom, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.barInkFrom, serializer);
     sse_encode_bool(self.seeThrough, serializer);
   }
 
