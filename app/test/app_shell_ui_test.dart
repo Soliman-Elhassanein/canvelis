@@ -400,11 +400,15 @@ void main() {
     await _pumpRealIo(tester);
     await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
     await _pumpRealIo(tester);
+    await tester.tap(find.text('Bottom'));
+    await _pumpRealIo(tester);
     await tester.tap(find.text('Right'));
     await _pumpRealIo(tester);
-    await tester.scrollUntilVisible(find.text('Move the canvas'), 200,
+    await tester.scrollUntilVisible(find.text('One finger'), 200,
         scrollable: find.descendant(of: find.byType(SettingsSheetContent), matching: find.byType(Scrollable)).last);
     await tester.tap(find.text('Palm rejection'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.text('Draw'));
     await _pumpRealIo(tester);
     await tester.tap(find.text('Move the canvas'));
     await _pumpRealIo(tester);
@@ -505,7 +509,10 @@ void main() {
     final result = showPenDetectedDialog(context: tester.element(find.byType(Scaffold)), initialPalmRejection: true);
     await tester.pumpAndSettle();
     expect(tester.widget<OneFingerChoice>(find.byType(OneFingerChoice)).selected, isTrue);
+    await tester.tap(find.text('Move the canvas'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Draw'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Palm rejection'));
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(5, 5));
@@ -540,6 +547,8 @@ void main() {
     await pumpUntilFound(tester, find.text('Pen detected'));
     expect(core.canUndo(), isTrue);
 
+    await tester.tap(find.text('Move the canvas'));
+    await _pumpRealIo(tester);
     await tester.tap(find.text('Draw'));
     await _pumpRealIo(tester);
     await tester.tap(find.text('Done'));
@@ -805,10 +814,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
     await tester.pump();
 
-    await tester.scrollUntilVisible(find.text('Move the canvas'), 200,
+    await tester.scrollUntilVisible(find.text('One finger'), 200,
         scrollable: find.descendant(of: find.byType(SettingsSheetContent), matching: find.byType(Scrollable)).last);
     await tester.tap(find.text('Palm rejection'));
     await tester.pump();
+    await tester.tap(find.text('Move the canvas'));
+    await _pumpRealIo(tester, 8);
     await tester.tap(find.text('Draw'));
     await _pumpRealIo(tester, 8);
 
@@ -897,9 +908,11 @@ void main() {
     await _pumpRealIo(tester);
     await tester.tap(find.byKey(const ValueKey('settings-tab-drawing')));
     await _pumpRealIo(tester);
-    await tester.ensureVisible(find.text('Move the canvas'));
+    await tester.ensureVisible(find.text('One finger'));
     await tester.pump();
     await tester.tap(find.text('Palm rejection'));
+    await _pumpRealIo(tester);
+    await tester.tap(find.text('Draw'));
     await _pumpRealIo(tester);
     await tester.tap(find.text('Move the canvas'));
     await _pumpRealIo(tester);

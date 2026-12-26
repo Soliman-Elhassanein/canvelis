@@ -19,6 +19,7 @@ import '../updates/update_platform.dart';
 import '../updates/update_service.dart';
 import '../updates/update_source.dart' show isTestUpdateSource;
 import 'first_run.dart';
+import 'instant_dropdown.dart';
 
 Future<void> showSettingsSheet({
   required BuildContext context,
@@ -460,25 +461,26 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   }
 
   List<Widget> _drawing(BrandTokens t) {
-    final heading = _heading(t);
-    final activePosition = _settings.effectiveDefaultPosition;
     return [
-      Text('Default tool position', style: heading),
-      const SizedBox(height: 8),
-      ToolPositionSelector(
-        selected: activePosition,
-        onSelected: (pos) => _save(_settings.copyWith(defaultToolPosition: pos)),
+      ChoiceDropdown<ToolPosition>(
+        title: 'Default tool position',
+        values: ToolPosition.values,
+        selected: _settings.effectiveDefaultPosition,
+        label: (position) => switch (position) {
+          ToolPosition.left => 'Left',
+          ToolPosition.right => 'Right',
+          ToolPosition.top => 'Top',
+          ToolPosition.bottom => 'Bottom',
+        },
+        onSelected: (position) => _save(_settings.copyWith(defaultToolPosition: position)),
       ),
-      const SizedBox(height: 24),
-      Text('Default PDF tool', style: heading),
-      Text('Used in every PDF without a tool of its own', style: TextStyle(fontSize: 13, color: t.graphite)),
-      const SizedBox(height: 8),
-      OptionRow<PdfTool>(
+      const SizedBox(height: 16),
+      ChoiceDropdown<PdfTool>(
+        title: 'Default PDF tool',
+        note: 'Used in every PDF without a tool of its own',
         values: PdfTool.values,
         selected: _settings.defaultPdfTool,
         label: (tool) => tool.label,
-        semanticsPrefix: 'Default PDF tool',
-        tooltipPrefix: 'Default PDF tool:',
         onSelected: (tool) => _save(_settings.copyWith(defaultPdfTool: tool)),
       ),
       const SizedBox(height: 20),
@@ -1006,34 +1008,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   }
 }
 
-class ToolPositionSelector extends StatelessWidget {
-  const ToolPositionSelector({
-    super.key,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  final ToolPosition selected;
-  final ValueChanged<ToolPosition> onSelected;
-
-  static String labelFor(ToolPosition position) => switch (position) {
-    ToolPosition.left => 'Left',
-    ToolPosition.right => 'Right',
-    ToolPosition.top => 'Top',
-    ToolPosition.bottom => 'Bottom',
-  };
-
-  @override
-  Widget build(BuildContext context) => OptionRow<ToolPosition>(
-    values: ToolPosition.values,
-    selected: selected,
-    label: labelFor,
-    semanticsPrefix: 'Tool position',
-    tooltipPrefix: 'Place tools on',
-    onSelected: onSelected,
-  );
-}
-
 class OneFingerChoice extends StatelessWidget {
   const OneFingerChoice({super.key, required this.selected, required this.onSelected});
 
@@ -1041,23 +1015,60 @@ class OneFingerChoice extends StatelessWidget {
   final ValueChanged<bool> onSelected;
 
   @override
+  Widget build(BuildContext context) => ChoiceDropdown<bool>(
+    title: 'One finger',
+    note: 'Two fingers always move and zoom',
+    values: const [false, true],
+    selected: selected,
+    label: (pan) => pan ? 'Move the canvas' : 'Draw',
+    onSelected: onSelected,
+  );
+}
+
+class ChoiceDropdown<T> extends StatelessWidget {
+  const ChoiceDropdown({
+    super.key,
+    required this.title,
+    this.note,
+    required this.values,
+    required this.selected,
+    required this.label,
+    required this.onSelected,
+  });
+
+  final String title;
+  final String? note;
+  final List<T> values;
+  final T selected;
+  final String Function(T) label;
+  final ValueChanged<T> onSelected;
+
+  @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('One finger', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink)),
-        Text('Two fingers always move and zoom', style: TextStyle(fontSize: 13, color: t.graphite)),
-        const SizedBox(height: 8),
-        OptionRow<bool>(
-          values: const [false, true],
-          selected: selected,
-          label: (pan) => pan ? 'Move the canvas' : 'Draw',
-          semanticsPrefix: 'One finger',
-          tooltipPrefix: 'One finger:',
-          onSelected: onSelected,
-        ),
+        Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink)),
+        if (note case final note?) Text(note, style: TextStyle(fontSize: 13, color: t.graphite)),
       ],
+    );
+    Widget choice({bool isExpanded = false}) => Semantics(
+      label: title,
+      child: InstantDropdown<T>(
+        isExpanded: isExpanded,
+        value: selected,
+        items: [for (final value in values) DropdownMenuItem(value: value, child: Text(label(value)))],
+        onChanged: (value) => onSelected(value as T),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth < MediaQuery.textScalerOf(context).scale(300)
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [heading, const SizedBox(height: 8), choice(isExpanded: true)],
+            )
+          : Row(children: [Expanded(child: heading), const SizedBox(width: 12), choice()]),
     );
   }
 }

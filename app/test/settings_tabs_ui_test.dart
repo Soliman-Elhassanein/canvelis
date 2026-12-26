@@ -100,14 +100,15 @@ void main() {
       await open(tester, size, CanvelisTheme.light(), onSaved: (settings) => saved.add(settings.defaultPdfTool));
       await tester.tap(tab(SettingsSection.drawing));
       await tester.pumpAndSettle();
-      Semantics row(PdfTool tool) => tester.widget(find.byWidgetPredicate(
-          (widget) => widget is Semantics && widget.properties.label == 'Default PDF tool ${tool.label}'));
-      expect([for (final tool in PdfTool.values) if (row(tool).properties.selected!) tool], [PdfTool.select]);
-      await tester.ensureVisible(find.text('Same as canvas'));
-      await tester.tap(find.text('Same as canvas'));
+      final choice = find.byType(ChoiceDropdown<PdfTool>);
+      Finder shown(PdfTool tool) => find.descendant(of: choice, matching: find.text(tool.label));
+      expect(shown(PdfTool.select), findsOneWidget);
+      await tester.tap(shown(PdfTool.select));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(PdfTool.canvas.label));
       await tester.pumpAndSettle();
       expect(saved, [PdfTool.canvas]);
-      expect(row(PdfTool.canvas).properties.selected, isTrue);
+      expect(shown(PdfTool.canvas), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }
