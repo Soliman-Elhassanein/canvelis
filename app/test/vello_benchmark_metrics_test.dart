@@ -3,9 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
-import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/scene.dart';
-import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../integration_test/vello_benchmark_metrics.dart';
@@ -39,77 +37,12 @@ class _FakeRasterizer implements VelloRasterizer {
       VelloResult(_FakeSurface(gpu: gpu), 0, 0);
 }
 
-class _AdapterCore implements DirectCore {
-  _AdapterCore(this.adapterName);
-  final String adapterName;
-
-  @override
-  Future<VelloDirectTarget> open() async => VelloDirectTarget(
-        id: 1,
-        slots: 2,
-        adapter: adapterName,
-        deviceUuid: Uint8List(16),
-        driverUuid: Uint8List(16),
-        entry: 0,
-        maxSide: 4096,
-        budgetBytes: BigInt.from(64 << 20),
-      );
-
-  @override
-  Future<VelloDirectFrame> render(int target, int generation, List<VelloInkTile> changed, List<BigInt> keep,
-          VelloPicture picture) async =>
-      VelloDirectFrame(status: VelloDirectStatus.ready, slot: 0, generation: generation, width: picture.width, height: picture.height);
-
-  @override
-  VelloDirectStatus discard(int target, int slot, int generation) => VelloDirectStatus.ready;
-
-  @override
-  Future<void> close(int target) async {}
-}
-
-class _FakeTransport implements InkTextureTransport {
-  @override
-  set onFailed(void Function(int target, String reason)? callback) {}
-
-  @override
-  Future<List<int>> open(VelloDirectTarget target) async => [10, 11];
-
-  @override
-  Future<void> present(int target, int slot, int generation,
-      {required List<(int, int)> retire, required List<(int, int)> drop, int? width, int? height}) async {}
-
-  @override
-  Future<void> dropUnused(int target, int slot, int generation) async {}
-
-  @override
-  Future<void> close(int target) async {}
-
-  @override
-  Future<Map<String, Object?>> stats(int target) async => const {};
-}
-
 VisibleTile _squareTile(int id) => VisibleTile(
       id: BigInt.from(id),
-      transform: const Transform(scale: 1, translateX: 0, translateY: 0),
+      transform: unmoved,
       bounds: Float32List.fromList([0, 0, 10, 10]),
-      changedMesh: Mesh(
-        vertices: Float32List(0),
-        indices: Uint32List(0),
-        outlinePoints: Float32List.fromList([0, 0, 10, 0, 10, 10, 0, 10]),
-        outlineCounts: Uint32List.fromList([4]),
-      ),
-      changedStyles: [
-        StyleRun(
-          color: 0xff000000,
-          isHighlighter: false,
-          indexStart: 0,
-          indexCount: 0,
-          outlineStart: 0,
-          outlineCount: 1,
-          outlinePointStart: 0,
-          bounds: Float32List.fromList([0, 0, 10, 10]),
-        ),
-      ],
+      changedMesh: rectMesh(0, 0, 10, 10),
+      changedStyles: [outlineRun(0xff000000, bounds: [0, 0, 10, 10])],
     );
 
 void main() {
@@ -325,8 +258,8 @@ void main() {
   test('VelloTexture records adapter name from DirectCore.open', () async {
     final texture = VelloTexture(
       frames: Frames(),
-      core: _AdapterCore('Intel(R) Graphics (ARL)'),
-      transport: _FakeTransport(),
+      core: FakeDirectCore(adapter: 'Intel(R) Graphics (ARL)'),
+      transport: FakeInkTransport(),
     );
     await texture.open();
     expect(texture.adapter, 'Intel(R) Graphics (ARL)');

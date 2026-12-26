@@ -4,38 +4,19 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
-import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/minimap.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/pump.dart';
+import 'vello_parity.dart';
 
-final _boundary = GlobalKey();
 
 const _clear = Rect.fromLTRB(20, 345, 240, 520);
-
-Future<ByteData> _screen(WidgetTester tester) async {
-  final boundary = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-  final image = await boundary.toImage(pixelRatio: tester.view.devicePixelRatio);
-  final bytes = (await image.toByteData())!;
-  image.dispose();
-  return bytes;
-}
-
-int _channelGap(int a, int b) {
-  var most = 0;
-  for (var shift = 8; shift < 32; shift += 8) {
-    final d = (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs();
-    if (d > most) most = d;
-  }
-  return most;
-}
 
 Future<Map<String, Object?>> _compareToVectors(
   WidgetTester tester,
@@ -48,7 +29,7 @@ Future<Map<String, Object?>> _compareToVectors(
   final ratio = tester.view.devicePixelRatio;
   final width = (size.width * ratio).round();
   final height = (size.height * ratio).round();
-  final shown = await _screen(tester);
+  final shown = await screenPixels(ratio);
   final recorder = ui.PictureRecorder();
   pictures.paint(ui.Canvas(recorder)..scale(ratio), frame, selectionChrome: false);
   final picture = recorder.endRecording();
@@ -62,8 +43,8 @@ Future<Map<String, Object?>> _compareToVectors(
   for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
     for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
       final i = (y * width + x) * 4;
-      final g = _channelGap(shown.getUint32(i), vector.getUint32(i));
-      if (_channelGap(vector.getUint32(i), paper) > 64) {
+      final g = channelGap(shown.getUint32(i), vector.getUint32(i));
+      if (channelGap(vector.getUint32(i), paper) > 64) {
         ink++;
         if (g > 64) far++;
       } else if (g > 64) {
@@ -113,7 +94,7 @@ Future<Map<String, Object?>> _captureMinimap(WidgetTester tester, Size size) asy
   final paper = bytes.getUint32(0);
   var nonPaper = 0;
   for (var i = 0; i < bytes.lengthInBytes; i += 4) {
-    if (_channelGap(bytes.getUint32(i), paper) > 32) nonPaper++;
+    if (channelGap(bytes.getUint32(i), paper) > 32) nonPaper++;
   }
   expect(nonPaper, greaterThan(20), reason: 'minimap surface must paint visible ink and viewport box at $size');
   return {
@@ -224,13 +205,7 @@ void main() {
         }
         core.saveBookmark(name: 'Pin1');
 
-        await tester.pumpWidget(Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(
-            key: _boundary,
-            child: SizedBox.fromSize(size: size, child: const SpikeApp()),
-          ),
-        ));
+        await tester.pumpWidget(appAt(size));
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         await tester.pump();
         CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
@@ -296,7 +271,10 @@ void main() {
         }
         coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 8));
-        expect(texture.covering, isFalse, reason: 'mid-motion edit invalidates transform reuse at $size');
+        expect(texture.covering, isTrue, reason: 'a mid-motion edit keeps the picture at $size');
+        expect(texture.added, isNotEmpty, reason: 'and draws the new ink over it at $size');
+        widthReport['edit_over_picture'] =
+            await _compareToVectors(tester, pictures, painter().frame, size, step: 'edit_over_picture', maxFarFraction: 0.08);
         await waitExact('settled after mid-motion edit');
         widthReport['settled_after_edit'] =
             await _compareToVectors(tester, pictures, painter().frame, size, step: 'settled_after_edit', maxFarFraction: 0.02);

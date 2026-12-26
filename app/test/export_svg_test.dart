@@ -10,34 +10,7 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-PaperSpecOut _paper(PaperPattern pattern, {int color = 0xFFFFFFFF, int? image}) => PaperSpecOut(
-  pattern: pattern,
-  paperColor: color,
-  basePattern: PaperPattern.lined,
-  spacingMm: 8,
-  marginEnabled: false,
-  marginMm: 25,
-  lineColor: 0xFFD6DCE6,
-  imageAssetId: image,
-  imageCoverFit: true,
-);
-
-ExportSheet _sheet(double l, double t, double r, double b, PaperSpecOut paper, {bool edge = false}) =>
-    ExportSheet(left: l, top: t, right: r, bottom: b, widthMm: 210, heightMm: 297, paper: paper, edge: edge);
-
-ExportStroke _triangleRun(int color, int start, int count, {bool highlighter = false, int? sheet, bool overflow = false}) =>
-    ExportStroke(
-      color: color,
-      highlighter: highlighter,
-      sheet: sheet,
-      overflow: overflow,
-      indexStart: start,
-      indexCount: count,
-      outlineStart: 0,
-      outlineCount: 0,
-      outlinePointStart: 0,
-      bounds: Float32List(4),
-    );
+import 'support/export_pages.dart';
 
 ExportStroke _outlineRun(int color, {bool highlighter = false, int? sheet, bool overflow = false}) =>
     ExportStroke(
@@ -52,13 +25,6 @@ ExportStroke _outlineRun(int color, {bool highlighter = false, int? sheet, bool 
       outlinePointStart: 0,
       bounds: Float32List(4),
     );
-
-Mesh _squareTriangles(double x, double y, double size) => Mesh(
-  vertices: Float32List.fromList([x, y, x + size, y, x + size, y + size, x, y + size]),
-  indices: Uint32List.fromList([0, 1, 2, 0, 3, 2]),
-  outlinePoints: Float32List(0),
-  outlineCounts: Uint32List(0),
-);
 
 Mesh _squareOutline(double x, double y, double size) => Mesh(
   vertices: Float32List(0),
@@ -78,25 +44,15 @@ ExportPage _page({
   List<ExportEmbed> embeds = const [],
   Mesh? mesh,
   List<ExportStroke> strokes = const [],
-}) => ExportPage(
-  width: width,
-  height: height,
-  left: left,
-  top: top,
-  desk: desk,
-  infinitePaper: infinite,
-  sheets: sheets,
-  embeds: embeds,
-  mesh: mesh ?? Mesh(vertices: Float32List(0), indices: Uint32List(0), outlinePoints: Float32List(0), outlineCounts: Uint32List(0)),
-  strokes: strokes,
-);
+}) => exportPage(width: width, height: height, left: left, top: top, desk: desk, infinite: infinite, sheets: sheets, embeds: embeds,
+    mesh: mesh, strokes: strokes);
 
 void main() {
   test('pinned SVG image keeps its data URI and size inside the sheet clip', () {
     final png = File('test/fixtures/embeds/clean/transparent.png').readAsBytesSync();
     final svg = utf8.decode(writeSvg(ExportGeometry(
       pages: [
-        _page(width: 100, height: 100, sheets: [_sheet(10, 10, 90, 90, _paper(PaperPattern.blank))],
+        _page(width: 100, height: 100, sheets: [exportSheet(10, 10, 90, 90, exportPaper(PaperPattern.blank))],
           embeds: const [ExportEmbed(assetId: 1, left: 5, top: 20, right: 25, bottom: 35, pageWidth: 20,
             sheet: 0, overflow: true, damaged: false, inkFrom: 0)]),
       ],
@@ -129,7 +85,7 @@ void main() {
             height: 1123,
             left: 0,
             top: 0,
-            sheets: [_sheet(0, 0, 794, 1123, _paper(PaperPattern.lined))],
+            sheets: [exportSheet(0, 0, 794, 1123, exportPaper(PaperPattern.lined))],
             mesh: _squareOutline(100, 120, 40),
             strokes: [_outlineRun(0xFF202020, sheet: 0)],
           ),
@@ -138,9 +94,9 @@ void main() {
             height: 1123,
             left: 0,
             top: 1147,
-            sheets: [_sheet(0, 0, 794, 1123, _paper(PaperPattern.grid))],
-            mesh: _squareTriangles(200, 220, 30),
-            strokes: [_triangleRun(0xFF1A56DB, 0, 6, sheet: 0)],
+            sheets: [exportSheet(0, 0, 794, 1123, exportPaper(PaperPattern.grid))],
+            mesh: squareTriangles(200, 220, 30),
+            strokes: [triangleRun(0xFF1A56DB, 0, 6, sheet: 0)],
           ),
         ],
         droppedDeepInk: 0,
@@ -169,7 +125,7 @@ void main() {
         _page(
           width: 300,
           height: 300,
-          sheets: [_sheet(0, 0, 300, 300, _paper(PaperPattern.blank, color: paper))],
+          sheets: [exportSheet(0, 0, 300, 300, exportPaper(PaperPattern.blank, color: paper))],
           mesh: _squareOutline(10, 10, 100),
           strokes: [_outlineRun(0xFFF5C518, highlighter: true, sheet: 0)],
         ),
@@ -201,7 +157,7 @@ void main() {
             width: 800,
             height: 600,
             desk: 0xFFFFFFFF,
-            sheets: [_sheet(100, 50, 400, 500, _paper(PaperPattern.dotted), edge: true)],
+            sheets: [exportSheet(100, 50, 400, 500, exportPaper(PaperPattern.dotted), edge: true)],
             mesh: _squareOutline(380, 100, 60),
             strokes: [_outlineRun(0xFFAA0000, sheet: 0, overflow: true)],
           ),
@@ -236,13 +192,13 @@ void main() {
             width: 600,
             height: 400,
             infinite: ExportInfinitePaper(
-              paper: _paper(PaperPattern.dotted),
+              paper: exportPaper(PaperPattern.dotted),
               pattern: const InfinitePatternFrame(
                 coarseSpacingPx: 64, fineSpacingPx: 16, fineAlpha: 0.5, phaseXPx: 3, phaseYPx: 5),
             ),
             sheets: [
-              _sheet(10, 10, 200, 200, _paper(PaperPattern.customImage, image: 1)),
-              _sheet(220, 10, 420, 200, _paper(PaperPattern.customImage, image: 2)),
+              exportSheet(10, 10, 200, 200, exportPaper(PaperPattern.customImage, image: 1)),
+              exportSheet(220, 10, 420, 200, exportPaper(PaperPattern.customImage, image: 2)),
             ],
             mesh: _squareOutline(10, 10, 20),
             strokes: [_outlineRun(0xFF202020)],
@@ -322,7 +278,7 @@ void main() {
           width: 200,
           height: 200,
           desk: 0xFFFFFFFF,
-          sheets: [_sheet(20, 20, 100, 180, _paper(PaperPattern.blank), edge: true)],
+          sheets: [exportSheet(20, 20, 100, 180, exportPaper(PaperPattern.blank), edge: true)],
           embeds: const [ExportEmbed(assetId: 1, left: 60, top: 40, right: 140, bottom: 120, pageWidth: 80,
             sheet: 0, overflow: true, damaged: false, inkFrom: 1)],
           mesh: Mesh(

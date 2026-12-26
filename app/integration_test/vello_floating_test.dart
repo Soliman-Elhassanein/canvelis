@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
@@ -8,15 +7,14 @@ import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/embeds/floating_layer.dart' show floatingRectOf;
 import 'package:canvelis/export/export_runner.dart' show screenPng;
-import 'package:canvelis/main.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pictures.dart';
 import '../test/support/pump.dart';
 import 'vello_parity.dart';
 
@@ -24,49 +22,6 @@ final _policy = RendererPolicy.fromEnvironment();
 final _forceCpu = !_policy.composePreferGpu;
 const _requireGpu = bool.fromEnvironment('REQUIRE_GPU');
 final _direct = _policy.directMode;
-final _boundary = GlobalKey();
-
-Future<Uint8List> _png(int width, int height, void Function(ui.Canvas) draw) async {
-  final recorder = ui.PictureRecorder();
-  draw(ui.Canvas(recorder));
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(width, height);
-  final png = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
-  image.dispose();
-  picture.dispose();
-  return png;
-}
-
-Future<Uint8List> _pixels(ui.Picture picture, int width, int height) async {
-  final image = await picture.toImage(width, height);
-  final bytes = (await image.toByteData())!.buffer.asUint8List();
-  image.dispose();
-  picture.dispose();
-  return bytes;
-}
-
-Future<List<int>> _addImages(List<Uint8List> images, (double, double) at) async {
-  final ticket = core.beginAddImages(at: at);
-  final items = <core.IntakeItem>[];
-  for (final bytes in images) {
-    final result = await core.intakeBytes(bytes: bytes, budgetLeft: core.addBudget(ticket: ticket), icc: null);
-    items.add(result.item!);
-  }
-  final outcome = core.addImages(ticket: ticket, items: items);
-  expect(outcome.status, core.AddStatus.added);
-  core.selectEmbeds(ids: []);
-  return outcome.added;
-}
-
-var _t = 0;
-void _stroke(double x0, double y0, double x1, double y1) {
-  final id = BigInt.from(++_t);
-  core.pointerDown(id: id, x: x0, y: y0, tUs: BigInt.from(_t * 20000));
-  for (var i = 1; i <= 4; i++) {
-    core.pointerMove(id: id, x: x0 + (x1 - x0) * i / 4, y: y0 + (y1 - y0) * i / 4, tUs: BigInt.from(_t * 20000 + i * 3000));
-  }
-  core.pointerUp(id: id, tUs: BigInt.from(_t * 20000 + 15000));
-}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -75,32 +30,21 @@ void main() {
   testWidgets(
     'Vello draws floating pictures in the running app, through pinning, moves, sizes and windows',
     (tester) async {
-      final quarters = await _png(64, 64, (c) {
-        for (final (i, color) in [0xFFE53935, 0xFF1E88E5, 0xFF43A047, 0x80FDD835].indexed) {
-          c.drawRect(Rect.fromLTWH(i % 2 * 32, i ~/ 2 * 32, 32, 32), Paint()..color = Color(color));
-        }
-      });
-      final band = await _png(96, 32, (c) {
-        c.drawRect(const Rect.fromLTWH(0, 0, 48, 32), Paint()..color = const Color(0xFF6D4C41));
-        c.drawRect(const Rect.fromLTWH(48, 0, 48, 32), Paint()..color = const Color(0xFF00ACC1));
-      });
+      final quarters = await quartersPng(0x80FDD835);
+      final band = await bandPng();
       for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
         core.newConfiguredCanvas(config: const CanvasSetupDefaults(spaceKind: core.SpaceKind.infinite,
             infiniteZoom: true).toNewCanvasConfig());
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
-        final ids = await _addImages([quarters, band], (size.width / 2, 380));
+        final ids = await addImages([quarters, band], (size.width / 2, 380));
         core.setTool(tool: core.Tool.draw);
         core.setPenStyle(color: 0xff1565c0, widthPx: 3);
         for (var n = 0; n < 12; n++) {
-          _stroke(size.width / 2 - 120, 330 + n * 8, size.width / 2 + 120, 340 + n * 8);
+          inkLine(size.width / 2 - 120, 330 + n * 8, size.width / 2 + 120, 340 + n * 8);
         }
-        await tester.pumpWidget(Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-        ));
-        final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+        await tester.pumpWidget(appAt(size));
         await tester.pump();
-        CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+        CanvasPainter painter() => canvasPainter(tester);
         final pictures = painter().presenter as TilePictures;
         final VelloComposer composer = pictures.composer!;
         final ratio = pictures.pixelRatio;
@@ -140,10 +84,7 @@ void main() {
         Future<void> windowMatches(String step, int id) async {
           final rect = tester.getRect(find.byKey(ValueKey('floating-picture-$id')));
           final embed = painter().frame.floatingEmbeds.firstWhere((e) => e.id == id);
-          final boundary = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-          final shot = await boundary.toImage(pixelRatio: ratio);
-          final screen = (await shot.toByteData())!.buffer.asUint8List();
-          shot.dispose();
+          final screen = (await screenPixels(ratio)).buffer.asUint8List();
           final recorder = ui.PictureRecorder();
           final canvas = ui.Canvas(recorder)
             ..scale(ratio)
@@ -151,7 +92,7 @@ void main() {
             ..drawRect(Offset.zero & rect.size, Paint()..color = const Color(0xFFFFFFFF));
           pictures.embeds.paint(canvas, Offset.zero & rect.size, embed.assetId, damaged: false, pixelRatio: ratio);
           final width = (size.width * ratio).round();
-          final reference = await _pixels(recorder.endRecording(), width, (size.height * ratio).round());
+          final reference = (await picturePixels(recorder.endRecording(), size, ratio)).buffer.asUint8List();
           final inner = rect.deflate(8);
           final controls = [
             for (final mark in [
