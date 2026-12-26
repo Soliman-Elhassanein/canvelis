@@ -1339,8 +1339,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
           if (_placedBox(ink) case final box when !_within(box, page) && box.overlaps(part)) ink,
       ];
       if (past.isEmpty && (inks.isEmpty || page != null && !page.overlaps(part))) continue;
+      final near = [for (final ink in inks) if (_placedBox(ink).overlaps(part.inflate(2 / ratio))) ink];
       _keepToPage(canvas, frame, page, past: past.isNotEmpty, (canvas, faint) {
-        rendered |= _paintPart(canvas, part, faint ? past : inks, dark, ratio);
+        rendered |= _paintPart(canvas, part, faint ? past : near, dark, ratio);
       });
     }
     return rendered;
