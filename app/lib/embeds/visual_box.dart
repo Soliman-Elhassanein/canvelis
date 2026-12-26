@@ -67,16 +67,20 @@ class VisualBox extends StatelessWidget {
       return _Code(windows: windows, corner: corner, save: (code) => windows.save(id, code));
     }
     if (Platform.isLinux && windows.engine.visual(id)?.$1 == '') {
-      if (windows.prompt?.target == id && windows.prompt!.waiting) {
-        return const Center(child: Text('Your visual comes here'));
-      }
-      return Center(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.auto_awesome, size: 30),
-        const SizedBox(height: 10),
-        const Text('Say what you want below,\nor bring your own code.', textAlign: TextAlign.center),
-        const SizedBox(height: 10),
-        OutlinedButton.icon(onPressed: () => windows.edit(id), icon: const Icon(Icons.content_paste), label: const Text('Paste code')),
-      ])));
+      return LayoutBuilder(builder: (_, room) {
+        windows.layout(id, room.biggest);
+        final draft = windows.prompt;
+        if (draft != null && draft.target == id && draft.waiting) {
+          return Center(child: Text(draft.fixing ? 'Fixing the answer…' : 'Working on your visual…'));
+        }
+        return Center(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.auto_awesome, size: 30),
+          const SizedBox(height: 10),
+          const Text('Say what you want below,\nor bring your own code.', textAlign: TextAlign.center),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(onPressed: () => windows.edit(id), icon: const Icon(Icons.content_paste), label: const Text('Paste code')),
+        ])));
+      });
     }
     final page = active ? windows.page : null;
     final ask = active && windows.asking;

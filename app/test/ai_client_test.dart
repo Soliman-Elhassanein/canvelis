@@ -57,10 +57,258 @@ void main() {
     }
   });
 
+  for (final request in [chat, const VisualRequest('red')]) {
+    final claude = request.service == AiService.claude;
+    final thinking = claude
+        ? frame({
+            'type': 'content_block_delta',
+            'delta': {'type': 'thinking_delta', 'thinking': 'thinking'},
+          })
+        : [
+                {'reasoning': 'thinking', 'content': ''},
+                {'reasoning_content': 'thinking'},
+              ]
+              .map(
+                (delta) => frame({
+                  'choices': [
+                    {'delta': delta},
+                  ],
+                }),
+              )
+              .join();
+
+    test('${request.service} accepts a long page after thinking', () async {
+      final page = '<html>${' abc' * 25000}</html>';
+      handle = (req) async {
+        final response = req.response..bufferOutput = false;
+        if (claude) {
+          response.write(
+            frame({
+              'type': 'message_start',
+              'message': {
+                'usage': {'input_tokens': 10},
+              },
+            }),
+          );
+        }
+        response.write(': working\n\n$thinking' * 100);
+        await response.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        response.write(
+          claude
+              ? [
+                  {
+                    'type': 'content_block_delta',
+                    'delta': {'type': 'text_delta', 'text': page},
+                  },
+                  {
+                    'type': 'message_delta',
+                    'delta': {'stop_reason': 'end_turn'},
+                    'usage': {'output_tokens': 30000},
+                  },
+                  {'type': 'message_stop'},
+                ].map(frame).join()
+              : chunk(page, finish: 'stop') +
+                    frame({
+                      'choices': [],
+                      'usage': {'prompt_tokens': 10, 'completion_tokens': 30000},
+                    }) +
+                    done,
+        );
+      };
+      final events = await send(request).toList();
+      final answer = events.last as VisualAnswer;
+      expect((answer.code, answer.outputTokens), (page, 30000));
+      expect((events.first as VisualProgress).tokens, greaterThan(0));
+    });
+
+    test('${request.service} cancels during thinking', () async {
+      final started = Completer<void>();
+      final closed = Completer<void>();
+      handle = (req) async {
+        final socket = await req.response.detachSocket(writeHeaders: false);
+        socket.write('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n$thinking');
+        await socket.flush();
+        started.complete();
+        await socket.drain<void>();
+        socket.destroy();
+        closed.complete();
+      };
+      final subscription = send(request).listen((_) => fail('No page yet'));
+      await started.future;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await subscription.cancel();
+      await closed.future.timeout(const Duration(seconds: 2));
+    });
+  }
+
+  for (final request in [
+    const VisualRequest('red', code: html),
+    const VisualRequest('red', code: html, service: AiService.openRouter, model: 'test'),
+  ]) {
+    final claude = request.service == AiService.claude;
+    String reply(String text, {bool cut = false}) => claude
+        ? [
+            {
+              'type': 'message_start',
+              'message': {
+                'usage': {'input_tokens': 100},
+              },
+            },
+            {
+              'type': 'content_block_delta',
+              'delta': {'type': 'text_delta', 'text': text},
+            },
+            {
+              'type': 'message_delta',
+              'delta': {'stop_reason': cut ? 'max_tokens' : 'end_turn'},
+              'usage': {'output_tokens': 20},
+            },
+            {'type': 'message_stop'},
+          ].map(frame).join()
+        : chunk(text, finish: cut ? 'length' : 'stop') +
+              frame({
+                'choices': [],
+                'usage': {'prompt_tokens': 100, 'completion_tokens': 20, 'cost': 0.012},
+              }) +
+              done;
+
+    test('${request.service} repairs a cutoff once and adds both charges', () async {
+      const partial = '<html>unfinished';
+      late List original;
+      handle = (req) async {
+        final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+        final messages = body['messages'] as List;
+        if (hits == 1) {
+          original = messages;
+          req.response.add(utf8.encode(reply(partial, cut: true)));
+        } else {
+          expect(messages, [
+            ...original,
+            {'role': 'assistant', 'content': partial},
+            {'role': 'user', 'content': 'The answer was cut short. Return one complete, shorter HTML page.'},
+          ]);
+          expect(jsonEncode(body), isNot(contains(secret)));
+          req.response.add(utf8.encode(reply(html)));
+        }
+      };
+      final answer = await send(request).last as VisualAnswer;
+      expect(hits, 2);
+      expect(answer.code, html);
+      expect(answer.dollars, closeTo(claude ? .0016 : .024, .000001));
+    });
+
+    test('${request.service} sends only the page and its load error for repair', () async {
+      const bad = '<html>bad</html>';
+      handle = (req) async {
+        final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+        if (hits == 2) {
+          final messages = body['messages'] as List;
+          expect(messages[messages.length - 2], {'role': 'assistant', 'content': bad});
+          expect(messages.last['content'], contains('ReferenceError: missing'));
+        }
+        req.response.add(utf8.encode(reply(hits == 1 ? bad : html)));
+      };
+      final events = await client
+          .generate(
+            request,
+            address: address,
+            checkPage: (code) async => code == bad ? 'ReferenceError: missing' : null,
+          )
+          .toList();
+      expect(events.whereType<VisualFixing>(), hasLength(1));
+      expect((events.last as VisualAnswer).code, html);
+      expect(hits, 2);
+    });
+
+    test('${request.service} Stop during repair closes the second stream', () async {
+      final closed = Completer<void>();
+      handle = (req) async {
+        if (hits == 1) {
+          req.response.write(reply('no page'));
+          return;
+        }
+        final socket = await req.response.detachSocket(writeHeaders: false);
+        final piece = claude
+            ? frame({
+                'type': 'content_block_delta',
+                'delta': {'type': 'text_delta', 'text': '<html>'},
+              })
+            : chunk('<html>');
+        socket.write('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n$piece');
+        await socket.drain<void>();
+        socket.destroy();
+        closed.complete();
+      };
+      await send(request).skipWhile((event) => event is! VisualFixing).skip(1).first;
+      await closed.future.timeout(const Duration(seconds: 2));
+      expect(hits, 2);
+    });
+
+    test('${request.service} stops after the second bad answer', () async {
+      handle = (req) => req.response.add(utf8.encode(reply(hits == 1 ? 'missing' : '<html>')));
+      await expectLater(send(request).last, throwsA(AiFault.incomplete));
+      expect(hits, 2);
+    });
+  }
+
+  test('repair excludes reasoning and raw events and keeps missing costs unknown', () async {
+    handle = (req) async {
+      final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+      if (hits == 1) {
+        req.response.write(
+          frame({
+            'choices': [
+              {
+                'delta': {'reasoning': 'private', 'content': 'failed'},
+              },
+            ],
+          }),
+        );
+        req.response.write('data: unreadable\n\n');
+      } else {
+        expect(jsonEncode(body), isNot(contains('private')));
+        expect(jsonEncode(body), isNot(contains('unreadable')));
+        expect((body['messages'] as List)[2], {'role': 'assistant', 'content': 'failed'});
+        req.response.add(
+          utf8.encode(
+            chunk(html, finish: 'stop') +
+                frame({
+                  'choices': [],
+                  'usage': {'prompt_tokens': 1, 'completion_tokens': 2, 'cost': .01},
+                }) +
+                done,
+          ),
+        );
+      }
+    };
+    final answer = await send(const VisualRequest('red', service: AiService.openRouter)).last as VisualAnswer;
+    expect(answer.dollars, isNull);
+    expect(hits, 2);
+  });
+
+  test('repair never sends a key echoed in a script error', () async {
+    handle = (req) => req.response.add(utf8.encode(chunk(html, finish: 'stop') + done));
+    final result = client.generate(chat, address: address, key: secret, checkPage: (_) async => secret);
+    await expectLater(result.last, throwsA(AiFault.malformed));
+    expect(hits, 1);
+  });
+
+  test('repair skips a provider error even after partial text', () async {
+    handle = (req) => req.response.write(
+      chunk('partial') +
+          frame({
+            'error': {'message': secret},
+          }),
+    );
+    await expectLater(send().last, throwsA(AiFault.malformed));
+    expect(hits, 1);
+  });
+
   test('Claude sends only rules, words and existing code, and accounts for cumulative usage', () async {
     const request = VisualRequest('red', code: html);
-    expect(request.maximumDollars, 0.33);
-    expect(VisualRequest('a' * 30000).maximumDollars, greaterThan(0.33));
+    expect(request.maximumDollars, 1.29);
+    expect(VisualRequest('a' * 30000).maximumDollars, greaterThan(1.29));
     handle = (req) async {
       expect(req.uri.path, '/v1/messages');
       expect(req.headers.value('x-api-key'), secret);
@@ -69,7 +317,7 @@ void main() {
         'model': 'claude-opus-5-6',
         'system': visualRules,
         'stream': true,
-        'max_tokens': 16000,
+        'max_tokens': 64000,
         'messages': [
           {'role': 'user', 'content': 'red\n\nCurrent HTML:\n$html'},
         ],
@@ -110,7 +358,6 @@ void main() {
       expect(jsonDecode(await utf8.decoder.bind(req).join()), {
         'model': 'test',
         'stream': true,
-        'max_completion_tokens': 16000,
         'stream_options': {'include_usage': true},
         'messages': [
           {'role': 'system', 'content': visualRules},
@@ -132,6 +379,7 @@ void main() {
     final answer = await send().last as VisualAnswer;
     expect((answer.code, answer.inputTokens, answer.outputTokens, answer.dollars), (html, 4, 5, null));
     expect(chat.maximumDollars, isNull);
+    expect(const VisualRequest('red', service: AiService.openAI, model: 'gpt-4.1-mini').maximumDollars, isNull);
   });
 
   test('OpenRouter supplies cost', () async {
@@ -196,6 +444,7 @@ void main() {
     test('rejects $fault ${body.length}', () async {
       handle = (req) => req.response.add(utf8.encode(body + done));
       await expectLater(send().last, throwsA(same(fault)));
+      expect(hits, fault == AiFault.refused || fault == AiFault.empty || body.contains(secret) ? 1 : 2);
     });
   }
 
@@ -299,11 +548,13 @@ void main() {
   test('echoed credentials cannot reach a visual', () async {
     handle = (req) => req.response.write(chunk('<html>$secret</html>', finish: 'stop') + done);
     await expectLater(send().last, throwsA(AiFault.malformed));
+    expect(hits, 1);
   });
 
   test('multiple documents cannot reach a visual', () async {
     handle = (req) => req.response.add(utf8.encode(chunk('$html$html', finish: 'stop') + done));
     await expectLater(send().last, throwsA(AiFault.multiplePages));
+    expect(hits, 2);
   });
 
   test('cached input is charged separately', () async {

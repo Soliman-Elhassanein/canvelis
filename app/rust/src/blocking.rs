@@ -1,3 +1,6 @@
+#[cfg(any(test, target_os = "windows"))]
+mod script;
+
 use adblock::{request::Request, Engine, FilterSet};
 use std::ffi::{c_char, CStr};
 use std::sync::OnceLock;

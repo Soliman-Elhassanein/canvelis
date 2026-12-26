@@ -41,7 +41,7 @@ const visualRules =
     'Return only one complete HTML document, from <!doctype html> through </html>. '
     'Use no external files. Keep the document within 200000 UTF-8 bytes. '
     'Make it work from 320 px wide with both mouse and touch.';
-const outputLimit = 16000;
+const _claudeOutputLimit = 64000;
 const defaultModel = 'claude-opus-5-6';
 
 const _prices20261226 = {
@@ -66,22 +66,27 @@ class VisualRequest {
   }
 
   double? get maximumDollars {
+    if (service != AiService.claude) return null;
     final input = max(1500, utf8.encode(visualRules + _content).length + 100);
-    final dollars = cost(input, outputLimit);
+    final dollars = cost(input, _claudeOutputLimit);
     return dollars == null ? null : (dollars * 100).ceil() / 100;
   }
 
-  Map<String, Object> get body {
+  Map<String, Object> body({({String answer, String message})? repair}) {
     final claude = service == AiService.claude;
     return {
       'model': model,
       'stream': true,
-      if (service == AiService.openAI) 'max_completion_tokens': outputLimit else 'max_tokens': outputLimit,
+      if (claude) 'max_tokens': _claudeOutputLimit,
       if (claude) 'system': visualRules,
       if (!claude && service != AiService.openRouter) 'stream_options': {'include_usage': true},
       'messages': [
         if (!claude) {'role': 'system', 'content': visualRules},
         {'role': 'user', 'content': _content},
+        if (repair != null) ...[
+          if (repair.answer.isNotEmpty) {'role': 'assistant', 'content': repair.answer},
+          {'role': 'user', 'content': repair.message},
+        ],
       ],
     };
   }
