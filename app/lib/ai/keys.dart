@@ -17,9 +17,11 @@ class AiKeys {
   static final _session = <String, String?>{};
 
   String _name(AiService service, String? address) {
-    if (service != AiService.other) return 'ai.${service.name}';
+    if (!service.customAddress || service != AiService.other && (address == null || address == service.address)) {
+      return 'ai.${service.name}';
+    }
     if (address == null) throw AiFault.address;
-    return 'ai.other.${sha256.convert(utf8.encode(address))}';
+    return 'ai.${service.name}.${sha256.convert(utf8.encode(address))}';
   }
 
   Future<StoredKey> read(AiService service, {String? address}) async {

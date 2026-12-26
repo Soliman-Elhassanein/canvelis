@@ -33,6 +33,7 @@ Future<void> _add(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('dock-more-options')));
   await frames(tester);
   await _tap(tester, 'Add visual');
+  await _tap(tester, 'Paste code');
 }
 
 Future<int> _pinned(WidgetTester tester, int width) async {

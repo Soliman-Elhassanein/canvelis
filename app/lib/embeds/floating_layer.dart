@@ -14,6 +14,7 @@ import 'embed_bar.dart';
 import 'embed_corner.dart';
 import 'embed_title.dart';
 import 'visual_box.dart';
+import 'visual_prompt.dart';
 import 'visual_windows.dart';
 
 const floatingGripHeight = 24.0;
@@ -642,7 +643,19 @@ class FloatingLayerState extends State<FloatingLayer> {
     Widget? bar;
     for (final embed in open) {
       final fit = drag != null && drag.embed.id == embed.id && drag.moved ? _fit(embed, drag.rect, drag.width) : _shown(embed);
-      pictures.add(_card(embed, fit, t));
+      final windows = widget.visuals;
+      final prompt = windows?.prompt;
+      if (windows != null && prompt != null && prompt.target == embed.id) {
+        final area = widget.area;
+        final room = math.min(VisualPrompt.room(prompt), math.max(0.0, area.height - floatingGripHeight - 90));
+        final bottom = area.bottom - room;
+        final height = math.min(fit.rect.height, math.max(1.0, bottom - area.top - floatingGripHeight));
+        final box = Rect.fromLTWH(fit.rect.left, math.min(fit.rect.top, bottom - height), fit.rect.width, height);
+        pictures.add(_card(embed, (rect: box, width: fit.width, strip: null, bar: fit.bar), t));
+        pictures.add(VisualPrompt.below(windows, prompt, box, area.bottom - box.bottom));
+      } else {
+        pictures.add(_card(embed, fit, t));
+      }
       if (widget.actionsFor == embed.id) bar = _bar(embed, fit, t);
     }
     return Focus(

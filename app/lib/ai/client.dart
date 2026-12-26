@@ -42,8 +42,9 @@ class AiClient {
     return controller.stream;
   }
 
-  Future<void> checkKey(AiService service, String key, {String? address}) async {
+  Future<void> checkKey(AiService service, String key, {String? address, Future<void>? cancel}) async {
     final client = HttpClient()..userAgent = null;
+    unawaited(cancel?.then((_) => client.close(force: true)));
     try {
       final response = await _open(client, service, key, address, null);
       final models = jsonDecode(await utf8.decoder.bind(response.timeout(timeout)).join());

@@ -22,11 +22,11 @@ class VisualBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final visual = windows.engine.visual(id);
     final editing = windows.editing == id;
-    return EmbedBar(
+    final bar = EmbedBar(
       title: title,
       leading: Padding(padding: const EdgeInsets.only(left: 14),
           child: Icon(Icons.auto_awesome, size: 20, color: BrandTokens.of(context).graphite)),
-      pinned: editing ? null : PinnedUse(
+      pinned: editing || visual?.$1 == '' ? null : PinnedUse(
         on: windows.id == id && windows.page != null,
         start: () => windows.use(id),
         leave: windows.rest,
@@ -39,10 +39,13 @@ class VisualBar extends StatelessWidget {
             PdfHeaderButton(Icons.chevron_right, 'Next version',
                 visual.$2 + 1 == visual.$3 ? null : () => windows.choose(id, visual.$2 + 1), width: 36),
           ],
-          PdfHeaderButton(Icons.edit_outlined, 'See the code', () => windows.edit(id)),
+          PdfHeaderButton(Icons.edit_outlined, 'Change it', () => windows.ask(id), width: 40, selected: windows.prompt?.target == id),
+          if (visual.$1.isNotEmpty) PdfHeaderButton(Icons.code, 'See the code', () => windows.edit(id), width: 40),
         ],
       ],
     );
+    return LayoutBuilder(builder: (_, size) => size.maxWidth >= 320 ? bar :
+      SingleChildScrollView(scrollDirection: Axis.horizontal, reverse: true, child: SizedBox(width: 320, child: bar)));
   }
 }
 
@@ -61,10 +64,26 @@ class VisualBox extends StatelessWidget {
     if (windows.editing == id) {
       return _Code(text: windows.draft, corner: corner, cancel: windows.cancel, save: (code) => windows.save(id, code));
     }
+    if (Platform.isLinux && windows.engine.visual(id)?.$1 == '') {
+      if (windows.prompt?.target == id && windows.prompt!.waiting) {
+        return const Center(child: Text('Your visual comes here'));
+      }
+      return Center(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.auto_awesome, size: 30),
+        const SizedBox(height: 10),
+        const Text('Say what you want below,\nor bring your own code.', textAlign: TextAlign.center),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(onPressed: () => windows.edit(id), icon: const Icon(Icons.content_paste), label: const Text('Paste code')),
+      ])));
+    }
     final page = active ? windows.page : null;
     final ask = active && windows.asking;
     final error = active ? windows.failure : null;
     return Stack(fit: StackFit.expand, children: [
+      if (active && windows.previous != null)
+        RawImage(image: windows.previous, fit: BoxFit.fill)
+      else if (page != null && still != null)
+        still!,
       if (page != null)
         HelperPageView(key: ObjectKey(page), page: page, focus: windows.focus, accepts: windows.accepts,
             zoom: zoom, onEscape: windows.rest)
@@ -72,7 +91,7 @@ class VisualBox extends StatelessWidget {
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => windows.use(id),
-          child: still,
+          child: active && windows.previous != null ? null : still,
         ),
       if (ask || error != null)
         Align(alignment: Alignment.bottomCenter, child: Material(

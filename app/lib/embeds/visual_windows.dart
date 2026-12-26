@@ -13,6 +13,7 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas_prefs.dart';
 import '../src/rust/api.dart' show EmbedFrame, FloatingEmbedOut, FloatingState;
+import 'visual_request.dart';
 
 const visualCodeBytes = 200000;
 
@@ -45,7 +46,49 @@ class VisualWindows {
     if (!_disposed) frames.changed(FrameReason.website);
   }
 
+  VisualDraft? prompt;
+  final _receipts = <(int, Digest), (String, double?)>{};
+  (String, double?)? receipt(int target, String code) => _receipts[(target, sha256.convert(utf8.encode(code)))];
+  ui.Image? previous;
+
+  void closePrompt() {
+    if (prompt == null) return;
+    prompt!.dispose();
+    prompt = null;
+    _changed();
+  }
+
+  void ask(int target) {
+    if (prompt?.target == target) return;
+    final visual = engine.visual(target);
+    if (visual == null) return;
+    closePrompt();
+    cancel();
+    if (id != target) unawaited(rest());
+    prompt = VisualDraft(target, prefs, _changed, (before, answer) {
+      if (_disposed || prompt?.target != target || engine.visual(target) != before ||
+          !engine.saveVisual(target, answer.code, first: before.$1.isEmpty)) {
+        return false;
+      }
+      final last = page?.picture.value?.clone();
+      _receipts[(target, sha256.convert(utf8.encode(answer.code)))] = (prompt!.words.text, answer.dollars);
+      edited();
+      _run(target, answer.code);
+      previous = last;
+      return true;
+    });
+    _changed();
+  }
+
+  void send() {
+    final draft = prompt;
+    if (draft == null || draft.busy) return;
+    final visual = engine.visual(draft.target);
+    if (visual != null) unawaited(draft.send(visual));
+  }
+
   void edit(int target) {
+    closePrompt();
     final visual = engine.visual(target);
     if (visual == null) return;
     unawaited(rest());
@@ -70,6 +113,7 @@ class VisualWindows {
   }
 
   void choose(int target, int version) {
+    closePrompt();
     if (!engine.chooseVisualVersion(target, version)) return;
     edited();
     use(target);
@@ -85,7 +129,8 @@ class VisualWindows {
     final visual = engine.visual(target);
     if (visual == null || _disposed) return;
     final code = visual.$1;
-    if (code.isEmpty && Platform.isLinux) return edit(target);
+    if (code.isEmpty && Platform.isLinux) return ask(target);
+    if (prompt?.target != target) closePrompt();
     unawaited(rest());
     id = target;
     _code = code;
@@ -160,6 +205,8 @@ class VisualWindows {
   }
 
   void _close() {
+    previous?.dispose();
+    previous = null;
     _first?.cancel();
     _first = null;
     final old = page;
@@ -185,10 +232,14 @@ class VisualWindows {
   }
 
   void follow(List<FloatingEmbedOut> floating, List<EmbedFrame> cards, Size viewport) {
+    if (prompt case final draft?) {
+      final window = floating.where((e) => e.id == draft.target).firstOrNull;
+      if (engine.visual(draft.target) == null || window != null && window.state != FloatingState.open) closePrompt();
+    }
     final editor = editing;
     if (editor != null && engine.visual(editor) == null) cancel();
     final target = id;
-    pinned = target ?? editing;
+    pinned = target ?? editing ?? prompt?.target;
     if (floating.any((e) => e.id == pinned)) pinned = null;
     if (target == null) return;
     final window = floating.where((e) => e.id == target).firstOrNull;
@@ -199,6 +250,7 @@ class VisualWindows {
 
   void dispose() {
     _disposed = true;
+    prompt?.dispose();
     _close();
     draft.dispose();
     focus.dispose();

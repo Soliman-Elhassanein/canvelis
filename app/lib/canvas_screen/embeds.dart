@@ -46,6 +46,7 @@ import '../embeds/pinned_embeds.dart';
 import '../embeds/pinned_in_use.dart';
 import '../embeds/text_background.dart';
 import '../embeds/visual_windows.dart';
+import '../embeds/visual_prompt.dart';
 import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
@@ -405,6 +406,34 @@ class CanvasEmbeds {
     return place(avoid.bottom + 8 <= bottom ? avoid.bottom + 8 : avoid.top - 56);
   }
 
+  (int, Size, double)? _lastPrompt;
+
+  Widget? pinnedPrompt() {
+    final draft = _visuals.prompt;
+    final embed = _pinned.where((e) => e.id == draft?.target).firstOrNull;
+    if (draft == null || embed == null) {
+      _lastPrompt = null;
+      return null;
+    }
+    final box = pinnedOnPixels(embed.pictureRect, _host.feed.pixelRatio);
+    final area = _layout.floatingArea;
+    final room = math.min(area.height, VisualPrompt.room(draft));
+    final placement = (draft.target, area.size, room);
+    if (_lastPrompt != placement) {
+      _lastPrompt = placement;
+      final dy = math.min(0.0, area.bottom - room - box.bottom);
+      if (dy < 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_host.mounted() && _visuals.prompt == draft && _lastPrompt == placement) {
+            _host.controller.pan(0, dy);
+            _host.frames.changed(FrameReason.tools);
+          }
+        });
+      }
+    }
+    return VisualPrompt.below(_visuals, draft, box, room);
+  }
+
   Widget? searchBar() {
     final id = _searchId;
     if (id == null) return null;
@@ -680,6 +709,7 @@ class CanvasEmbeds {
   late final presses = PagePresses(pageAt: _pageAt, accepts: accepts, inUse: _inUse);
 
   Future<void> settleBeforeClose() async {
+    _visuals.closePrompt();
     _windows.keepNotes();
     _pdfTools.forgetDeleted();
     _inUse.release();
@@ -894,7 +924,7 @@ class CanvasEmbeds {
       final id = _host.engine.addVisual([rect.left, rect.top, rect.width, rect.height]);
       _host.controller.edited();
       actions.focus(id);
-      _visuals.edit(id);
+      _visuals.ask(id);
     } catch (_) {
       _host.toasts.show("Canvelis couldn't add that visual.");
     }
@@ -964,9 +994,9 @@ class CanvasEmbeds {
   bool columnFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 &&
       frame.pinnedEmbeds.any((e) => e.fullLength && e.pictureRect.intersect(Offset.zero & viewport).width > viewport.width * 0.8);
 
-  bool visualFillsPhone(Size viewport) => viewport.width < 600 && (_visuals.id != null || _visuals.editing != null);
+  bool visualFillsPhone(Size viewport) => viewport.width < 600 && (_visuals.prompt != null || _visuals.id != null || _visuals.editing != null);
 
-  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (columnFillsPhone(frame, viewport) || _inUse.id != null ||
+  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (_visuals.prompt != null || columnFillsPhone(frame, viewport) || _inUse.id != null ||
       frame.pinnedEmbeds.any((e) => e.fullLength && _windows.readingOf(e.id)?.panelOpen == true) ||
       frame.floatingEmbeds.any((embed) => embed.kind.windowed && embed.state == FloatingState.open));
 

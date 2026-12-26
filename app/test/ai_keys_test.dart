@@ -34,6 +34,12 @@ void main() {
     expect((await keys.read(AiService.claude)).key, secret);
     expect((await keys.read(AiService.openAI)).key, isNull);
     await keys.save(AiService.claude, null);
+    for (final service in [AiService.other, AiService.ollama, AiService.lmStudio]) {
+      await keys.save(service, secret, address: 'https://first.example');
+      expect((await keys.read(service, address: 'https://second.example')).key, isNull);
+      expect((await keys.read(service, address: 'https://first.example')).key, secret);
+      await keys.save(service, null, address: 'https://first.example');
+    }
     expect(values, isEmpty);
   });
 

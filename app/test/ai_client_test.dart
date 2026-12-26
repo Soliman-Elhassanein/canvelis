@@ -42,6 +42,21 @@ void main() {
   tearDown(() => server.close(force: true));
   Stream<VisualEvent> send([VisualRequest request = chat]) => client.generate(request, key: secret, address: address);
 
+  test('closing a prompt cancels a pending model list', () async {
+    final cancel = Completer<void>();
+    final release = Completer<void>();
+    handle = (req) async {
+      cancel.complete();
+      await release.future;
+    };
+    try {
+      final check = client.checkKey(AiService.other, secret, address: address, cancel: cancel.future);
+      await expectLater(check.timeout(const Duration(seconds: 2)), throwsA(isA<AiFault>()));
+    } finally {
+      release.complete();
+    }
+  });
+
   test('Claude sends only rules, words and existing code, and accounts for cumulative usage', () async {
     const request = VisualRequest('red', code: html);
     expect(request.maximumDollars, 0.33);

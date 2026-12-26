@@ -12,6 +12,8 @@ enum AiService {
 
   const AiService(this.address);
   final String address;
+
+  bool get customAddress => this == other || this == ollama || this == lmStudio;
 }
 
 enum AiFault implements Exception {
