@@ -511,7 +511,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   bool _pressTaken(PointerDownEvent event) {
     _embeds.unfocus();
-    if (_embeds.accepts(event) && _texts.pressTaken(event)) return true;
+    if (_embeds.accepts(event) && _texts.pressTaken(event)) {
+      _embeds.pressTaken(event, event.localPosition, alone: !_pointers.held, draws: false);
+      return true;
+    }
     if (_embeds.pressTaken(event, event.localPosition, alone: !_pointers.held)) return true;
     final settingsOpen = switch (_inspector) {
       InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,

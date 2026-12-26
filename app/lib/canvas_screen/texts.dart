@@ -38,6 +38,8 @@ class CanvasTexts {
   bool _floating = false;
   bool get typing => _typed != null;
   bool get chosen => !_host.controller.handSelected && _host.controller.tool.bridge == Tool.text;
+  bool get _drawing => !_host.controller.handSelected &&
+      _host.controller.tool != CanvasTool.select && _host.controller.tool != CanvasTool.text;
   bool get canUndo => _typed!.undo.value.canUndo;
   bool get canRedo => _typed!.undo.value.canRedo;
 
@@ -52,7 +54,7 @@ class CanvasTexts {
     final next = chosen ? _textAt(event.localPosition) : null;
     finish();
     _host.frames.changed(FrameReason.text);
-    return typing || chosen && next == null;
+    return typing || _drawing || chosen && next == null;
   }
 
   static Rect _pageRect(PageFrameOut page) => Rect.fromLTRB(page.rectScreen[0], page.rectScreen[1], page.rectScreen[2], page.rectScreen[3]);
@@ -256,10 +258,10 @@ class CanvasTexts {
   }
 
   void _done() {
-    final floated = _floating;
+    final stays = _floating || _drawing;
     final id = finish();
     if (typing) return;
-    if (floated) {
+    if (stays) {
       _host.frames.changed(FrameReason.text);
       return;
     }

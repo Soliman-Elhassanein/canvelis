@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
 import 'support/text_boxes.dart';
 
 const everything = '# Title\n## Smaller heading\n### Smallest\nSome **bold**, *slanted*, ==highlighted== and ~~struck~~ words '
@@ -182,7 +183,22 @@ void main() {
       expect(count(), strokes + drawn);
       await press(tester, at, times: 2);
       expect(field, findsOneWidget);
+      await press(tester, outside);
+      expect(field, findsNothing);
+      expect(count(), strokes + drawn, reason: 'clicking away only ends typing');
+      await press(tester, at, times: 2);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(field, findsNothing);
+      addText('Another box', at: const Offset(300, 450));
+      coreChanged(tester);
+      await frames(tester);
+      await press(tester, at, times: 2);
+      await press(tester, const Offset(320, 465), times: 2);
+      expect(tester.widget<TextField>(field).controller!.text, 'Another box');
       expect(count(), strokes + drawn);
+      await press(tester, outside);
+      await press(tester, outside, to: outside + const Offset(80, 60));
+      expect(count(), strokes + drawn + 1, reason: 'the $name is still in hand');
     });
   }
 
