@@ -627,6 +627,7 @@ class DeviceSettings {
     this.uiScale = defaultUiScale,
     this.recent = const [],
     this.seenHints = const {},
+    this.visualHashes = const {},
     this.microphoneSites = const {},
     this.shortcutOverrides = const {},
     this.exportFormat,
@@ -679,6 +680,7 @@ class DeviceSettings {
 
   final Set<String> seenHints;
 
+  final Set<String> visualHashes;
   final Set<String> microphoneSites;
 
   final Map<String, List<StoredKey>> shortcutOverrides;
@@ -743,6 +745,7 @@ class DeviceSettings {
     double? uiScale,
     List<RecentCanvas>? recent,
     Set<String>? seenHints,
+    Set<String>? visualHashes,
     Set<String>? microphoneSites,
     Map<String, List<StoredKey>>? shortcutOverrides,
     ExportFormat? exportFormat,
@@ -789,6 +792,7 @@ class DeviceSettings {
     recent: recent ??
         (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
     seenHints: seenHints ?? this.seenHints,
+    visualHashes: visualHashes ?? this.visualHashes,
     microphoneSites: microphoneSites ?? this.microphoneSites,
     shortcutOverrides: shortcutOverrides ?? this.shortcutOverrides,
     exportFormat: exportFormat ?? this.exportFormat,
@@ -840,6 +844,7 @@ class DeviceSettings {
     'uiScale': uiScale,
     'recent': [for (final entry in recent) entry.toJson()],
     'seenHints': [...seenHints],
+    'visualHashes': [...visualHashes],
     'microphoneSites': [...microphoneSites],
     'shortcutOverrides': StoredKey.overridesToJson(shortcutOverrides),
     'exportFormat': exportFormat?.name,
@@ -940,6 +945,9 @@ class DeviceSettings {
       recent: _parseRecent(json['recent']),
       seenHints: json['seenHints'] is List
           ? Set.unmodifiable((json['seenHints'] as List).whereType<String>())
+          : const {},
+      visualHashes: json['visualHashes'] is List
+          ? Set.unmodifiable((json['visualHashes'] as List).whereType<String>())
           : const {},
       microphoneSites: json['microphoneSites'] is List
           ? Set.unmodifiable((json['microphoneSites'] as List).whereType<String>())

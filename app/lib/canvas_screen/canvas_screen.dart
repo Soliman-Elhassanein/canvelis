@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/autosave.dart';
@@ -73,6 +74,7 @@ class CanvasScreen extends StatefulWidget {
     this.pickImageFile,
     this.pickExportLocation = pickSaveLocation,
     this.startPage = openWebPage,
+    this.startVisual = SealedPage.new,
     this.onRegisterQuitFlush,
   });
 
@@ -97,6 +99,7 @@ class CanvasScreen extends StatefulWidget {
   final Future<String?> Function()? pickImageFile;
   final PickSaveLocation pickExportLocation;
   final WebPage Function(String address) startPage;
+  final SealedPage Function(String code) startVisual;
   final ValueChanged<Future<void> Function()?>? onRegisterQuitFlush;
 
   @override
@@ -149,6 +152,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     openList: () => _openInspector(InspectorSection.embeds),
     closeInspector: _closeInspector,
     startPage: widget.startPage,
+    startVisual: widget.startVisual,
     canvasHeld: () => _pointers.held,
     onHandle: (at) => _selection.onHandle(at),
     holdOnCanvas: (event, {required select}) {
@@ -604,7 +608,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       if (state != AppLifecycleState.inactive) _texts.finish();
       _embeds.settlePdfs();
       unawaited(_embeds.savePdfs());
-      unawaited(_controller.flush());
+      unawaited(_embeds.restVisual().then((_) => _controller.flush()));
       _frames.changed(FrameReason.window);
     }
   }
@@ -712,7 +716,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           hasMinimized: minimized.isNotEmpty,
           inspectorOpen: _inspector != null,
         );
-        final map = _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
+        final map = _embeds.visualFillsPhone(viewport) || _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
         final gauge = _rust.zoomGauge();
         _selection.follow(frame);
         _drawing.follow(selected: _selection.count);
@@ -814,7 +818,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             ),
           _drawing.palette(layout),
           ?_drawing.popover(layout, paperColor: _paperColor(frame), onAddImage: _embeds.add, onAddPdf: _embeds.addPdf,
-              onAddWebsite: _embeds.addWebsite, onEmbeds: _embeds.openList),
+              onAddWebsite: _embeds.addWebsite, onAddVisual: _embeds.addVisual, onEmbeds: _embeds.openList),
           ?(_embeds.inkHint(layout) ?? _drawing.menuHint(layout)),
           if (_inspector case final section?)
             Positioned(

@@ -35,7 +35,7 @@ extension EmbedKindName on EmbedKind {
     EmbedKind.text => Icons.title,
   };
 
-  bool get windowed => this == EmbedKind.pdf || this == EmbedKind.web;
+  bool get windowed => this == EmbedKind.pdf || this == EmbedKind.web || this == EmbedKind.visual;
 
   String get title => '${noun[0].toUpperCase()}${noun.substring(1)}';
 }

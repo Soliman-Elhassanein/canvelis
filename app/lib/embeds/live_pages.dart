@@ -4,10 +4,11 @@ import '../canvas/app/web_address.dart';
 import '../canvas/render/embed_images.dart' show EmbedKindName, PinnedPicture;
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
-import '../src/rust/api.dart' show EmbedFrame;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
 import 'embed_bar.dart';
 import 'page_presses.dart';
 import 'pinned_in_use.dart';
+import 'visual_box.dart';
 import 'web_window.dart';
 
 class LivePages extends StatelessWidget {
@@ -35,7 +36,11 @@ class LivePages extends StatelessWidget {
           width: embed.pageWidth,
           pixelRatio: pixelRatio,
           pdf: embed.pdf,
-          child: embed.pdf ? inUse.pdfs.page(embed.id) : _website(embed),
+          child: switch (embed.kind) {
+            EmbedKind.pdf => inUse.pdfs.page(embed.id),
+            EmbedKind.visual => VisualBox(windows: inUse.visuals!, id: embed.id, zoom: embed.pageZoom),
+            _ => _website(embed),
+          },
         )),
       ),
     );

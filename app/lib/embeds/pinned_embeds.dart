@@ -15,6 +15,7 @@ import 'floating_layer.dart' show embedWindowMin, floatingMinSide;
 import 'page_presses.dart';
 import 'pdf_column.dart';
 import 'pinned_in_use.dart';
+import 'visual_box.dart';
 import 'web_window.dart';
 
 const _ringWidth = 3.0;
@@ -178,6 +179,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
   Widget _barOf(EmbedFrame embed) {
     final EmbedTitle(:key, :name, :onRename) = widget.titleOf(embed.id, embed.name);
     final title = EmbedTitle(key: key, name: name, onRename: onRename, onPress: (event) => _hold(embed, event));
+    if (embed.kind == EmbedKind.visual) return VisualBar(windows: _inUse.visuals!, id: embed.id, title: title);
     if (!embed.kind.windowed) {
       return EmbedBar(title: title, children: [if (embed.text) ?widget.textButton?.call(embed)]);
     }

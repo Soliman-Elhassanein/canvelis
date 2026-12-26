@@ -13,6 +13,8 @@ import '../canvas/render/vello_compose.dart';
 import 'embed_bar.dart';
 import 'embed_corner.dart';
 import 'embed_title.dart';
+import 'visual_box.dart';
+import 'visual_windows.dart';
 
 const floatingGripHeight = 24.0;
 const floatingMinSide = 96.0;
@@ -124,6 +126,7 @@ class FloatingLayer extends StatefulWidget {
     this.typing,
     required this.pdfWindow,
     required this.webWindow,
+    this.visuals,
     this.paletteBounds,
     this.composer,
   });
@@ -159,6 +162,7 @@ class FloatingLayer extends StatefulWidget {
   final Widget Function(Widget child, double quietOpacity) controls;
   final Widget Function(int id, EmbedTitle title) pdfWindow;
   final Widget Function(int id, EmbedTitle title, double zoom) webWindow;
+  final VisualWindows? visuals;
   final Rect? paletteBounds;
 
   final VelloComposer? composer;
@@ -395,6 +399,16 @@ class FloatingLayerState extends State<FloatingLayer> {
     );
   }
 
+  Widget _visual(FloatingEmbedOut embed, double zoom) => Material(
+    color: BrandTokens.of(context).surface,
+    child: Column(children: [
+      VisualBar(windows: widget.visuals!, id: embed.id, title: widget.titleOf(embed.id, embed.name)),
+      Expanded(child: VisualBox(windows: widget.visuals!, id: embed.id, zoom: zoom,
+        still: CustomPaint(painter: _EmbedPainter(widget.images, embed.picture, embed.damaged, widget.pixelRatio,
+            widget.composer, floatingSlot(embed.id))))),
+    ]),
+  );
+
   Widget _window(FloatingEmbedOut embed, FloatingFit fit) => Listener(
     onPointerDown: (_) => widget.onFocus(embed.id),
     child: Semantics(
@@ -405,6 +419,7 @@ class FloatingLayerState extends State<FloatingLayer> {
         key: ValueKey('floating-picture-${embed.id}'),
         child: scaledWindow(context, shown: fit.rect.size, width: fit.width, pixelRatio: widget.pixelRatio, pdf: embed.pdf, child: embed.pdf
             ? widget.pdfWindow(embed.id, widget.titleOf(embed.id, embed.name))
+            : embed.kind == EmbedKind.visual ? _visual(embed, fit.zoom)
             : widget.webWindow(embed.id, widget.titleOf(embed.id, embed.name), fit.zoom)),
       ),
     ),

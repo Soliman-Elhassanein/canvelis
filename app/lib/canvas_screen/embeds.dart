@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' show Material;
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
@@ -42,6 +44,7 @@ import '../embeds/pdf_windows.dart';
 import '../embeds/pinned_embeds.dart';
 import '../embeds/pinned_in_use.dart';
 import '../embeds/text_background.dart';
+import '../embeds/visual_windows.dart';
 import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
@@ -81,6 +84,7 @@ class CanvasEmbeds {
     required this.openList,
     required this.closeInspector,
     required this.startPage,
+    required this.startVisual,
     required this.canvasHeld,
     required this.onHandle,
     required this.holdOnCanvas,
@@ -102,6 +106,7 @@ class CanvasEmbeds {
   final VoidCallback openList;
   final VoidCallback closeInspector;
   final WebPage Function(String address) startPage;
+  final SealedPage Function(String code) startVisual;
   final bool Function() canvasHeld;
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
@@ -178,7 +183,7 @@ class CanvasEmbeds {
   bool mayPaste(PointerDownEvent event) =>
       (external || _host.controller.canPaste) &&
       (event.kind != PointerDeviceKind.touch || accepts(event)) &&
-      !_pinned.any((embed) => (embed.kind == EmbedKind.web || embed.kind == EmbedKind.pdf) &&
+      !_pinned.any((embed) => embed.kind.windowed &&
           embed.card(_host.feed.viewport!).contains(event.localPosition));
 
   Future<void> paste(Offset? at) =>
@@ -372,6 +377,7 @@ class CanvasEmbeds {
     _openedAt.clear();
     _windows.followHistory();
     _websites.followHistory();
+    unawaited(_visuals.rest());
   }
 
   PdfWindows get pdfWindows => _windows;
@@ -476,7 +482,16 @@ class CanvasEmbeds {
   List<EmbedFrame> _pinned = const [];
   ({PointerDownEvent event, Offset at, bool draws})? _lastPress;
 
-  late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
+  late final _visuals = VisualWindows(
+    start: startVisual,
+    engine: _host.engine,
+    prefs: _host.prefs,
+    edited: _host.controller.edited,
+    frames: _host.frames,
+    accepts: accepts,
+  );
+
+  late final _inUse = PinnedInUse(visuals: _visuals, websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
 
   EmbedFrame? _pageAt(Offset at) {
     return canvasHeld() || onHandle(at) ? null : _pictureAt(at);
@@ -585,7 +600,10 @@ class CanvasEmbeds {
     await renewPictures();
   }
 
-  Future<void> renewPictures() {
+  Future<void> restVisual() => _visuals.rest();
+
+  Future<void> renewPictures() async {
+    await restVisual();
     _windows.settle();
     return _websites.renewPictures();
   }
@@ -704,7 +722,7 @@ class CanvasEmbeds {
       _resizeText(embed, rect, width: width, commit: commit);
       return;
     }
-    if (embed.kind != EmbedKind.image && width != embed.pageWidth && !_inUse.live(embed.id)) _inUse.use(embed);
+    if (embed.kind != EmbedKind.image && embed.kind != EmbedKind.visual && width != embed.pageWidth && !_inUse.live(embed.id)) _inUse.use(embed);
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
     if (embed.pdf && width != embed.pageWidth) _windows.redrawLater(embed.id);
     _host.frames.changed(FrameReason.image);
@@ -779,6 +797,23 @@ class CanvasEmbeds {
     ),
   );
 
+  VoidCallback? get addVisual => !Platform.isLinux ? null : () {
+    clearPopovers();
+    if (_host.engine.embedsLeft() == 0) {
+      _host.toasts.show('This canvas already has 200 embeds.');
+      return;
+    }
+    final rect = webWindowRect(actions.area, phone: actions.phone);
+    try {
+      final id = _host.engine.addVisual([rect.left, rect.top, rect.width, rect.height]);
+      _host.controller.edited();
+      actions.focus(id);
+      _visuals.edit(id);
+    } catch (_) {
+      _host.toasts.show("Canvelis couldn't add that visual.");
+    }
+  };
+
   void addWebsite() {
     clearPopovers();
     unawaited(_websites.add(_host.context(), toast: _host.toasts.show, area: () => actions.area, phone: () => actions.phone));
@@ -843,6 +878,8 @@ class CanvasEmbeds {
   bool columnFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 &&
       frame.pinnedEmbeds.any((e) => e.fullLength && e.pictureRect.intersect(Offset.zero & viewport).width > viewport.width * 0.8);
 
+  bool visualFillsPhone(Size viewport) => viewport.width < 600 && _visuals.id != null;
+
   bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (columnFillsPhone(frame, viewport) || _inUse.id != null ||
       frame.pinnedEmbeds.any((e) => e.fullLength && _windows.readingOf(e.id)?.panelOpen == true) ||
       frame.floatingEmbeds.any((embed) => embed.kind.windowed && embed.state == FloatingState.open));
@@ -876,6 +913,7 @@ class CanvasEmbeds {
       if (!visible.isEmpty) _windows.readingOf(embed.id)?.showColumn(rect, visible, _host.feed.pixelRatio);
     }
     _trackWindows(_host.feed.visibleFrame ?? frame);
+    _visuals.follow(frame.floatingEmbeds, _pinned, layout.viewport);
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     _inUse.follow(_pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
@@ -930,6 +968,7 @@ class CanvasEmbeds {
       accepts: accepts,
       pdfWindow: _windows.window,
       webWindow: _websites.window,
+      visuals: _visuals,
       textOf: _host.engine.textEmbed,
       textButton: _background,
       textDrop: textDrop,
@@ -998,6 +1037,7 @@ class CanvasEmbeds {
   void dispose() {
     _searchFocus.dispose();
     _windows.dispose();
+    _visuals.dispose();
     _websites.dispose();
     actions.dispose();
   }
