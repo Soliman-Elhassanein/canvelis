@@ -12,8 +12,6 @@ enum CanvasFileState {
     isError: true,
     label: 'Corrupt',
     icon: Icons.broken_image_outlined,
-    dialogHeading: 'Corrupt canvas',
-    dialogFallback: 'This .cnvl file could not be read. Your file was not modified.',
   ),
   cantAccess(
     canOpen: false,

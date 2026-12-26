@@ -196,14 +196,14 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     }
   }
 
-  Future<void> _refreshTrashCount([int? gen]) async {
+  Future<void> _refreshTrashCount(int gen) async {
     if (!_pdfsTidied) {
       _pdfsTidied = true;
       await _tidyPdfs();
     }
     try {
       final count = await _trash.count(widget.rootPath);
-      if (!mounted || (gen != null && gen != _generation)) return;
+      if (!mounted || gen != _generation) return;
       setState(() => _trashCount = count);
     } catch (_) {}
   }
@@ -229,14 +229,18 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     await _loadCurrentFolder(showSpinner: true);
   }
 
+  void _setBusy(bool busy) {
+    if (mounted) setState(() => _busyAction = busy);
+  }
+
   Future<void> _createCanvas({bool setup = false}) async {
     if (_busyAction) return;
-    setState(() => _busyAction = true);
+    _setBusy(true);
     try {
       final create = setup ? (widget.onSetupNewCanvas ?? widget.onNewCanvas) : widget.onNewCanvas;
       await create(_currentPath);
     } finally {
-      if (mounted) setState(() => _busyAction = false);
+      _setBusy(false);
     }
   }
 
@@ -361,7 +365,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     );
     if (dest == null || !mounted) return;
 
-    setState(() => _busyAction = true);
+    _setBusy(true);
     try {
       final res = await CanvasFolder.moveEntry(widget.rootPath, entry.path, dest);
       if (!mounted) return;
@@ -379,7 +383,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     } catch (error) {
       if (mounted) _showMessage("Couldn't move \"$titleName\": $error");
     } finally {
-      if (mounted) setState(() => _busyAction = false);
+      _setBusy(false);
     }
   }
 
@@ -397,7 +401,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     );
     if (dest == null || !mounted) return;
 
-    setState(() => _busyAction = true);
+    _setBusy(true);
     try {
       final res = await CanvasFolder.copyEntry(widget.rootPath, entry.path, dest);
       if (!mounted) return;
@@ -411,14 +415,14 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     } catch (error) {
       if (mounted) _showMessage("Couldn't copy \"$titleName\": $error");
     } finally {
-      if (mounted) setState(() => _busyAction = false);
+      _setBusy(false);
     }
   }
 
   Future<void> _deleteToTrash(FolderEntry entry) async {
     if (_busyAction) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
-    setState(() => _busyAction = true);
+    _setBusy(true);
     try {
       final trashed = await _trash.moveToTrash(widget.rootPath, entry.path);
       _evictPreviewsUnder(entry.path);
@@ -439,7 +443,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     } catch (error) {
       if (mounted) _showMessage("Couldn't move \"${entry.name}\" to Trash: $error");
     } finally {
-      if (mounted) setState(() => _busyAction = false);
+      _setBusy(false);
     }
   }
 
@@ -495,6 +499,11 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       _searchResults = const [];
       _searchLoading = false;
     });
+  }
+
+  void _setSearchScope(bool searchAll) {
+    setState(() => _searchAll = searchAll);
+    unawaited(_runSearch());
   }
 
   Future<void> _runSearch() async {
@@ -818,10 +827,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                     child: Tooltip(
                       message: 'Search all folders',
                       child: InkWell(
-                        onTap: () {
-                          setState(() => _searchAll = !_searchAll);
-                          unawaited(_runSearch());
-                        },
+                        onTap: () => _setSearchScope(!_searchAll),
                         borderRadius: BorderRadius.circular(8),
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(minHeight: 48),
@@ -840,10 +846,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                               const SizedBox(width: 6),
                               Switch(
                                 value: _searchAll,
-                                onChanged: (val) {
-                                  setState(() => _searchAll = val);
-                                  unawaited(_runSearch());
-                                },
+                                onChanged: _setSearchScope,
                               ),
                             ],
                           ),
@@ -862,54 +865,26 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   }
 
   Widget _buildSearchBody(String currentLabel, bool inSubfolder) {
-    if (_searchController.text.trim().isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.search, size: 40, color: BrandTokens.of(context).graphite),
-              const SizedBox(height: 12),
-              Text(
-                inSubfolder && !_searchAll
-                    ? 'Search inside $currentLabel'
-                    : 'Search canvases and folders',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  color: BrandTokens.of(context).ink,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Type part of a folder or canvas name. Items in Trash are not shown.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: BrandTokens.of(context).graphite),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (_searchLoading) {
+    final emptyQuery = _searchController.text.trim().isEmpty;
+    if (!emptyQuery && _searchLoading) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (_searchResults.isEmpty) {
+    if (emptyQuery || _searchResults.isEmpty) {
+      final local = inSubfolder && !_searchAll;
+      final heading = emptyQuery
+          ? (local ? 'Search inside $currentLabel' : 'Search canvases and folders')
+          : (local ? 'No matches in $currentLabel' : 'No matching canvases or folders');
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.search_off, size: 40, color: BrandTokens.of(context).graphite),
+              Icon(emptyQuery ? Icons.search : Icons.search_off, size: 40, color: BrandTokens.of(context).graphite),
               const SizedBox(height: 12),
               Text(
-                inSubfolder && !_searchAll
-                    ? 'No matches in $currentLabel'
-                    : 'No matching canvases or folders',
+                heading,
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
@@ -918,17 +893,16 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Check the spelling or clear search to return.',
+                emptyQuery
+                    ? 'Type part of a folder or canvas name. Items in Trash are not shown.'
+                    : 'Check the spelling or clear search to return.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 14, color: BrandTokens.of(context).graphite),
               ),
-              if (inSubfolder && !_searchAll) ...[
+              if (!emptyQuery && local) ...[
                 const SizedBox(height: 14),
                 OutlinedButton(
-                  onPressed: () {
-                    setState(() => _searchAll = true);
-                    unawaited(_runSearch());
-                  },
+                  onPressed: () => _setSearchScope(true),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(96, 48),
                   ),
@@ -1048,6 +1022,19 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     unawaited(_openCanvasOrShowInfo(entry, preview, origin: origin));
   }
 
+  Widget _buildSheet(FolderEntry entry, String keyPrefix) {
+    final preview = _previewByPath[entry.path];
+    return Builder(
+      builder: (context) => _DeskSheet(
+        key: ValueKey('$keyPrefix-${entry.path}'),
+        entry: entry,
+        preview: preview,
+        onTap: () => _openSheet(context, entry, preview),
+        onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
+      ),
+    );
+  }
+
   Widget _buildBody() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
@@ -1110,22 +1097,10 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
                     scrollDirection: Axis.horizontal,
                     itemCount: recent.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 20),
-                    itemBuilder: (context, index) {
-                      final entry = recent[index];
-                      final preview = _previewByPath[entry.path];
-                      return SizedBox(
-                        width: _DeskSheet.recentHeight * _DeskSheet.cellAspect,
-                        child: Builder(
-                          builder: (context) => _DeskSheet(
-                            key: ValueKey('desk-recent-${entry.path}'),
-                            entry: entry,
-                            preview: preview,
-                            onTap: () => _openSheet(context, entry, preview),
-                            onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
-                          ),
-                        ),
-                      );
-                    },
+                    itemBuilder: (context, index) => SizedBox(
+                      width: _DeskSheet.recentHeight * _DeskSheet.cellAspect,
+                      child: _buildSheet(recent[index], 'desk-recent'),
+                    ),
                   ),
                 ),
               ]),
@@ -1172,19 +1147,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
               gridDelegate: grid,
               delegate: SliverChildBuilderDelegate(
                 childCount: canvases.length,
-                (context, index) {
-                  final entry = canvases[index];
-                  final preview = _previewByPath[entry.path];
-                  return Builder(
-                    builder: (context) => _DeskSheet(
-                      key: ValueKey('desk-sheet-${entry.path}'),
-                      entry: entry,
-                      preview: preview,
-                      onTap: () => _openSheet(context, entry, preview),
-                      onMenuAction: (action) => unawaited(_handleEntryMenuAction(entry, action)),
-                    ),
-                  );
-                },
+                (context, index) => _buildSheet(canvases[index], 'desk-sheet'),
               ),
             ),
           ),
@@ -1252,13 +1215,13 @@ class _FolderRow extends StatelessWidget {
     required this.entry,
     required this.onOpen,
     required this.onMenuAction,
-    this.locationSubtitle,
+    required this.locationSubtitle,
   });
 
   final FolderEntry entry;
   final VoidCallback onOpen;
   final ValueChanged<_EntryMenuAction> onMenuAction;
-  final String? locationSubtitle;
+  final String locationSubtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -1276,9 +1239,7 @@ class _FolderRow extends StatelessWidget {
             Expanded(
               child: Semantics(
                 button: true,
-                label: locationSubtitle == null
-                    ? 'Folder ${entry.name}'
-                    : 'Folder ${entry.name}, $locationSubtitle',
+                label: 'Folder ${entry.name}, $locationSubtitle',
                 child: Tooltip(
                   message: 'Open folder ${entry.name}',
                   child: InkWell(
@@ -1307,18 +1268,16 @@ class _FolderRow extends StatelessWidget {
                                       color: BrandTokens.of(context).ink,
                                     ),
                                   ),
-                                  if (locationSubtitle != null) ...[
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      locationSubtitle!,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: BrandTokens.of(context).graphite,
-                                      ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    locationSubtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: BrandTokens.of(context).graphite,
                                     ),
-                                  ],
+                                  ),
                                 ],
                               ),
                             ),
@@ -1353,22 +1312,21 @@ class _CanvasRow extends StatelessWidget {
     required this.preview,
     required this.onTap,
     required this.onMenuAction,
-    this.locationSubtitle,
+    required this.locationSubtitle,
   });
 
   final FolderEntry entry;
   final PreviewResult? preview;
   final VoidCallback onTap;
   final ValueChanged<_EntryMenuAction> onMenuAction;
-  final String? locationSubtitle;
+  final String locationSubtitle;
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final title = CanvasFolder.stripCanvasExtension(entry.name);
     final state = CanvasFileState.of(entry.kind, preview?.status);
-    final baseSubtitle = state.subtitle(entry.modified);
-    final subtitle = locationSubtitle == null ? baseSubtitle : '$locationSubtitle · $baseSubtitle';
+    final subtitle = '$locationSubtitle · ${state.subtitle(entry.modified)}';
 
     return Semantics(
       container: true,
