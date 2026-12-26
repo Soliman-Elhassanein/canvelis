@@ -296,7 +296,7 @@ void main() {
     final id = core.addVisual(name: 'Pinned', code: 'first', rect: _rect);
     expect(core.pinEmbed(id: id, shown: _rect), isTrue);
     final pages = <_Page>[];
-    await openCanvas(tester, blank: false, settings: _settings, startVisual: (code) {
+    await openCanvas(tester, blank: false, settings: _settings.copyWith(fingerToPan: true), startVisual: (code) {
       final page = _Page(code);
       pages.add(page);
       return page;
