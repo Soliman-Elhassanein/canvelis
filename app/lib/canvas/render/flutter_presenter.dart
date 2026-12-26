@@ -267,9 +267,8 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       final paper = frame.infinitePaper;
       return paper != null && isDarkPaper(paper.paperColor);
     }
-    if (frame.pages.isEmpty) return false;
-    final idx = frame.activePageIndex.clamp(0, frame.pages.length - 1);
-    return isDarkPaper(frame.pages[idx].paper.paperColor);
+    final color = frame.selection?.paperColor;
+    return color != null && isDarkPaper(color);
   }
 
   void _recordTileList(List<core.VisibleTile> tiles, {required bool darkPaper}) {
@@ -1046,7 +1045,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     }
     final dark = _isFloatingDarkPaper(frame);
     final inks = _floatingInks;
-    final pose = _floatingOf(selection, const []).pose;
+    final pose = _floatingOf(selection, const []).geometryPose;
     if (rough) return _paintRough(canvas, ink, inks, dark, pose: pose);
     for (final (local, content) in inks) {
       if (content.inkFor(overlap, dark) case final geometry?) ink.add(canvas, geometry, _placed(local, pose));

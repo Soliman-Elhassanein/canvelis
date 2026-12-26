@@ -22,7 +22,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/frames.dart';
-import 'render_contract_test.dart' show infinite, page, paged, pinned, selected, spread, square, tile, triangles, white, wide;
+import 'render_contract_test.dart' show infinite, page, paged, pinned, selected, spread, square, styled, tile, triangles, white, wide;
 
 class _Render {
   _Render(this.target, this.generation, this.changed, this.keep, this.picture);
@@ -2415,6 +2415,29 @@ void main() {
       }
 
       setUp(() => settle(still()));
+
+      for (final x in [2.0, 0.5, -1.0]) {
+        test('floating highlighter follows the direct texture at stretch $x', () async {
+          final left = math.min(0.0, 20 * x), right = math.max(0.0, 20 * x);
+          final mesh = square(left, 0, right, 10);
+          FrameOut pull({bool send = false}) => infinite([tile(1)], view: 1, selection: SelectionOut(
+            hasEmbed: false, hasInk: true, outline: Float32List(0),
+            bounds: Float32List.fromList([40 + left, 10, 40 + right, 20]),
+            mesh: send ? mesh : null, styles: send ? [styled(mesh, 0xfff5c518, highlighter: true)] : null,
+            pivot: Float32List.fromList([40, 10]), scale: 1, angle: 0, moved: Float32List(2),
+            stretch: Stretch(drag: 1, x: x, y: 1),
+          ));
+          presenter.update(pull(send: true));
+          await settle(pull());
+          expect(texture.floatingExact, isTrue);
+          expect(placed(core.of(1).last).single, (-2, 1.0, 0.0, 40.0, 10.0));
+          await painted(pull());
+          final pixels = await colors(presenter.paintBetween, [
+            for (final px in [39 + left, 41 + left, 39 + right, 41 + right]) (px.toInt(), 15),
+          ]);
+          expect(pixels.map((color) => color != clear), [false, true, true, false]);
+        });
+      }
 
       test('a grab keeps the screen on its last image until both new images are up', () async {
         core.answer = null;

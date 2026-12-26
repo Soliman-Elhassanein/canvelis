@@ -2296,6 +2296,7 @@ class SelectionOut {
   final bool hasEmbed;
   final bool hasInk;
   final Stretch? stretch;
+  final int? paperColor;
 
   const SelectionOut({
     required this.outline,
@@ -2310,6 +2311,7 @@ class SelectionOut {
     required this.hasEmbed,
     required this.hasInk,
     this.stretch,
+    this.paperColor,
   });
 
   @override
@@ -2325,7 +2327,8 @@ class SelectionOut {
       moved.hashCode ^
       hasEmbed.hashCode ^
       hasInk.hashCode ^
-      stretch.hashCode;
+      stretch.hashCode ^
+      paperColor.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2343,7 +2346,8 @@ class SelectionOut {
           moved == other.moved &&
           hasEmbed == other.hasEmbed &&
           hasInk == other.hasInk &&
-          stretch == other.stretch;
+          stretch == other.stretch &&
+          paperColor == other.paperColor;
 }
 
 enum ShapeKind { line, arrow, rectangle, ellipse }
