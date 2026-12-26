@@ -96,6 +96,83 @@ void main() {
     await (FontLoader('Roboto')..addFont(rootBundle.load('assets/fonts/InstrumentSans-SemiBold.ttf'))).load();
   });
 
+  const pasted = '<html>\n  <body>test</body>\n\n</html>\n';
+
+  Future<void> openEditor(WidgetTester tester, int width, {bool code = true}) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': pasted};
+      if (call.method == 'Clipboard.hasStrings') return {'value': true};
+      return null;
+    });
+    await _open(tester, width);
+    if (code) await _tap(tester, find.text('Paste code'));
+  }
+
+  for (final code in [true, false]) {
+    testWidgets('paste after selecting the visual again with code editor $code', (tester) async {
+      await openEditor(tester, 1280, code: code);
+      await _tap(tester, find.byTooltip('Select'));
+      await press(tester, const Offset(150, 380));
+      final grip = tester.getCenter(find.byKey(ValueKey('floating-grip-${core.listEmbeds().single.id}')));
+      await press(tester, grip, to: grip + const Offset(30, 20));
+      await key(tester, LogicalKeyboardKey.keyV, control: true);
+      expect(tester.widget<TextField>(field).controller!.text, pasted);
+      expect(core.listEmbeds(), hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+
+    testWidgets('paste into a selected pinned visual with code editor $code', (tester) async {
+      await openEditor(tester, 1280, code: code);
+      await _tap(tester, find.byTooltip('Select'));
+      final id = core.listEmbeds().single.id;
+      expect(core.pinEmbed(id: id, shown: [300, 100, 560, 300]), isTrue);
+      core.selectEmbeds(ids: [id]);
+      coreChanged(tester);
+      await frames(tester);
+      await key(tester, LogicalKeyboardKey.keyV, control: true);
+      expect(tester.widget<TextField>(field).controller!.text, pasted);
+      expect(core.listEmbeds(), hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+
+    testWidgets('visual field menu pastes with code editor $code', (tester) async {
+      await openEditor(tester, 1280, code: code);
+      await tester.longPressAt(tester.getTopLeft(field) + const Offset(18, 12));
+      await frames(tester);
+      await _tap(tester, find.text('Paste'));
+      expect(tester.widget<TextField>(field).controller!.text, pasted);
+      expect(core.listEmbeds(), hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+  }
+
+  testWidgets('paste on the canvas leaves the unselected visual alone', (tester) async {
+    await openEditor(tester, 1280);
+    await _tap(tester, find.byTooltip('Select'));
+    await press(tester, const Offset(150, 380));
+    await key(tester, LogicalKeyboardKey.keyV, control: true);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(core.listEmbeds(), hasLength(2));
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  for (final width in [375, 820, 1280]) {
+    for (final code in [true, false]) {
+      testWidgets('visual paste and undo at $width with code editor $code', (tester) async {
+        await openEditor(tester, width, code: code);
+        final editor = tester.widget<EditableText>(find.byType(EditableText));
+        expect(editor.focusNode.hasFocus, isTrue);
+        await frames(tester);
+        await key(tester, LogicalKeyboardKey.keyV, control: true);
+        expect(editor.controller.text, pasted);
+        await key(tester, LogicalKeyboardKey.keyZ, control: true);
+        expect(editor.controller.text, isEmpty);
+        expect(core.listEmbeds(), hasLength(1));
+        await tester.pumpWidget(const SizedBox());
+      }, skip: !Platform.isLinux);
+    }
+  }
+
   for (final width in [375, 820, 1280]) {
     testWidgets('prompt follows pinned zoom at $width', (tester) async {
       await _open(tester, width);

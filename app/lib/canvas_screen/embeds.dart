@@ -191,11 +191,22 @@ class CanvasEmbeds {
           embed.card(_host.feed.viewport!).contains(event.localPosition));
 
   Future<void> paste(Offset? at) =>
-      _intake.paste(at != null && actions.area.contains(at)
+      pasteAt(at != null && actions.area.contains(at)
           ? at
           : (_host.feed.viewport ?? Size.zero).center(Offset.zero));
 
-  Future<void> pasteAt(Offset at) => _intake.paste(at);
+  Future<void> pasteAt(Offset at) async {
+    final target = actions.layerTarget;
+    final node = _visuals.editing != null ? _visuals.codeFocus : _visuals.promptFocus;
+    final selected = target != null && target == (_visuals.editing ?? _visuals.prompt?.target);
+    if (node.hasFocus || selected && node.parent != null) {
+      node.requestFocus();
+      FocusManager.instance.applyFocusChangesIfNeeded();
+      final field = node.context?.findAncestorStateOfType<EditableTextState>();
+      if (field != null) return field.pasteText(SelectionChangedCause.keyboard);
+    }
+    return _intake.paste(at);
+  }
 
   Future<void> add() async {
     if (_intake.busy) return;
@@ -580,6 +591,7 @@ class CanvasEmbeds {
 
   late final _visuals = VisualWindows(
     start: startVisual,
+    focusCanvas: _host.focus.requestFocus,
     engine: _host.engine,
     prefs: _host.prefs,
     edited: _host.controller.edited,

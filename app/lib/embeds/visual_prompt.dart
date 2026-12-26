@@ -76,7 +76,9 @@ class VisualPrompt extends StatelessWidget {
     bool secret = false,
     bool words = false,
     ValueChanged<String>? change,
-  }) => TextField(
+  }) => DefaultTextEditingShortcuts(child: TextField(
+    focusNode: words ? windows.promptFocus : null,
+    onTapOutside: (_) => windows.focusCanvas(),
     controller: controller,
     enabled: !draft.busy,
     obscureText: secret,
@@ -94,7 +96,7 @@ class VisualPrompt extends StatelessWidget {
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
       contentPadding: const EdgeInsets.all(10),
     ),
-  );
+  ));
 
   List<Widget> _settings(String who) {
     final service = draft.service;

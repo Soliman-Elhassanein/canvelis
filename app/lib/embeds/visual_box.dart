@@ -62,7 +62,7 @@ class VisualBox extends StatelessWidget {
     final active = windows.id == id;
     final corner = EmbedCornerMark.side / zoom;
     if (windows.editing == id) {
-      return _Code(text: windows.draft, corner: corner, cancel: windows.cancel, save: (code) => windows.save(id, code));
+      return _Code(windows: windows, corner: corner, save: (code) => windows.save(id, code));
     }
     if (Platform.isLinux && windows.engine.visual(id)?.$1 == '') {
       if (windows.prompt?.target == id && windows.prompt!.waiting) {
@@ -143,20 +143,21 @@ class _Actions extends StatelessWidget {
 }
 
 class _Code extends StatelessWidget {
-  const _Code({required this.text, required this.corner, required this.cancel, required this.save});
+  const _Code({required this.windows, required this.corner, required this.save});
 
-  final TextEditingController text;
+  final VisualWindows windows;
   final double corner;
-  final VoidCallback cancel;
   final ValueChanged<String> save;
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
+    final text = windows.draft;
     return Material(color: t.surface, child: LayoutBuilder(builder: (context, room) => Column(children: [
-      Expanded(child: TextField(
+      Expanded(child: DefaultTextEditingShortcuts(child: TextField(
         controller: text,
-        autofocus: true,
+        focusNode: windows.codeFocus,
+        onTapOutside: (_) => windows.focusCanvas(),
         expands: true,
         maxLines: null,
         autocorrect: false,
@@ -167,7 +168,7 @@ class _Code extends StatelessWidget {
         style: const TextStyle(fontFamily: 'IBMPlexMono', fontSize: 12, height: 1.55),
         decoration: const InputDecoration(hintText: 'Paste code', contentPadding: EdgeInsets.all(12),
             enabledBorder: InputBorder.none, focusedBorder: InputBorder.none),
-      )),
+      ))),
       ValueListenableBuilder(valueListenable: text, builder: (context, value, _) {
         final bytes = utf8.encode(value.text).length;
         final tooLong = bytes > visualCodeBytes;
@@ -179,7 +180,7 @@ class _Code extends StatelessWidget {
               style: TextStyle(fontSize: 12, color: tooLong ? Theme.of(context).colorScheme.error : t.graphite),
             ))),
             const SizedBox(width: 6),
-            OutlinedButton(onPressed: cancel, child: const Text('Cancel')),
+            OutlinedButton(onPressed: windows.cancel, child: const Text('Cancel')),
             const SizedBox(width: 6),
             FilledButton(onPressed: tooLong || value.text.trim().isEmpty ? null : () => save(value.text),
                 child: const Text('Save and run')),
