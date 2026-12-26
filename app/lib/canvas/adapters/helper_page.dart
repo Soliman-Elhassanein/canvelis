@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../app/web_address.dart';
 import 'web_helper.dart';
 import 'web_page.dart';
 
@@ -12,6 +13,9 @@ class HelperPage extends WebPage {
   HelperPage(super.address, {WebHelper? helper}) : _helper = helper ?? WebHelper.shared;
 
   final WebHelper _helper;
+  ValueChanged<HelperPage>? onPopup;
+  VoidCallback? onClose;
+
   int? _id;
   ({int width, int height, double scale})? _size;
   bool _visible = true;
@@ -41,7 +45,7 @@ class HelperPage extends WebPage {
     if (size == _size) return;
     _size = size;
     if (_id == null) {
-      _open();
+      if (trouble == null) _open();
     } else {
       tell('size', {'width': width, 'height': height, 'scale': scale});
     }
@@ -49,7 +53,14 @@ class HelperPage extends WebPage {
 
   void _open() {
     final (:width, :height, :scale) = _size!;
-    _id = _helper.open(_hear, {'url': address, 'width': width, 'height': height, 'scale': scale});
+    _id = _helper.open(_hear, {
+      'url': address,
+      if (onPopup != null) 'signIn': true,
+      'referer': ?webReferer(address),
+      'width': width,
+      'height': height,
+      'scale': scale,
+    });
     if (!_visible) tell('hide', {'on': true});
   }
 
@@ -68,8 +79,15 @@ class HelperPage extends WebPage {
         started();
       case {'event': 'failed'}:
         fail(WebTrouble.unreachable);
+      case {'event': 'popup', 'child': final int id}:
+        final child = HelperPage('about:blank', helper: _helper).._id = id;
+        _helper.attach(id, child._hear);
+        onPopup!(child);
+      case {'event': 'closed'}:
+        if (onPopup != null) crash();
+        onClose?.call();
       case {'event': 'crashed'}:
-        fail(WebTrouble.crashed);
+        crash();
       case {'event': 'broken', 'trouble': final WebTrouble trouble}:
         _id = null;
         fail(trouble);
@@ -86,6 +104,14 @@ class HelperPage extends WebPage {
       case {'event': 'ask'}:
         ask((allowed) => tell('answer', {'allow': allowed}));
     }
+  }
+
+  void crash() {
+    if (onPopup != null || onClose != null) {
+      if (_id case final id?) _helper.close(id);
+      _id = null;
+    }
+    fail(WebTrouble.crashed);
   }
 
   Future<void> _show(String path, int width, int height) async {
@@ -130,12 +156,15 @@ class HelperPage extends WebPage {
 
   @override
   void go(String address) {
-    follow(address: address, loading: true);
+    requested(address);
     if (_id == null) {
       started();
       _open();
     } else {
-      tell('go', {'url': address});
+      tell('go', {
+        'url': address,
+        'referer': ?webReferer(address),
+      });
     }
   }
 
@@ -146,7 +175,7 @@ class HelperPage extends WebPage {
   void forward() => tell('forward');
 
   @override
-  void reload() => _id == null || trouble == WebTrouble.unreachable ? go(address) : tell('reload');
+  void reload() => _id == null || trouble == WebTrouble.unreachable || webReferer(address) != null ? go(address) : tell('reload');
 
   @override
   void stop() => tell('stop');
