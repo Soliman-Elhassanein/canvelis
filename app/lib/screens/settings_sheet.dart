@@ -1,7 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../canvas/adapters/web_page.dart';
+import '../canvas/adapters/web_pages.dart';
+import '../embeds/sign_in_page.dart';
+import '../embeds/web_address_field.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
 import '../theme/app_scale.dart';
@@ -20,11 +26,13 @@ Future<void> showSettingsSheet({
   required double viewportWidth,
   required Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged,
   required Future<String?> Function() onPickFolder,
+  WebPage Function(String) openWebsite = openWebPage,
   AppUpdates? updates,
 }) {
   Widget buildBody(BuildContext context) => SettingsSheetContent(
     initialSettings: initialSettings,
     updates: updates,
+    openWebsite: openWebsite,
     viewportWidth: viewportWidth,
     onSettingsChanged: onSettingsChanged,
     onPickFolder: onPickFolder,
@@ -58,6 +66,7 @@ enum SettingsSection {
   general('General', 'Canvas folder, theme, app size', Icons.settings_outlined),
   drawing('Drawing', 'Tool position, palm rejection, one finger', Icons.edit_outlined),
   keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
+  websites('Websites', 'Sign in', Icons.language),
   about('About', 'Version, updates', Icons.info_outline);
 
   const SettingsSection(this.label, this.summary, this.icon);
@@ -71,6 +80,7 @@ class SettingsSheetContent extends StatefulWidget {
     super.key,
     required this.initialSettings,
     this.updates,
+    this.openWebsite = openWebPage,
     required this.viewportWidth,
     required this.onSettingsChanged,
     required this.onPickFolder,
@@ -78,6 +88,7 @@ class SettingsSheetContent extends StatefulWidget {
   });
 
   final DeviceSettings initialSettings;
+  final WebPage Function(String) openWebsite;
   final AppUpdates? updates;
   final double viewportWidth;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
@@ -195,6 +206,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: _keyboard(t)),
               ),
             ],
+            SettingsSection.websites => _websites(t),
             SettingsSection.about => _about(t),
           },
         ],
@@ -245,6 +257,43 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         ],
       ),
     );
+  }
+
+  final _address = GlobalKey<WebAddressFieldState>();
+
+  List<Widget> _websites(BrandTokens t) {
+    final note = TextStyle(fontSize: 13, height: 1.4, color: t.graphite);
+    return [
+      Text('Sign in to a website', style: _heading(t)),
+      const SizedBox(height: 4),
+      Text('Sign in here once. The website is then signed in on all your canvases.', style: note),
+      const SizedBox(height: 12),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: WebAddressField(
+          key: _address,
+          autofocus: false,
+          decoration: const InputDecoration(hintText: 'Website address'),
+          onAddress: (address) {
+            FocusScope.of(context).unfocus();
+            Navigator.of(context).push(MaterialPageRoute<void>(
+              fullscreenDialog: true,
+              builder: (_) => SignInPage(address: address, start: widget.openWebsite),
+            ));
+          },
+        )),
+        const SizedBox(width: 8),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(84, 48)),
+          onPressed: () => _address.currentState!.submit(),
+          child: const Text('Open'),
+        ),
+      ]),
+      const SizedBox(height: 12),
+      Text([
+        if (defaultTargetPlatform != TargetPlatform.windows) 'Passkeys don’t work here, so choose a password or a code.',
+        'Some websites don’t allow signing in inside another app.',
+      ].join(' '), style: note),
+    ];
   }
 
   TextStyle _heading(BrandTokens t) => TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink);

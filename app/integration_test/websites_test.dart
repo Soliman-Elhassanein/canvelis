@@ -49,6 +49,21 @@ count.onclick = () => say('press ' + ++presses + ' at ' + Math.round(scrollY));
 say('next');
 </script>''';
 
+const _passkeys = '''
+<!doctype html><meta name="viewport" content="width=device-width">
+<body style="margin:0;font:20px sans-serif">
+<input id="words" style="position:absolute;left:20px;top:20px;width:120px;height:40px">
+<button id="passkey" style="position:absolute;left:160px;top:20px;width:120px;height:40px">Passkey</button>
+<a href="/later" style="position:absolute;left:300px;top:20px;width:80px;height:40px">Later</a>
+<script>
+const place = top === self ? location.pathname : 'frame';
+const say = (what) => fetch('/said?' + encodeURIComponent(place + ' ' + what));
+words.oninput = () => say('typed ' + words.value);
+passkey.onclick = () => navigator.credentials.get({publicKey: {challenge: new Uint8Array(32)}}).catch((error) => say('refused ' + error.name));
+if (top === self) document.body.insertAdjacentHTML('beforeend', '<iframe src="/framed" style="position:absolute;left:0;top:100px;width:400px;height:200px;border:0"></iframe>');
+say('ready, passkeys ' + typeof PublicKeyCredential);
+</script>''';
+
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
@@ -67,7 +82,11 @@ void main() {
         said.add(Uri.decodeComponent(request.uri.query));
       } else {
         response.headers.contentType = ContentType.html;
-        response.write(request.uri.path == '/next' ? _next : _page);
+        response.write(switch (request.uri.path) {
+          '/next' => _next,
+          '/passkeys' || '/later' || '/framed' => _passkeys,
+          _ => _page,
+        });
       }
       await response.close();
     });
@@ -96,6 +115,49 @@ void main() {
     }
     return null;
   }));
+
+  testWidgets('a passkey is refused at once and the page still takes typing', (tester) async {
+    core.loadScene(seed: BigInt.one, strokes: 20);
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: const CanvasScreen(inkLayer: false, settings: DeviceSettings()),
+    ));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('dock-add-website')));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.enterText(find.byKey(const ValueKey('web-address-field')), 'localhost:${server.port}/passkeys');
+    await tester.tap(find.text('Add'));
+    await until(tester, 'the page', () => said.any((what) => what.startsWith('/passkeys ready')));
+    final top = tester.getTopLeft(find.byType(WebWindow)) + const Offset(0, 49);
+
+    Future<void> press(Offset at) async {
+      await tester.tapAt(top + at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> askThenType(String place, Offset corner) async {
+      await until(tester, place, () => said.any((what) => what.startsWith('$place ready')));
+      await tester.pump(const Duration(milliseconds: 500));
+      await press(corner + const Offset(220, 40));
+      await tester.pump(const Duration(seconds: 1));
+      await press(corner + const Offset(80, 40));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await until(tester, 'a letter typed after the passkey', () => said.contains('$place typed a'));
+      expect(said, containsAll(['$place ready, passkeys undefined', '$place refused NotAllowedError']));
+    }
+
+    await askThenType('/passkeys', Offset.zero);
+    await askThenType('frame', const Offset(0, 100));
+    await press(const Offset(340, 30));
+    await askThenType('/later', Offset.zero);
+
+    core.setFloatingEmbedState(id: core.listEmbeds().single.id, state: core.FloatingState.closed);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+    said.clear();
+  }, skip: !Platform.isLinux);
 
   testWidgets('a website is added, used and closed without touching the canvas', (tester) async {
     core.loadScene(seed: BigInt.one, strokes: 20);

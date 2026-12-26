@@ -36,9 +36,10 @@ class SystemWebPage extends WebPage {
   }
 
   Future<void> _settle({String? address, bool? loading}) async {
+    if (address != null) follow(address: address);
     final back = await controller.canGoBack();
     final forward = await controller.canGoForward();
-    follow(address: address, loading: loading, canGoBack: back, canGoForward: forward);
+    follow(loading: loading, canGoBack: back, canGoForward: forward);
   }
 
   void _failed(WebResourceError error) {
@@ -63,7 +64,7 @@ class SystemWebPage extends WebPage {
 
   @override
   void go(String address) {
-    follow(address: address, loading: true);
+    requested(address);
     started();
     final referer = webReferer(address);
     unawaited(controller.loadRequest(

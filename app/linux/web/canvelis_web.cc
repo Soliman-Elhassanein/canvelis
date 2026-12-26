@@ -51,6 +51,10 @@ bool IsWebAddress(const std::string& url) {
   return false;
 }
 
+bool IsPopupAddress(const std::string& url) {
+  return IsWebAddress(url) && !url.starts_with("data:");
+}
+
 bool IsHttpAddress(const std::string& url) {
   return url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0;
 }
@@ -148,6 +152,9 @@ std::mutex open_lock;
 std::condition_variable none_open;
 int open_pages = 0;
 
+class Page;
+std::map<int, CefRefPtr<Page>>& Pages();
+
 class Page : public CefClient,
              public CefRenderHandler,
              public CefLifeSpanHandler,
@@ -161,6 +168,8 @@ class Page : public CefClient,
   Page(int id, int width, int height, double scale, std::string start_url = {}, std::string start_referer = {})
       : id_(id), width_(width), height_(height), scale_(scale), frame_(id),
         start_url_(std::move(start_url)), start_referer_(std::move(start_referer)) {}
+
+  bool sign_in = false;
 
   CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -296,17 +305,40 @@ class Page : public CefClient,
   }
 
   bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, int, const CefString& url, const CefString&,
-                     CefLifeSpanHandler::WindowOpenDisposition, bool user_gesture, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>&,
-                     CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
-    if (user_gesture && IsWebAddress(url)) browser->GetMainFrame()->LoadURL(url);
-    return true;
+                     CefLifeSpanHandler::WindowOpenDisposition, bool user_gesture, const CefPopupFeatures&, CefWindowInfo& window,
+                     CefRefPtr<CefClient>& client, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
+    if (!user_gesture || opener_ || has_popup_) return true;
+    if (!sign_in) {
+      if (IsWebAddress(url)) browser->GetMainFrame()->LoadURL(url);
+      return true;
+    }
+    if (!url.empty() && !IsPopupAddress(url)) return true;
+    static int next_popup = 0;
+    CefRefPtr<Page> child = new Page(--next_popup, 480, 551, scale_);
+    child->opener_ = this;
+    has_popup_ = true;
+    window.SetAsWindowless(0);
+    client = child;
+    return false;
   }
+
+  void OnBeforePopupAborted(CefRefPtr<CefBrowser>, int) override { has_popup_ = false; }
 
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
     browser_ = browser;
     {
       std::lock_guard<std::mutex> hold(open_lock);
       ++open_pages;
+    }
+    if (opener_) {
+      if (!Pages().contains(opener_->id_)) {
+        browser->GetHost()->CloseBrowser(true);
+        return;
+      }
+      Pages()[id_] = this;
+      auto values = CefDictionaryValue::Create();
+      values->SetInt("child", id_);
+      Say("popup", opener_->id_, values);
     }
     if (closed_early_) {
       browser->GetHost()->CloseBrowser(true);
@@ -317,6 +349,10 @@ class Page : public CefClient,
 
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
     browser_ = nullptr;
+    if (opener_) {
+      opener_->has_popup_ = false;
+      Pages().erase(id_);
+    }
     Say("closed", id_);
     std::lock_guard<std::mutex> hold(open_lock);
     if (--open_pages == 0) none_open.notify_all();
@@ -369,7 +405,8 @@ class Page : public CefClient,
   }
 
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request, bool, bool) override {
-    return !IsWebAddress(request->GetURL());
+    const std::string url = request->GetURL();
+    return opener_ ? !IsPopupAddress(url) : !IsWebAddress(url);
   }
 
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override { Say("crashed", id_); }
@@ -457,6 +494,8 @@ class Page : public CefClient,
   CefRect popup_at_;
   int view_width_ = 0;
   int view_height_ = 0;
+  CefRefPtr<Page> opener_;
+  bool has_popup_ = false;
   bool closed_early_ = false;
   CefRefPtr<CefBrowser> browser_;
   CefRefPtr<CefMediaAccessCallback> asked_;
@@ -497,20 +536,37 @@ constexpr char kTellCopies[] = R"((tell) => {
   };
 })";
 
-class App : public CefApp, public CefRenderProcessHandler {
+constexpr char kRefusePasskeys[] = R"((() => {
+  const credentials = navigator.credentials;
+  if (!credentials) return;
+  for (const name of ['get', 'create']) {
+    const ask = credentials[name].bind(credentials);
+    credentials[name] = (wanted) => wanted?.publicKey
+        ? Promise.reject(new DOMException('Passkeys are not available here.', 'NotAllowedError'))
+        : ask(wanted);
+  }
+})())";
+
+class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProcessHandler {
  public:
   void OnBeforeCommandLineProcessing(const CefString& process, CefRefPtr<CefCommandLine> line) override {
     if (!process.empty()) return;
     line->AppendSwitchWithValue("ozone-platform", "headless");
     line->AppendSwitchWithValue("autoplay-policy", "document-user-activation-required");
     line->AppendSwitchWithValue("password-store", "basic");
+    line->AppendSwitchWithValue("disable-blink-features", "WebAuth");
   }
+
+  CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+
+  bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine>, const CefString&) override { return true; }
 
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
 
   void OnContextCreated(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefV8Context> context) override {
     CefRefPtr<CefV8Value> wrap;
     CefRefPtr<CefV8Exception> error;
+    context->Eval(kRefusePasskeys, CefString(), 0, wrap, error);
     if (!context->Eval(kTellCopies, CefString(), 0, wrap, error) || !wrap->IsFunction()) return;
     wrap->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("tell", new Copied)});
   }
@@ -534,8 +590,9 @@ void Handle(std::string line) {
   if (what != "open") {
     const auto page = Pages().find(id);
     if (page == Pages().end()) return;
-    page->second->Do(what, with);
+    auto target = page->second;
     if (what == "close") Pages().erase(page);
+    target->Do(what, with);
     return;
   }
   const std::string url = with->GetString("url");
@@ -546,6 +603,7 @@ void Handle(std::string line) {
   CefRefPtr<Page> page = with_referer
       ? new Page(id, with->GetInt("width"), with->GetInt("height"), scale, url, referer)
       : new Page(id, with->GetInt("width"), with->GetInt("height"), scale);
+  page->sign_in = with->GetBool("signIn");
   Pages()[id] = page;
   CefWindowInfo window;
   window.SetAsWindowless(0);
@@ -561,8 +619,7 @@ void ReadCommands() {
 }
 
 void CloseAll() {
-  for (const auto& [id, page] : Pages()) page->Do("close", nullptr);
-  Pages().clear();
+  for (const auto& [id, page] : std::exchange(Pages(), {})) page->Do("close", nullptr);
 }
 
 bool CanSandbox() {
