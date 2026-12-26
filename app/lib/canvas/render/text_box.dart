@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/material.dart';
 
 import '../../src/rust/api.dart' show EmbedFrame, TextEmbed;
 import '../../theme/brand.dart' show darkTextColor, lightTextColor, highlightColor, selectionColor;
@@ -60,7 +60,7 @@ Color readableTextColor(Color color, Color? background) {
   if (contrast(color) >= 4.5) return color;
   if (contrast(darkTextColor) >= 4.5) return darkTextColor;
   if (contrast(lightTextColor) >= 4.5) return lightTextColor;
-  return ground >= .225 ? const Color(0xFF000000) : const Color(0xFFFFFFFF);
+  return ground >= .225 ? Colors.black : Colors.white;
 }
 
 class TextBoxLayout {
