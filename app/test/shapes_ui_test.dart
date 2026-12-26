@@ -179,7 +179,7 @@ void main() {
   });
 
   testWidgets('the eraser cursor appears at 500 ms and interruptions end the temporary tool', (tester) async {
-    await open(tester, settings: _settings.copyWith(palmRejection: false));
+    await open(tester, settings: _settings.copyWith(palmRejection: false, fingerToPan: false));
     for (final end in ['cancel', 'second', 'away', 'change']) {
       final pen = await press(tester, [start, start + const Offset(6, 0)], kind: stylus);
       await tester.pump(const Duration(milliseconds: 495));
@@ -205,7 +205,7 @@ void main() {
       await tester.pump();
       expect(selected(tester), end == 'change' ? core.Tool.highlight : core.Tool.draw);
       if (end != 'cancel') await lift(tester, pen);
-      expect(core.canUndo(), isFalse);
+      expect(core.canUndo(), isFalse, reason: end);
     }
   });
 
@@ -233,7 +233,7 @@ void main() {
     }
   });
 
-  testWidgets('a stationary hold clears quick ink without erasing or adding history', (tester) => on(TargetPlatform.android, () async {
+  testWidgets('a stationary hold switches tools without native ink, marks or history', (tester) => on(TargetPlatform.android, () async {
     final calls = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, (call) async {
       if (call.method == 'setEnabled' || call.method == 'clear') calls.add('${call.method} ${call.arguments}');
@@ -243,12 +243,12 @@ void main() {
     await open(tester, inkLayer: true);
     await tester.pump();
     final pen = await press(tester, [start], kind: stylus);
-    calls.clear();
     await tester.pump(delay);
-    expect(calls, containsAllInOrder(['clear null', 'setEnabled false']));
+    expect(selected(tester), core.Tool.erasePart);
     await pen.moveTo(start);
     await lift(tester, pen);
-    expect(calls.last, 'setEnabled true');
+    expect(selected(tester), core.Tool.draw);
+    expect(calls, isEmpty);
     expect(core.canUndo(), isFalse);
     expect(ink(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

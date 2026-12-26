@@ -161,7 +161,7 @@ class CanvasInput {
     if (_wantsPan(sample) || _panning?.pointer == sample.pointer) {
       return lockPan ? 'ignored' : 'pan';
     }
-    return 'draw';
+    return _penDown && sample.device == InputDevice.touch ? 'ignored' : 'draw';
   }
 
   void cancel({bool keepPenContact = false}) {
@@ -260,7 +260,7 @@ class CanvasInput {
           }
           return;
         }
-        if (_drawing != null || _panning != null) {
+        if (_drawing != null || _panning != null || _penDown && sample.device == InputDevice.touch) {
           return;
         }
         _drawing = sample;
