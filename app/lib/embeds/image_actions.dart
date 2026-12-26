@@ -248,7 +248,7 @@ class CanvasImageActions extends ChangeNotifier {
     closeStyle();
     _focusPicture(id);
     final shown = _selected?.pictureRect;
-    final fitted = shown != null && selected == id && image.kind == EmbedKind.image
+    final fitted = shown != null && selected == id && !image.kind.windowed
         ? fitFloating(shown, area, phone: phone, kind: image.kind, pageWidth: _selected!.pageWidth).rect : shown;
     final moved = shown != null && fitted != null &&
         [fitted.left - shown.left, fitted.top - shown.top, fitted.width - shown.width].any((d) => d.abs() > 0.5);
@@ -291,7 +291,7 @@ class CanvasImageActions extends ChangeNotifier {
   void switchPlace(EmbedListItem image) {
     if (!image.floating) {
       float(image.id);
-    } else if (_shown(image.id) case final shown?) {
+    } else if (shownFit(image.id) case final shown?) {
       pin(image.id, shown);
     }
   }
@@ -403,7 +403,7 @@ class CanvasImageActions extends ChangeNotifier {
     if (layerMenuFocus.hasFocus && anchor?.context != null) anchor!.requestFocus();
   }
 
-  FloatingFit? _shown(int id) {
+  FloatingFit? shownFit(int id) {
     final embed = floating.where((e) => e.id == id).firstOrNull;
     return embed == null ? null : fitFloating(floatingRectOf(embed), area, phone: phone, kind: embed.kind, pageWidth: embed.pageWidth);
   }
@@ -428,14 +428,14 @@ class CanvasImageActions extends ChangeNotifier {
     final room = image == null && controller.selectionCount == 0 ? null : layerRoom(target);
     final shown = floatingImage == null || floatingImage.state != FloatingState.open
         ? null
-        : _shown(floatingImage.id);
+        : shownFit(floatingImage.id);
     return [
-      if (selected != null && !_selected!.text)
+      if (selected != null)
         CommandItem(kind: CommandKind.command, label: 'Float on screen', detail: 'selected ${_selected!.kind.noun}',
-          keywords: const ['image', 'picture', 'pdf', 'website', 'embed'], run: () => float(selected)),
+          keywords: const ['image', 'picture', 'text', 'pdf', 'website', 'embed'], run: () => float(selected)),
       if (floatingImage != null && shown != null)
         CommandItem(kind: CommandKind.command, label: 'Pin to canvas', detail: floatingImage.name,
-          keywords: const ['image', 'picture', 'embed'], run: () => pin(floatingImage.id, shown)),
+          keywords: const ['image', 'picture', 'text', 'embed'], run: () => pin(floatingImage.id, shown)),
       if (room != null && layerNote(image, room) == null)
         for (final step in layerSteps(image, room))
           _layerCommand(step, image),

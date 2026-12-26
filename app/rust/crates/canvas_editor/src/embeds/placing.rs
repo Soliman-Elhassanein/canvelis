@@ -84,12 +84,18 @@ impl Session {
         }
     }
 
-    pub(crate) fn move_embed(
+    fn move_embed(
         &mut self, id: u32, (from, index): (Option<u64>, usize), to: Option<u64>, place: EmbedPlace, picture: Option<u32>,
-    ) {
+    ) -> bool {
+        let top = if let Some(pid) = to.filter(|_| self.document.floating_embeds[index].content.text().is_some()) {
+            let Some(key) = self.scene_by_id(pid).and_then(|scene| scene.order_on_top()) else { return false; };
+            Some(key)
+        } else { None };
         let mut embed = self.embed_list_mut(from).remove(index);
         let before = std::mem::replace(&mut embed.place, place.clone());
-        let order = embed.order.clone();
+        let before_order = embed.order.clone();
+        if let Some(key) = top { embed.order = key; }
+        let after_order = embed.order.clone();
         let mut changes: Vec<_> = swap_picture(&mut embed, picture).into_iter().collect();
         let after_index = match to {
             Some(pid) => self.scene_by_id_mut(pid).unwrap().place_embed(embed),
@@ -102,10 +108,11 @@ impl Session {
         };
         self.deselect_embed(id);
         changes.push(EmbedChange::Placed {
-            id, before, after: place, before_order: order.clone(), after_order: order,
+            id, before, after: place, before_order, after_order,
             before_scene: from, after_scene: to, before_index: index, after_index,
         });
         self.record_action(UndoAction::Edit { strokes: vec![], embeds: changes });
+        true
     }
 
     pub fn float_embed(&mut self, id: u32) -> bool {
@@ -124,8 +131,7 @@ impl Session {
         if !valid_size([rect[2], rect[3]]) { return false; }
         let place = EmbedPlace::Floating { rect, window, state: FloatingState::Open };
         if !self.embed_list_mut(found.0)[found.1].content.fits(&place) { return false; }
-        self.move_embed(id, found, None, place, None);
-        true
+        self.move_embed(id, found, None, place, None)
     }
 
     pub fn pin_embed(&mut self, id: u32, shown: [f64; 4], width: Option<f64>) -> bool { self.pin(id, shown, width, None) }
@@ -160,8 +166,7 @@ impl Session {
         let origin = cam.screen_to_canvas(x, y, vw, vh).shifted_from_level(shift, 0).at_level(cam.view_level);
         let place = EmbedPlace::Pinned { origin, size: [w / cam.zoom, h / cam.zoom], window };
         if !self.document.floating_embeds[found.1].content.fits(&place) { return false; }
-        self.move_embed(id, found, Some(pid), place, picture);
-        true
+        self.move_embed(id, found, Some(pid), place, picture)
     }
 
     pub(crate) fn move_pinned(

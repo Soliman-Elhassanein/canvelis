@@ -579,7 +579,7 @@ impl Reader<'_> {
                 EmbedPlace::Pinned { origin, size, window }
             };
             let order = if version > FORMAT_WITHOUT_ORDER { self.order()? } else { OrderKey::default() };
-            if matches!(&content, EmbedContent::Text(text) if !text.is_valid() || !content.fits(&place)) { continue; }
+            if matches!(&content, EmbedContent::Text(text) if floating && version < 16 || !text.is_valid() || !content.fits(&place)) { continue; }
             list.push(Embed { id, name, place, content, order, damaged });
         }
         Ok(list)
@@ -891,6 +891,7 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let embed_version = document.all_embeds().map(|e| match (&e.content, &e.place) {
         (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
             if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_WITHOUT_TEXT },
+        (EmbedContent::Text(_), EmbedPlace::Floating { .. }) => FORMAT_VERSION,
         (EmbedContent::Text(text), _) if text.background.is_some() => FORMAT_VERSION,
         (EmbedContent::Text(_), _) => FORMAT_WITHOUT_ORDER,
         (_, EmbedPlace::Floating { rect, window, .. }) if *window != rect[2] => FORMAT_WITHOUT_IMAGE_WINDOW,
@@ -2092,6 +2093,17 @@ mod tests {
             place: EmbedPlace::Pinned { origin: CanvasPos::default(), size: [60.5, 35.25], window: 121.0 },
             order: OrderKey::default(), damaged: false,
         }
+    }
+
+    #[test]
+    fn floating_text_without_background_needs_sixteen() {
+        let mut meta = DocumentMeta::infinite_default();
+        let mut words = text(1, "Floating");
+        words.place = EmbedPlace::Floating { rect: [20.0, 40.0, 200.0, 70.0], window: 100.0, state: FloatingState::Open };
+        meta.floating_embeds.push(words);
+        let bytes = encoded(&meta).unwrap();
+        assert_eq!(bytes[4], 16);
+        assert_eq!(parse(&bytes).unwrap().meta.floating_embeds, meta.floating_embeds);
     }
 
     #[test]

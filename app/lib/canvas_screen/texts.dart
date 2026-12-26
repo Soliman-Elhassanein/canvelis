@@ -10,6 +10,7 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
+import '../embeds/floating_layer.dart';
 import '../embeds/text_typing.dart';
 import '../src/rust/api.dart' show PageFrameOut, Tool;
 import '../theme/brand.dart' show darkTextColor, lightTextColor;
@@ -33,6 +34,8 @@ class CanvasTexts {
   (TextEditingValue, Size)? _followed;
   Rect _area = Rect.zero;
 
+  int? get floatingId => _floating ? _typed?.id : null;
+  bool _floating = false;
   bool get typing => _typed != null;
   bool get chosen => !_host.controller.handSelected && _host.controller.tool.bridge == Tool.text;
   bool get canUndo => _typed!.undo.value.canUndo;
@@ -101,14 +104,24 @@ class CanvasTexts {
     finish();
   }
 
-  void edit(int id) {
+  void edit(int id, {Color? paper, Offset? local}) {
     finish();
     final content = _host.engine.textEmbed(id);
-    final width = _host.feed.lastFrame?.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
+    final frame = _host.feed.lastFrame;
+    final floating = frame?.floatingEmbeds.where((embed) => embed.id == id).firstOrNull;
+    final width = floating?.pageWidth ?? frame?.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
     if (typing || content == null || width == null) return;
     _host.controller.clearSelection();
-    _open(TypedText(id: id, text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width,
-        background: content.background == null ? null : Color(content.background!)));
+    _floating = floating != null;
+    final typed = TypedText(id: id, text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width,
+        background: content.background == null ? paper : Color(content.background!));
+    if (local != null) {
+      final layout = TextBoxLayout.fromEmbed(content, width);
+      final place = layout.sourceAt(local);
+      layout.dispose();
+      if (place != null) typed.typing.selection = TextSelection.collapsed(offset: place);
+    }
+    _open(typed);
     _host.pictures?.texts.typed = id;
     _typed!.focus.requestFocus();
   }
@@ -163,6 +176,7 @@ class CanvasTexts {
     }
     final focused = typed.focus.hasFocus;
     _typed = null;
+    _floating = false;
     _host.pictures?.texts.typed = null;
     if (focused) _host.focus.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) => typed.dispose());
@@ -170,8 +184,13 @@ class CanvasTexts {
   }
 
   void _done() {
+    final floated = _floating;
     final id = finish();
     if (typing) return;
+    if (floated) {
+      _host.frames.changed(FrameReason.text);
+      return;
+    }
     activateSelect();
     if (id != null) _host.controller.selectImages([id]);
     _host.frames.changed(FrameReason.text);
@@ -201,7 +220,7 @@ class CanvasTexts {
   Widget? field(Size viewport, Rect area) {
     _area = area;
     final typed = _typed;
-    if (typed == null) return null;
+    if (typed == null || _floating) return null;
     final place = _host.engine.textPlace(typed.id);
     if (place == null) return null;
     _follow(viewport);
@@ -213,17 +232,21 @@ class CanvasTexts {
       onPointerPanZoomUpdate: onTouchpad,
       onPointerPanZoomEnd: onTouchpad,
       child: Stack(children: [
-        TextTypingField(
-          key: ObjectKey(typed),
-          typed: typed,
-          at: Offset(x, y),
-          scale: scale,
-          onDone: _done,
-          onFull: () => _host.toasts.show('This text box is full. Go on in a new one.'),
-        ),
+        _field(typed, Offset(x, y), scale),
       ]),
     ));
   }
+
+  Widget floatingField(FloatingFit fit) => _field(_typed!, fit.rect.topLeft, fit.zoom);
+
+  Widget _field(TypedText typed, Offset at, double scale) => TextTypingField(
+    key: ObjectKey(typed),
+    typed: typed,
+    at: at,
+    scale: scale,
+    onDone: _done,
+    onFull: () => _host.toasts.show('This text box is full. Go on in a new one.'),
+  );
 
   void dispose() => _typed?.dispose();
 }

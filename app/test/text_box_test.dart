@@ -209,14 +209,14 @@ void main() {
     expect(core.textEmbed(id: before.id)!.wrap, greaterThan(0));
   });
 
-  testWidgets('a picked text box has no Float action, and the action bar keeps its size', (tester) async {
+  testWidgets('a picked text box has a Float action, and the action bar keeps its size', (tester) async {
     await openCanvas(tester);
     await write(tester, 'Hello');
-    expect(find.byTooltip('Float on screen'), findsNothing);
+    expect(find.byTooltip('Float on screen'), findsOneWidget);
     for (final action in ['Rename', 'Clone (Ctrl+D)', 'Cut (Ctrl+X)', 'Copy (Ctrl+C)', 'Delete (Del)']) {
       expect(find.byTooltip(action), findsOneWidget);
     }
-    expect(tester.getSize(find.byType(SelectionActionBar)), SelectionActionBar.sizeFor(image: true, floats: false));
+    expect(tester.getSize(find.byType(SelectionActionBar)), SelectionActionBar.sizeFor(image: true, floats: true));
   });
 
   testWidgets('screen readers get the words of the box', (tester) async {

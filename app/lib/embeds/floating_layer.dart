@@ -4,10 +4,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState;
+import '../src/rust/api.dart' show EmbedKind, FloatingEmbedOut, FloatingState, TextEmbed;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/pinned_card.dart';
+import '../canvas/render/text_box.dart';
 import '../canvas/render/vello_compose.dart';
 import 'embed_bar.dart';
 import 'embed_corner.dart';
@@ -69,7 +70,7 @@ extension FloatingCard on FloatingFit {
 }
 
 FloatingFit fitFloating(Rect chosen, Rect area, {required bool phone, required EmbedKind kind, required double pageWidth}) {
-  final image = kind == EmbedKind.image;
+  final image = !kind.windowed;
   Rect? stripOver(Rect rect) => image ? embedBar(rect, pageZoomOf(rect.width, pageWidth), area.size) : null;
   var room = Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom);
   final window = image ? null : _fitWindow(chosen, room, pageWidth);
@@ -115,6 +116,11 @@ class FloatingLayer extends StatefulWidget {
     required this.onRename,
     required this.titleOf,
     required this.controls,
+    this.textOf,
+    this.textButton,
+    this.editText,
+    this.paper = Colors.white,
+    this.typing,
     required this.pdfWindow,
     required this.webWindow,
     this.paletteBounds,
@@ -122,6 +128,11 @@ class FloatingLayer extends StatefulWidget {
   });
 
   final List<FloatingEmbedOut> embeds;
+  final TextEmbed? Function(int id)? textOf;
+  final Widget Function(int id, double width, int? color)? textButton;
+  final void Function(int id, Offset? at)? editText;
+  final Color paper;
+  final int? typing;
 
   final Rect area;
   final bool phone;
@@ -154,7 +165,7 @@ class FloatingLayer extends StatefulWidget {
   State<FloatingLayer> createState() => FloatingLayerState();
 }
 
-enum _Pull { move, title, resize, scale }
+enum _Pull { move, words, title, resize, scale }
 
 class _Drag {
   _Drag(this.embed, this.pointer, this.start, this.from, this.pull) : rect = from.rect, width = from.width;
@@ -186,7 +197,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     final fit = _shown(embed);
     final shown = fit.rect;
     var scale = math.max(_leastScale(embed, fit), 1 + resize / shown.longestSide);
-    if (embed.kind != EmbedKind.image && scale > 1) {
+    if (embed.kind.windowed && scale > 1) {
       final room = math.min(widget.area.width / shown.width, (widget.area.height - floatingGripHeight) / shown.height);
       scale = math.min(scale, math.max(1, room));
     }
@@ -196,7 +207,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     }
   }
 
-  static double _leastScale(FloatingEmbedOut embed, FloatingFit from) => math.min(1, floatingMinSide / (embed.kind == EmbedKind.image
+  static double _leastScale(FloatingEmbedOut embed, FloatingFit from) => math.min(1, floatingMinSide / (!embed.kind.windowed
       ? from.rect.longestSide
       : math.min(from.rect.width, from.rect.height - embedBarHeight * from.zoom)));
 
@@ -245,6 +256,7 @@ class FloatingLayerState extends State<FloatingLayer> {
   );
 
   _Drag? _drag;
+  ({int id, PointerDownEvent event})? _lastWordPress;
   ({int id, Duration time, Offset at})? _lastTap;
 
   static const _moveSlop = 2.0;
@@ -274,7 +286,20 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
     widget.onFocus(embed.id);
     focusPicture(embed.id);
-    _drag = _Drag(embed, event.pointer, event.localPosition, _shown(embed), pull);
+    final fit = _shown(embed);
+    if (embed.kind == EmbedKind.text && (pull == _Pull.words || pull == _Pull.resize || pull == _Pull.scale)) {
+      final last = _lastWordPress;
+      _lastWordPress = null;
+      if (last != null && last.id == embed.id && event.kind == last.event.kind &&
+          event.timeStamp - last.event.timeStamp <= embedDoublePressTime &&
+          (event.position - last.event.position).distance < embedDoublePressSlop) {
+        final local = (context.findRenderObject()! as RenderBox).globalToLocal(event.position);
+        widget.editText?.call(embed.id, (local - fit.rect.topLeft) / fit.zoom);
+        return;
+      }
+      _lastWordPress = (id: embed.id, event: event);
+    }
+    _drag = _Drag(embed, event.pointer, event.localPosition, fit, pull);
   }
 
   void _move(PointerMoveEvent event) {
@@ -282,6 +307,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     if (drag == null || drag.pointer != event.pointer) return;
     final d = event.localPosition - drag.start;
     if (!drag.moved && d.dx.abs() + d.dy.abs() <= _moveSlop) return;
+    _lastWordPress = null;
     drag.moved = true;
     final from = drag.from.rect;
     if (drag.pull == _Pull.scale) {
@@ -291,11 +317,16 @@ class FloatingLayerState extends State<FloatingLayer> {
       double side(double was, double by, double room) =>
           math.max(math.min(was, floatingMinSide), math.min(was + by, math.max(was, room)));
       final least = Size(math.max(embedWindowMin.width, floatingMinSide / zoom), math.max(embedWindowMin.height, floatingMinSide / zoom));
-      drag.rect = drag.embed.kind == EmbedKind.image
+      drag.rect = !drag.embed.kind.windowed
           ? Rect.fromLTWH(from.left, from.top, side(from.width, d.dx, widget.area.right - from.left),
               side(from.height, d.dy, widget.area.bottom - from.top))
           : resizedWindow(from, d, zoom: zoom, least: least);
-      drag.width = drag.rect.width / zoom;
+      if (drag.embed.kind == EmbedKind.text) {
+        final scale = drag.rect.width / from.width;
+        drag.rect = from.topLeft & from.size * scale;
+      } else {
+        drag.width = drag.rect.width / zoom;
+      }
     } else {
       drag.rect = from.shift(d);
     }
@@ -377,17 +408,33 @@ class FloatingLayerState extends State<FloatingLayer> {
     ),
   );
 
-  Widget _image(FloatingEmbedOut embed, Rect? strip) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    if (strip != null)
-      SizedBox(
-        height: strip.height,
-        child: _input(embed, scaledEmbedBar(strip, Material(child: EmbedBar(title: widget.titleOf(embed.id, embed.name)))), pull: _Pull.title),
+  Widget _image(FloatingEmbedOut embed, Rect? strip) {
+    final text = embed.kind == EmbedKind.text ? widget.textOf?.call(embed.id) : null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (strip != null)
+        SizedBox(
+          height: strip.height,
+          child: _input(embed, scaledEmbedBar(strip, Material(child: EmbedBar(
+            title: widget.titleOf(embed.id, embed.name),
+            children: [if (text != null) ?widget.textButton?.call(embed.id, embed.pageWidth, text.background)],
+          ))), pull: _Pull.title),
+        ),
+      Expanded(
+        key: ValueKey('floating-picture-${embed.id}'),
+        child: text == null ? _picture(embed) : _input(embed, Semantics(
+          label: '${embed.name}, floating, ${text.text}',
+          onTap: () => widget.editText?.call(embed.id, null),
+          child: ColoredBox(
+            color: widget.paper,
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: widget.typing == embed.id ? null : _Words(text, embed.pageWidth, widget.paper),
+            ),
+          ),
+        ), pull: _Pull.words),
       ),
-    Expanded(
-      key: ValueKey('floating-picture-${embed.id}'),
-      child: _picture(embed),
-    ),
-  ]);
+    ]);
+  }
 
   Widget _picture(FloatingEmbedOut embed) => _input(embed, Semantics(
               image: true,
@@ -427,7 +474,7 @@ class FloatingLayerState extends State<FloatingLayer> {
             top: floatingGripHeight,
             right: 0,
             bottom: 0,
-            child: _keyboardTarget(embed.id, _frame(rect, focused, t, embed.kind == EmbedKind.image ? _image(embed, fit.strip) : _window(embed, fit)),
+            child: _keyboardTarget(embed.id, _frame(rect, focused, t, !embed.kind.windowed ? _image(embed, fit.strip) : _window(embed, fit)),
                 node: _pictureFocus.putIfAbsent(embed.id, FocusNode.new)),
           ),
           _corner(embed, _Pull.resize, rect.width),
@@ -436,7 +483,7 @@ class FloatingLayerState extends State<FloatingLayer> {
             left: rect.width / 2 - 24,
             top: 0,
             width: 48,
-            height: floatingGripHeight * (embed.kind == EmbedKind.image ? 2 : 1 + math.min(1, fit.zoom)),
+            height: floatingGripHeight * (!embed.kind.windowed ? 2 : 1 + math.min(1, fit.zoom)),
             child: widget.controls(_keyboardTarget(embed.id, _input(embed, Semantics(
               button: true,
               enabled: true,
@@ -589,6 +636,24 @@ class FloatingLayerState extends State<FloatingLayer> {
 }
 
 Object floatingSlot(int id) => (#floating, id);
+
+class _Words extends CustomPainter {
+  const _Words(this.text, this.width, this.paper);
+
+  final TextEmbed text;
+  final double width;
+  final Color paper;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final layout = TextBoxLayout.fromEmbed(text, width, paper: paper);
+    paintTextBox(canvas, layout, Offset.zero & size, size.width / width);
+    layout.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_Words old) => text != old.text || width != old.width || paper != old.paper;
+}
 
 class _EmbedPainter extends CustomPainter {
   _EmbedPainter(this.images, this.assetId, this.damaged, this.pixelRatio, this.composer, this.slot);

@@ -143,7 +143,7 @@ class ColorDot extends StatelessWidget {
       decoration: BoxDecoration(
         color: color,
         shape: BoxShape.circle,
-        border: Border.all(color: t.line),
+        border: Border.all(color: t.ink.withValues(alpha: .55)),
         boxShadow: chosen ? [BoxShadow(color: t.ink, spreadRadius: 5), BoxShadow(color: t.surface, spreadRadius: 3)] : null,
       ),
       child: color == null ? const Icon(Icons.block, size: 22) : null,

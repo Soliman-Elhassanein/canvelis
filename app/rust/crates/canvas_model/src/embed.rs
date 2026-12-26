@@ -97,8 +97,7 @@ impl EmbedContent {
         };
         valid_size(size) && match (self, place) {
             (Self::Image { .. }, _) => valid_size([window, 1.0]),
-            (Self::Text(_), EmbedPlace::Pinned { .. }) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
-            (Self::Text(_), EmbedPlace::Floating { .. }) => false,
+            (Self::Text(_), _) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
             (_, EmbedPlace::Pinned { .. }) => valid_window(window, size),
             (_, EmbedPlace::Floating { .. }) => window == size[0] || (1.0..=MAX_WINDOW_SIDE).contains(&window),
         }

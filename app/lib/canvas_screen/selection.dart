@@ -210,7 +210,7 @@ class CanvasSelection {
     final near = Rect.fromLTRB(_near(box.left), _near(box.top), _near(box.right), _near(box.bottom));
     final around = EmbedCorner.values.fold(title?.expandToInclude(near) ?? near,
         (around, corner) => around.expandToInclude(EmbedCornerMark.areaOf(corner, near)));
-    final floats = picture != null && !picture.text;
+    final floats = picture != null;
     final bar = layout.selectionBar(around, image: _hasEmbed, oneImage: picture != null, floats: floats);
     return Positioned(
       left: bar.at.dx,

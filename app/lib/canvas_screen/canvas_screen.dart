@@ -154,7 +154,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _pointers.hold(event, select: select);
     },
     canvasIdHex: () => widget.canvasIdHex,
-    editText: (id) => _texts.edit(id),
+    editText: _texts.edit,
   );
   late final CanvasTexts _texts = CanvasTexts(
     _host,
@@ -745,7 +745,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
           ?_texts.field(viewport, layout.floatingArea),
-          _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds),
+          _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds, paper: Color(_paperColor(frame)), typing: _texts.floatingId),
+          if (_texts.floatingId case final id?)
+            if (_embeds.actions.shownFit(id) case final fit?) _texts.floatingField(fit),
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           _view.topBar(
             layout,

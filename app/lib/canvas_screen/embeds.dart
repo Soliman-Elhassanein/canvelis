@@ -8,7 +8,7 @@ import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/values.dart';
-import '../canvas/render/embed_images.dart' show FloatingPicture, ListedPicture, PinnedPicture;
+import '../canvas/render/embed_images.dart' show EmbedKindName, FloatingPicture, ListedPicture, PinnedPicture;
 import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
@@ -92,7 +92,7 @@ class CanvasEmbeds {
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
   final String? Function() canvasIdHex;
-  final void Function(int id) editText;
+  final void Function(int id, {Color? paper, Offset? local}) editText;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -426,14 +426,7 @@ class CanvasEmbeds {
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
       titleOf: _title,
-      textButton: (embed) => TextBackground(
-        width: embed.pageWidth,
-        current: _host.pictures?.texts.of(embed)?.background?.toARGB32(),
-        highlights: _host.settings.highlighterPresets.colors,
-        choose: (color) {
-          if (_host.controller.setTextBackground(embed.id, color)) _host.frames.changed(FrameReason.text);
-        },
-      ),
+      textButton: (embed) => _background(embed.id, embed.pageWidth, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
       barInk: _host.pictures?.barInk,
       onHold: _holdPinned,
       onSignal: onSignal,
@@ -503,7 +496,7 @@ class CanvasEmbeds {
   }
 
   bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (_inUse.id != null ||
-      frame.floatingEmbeds.any((embed) => embed.kind != EmbedKind.image && embed.state == FloatingState.open));
+      frame.floatingEmbeds.any((embed) => embed.kind.windowed && embed.state == FloatingState.open));
 
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
@@ -513,9 +506,9 @@ class CanvasEmbeds {
     _host.images.follow(
         picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio), listed: {
       for (final embed in frame.floatingEmbeds)
-        if (embed.state == FloatingState.minimized || embed.kind != EmbedKind.image) embed.picture,
+        if (embed.kind.windowed || embed.state == FloatingState.minimized && embed.kind == EmbedKind.image) embed.picture,
       if (listOpen)
-        for (final item in _host.engine.listEmbeds()) item.picture,
+        for (final item in _host.engine.listEmbeds()) if (item.kind != EmbedKind.text) item.picture,
     });
     final floating = {for (final embed in frame.floatingEmbeds) embed.id};
     _pinned = [
@@ -551,7 +544,16 @@ class CanvasEmbeds {
     ),
   );
 
-  Widget floatingLayer({required Rect? Function() paletteBounds}) => Positioned.fill(
+  Widget _background(int id, double width, int? current) => TextBackground(
+    width: width,
+    current: current,
+    highlights: _host.settings.highlighterPresets.colors,
+    choose: (color) {
+      if (_host.controller.setTextBackground(id, color)) _host.frames.changed(FrameReason.text);
+    },
+  );
+
+  Widget floatingLayer({required Rect? Function() paletteBounds, required Color paper, required int? typing}) => Positioned.fill(
     key: const ValueKey('floating-layer'),
     child: FloatingLayer(
       key: actions.layerKey,
@@ -565,6 +567,11 @@ class CanvasEmbeds {
       accepts: accepts,
       pdfWindow: _windows.window,
       webWindow: _websites.window,
+      textOf: _host.engine.textEmbed,
+      textButton: _background,
+      editText: (id, local) => editText(id, paper: paper, local: local),
+      paper: paper,
+      typing: typing,
       onMove: actions.move,
       onActions: actions.showActions,
       onFocus: (id) {

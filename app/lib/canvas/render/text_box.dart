@@ -28,7 +28,7 @@ TextStyle textBoxStyle(Color color, double size, {int marks = 0, int heading = 0
 typedef TextShape = ({RRect? box, List<Offset> line, Color color, double stroke});
 
 class TextBlock {
-  TextBlock(this.text, this.parts, this.style, {required this.fromRight, this.left = 0, this.right = 0});
+  TextBlock(this.text, this.parts, this.style, {required this.fromRight, this.left = 0, this.right = 0, this.sources = const [0]});
 
   final String text;
   final List<TextPart> parts;
@@ -36,6 +36,7 @@ class TextBlock {
   final bool fromRight;
   final double left;
   final double right;
+  final List<int> sources;
   Offset at = Offset.zero;
 
   double get size => style(0).fontSize!;
@@ -48,6 +49,12 @@ class TextBlock {
   );
 
   Rect get area => at & painter.size;
+
+  int sourceAt(Offset point) {
+    final shown = painter.getPositionForOffset(point - at).offset;
+    final part = parts.lastIndexWhere((part) => part.start <= shown);
+    return part < 0 ? sources.first : sources[part] + shown - parts[part].start;
+  }
 }
 
 Color readableTextColor(Color color, Color? background) {
@@ -64,8 +71,8 @@ Color readableTextColor(Color color, Color? background) {
 }
 
 class TextBoxLayout {
-  TextBoxLayout.fromEmbed(TextEmbed text, double width) : this(text.text, color: Color(text.color), size: text.size,
-      width: width, background: text.background == null ? null : Color(text.background!));
+  TextBoxLayout.fromEmbed(TextEmbed text, double width, {Color? paper}) : this(text.text, color: Color(text.color), size: text.size,
+      width: width, background: text.background == null ? paper : Color(text.background!));
 
   TextBoxLayout(String text, {required Color color, required this.size, required double width, bool hug = false, this.background})
       : color = readableTextColor(color, background) {
@@ -100,6 +107,9 @@ class TextBoxLayout {
   final blocks = <TextBlock>[];
   late final Size box;
 
+  int? sourceAt(Offset point) =>
+      (blocks.where((block) => point.dy < block.area.bottom).firstOrNull ?? blocks.lastOrNull)?.sourceAt(point);
+
   String get plain => blocks.map((block) => block.text).join('\n');
 
   ({TextBlock block, TextLine line})? _section(String text, TextLine line) {
@@ -109,12 +119,14 @@ class TextBoxLayout {
     final code = line.kind == TextLineKind.code;
     final shown = StringBuffer();
     final parts = <TextPart>[];
+    final sources = <int>[];
     if (line.kind != TextLineKind.rule) {
       for (final (:start, :end, :marks) in textParts(text, line)) {
         if (marks & greyMark != 0) continue;
         final from = shown.length;
         shown.write(text.substring(start, end));
         parts.add((start: from, end: shown.length, marks: marks));
+        sources.add(start);
       }
     }
     final words = shown.toString();
@@ -128,7 +140,7 @@ class TextBoxLayout {
       _ => 0,
     };
     final block = TextBlock(words, parts, (marks) => textBoxStyle(base, size, heading: heading, marks: code ? codeText : marks),
-        fromRight: fromRight, left: fromRight ? 0 : lead, right: fromRight || code ? lead : 0);
+        fromRight: fromRight, left: fromRight ? 0 : lead, right: fromRight || code ? lead : 0, sources: sources.isEmpty ? [line.start] : sources);
     return (block: block, line: line);
   }
 
