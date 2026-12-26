@@ -24,11 +24,10 @@ Future<void> showExportSheet({
   required ExportJob Function(ExportChoice choice) start,
   PickSaveLocation pickLocation = pickSaveLocation,
   String? initialDirectory,
-  ShowCanvasToast? onToast,
+  required ShowCanvasToast onToast,
   ValueChanged<String>? onSavedDirectory,
   Future<bool> Function(String path)? showInFolder,
 }) async {
-  final messenger = onToast == null ? ScaffoldMessenger.of(context) : null;
   final phone = viewportWidth < 600;
   Widget buildBody(BuildContext context) => ExportSheet(
     canvasName: canvasName,
@@ -50,7 +49,6 @@ Future<void> showExportSheet({
   );
   if (ended != null) {
     showExportResult(
-      messenger,
       ended,
       pickLocation,
       onToast: onToast,
@@ -64,10 +62,9 @@ Future<void> showExportSheet({
 typedef ExportEnded = (ExportResult, ExportJob);
 
 void showExportResult(
-  ScaffoldMessengerState? messenger,
   ExportEnded ended,
   PickSaveLocation pick, {
-  ShowCanvasToast? onToast,
+  required ShowCanvasToast onToast,
   String? initialDirectory,
   ValueChanged<String>? onSavedDirectory,
   Future<bool> Function(String path)? showInFolder,
@@ -92,7 +89,6 @@ void showExportResult(
   };
   if (text == null) return;
   void retryExport() => unawaited(_tryAgain(
-    messenger,
     job,
     pick,
     onToast: onToast,
@@ -107,31 +103,13 @@ void showExportResult(
     final reveal = showInFolder ?? showExportInFolder;
     onAction = () => unawaited(reveal(result.path));
   }
-  if (onToast != null) {
-    onToast(
-      text,
-      actionLabel: actionLabel,
-      onAction: onAction,
-    );
-    return;
-  }
-  if (messenger == null || !messenger.mounted) return;
-  messenger
-    ..removeCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(text),
-      duration: Duration(seconds: retry ? 10 : (onAction != null ? 6 : 4)),
-      action: actionLabel != null && onAction != null
-          ? SnackBarAction(label: actionLabel, onPressed: onAction)
-          : null,
-    ));
+  onToast(text, actionLabel: actionLabel, onAction: onAction);
 }
 
 Future<void> _tryAgain(
-  ScaffoldMessengerState? messenger,
   ExportJob job,
   PickSaveLocation pick, {
-  ShowCanvasToast? onToast,
+  required ShowCanvasToast onToast,
   String? initialDirectory,
   ValueChanged<String>? onSavedDirectory,
   Future<bool> Function(String path)? showInFolder,
@@ -142,7 +120,6 @@ Future<void> _tryAgain(
   } catch (error, stack) {
     logFailure('Opening the export picker failed', error, stack);
     showExportResult(
-      messenger,
       (_pickerFailed(job), job),
       pick,
       onToast: onToast,
@@ -153,9 +130,7 @@ Future<void> _tryAgain(
     return;
   }
   if (path == null) return;
-  if (onToast == null && (messenger == null || !messenger.mounted)) return;
   showExportResult(
-    messenger,
     (await writeExport(job, path), job),
     pick,
     onToast: onToast,
