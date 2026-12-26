@@ -136,13 +136,21 @@ class CanvasEmbeds {
   )..addListener(() => _host.frames.changed(FrameReason.tools));
 
   bool get external => _intake.external;
-  bool get acceptsImages => _intake.acceptsImages;
+
+  bool acceptsDrops = false;
 
   Future<void> findSystemClipboard() async {
     final available = await EmbedClipboard.systemAvailable();
     if (!_host.mounted() || !available) return;
     _intake.external = true;
     _host.frames.changed(FrameReason.tools);
+    try {
+      const engine = MethodChannel('dev.irondash.engine_context');
+      acceptsDrops = await engine.invokeMethod<int>('getEngineHandle') != null;
+      if (_host.mounted() && acceptsDrops) _host.frames.changed(FrameReason.tools);
+    } on MissingPluginException {
+      return;
+    }
   }
 
   Future<bool> canPaste() async {
@@ -535,7 +543,9 @@ class CanvasEmbeds {
   );
 
   Widget dropRegion({required bool blocked, required Rect? Function() paletteBounds}) => Positioned.fill(
-    child: CanvasImageDropRegion(
+    child: CanvasDropRegion(
+      images: _intake.acceptsImages,
+      onText: _intake.pasteText,
       area: blocked || _intake.busy ? Rect.zero : actions.area,
       paletteBounds: paletteBounds,
       onDrop: _intake.drop,

@@ -5,10 +5,15 @@ import 'package:canvelis/embeds/add_images.dart';
 import 'package:canvelis/embeds/embed_drop.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/embeds/text_typing.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
+
+import 'support/text_boxes.dart';
 
 const _area = Rect.fromLTRB(80, 100, 800, 700);
 const _point = Offset(300, 400);
@@ -18,7 +23,9 @@ class _Progress extends Fake implements ReadProgress {}
 class _Item extends DropItem {
   _Item(Uri uri, {Future<Uri>? pending}) : dataReader = _Reader(uri, pending);
 
-  Uri get uri => dataReader.uri;
+  _Item.text(String text) : dataReader = _Reader(null, null, text);
+
+  Uri get uri => dataReader.uri!;
   int get reads => dataReader.reads;
 
   @override
@@ -29,21 +36,25 @@ class _Item extends DropItem {
 
   @override
   List<PlatformFormat> get platformFormats =>
-      Formats.fileUri.codec.decodingFormats;
+      (dataReader.uri == null ? Formats.plainText : Formats.fileUri)
+          .codec
+          .decodingFormats;
 
   @override
   bool canProvide(DataFormat format) => dataReader.canProvide(format);
 }
 
 class _Reader extends Fake implements DataReader {
-  _Reader(this.uri, this.pending);
+  _Reader(this.uri, this.pending, [this.text]);
 
-  final Uri uri;
+  final String? text;
+  final Uri? uri;
   final Future<Uri>? pending;
   int reads = 0;
 
   @override
-  bool canProvide(DataFormat format) => format == Formats.fileUri;
+  bool canProvide(DataFormat format) =>
+      format == (uri == null ? Formats.plainText : Formats.fileUri);
 
   @override
   ReadProgress? getValue<T extends Object>(
@@ -51,9 +62,11 @@ class _Reader extends Fake implements DataReader {
     AsyncValueChanged<T?> onValue, {
     ValueChanged<Object>? onError,
   }) {
-    if (!identical(format, Formats.fileUri)) return null;
+    if (!canProvide(format)) return null;
     reads++;
-    (pending ?? Future.value(uri)).then((value) => onValue(value as T));
+    (pending ?? Future<Object?>.value(text ?? uri)).then(
+      (value) => onValue(value as T),
+    );
     return _Progress();
   }
 }
@@ -82,7 +95,111 @@ const _image = 'test/fixtures/embeds/clean/opaque.png';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() => RustLib.init());
+  setUpAll(() async {
+    await RustLib.init();
+    await loadTextFonts();
+  });
+
+  setUp(() {
+    var registered = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('dev.irondash.engine_context'),
+          (_) async {
+            if (registered) return Completer<int>().future;
+            registered = true;
+            return 1;
+          },
+        );
+  });
+
+  const words = 'مرحبا\nبالعالم';
+  Future<void> drop(
+    WidgetTester tester,
+    List<_Item> items, {
+    Offset point = _point,
+    int? width,
+  }) async {
+    final region = tester.widget<DropRegion>(find.byType(DropRegion));
+    final event = _event(point, items);
+    final result = await region.onDropOver(
+      DropOverEvent(session: event.session, position: event.position),
+    );
+    expect(result, DropOperation.copy);
+    expect(items.every((item) => item.reads == 0), isTrue);
+    await frames(tester);
+    expect(
+      find.text(
+        items.any((item) => item.canProvide(Formats.fileUri))
+            ? 'Drop to add images'
+            : 'Drop to add text',
+      ),
+      findsOneWidget,
+    );
+    if (width != null) await keep(tester, '$width-drop');
+    await region.onPerformDrop(event);
+    await frames(tester);
+    expect(find.byType(DropHint), findsNothing);
+  }
+
+  for (final width in [375, 820, 1200]) {
+    testWidgets('text drop at $width preserves lines and undoes once', (
+      tester,
+    ) async {
+      await openCanvas(tester, size: Size(width.toDouble(), 800));
+      final point = Offset(width / 2, 400);
+      await drop(tester, [_Item.text(words)], point: point, width: width);
+      final box = onlyText(tester);
+      expect(box.rect[0], point.dx);
+      expect(core.textEmbed(id: box.id)!.text, words);
+      await key(tester, LogicalKeyboardKey.keyZ, control: true);
+      expect(core.listEmbeds(), isEmpty);
+      expect(core.canUndo(), isFalse);
+    });
+  }
+
+  testWidgets('file drop never reads the path as text', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('canvelis/clipboard'),
+      (_) async => true,
+    );
+    await openCanvas(tester);
+    debugDefaultTargetPlatformOverride = null;
+    final path = _Item.text('file://server/a.png');
+    final file = _Item(Uri.parse('file://server/a.png'));
+    await drop(tester, [path, file]);
+    expect(path.reads, 0);
+    expect(file.reads, 1);
+    expect(core.listEmbeds(), isEmpty);
+  });
+
+  testWidgets('oversized text drop adds nothing', (tester) async {
+    await openCanvas(tester);
+    await drop(tester, [_Item.text('x' * (mostTypedLetters + 1))]);
+    expect(find.textContaining('text box is full'), findsOneWidget);
+    expect(core.canUndo(), isFalse);
+    expect(core.listEmbeds(), isEmpty);
+  });
+
+  testWidgets('drop in editor inserts at caret', (tester) async {
+    await openCanvas(tester);
+    await key(tester, LogicalKeyboardKey.keyT);
+    await press(tester, _point);
+    await type(tester, 'ab');
+    final controller = tester.widget<TextField>(field).controller!;
+    controller.selection = const TextSelection.collapsed(offset: 1);
+    final point = tester.getCenter(field);
+    expect(
+      tester.hitTestOnBinding(point).path.map((entry) => entry.target),
+      contains(tester.renderObject(find.byType(DropRegion))),
+    );
+    await drop(tester, [_Item.text(words)], point: point);
+    expect(controller.text, 'a${words}b');
+    expect(controller.selection.extentOffset, words.length + 1);
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(core.listEmbeds(), hasLength(1));
+  });
 
   testWidgets('the phone drop label stays clear of the pen palette', (
     tester,

@@ -68,7 +68,20 @@ class CanvasTexts {
   void paste(Offset at, String value) {
     final text = plainLines(value);
     if (text.length > mostTypedLetters) return _full();
-    if (typing || text.trim().isEmpty || !_place(at)) return;
+    if (_typed case final typed?) {
+      final field = typed.focus.context?.findAncestorStateOfType<EditableTextState>();
+      final old = typed.typing.value;
+      if (field == null || !old.selection.isValid) return;
+      field.userUpdateTextEditingValue(
+        old.replaced(old.selection, text).copyWith(
+          selection: TextSelection.collapsed(offset: old.selection.start + text.length),
+          composing: TextRange.empty,
+        ),
+        SelectionChangedCause.keyboard,
+      );
+      return;
+    }
+    if (text.trim().isEmpty || !_place(at)) return;
     final typed = _newBox(at, text);
     final added = _store(typed);
     typed.dispose();

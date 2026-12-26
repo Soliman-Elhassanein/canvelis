@@ -704,6 +704,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _embeds.follow(frame, layout, selected: _selection.onePicture,
             listOpen: _inspector == InspectorSection.embeds);
         final popoverOpen = _drawing.popoverOpen;
+        final dropRegion = _embeds.acceptsDrops
+            ? _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds)
+            : null;
         final cursor = _drawing.cursor(
           context,
           overlayOpen: _inspector != null,
@@ -733,8 +736,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             if (_feed.recordingAbove case final above?)
               Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
-          if (_embeds.acceptsImages)
-            _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds),
+          if (!_texts.typing) ?dropRegion,
           ?_pages.pullSlot(layout),
           _drawing.brushCursor(_pointers.position, cursor.kind),
           ?_drawing.ring,
@@ -742,6 +744,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
           ?_texts.field(viewport, layout.floatingArea),
+          if (_texts.typing) ?dropRegion,
           _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds),
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           _view.topBar(

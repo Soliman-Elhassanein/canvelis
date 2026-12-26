@@ -49,6 +49,20 @@ void main() {
     expect(core.listEmbeds(), isEmpty);
   });
 
+  for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+    testWidgets('Select drags pasted text with $kind', (tester) async {
+      await openCanvas(tester);
+      await key(tester, LogicalKeyboardKey.keyV, control: true);
+      final box = onlyText(tester);
+      final start = Offset(box.rect[0] + 45, box.rect[1] + 24);
+      await press(tester, start, to: start + const Offset(100, 60), kind: kind);
+      final moved = onlyText(tester);
+      expect(moved.id, box.id);
+      expect(moved.rect[0], closeTo(box.rect[0] + 100, 1));
+      expect(moved.rect[1], closeTo(box.rect[1] + 60, 1));
+    });
+  }
+
   testWidgets('Command V uses the pointer position', (tester) async {
     await openCanvas(tester);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
