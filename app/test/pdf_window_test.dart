@@ -694,6 +694,27 @@ void main() {
     });
   }
 
+  testWidgets('a second finger turns Select on text into a pinch', (tester) async {
+    add(link: 'reading.pdf');
+    await open(tester);
+    final reading = readingOf(tester);
+    final box = (await tester.runAsync(() => reading.pdf.text(2)))!.box(0);
+    final at = onScreen(tester, 0, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
+    final first = await tester.startGesture(at);
+    await wait(tester, 6);
+    await first.moveBy(const Offset(30, 0));
+    await wait(tester, 5);
+    expect(reading.picker.text, isNotEmpty);
+    final second = await tester.startGesture(at + const Offset(100, 0));
+    await second.moveBy(const Offset(80, 0));
+    await second.up();
+    await first.up();
+    await wait(tester, 3);
+    expect(reading.scroll!.zoom, greaterThan(1));
+    expect(reading.picker.isEmpty, isTrue);
+    await close(tester);
+  });
+
   testWidgets('tablet canvas pen erases on hold then writes again', (tester) async {
     add(link: 'reading.pdf');
     await open(tester, pdfTool: PdfTool.canvas);

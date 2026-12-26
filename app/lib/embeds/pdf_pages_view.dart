@@ -63,11 +63,18 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
 
   void _down(PointerDownEvent event) {
     if (_reading.marking.notePointer != null) return _reading.marking.endNote(cancel: true);
-    if (_held.length >= 2 || _picking != null || _marking != null) return;
+    if (_held.length >= 2 || _marking != null) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons & (kPrimaryButton | kMiddleMouseButton) == 0) return;
     final press = widget.press(event);
     if (press == PdfPress.ignore) return;
+    if (_picking != null) {
+      if (event.kind != PointerDeviceKind.touch || !_held.containsKey(_picking)) return;
+      _picking = null;
+      _reading.stopPicking();
+      _reading.picker.clear();
+    }
     if (_checking case final first?) {
+      if (first.kind != PointerDeviceKind.touch && _pendingEnd == null) return;
       _checking = null;
       if (_pendingEnd == null) _startScroll(first);
     }
@@ -127,6 +134,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     if (text) {
       _picking = event.pointer;
       if (event.kind == PointerDeviceKind.touch) {
+        _held[event.pointer] = event.localPosition;
         _hold = Timer(_holdTime, () => _reading.pick(_pressed, words: true));
       }
     } else {
@@ -155,13 +163,14 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   Offset _pointer = Offset.zero;
 
   void _pickWord(int pointer) {
-    if (_held.length != 1 || _held.remove(pointer) == null) return;
+    if (_held.length != 1 || !_held.containsKey(pointer)) return;
     _speed = null;
     _picking = pointer;
     _reading.pick(_pressed, words: true);
   }
 
   void _pickEnd(PointerEvent event) {
+    _held.remove(event.pointer);
     _picking = null;
     _reading.stopPicking();
     if (_reading.picker.picking) return _reading.picker.finish();
@@ -183,6 +192,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       return;
     }
     if (event.pointer == _picking) {
+      if (event.kind == PointerDeviceKind.touch) _held[event.pointer] = event.localPosition;
       if ((event.localPosition - _pressed).distance >= 3) _hold?.cancel();
       return _reading.dragPick(_pressed, event.localPosition);
     }
