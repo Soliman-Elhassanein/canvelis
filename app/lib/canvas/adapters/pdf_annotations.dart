@@ -22,6 +22,30 @@ String _textAt(pdf.FPDF_ANNOTATION mark, String key) => using((arena) {
   return value.cast<Utf16>().toDartString(length: size ~/ 2 - 1);
 });
 
+void withoutPdfNotes(pdf.FPDF_PAGE page, void Function() draw) {
+  final hidden = <pdf.FPDF_ANNOTATION, int>{};
+  try {
+    final count = pdfium.FPDFPage_GetAnnotCount(page);
+    for (var i = 0; i < count; i++) {
+      final mark = pdfium.FPDFPage_GetAnnot(page, i);
+      if (mark == nullptr) continue;
+      if (pdfium.FPDFAnnot_GetSubtype(mark) == pdf.FPDF_ANNOT_TEXT && PdfMark.owns(_textAt(mark, 'NM'))) {
+        final flags = pdfium.FPDFAnnot_GetFlags(mark);
+        hidden[mark] = flags;
+        pdfium.FPDFAnnot_SetFlags(mark, flags | pdf.FPDF_ANNOT_FLAG_HIDDEN);
+      } else {
+        pdfium.FPDFPage_CloseAnnot(mark);
+      }
+    }
+    draw();
+  } finally {
+    for (final MapEntry(key: mark, value: flags) in hidden.entries) {
+      pdfium.FPDFAnnot_SetFlags(mark, flags);
+      pdfium.FPDFPage_CloseAnnot(mark);
+    }
+  }
+}
+
 int? indexOfPdfMark(pdf.FPDF_PAGE page, String id) {
   for (var i = 0; i < pdfium.FPDFPage_GetAnnotCount(page); i++) {
     final mark = pdfium.FPDFPage_GetAnnot(page, i);
