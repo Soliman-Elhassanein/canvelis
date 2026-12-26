@@ -13,6 +13,7 @@ class WindowsWebPage extends WebPage {
   }
 
   static Future<void>? _environment;
+  static bool _environmentReady = false;
 
   final controller = WebviewController();
   bool _ready = false;
@@ -21,7 +22,10 @@ class WindowsWebPage extends WebPage {
 
   Future<void> _prepare() async {
     try {
-      await (_environment ??= WebviewController.initializeEnvironment(userDataPath: '${dataDirectory()}\\web'));
+      if (!_environmentReady) {
+        await (_environment ??= WebviewController.initializeEnvironment(userDataPath: '${dataDirectory()}\\web'));
+        _environmentReady = true;
+      }
       if (disposed) return;
       await controller.initialize();
     } on PlatformException catch (error) {
@@ -61,7 +65,12 @@ class WindowsWebPage extends WebPage {
   @override
   void go(String address) {
     follow(address: address, loading: true);
-    if (_ready) unawaited(controller.loadUrl(address));
+    if (_ready) {
+      unawaited(controller.loadUrl(address));
+    } else if (trouble != null && !disposed) {
+      started();
+      unawaited(_prepare());
+    }
   }
 
   @override
@@ -71,16 +80,7 @@ class WindowsWebPage extends WebPage {
   void forward() => unawaited(controller.goForward());
 
   @override
-  void reload() {
-    if (!_ready) {
-      started();
-      unawaited(_prepare());
-    } else if (trouble == null) {
-      unawaited(controller.reload());
-    } else {
-      go(address);
-    }
-  }
+  void reload() => _ready && trouble == null ? unawaited(controller.reload()) : go(address);
 
   @override
   void stop() => unawaited(controller.stop());
