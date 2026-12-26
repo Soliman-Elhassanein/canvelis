@@ -204,6 +204,7 @@ void main() {
       final id = core.listEmbeds().single.id;
       Future<void> shot(String name) => keep(tester, '$name-$width');
       Future<void> tap(String label) => _tap(tester, find.text(label));
+      expect(find.textContaining('Binary search'), findsNothing);
       await shot('empty');
       await tester.enterText(find.byType(TextField), _words);
       await tap('AI settings');

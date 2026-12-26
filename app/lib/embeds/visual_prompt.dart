@@ -149,26 +149,6 @@ class VisualPrompt extends StatelessWidget {
             ),
           ),
         ),
-        if (!has && draft.words.text.isEmpty)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final text in [
-                  'Binary search with a “Next step” button',
-                  'A pendulum I can drag',
-                  'A circle that draws its sine wave',
-                ])
-                  OutlinedButton(
-                    onPressed: () {
-                      draft.words.text = text;
-                      draft.changed();
-                    },
-                    child: Text(text),
-                  ),
-              ],
-            ),
-          ),
         if (!draft.ready)
           Row(
             children: [
