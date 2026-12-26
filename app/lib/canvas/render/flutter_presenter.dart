@@ -638,7 +638,6 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
   @override
   void invalidateScreen() {
     _dropPatch();
-    _edges.clear();
     screenUpload.invalidate();
     screenFrame = null;
     _outlineImage?.image.dispose();
