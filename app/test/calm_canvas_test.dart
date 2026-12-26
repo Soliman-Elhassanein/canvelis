@@ -154,6 +154,23 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   }
 
+  testWidgets('visible but inactive canvas resumes pictures after a hidden warning', (tester) async {
+    late PictureMemory memory;
+    await open(tester, presenter: (images) {
+      memory = images.memory;
+      return TilePictures(embeds: images);
+    });
+    final binding = tester.binding;
+    addTearDown(() => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleMemoryPressure();
+    expect(memory.hidden, isTrue);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    expect(binding.framesEnabled, isTrue);
+    expect(memory.hidden, isFalse);
+    await close(tester);
+  });
+
   for (final (name, paged) in [('an endless canvas', false), ('a canvas with pages', true)]) {
     testWidgets('menus, panels and the mouse over $name use the last drawing again', (tester) async {
       await open(tester, paged: paged);

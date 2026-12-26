@@ -127,8 +127,6 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
     final confirmDisabled = _isSameAsCurrentParent || _isInsideBlocked;
 
     return AlertDialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       title: Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       content: ConstrainedBox(
@@ -171,7 +169,6 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           style: TextButton.styleFrom(
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(68, 48),
           ),
           child: const Text('Cancel'),
@@ -180,7 +177,6 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
           onPressed: confirmDisabled ? null : () => Navigator.of(context).pop(_browsingPath),
           style: FilledButton.styleFrom(
             backgroundColor: BrandTokens.of(context).ink,
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(96, 48),
           ),
           child: Text(widget.confirmLabel),

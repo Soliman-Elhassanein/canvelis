@@ -236,7 +236,7 @@ class EmbedImages implements PictureHolder {
   }
 
   ui.Image? lookup(int id, double side, double pixelRatio) {
-    if (_disposed || failed(id)) return null;
+    if (_disposed || memory.hidden || failed(id)) return null;
     final target = math.min(_side(side * pixelRatio, _stored[id] ?? _largest), _capOf(id));
     final best = _best(id, target);
     if (best < target || _outdated.contains(id)) {
@@ -295,7 +295,7 @@ class EmbedImages implements PictureHolder {
 
   Future<void> _fill(int id) async {
     if (id == _shrinking) _shrinking = null;
-    while (_isInView(id) || _listed.contains(id)) {
+    while (!memory.hidden && (_isInView(id) || _listed.contains(id))) {
       if (_pending[id] == null) return;
       final target = math.min(_pending[id]!, _capOf(id));
       if (!_outdated.contains(id) && _images.containsKey((id, target))) {
@@ -313,7 +313,7 @@ class EmbedImages implements PictureHolder {
         _failed.add(id);
       }
       _making = 0;
-      if (_disposed) {
+      if (_disposed || memory.hidden) {
         image?.dispose();
         return;
       }

@@ -53,8 +53,6 @@ Future<NewCanvasResult?> showNewCanvasScreen({
   return showDialog<NewCanvasResult>(
     context: context,
     builder: (context) => Dialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -344,10 +342,6 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
         children: [
           IconButton(
             tooltip: 'Cancel',
-            style: IconButton.styleFrom(
-              visualDensity: VisualDensity.standard,
-              minimumSize: const Size(48, 48),
-            ),
             icon: Icon(Icons.close, color: BrandTokens.of(context).ink, semanticLabel: 'Cancel setup'),
             onPressed: widget.onCancel,
           ),
@@ -377,7 +371,6 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
               key: const ValueKey('setup-create-button'),
               onPressed: _canCreate ? _confirm : null,
               style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.standard,
                 backgroundColor: BrandTokens.of(context).ink,
                 minimumSize: const Size(76, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -710,7 +703,6 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                     _unit == _DimensionUnit.mm ? _DimensionUnit.inches : _DimensionUnit.mm,
                   ),
                   style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
                     minimumSize: const Size(52, 48),
                     foregroundColor: BrandTokens.of(context).ink,
                   ),

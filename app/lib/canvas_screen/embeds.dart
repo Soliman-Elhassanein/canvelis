@@ -281,6 +281,7 @@ class CanvasEmbeds {
   };
 
   late final _websites = WebWindows(
+    memory: _host.images.memory,
     engine: _host.engine,
     controller: _host.controller,
     start: startPage,

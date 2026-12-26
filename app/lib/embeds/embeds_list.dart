@@ -100,7 +100,6 @@ class EmbedsList extends StatelessWidget {
     }) => IconButton(
       tooltip: label,
       constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-      visualDensity: VisualDensity.standard,
       padding: EdgeInsets.zero,
       icon: Icon(icon, size: 20, color: color ?? t.ink),
       onPressed: run,

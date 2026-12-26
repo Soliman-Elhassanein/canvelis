@@ -11,6 +11,13 @@ import 'package:canvelis/src/rust/api.dart' show EmbedFrame, EmbedKind, Floating
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:canvelis/canvas/render/vello_tiles.dart';
+import 'package:canvelis/embeds/pdf_rasters.dart';
+import 'package:canvelis/screens/paper_images.dart';
+import 'package:canvelis/src/rust/api.dart' show PaperPattern, PaperSpecOut;
+import 'package:canvelis/src/rust/frb_generated.dart';
+
+import 'render_contract_test.dart' show page, paged, square, tile;
 import 'support/frames.dart';
 
 const mb = 1 << 20;
@@ -92,6 +99,133 @@ Map<int, ui.Size> _view(Iterable<int> ids, double width, double height) => {for 
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  PdfRasters pdf(PictureMemory memory) {
+    final pages = PdfRasters((area, {wanted}) async => Uint8List(area.width * area.height * 4),
+        const [(width: 1, height: 1)], Frames().work, memory: memory);
+    addTearDown(pages.dispose);
+    return pages;
+  }
+
+  Future<void> draw(PdfRasters pages) async {
+    final ready = Completer<void>();
+    pages.addListener(ready.complete);
+    pages.want(1, [pages.wholeKey(0, 256)]);
+    await ready.future.timeout(const Duration(seconds: 3));
+    pages.removeListener(ready.complete);
+  }
+
+  test('shared pictures include three open PDFs alongside ink photos and copies', () async {
+    await RustLib.init();
+    const bytes = 256 * 256 * 4;
+    final photo = await _photo(256, 256);
+    final memory = PictureMemory(limit: 6 * bytes);
+    final images = EmbedImages((_) => photo, memory: memory);
+    final composer = VelloComposer(Frames(), compositor: _Compositor(), memory: memory);
+    final ink = VelloTiles(Frames(), preferGpu: false, memory: memory);
+    addTearDown(images.dispose);
+    addTearDown(composer.dispose);
+    addTearDown(ink.dispose);
+    ink.update([tile(1, mesh: square(0, 0, 100, 100))], 1);
+    images.follow(_view([1], 256, 256));
+    while (images.lookup(1, 256, 1) == null || ink.debugPending > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 4));
+    }
+    expect(ink.bytes, greaterThan(0));
+    final recording = VelloCanvas(const ui.Size.square(256), 1, composer.idOf);
+    images.paint(recording, const ui.Rect.fromLTWH(0, 0, 256, 256), 1, damaged: false, pixelRatio: 1);
+    composer.show(ui.Canvas(ui.PictureRecorder()), recording.finish()!, 1);
+    await pumpEventQueue();
+    expect(composer.heldBytes, bytes);
+    final books = List.generate(3, (_) => pdf(memory));
+    await Future.wait(books.map(draw));
+    expect(memory.used, 5 * bytes + ink.bytes);
+    expect(memory.room(bytes, Kept.shown), isTrue);
+    expect(composer.heldBytes, 0);
+    expect(memory.used + bytes, lessThanOrEqualTo(memory.limit));
+    memory.relieve(hidden: true);
+    expect(memory.used, 0);
+  });
+
+  for (final hidden in [false, true]) {
+    test('shared pictures warning frees photos and PDF pages when hidden is $hidden', () async {
+      final photo = await _photo(256, 256);
+      final canvas = _Canvas(8 * mb, (_) => photo);
+      final pages = pdf(canvas.memory);
+      await canvas.rest(_view([1, 2], 256, 256));
+      await draw(pages);
+      if (!hidden) {
+        canvas.frame(_view([1], 256, 256));
+        pages.release(1);
+      }
+      expect(pages.whole(0, 256), isNotNull);
+      canvas.memory.relieve(hidden: hidden);
+      expect(canvas.images.has(2), isFalse);
+      expect(canvas.images.has(1), !hidden);
+      expect(pages.whole(0, 256), isNull);
+      if (hidden) {
+        canvas.frame(_view([1], 256, 256));
+        pages.want(1, [pages.wholeKey(0, 256)]);
+        await pumpEventQueue();
+        expect(canvas.memory.used, 0);
+        canvas.memory.resume();
+        await canvas.rest(_view([1], 256, 256));
+        expect(pages.whole(0, 256), isNotNull);
+        expect(canvas.images.has(1), isTrue);
+      }
+    });
+  }
+
+  test('shared pictures release paper as soon as its page leaves', () async {
+    final photo = await _photo(64, 64);
+    final ready = Completer<void>();
+    final papers = PaperImages(memory: PictureMemory(), bytesOf: (_) => photo, coverId: () => null, onLoaded: ready.complete);
+    addTearDown(papers.dispose);
+    const spec = PaperSpecOut(pattern: PaperPattern.blank, paperColor: 0xffffffff,
+        basePattern: PaperPattern.blank, spacingMm: 8, marginEnabled: false, marginMm: 25,
+        lineColor: 0xff000000, imageCoverFit: true, imageAssetId: 1);
+    papers.need(paged([page(1, [0, 0, 100, 100], [], paper: spec)]));
+    await ready.future;
+    expect(papers.images, contains(1));
+    papers.need(paged([page(2, [0, 0, 100, 100], [])]));
+    expect(papers.images, isEmpty);
+  });
+
+  test('visible paper larger than the total loads once and stays on screen', () async {
+    final photo = await _photo(80, 40);
+    final ready = Completer<void>();
+    final memory = PictureMemory(limit: 80 * 40 * 4 - 1);
+    var reads = 0;
+    final papers = PaperImages(memory: memory, bytesOf: (_) {
+      reads++;
+      return photo;
+    }, coverId: () => 1, onLoaded: ready.complete);
+    addTearDown(papers.dispose);
+    final frame = paged([page(1, [0, 0, 100, 100], [])]);
+    papers.need(frame);
+    await ready.future.timeout(const Duration(seconds: 3));
+    final image = papers.images[1]!;
+    papers.need(frame);
+    expect(papers.images[1], same(image));
+    expect(reads, 1);
+    expect(memory.used, memory.limit + 1);
+  });
+
+  test('paper reserves its decoded size and gives it back on a hidden warning', () async {
+    final photo = await _photo(80, 40);
+    final ready = Completer<void>();
+    final memory = PictureMemory(limit: 80 * 40 * 4);
+    final papers = PaperImages(memory: memory, bytesOf: (_) => photo, coverId: () => 1, onLoaded: ready.complete);
+    addTearDown(papers.dispose);
+    final frame = paged([page(1, [0, 0, 100, 100], [])]);
+    papers.need(frame);
+    await ready.future;
+    expect(memory.used, memory.limit);
+    memory.relieve(hidden: true);
+    papers.need(frame);
+    await pumpEventQueue();
+    expect(memory.used, 0);
+  });
 
   test('room is made from the lowest rank first, whoever holds it, and never from the rank that asks', () {
     final log = <String>[];

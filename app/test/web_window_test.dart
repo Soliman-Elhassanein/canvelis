@@ -263,6 +263,32 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('shared pictures count live websites and close resting ones on warning', (tester) async {
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    const engine = RustEngine();
+    final id = core.addWeb(name: 'a.example', address: 'https://a.example/', rect: [100, 100, 400, 300])!;
+    final windows = WebWindows(engine: engine, controller: CanvasController(engine), start: _Page.new,
+        sites: _Sites(), accepts: (_) => true, frames: Frames());
+    final tab = windows.tab(id)..open();
+    windows.follow(core.frame(width: 800, height: 600, frameIntervalUs: BigInt.zero).floatingEmbeds);
+    await tester.pumpWidget(Center(child: SizedBox(key: tab.viewKey, width: 100, height: 80)));
+    final ratio = tester.view.devicePixelRatio;
+    expect(windows.memory.used, (100 * ratio).ceil() * (80 * ratio).ceil() * 4);
+    windows.memory.relieve(hidden: false);
+    expect(tab.live, isTrue);
+    tab.rest();
+    windows.memory.relieve(hidden: false);
+    expect(tab.page, isNull);
+    expect(windows.memory.used, 0);
+    tab.open();
+    windows.memory.relieve(hidden: true);
+    expect(tab.page, isNull);
+    windows.memory.resume();
+    expect(tab.live, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    windows.dispose();
+  });
+
   testWidgets('a minimized website keeps running and a closed one ends', (tester) async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     const engine = RustEngine();

@@ -50,7 +50,6 @@ class MinimizedButton extends StatelessWidget {
     );
     final style = OutlinedButton.styleFrom(
       minimumSize: const Size(height, height),
-      visualDensity: VisualDensity.standard,
       backgroundColor: t.surface,
       foregroundColor: t.ink,
       side: BorderSide(color: t.graphite, width: 1.5),
