@@ -411,7 +411,29 @@ mod tests {
     }
 
     #[test]
-    fn images_join_the_top_and_only_touching_text_follows_them() {
+    fn text_starts_above_ink_and_edits_keep_its_layer_but_copies_rise() {
+        let mut session = session();
+        draw_line(&mut session, 1, 450.0, 410.0, 550.0, 410.0);
+        let id = add_text_at(&mut session, 500.0, 400.0, "Note");
+        assert!(embed_key(&session, id) > OrderKey::default());
+        assert!(session.reorder_embed(id, LayerStep::Bottom));
+        let before = embed_key(&session, id);
+        assert_eq!(session.change_text(id, TextEmbed::new("Edited".into(), 0xFF11_2233, 20.0, 200.0), 80.0, 40.0), Some(true));
+        assert_eq!(embed_key(&session, id), before);
+        session.select_embeds(&[id]);
+        assert!(session.copy_selection());
+        session.clone_selection();
+        session.paste(500.0, 400.0);
+        let ids = pinned_ids(&session, 0);
+        assert_eq!(ids.len(), 3);
+        assert_eq!(ids[0], id);
+        for copy in &ids[1..] {
+            assert!(embed_key(&session, *copy) > OrderKey::default());
+        }
+    }
+
+    #[test]
+    fn images_and_text_join_the_top_even_away_from_other_embeds() {
         let mut session = session();
         let base = add_image(&mut session, 500.0, 400.0);
         draw_line(&mut session, 1, 450.0, 380.0, 550.0, 420.0);
@@ -437,7 +459,7 @@ mod tests {
         assert_eq!(pinned_ids(&session, 0), [base, img_on, img_off, txt_on]);
 
         let txt_off = add_text_at(&mut session, 100.0, 500.0, "Away");
-        assert_eq!(embed_key(&session, txt_off), OrderKey::default());
+        assert_eq!(embed_key(&session, txt_off), raised);
     }
 
     #[test]

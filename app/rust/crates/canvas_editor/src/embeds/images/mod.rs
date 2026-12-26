@@ -172,12 +172,7 @@ impl Session {
             });
             center = center.shifted(delta);
         }
-        let scene = self.scene_by_id(pid).unwrap();
-        let mut order = scene.highest_key();
-        if scene.highest_ink_key() == Some(&order) {
-            let Some(next) = canvas_model::order::after(&order) else { return AddOutcome::empty(AddStatus::Failed); };
-            order = next;
-        }
+        let Some(order) = self.scene_by_id(pid).unwrap().order_on_top() else { return AddOutcome::empty(AddStatus::Failed); };
         let mut x = -half[0];
         let mut changes = vec![];
         for (item, w, h) in accepted {

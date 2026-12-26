@@ -1463,6 +1463,15 @@ impl Scene {
         index
     }
 
+    pub fn order_on_top(&self) -> Option<OrderKey> {
+        let highest = self.highest_key();
+        if self.highest_ink_key() == Some(&highest) {
+            crate::order::after(&highest)
+        } else {
+            Some(highest)
+        }
+    }
+
     pub fn order_for_new_embed(&self, place: &EmbedPlace) -> OrderKey {
         let mut order = OrderKey::default();
         for embed in &self.embeds {

@@ -75,7 +75,7 @@ impl Session {
             EmbedContent::Web { picture: None, .. } => return None,
         };
         let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
-        let raised = raised || matches!(content, ClipContent::Image(_));
+        let raised = raised || matches!(content, ClipContent::Image(_) | ClipContent::Text(_));
         Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, window, content, raised })
     }
 

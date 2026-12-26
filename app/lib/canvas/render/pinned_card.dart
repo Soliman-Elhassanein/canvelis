@@ -74,7 +74,7 @@ extension PinnedCard on EmbedFrame {
 
   double get pageZoom => pageZoomOf(rect[2], pageWidth);
 
-  Rect? bar(Size viewport) => text ? null : embedBar(pictureRect, pageZoom, viewport);
+  Rect? bar(Size viewport) => embedBar(pictureRect, pageZoom, viewport);
 
-  RRect card(Size viewport) => text ? RRect.fromRectAndRadius(pictureRect, Radius.zero) : embedCard(bar(viewport)?.expandToInclude(pictureRect) ?? pictureRect);
+  RRect card(Size viewport) => embedCard(bar(viewport)?.expandToInclude(pictureRect) ?? pictureRect);
 }

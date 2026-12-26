@@ -163,7 +163,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
   Widget _barOf(EmbedFrame embed) {
     final EmbedTitle(:key, :name, :onRename) = widget.titleOf(embed.id, embed.name);
     final title = EmbedTitle(key: key, name: name, onRename: onRename, onPress: (event) => _hold(embed, event));
-    if (embed.kind == EmbedKind.image) return EmbedBar(title: title);
+    if (!embed.kind.windowed) return EmbedBar(title: title);
     return embed.pdf
         ? _inUse.pdfs.bar(embed.id, title, PinnedUse(
             on: _inUse.pdfs.inUse(embed.id),

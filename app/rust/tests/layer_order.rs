@@ -533,7 +533,7 @@ fn tap_and_lasso_and_rectangle_respect_shields_across_cards_text_floating_pages_
     fresh(SpaceKind::Infinite);
     draw_line(1, 520.0, 400.0, 580.0, 400.0);
     let text = add_text_box([480.0, 340.0, 140.0, 120.0]);
-    assert!(reorder_embed(text, LayerStep::Top));
+    assert!(!reorder_embed(text, LayerStep::Top));
     let tap_text = tap_select(30, 550.0, 400.0);
     assert!(tap_text.selection.unwrap().has_ink);
     for mode in [SelectMode::Lasso, SelectMode::Rectangle] {

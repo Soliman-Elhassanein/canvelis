@@ -52,7 +52,7 @@ impl Session {
         let place = EmbedPlace::Pinned { origin, size: [window * unit, height * unit], window };
         let content = EmbedContent::Text(Arc::new(text));
         let id = self.next_embed_id as u32;
-        let order = self.scene_by_id(page_id)?.order_for_new_embed(&place);
+        let order = self.scene_by_id(page_id)?.order_on_top()?;
         content.fits(&place).then(|| (page_id, Embed {
             id, name: embed_name("Text", "", id), content, place, order, damaged: false,
         }))
