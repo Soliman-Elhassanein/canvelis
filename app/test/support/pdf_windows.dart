@@ -65,7 +65,7 @@ Future<void> pumpWork(WidgetTester tester, bool Function() done) async {
 int add({String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)]}) => core.addPdf(
     name: 'Outline', original: false, link: link, pages: pages, rect: [300, 150, 540, 500])!;
 
-Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1, VoidCallback? onBack, PdfTool? pdfTool,
+Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1, bool inkLayer = false, VoidCallback? onBack, PdfTool? pdfTool,
     DeviceSettings? settings, ValueChanged<DeviceSettings>? onSettings}) async {
   tester.view
     ..physicalSize = size
@@ -75,7 +75,7 @@ Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1,
     theme: CanvelisTheme.light(),
     builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
     home: CanvasScreen(
-      inkLayer: false,
+      inkLayer: inkLayer,
       onBack: onBack,
       canvasIdHex: 'c1',
       settings: settings ?? DeviceSettings(canvasFolder: folder.path, defaultPdfTool: pdfTool ?? PdfTool.select),

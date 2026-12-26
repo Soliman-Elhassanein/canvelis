@@ -27,6 +27,7 @@ import '../embeds/live_pages.dart';
 import '../embeds/minimized_button.dart';
 import '../embeds/page_presses.dart';
 import '../embeds/pdf_import.dart';
+import '../embeds/pdf_pages_view.dart' show PdfPress;
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_reading.dart';
 import '../embeds/pdf_tools.dart';
@@ -185,13 +186,27 @@ class CanvasEmbeds {
     frames: _host.frames,
   );
 
+  PdfPress _pressPdf(int id, PointerDownEvent event) {
+    final press = _pdfTools.press(id, event);
+    if (_host.ink.enabled && event.kind != PointerDeviceKind.mouse) {
+      final router = GestureBinding.instance.pointerRouter;
+      void release(PointerEvent next) {
+        if (next is! PointerUpEvent && next is! PointerCancelEvent) return;
+        router.removeRoute(event.pointer, release);
+        unawaited(_host.ink.clear());
+      }
+      router.addRoute(event.pointer, release);
+    }
+    return press;
+  }
+
   late final PdfWindows _windows = PdfWindows(
     engine: _host.engine,
     controller: _host.controller,
     images: _host.images,
     folder: _pdfFolder,
     frames: _host.frames,
-    press: _pdfTools.press,
+    press: _pressPdf,
     cursor: _pdfTools.cursor,
     pen: _pdfTools.pen,
     tool: _pdfTools.chosen,

@@ -16,7 +16,7 @@ class PdfSearchBar extends StatefulWidget {
 }
 
 class _PdfSearchBarState extends State<PdfSearchBar> {
-  final _focus = FocusNode();
+  final _focus = FocusNode()..requestFocus();
 
   @override
   void dispose() {
@@ -53,7 +53,6 @@ class _PdfSearchBarState extends State<PdfSearchBar> {
                 child: TextField(
                   key: const ValueKey('pdf-search-field'),
                   focusNode: _focus,
-                  autofocus: true,
                   textInputAction: TextInputAction.search,
                   style: TextStyle(fontSize: 15, color: t.ink),
                   decoration: InputDecoration(

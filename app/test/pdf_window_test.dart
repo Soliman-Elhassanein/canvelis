@@ -1,3 +1,4 @@
+import 'package:canvelis/screens/canvas_dock.dart';
 
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
@@ -30,6 +31,31 @@ Future<void> _pullLeft(WidgetTester tester, int id, {required double by}) async 
 void main() {
   setUpPdfWindows();
 
+  testWidgets('PDF drags release native canvas ink on lift and cancel', (tester) async {
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester, inkLayer: true);
+    expect(calls, contains('setEnabled'));
+    final page = tester.getRect(find.byType(PdfPagesView));
+    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
+      calls.clear();
+      final drag = await tester.startGesture(page.center, kind: kind);
+      await drag.moveBy(const Offset(0, -60));
+      if (kind == PointerDeviceKind.touch) {
+        await drag.up();
+      } else {
+        await drag.cancel();
+      }
+      await tester.pump();
+      expect(calls, contains('clear'), reason: kind.name);
+    }
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('a window scrolls its own pages, says the real page number and reopens there', (tester) async {
     final id = add();
     await open(tester);
@@ -45,6 +71,20 @@ void main() {
     await close(tester);
     await open(tester);
     expect(find.text('Page 4'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('the selection bar goes below text near the PDF title bar', (tester) async {
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester);
+    final pages = find.byType(PdfPagesView);
+    final page = tester.getRect(pages);
+    await wheel(tester, page.center, 45);
+    await tester.dragFrom(page.topLeft + const Offset(60, 12), const Offset(115, 60), kind: PointerDeviceKind.mouse);
+    await wait(tester);
+    final line = tester.widget<PdfPagesView>(pages).reading.pickedRect!;
+    final bar = tester.getRect(find.byKey(const ValueKey('pdf-popup')));
+    expect(bar.top, closeTo(page.top + line.bottom + 8, .5));
     await close(tester);
   });
 
@@ -709,7 +749,12 @@ void main() {
       await wait(tester);
       final line = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading.pickedRect!;
       expect((line.left - 60).abs(), lessThan(12), reason: 'the text under the pointer is chosen at $zoom');
-      expect(tester.getRect(popup).bottom + 8, closeTo(page.top + line.top * zoom, .5), reason: 'the buttons sit on the chosen line');
+      final bar = tester.getRect(popup);
+      if (line.top * zoom >= bar.height + 8) {
+        expect(bar.bottom + 8, closeTo(page.top + line.top * zoom, .5));
+      } else {
+        expect(bar.top, closeTo(page.top + line.bottom * zoom + 8, .5));
+      }
       if (zoom < 1) {
         final field = find.byKey(const ValueKey('pdf-note'));
         await tester.tap(find.byTooltip('Add note'));
@@ -846,10 +891,15 @@ void main() {
   testWidgets('search steps through the chosen pages and typing never reaches the canvas', (tester) async {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     await open(tester);
-    final tool = core.canUndo();
+    core.Tool tool() => tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
+    final before = tool();
+    final undo = core.canUndo();
     await tester.tap(find.byTooltip('Search'));
     await wait(tester, 3);
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('pdf-search-field'))).focusNode!.hasPrimaryFocus, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.pump();
+    expect(tool(), before);
     await tester.enterText(find.byKey(const ValueKey('pdf-search-field')), 'evict');
     await wait(tester, 40);
     expect(find.text('1 of 8'), findsOneWidget);
@@ -863,7 +913,8 @@ void main() {
     await tester.tap(find.byTooltip('Close search'));
     await wait(tester, 3);
     expect(find.byKey(const ValueKey('pdf-page')), findsOneWidget);
-    expect(core.canUndo(), tool);
+    expect(tool(), before);
+    expect(core.canUndo(), undo);
     await close(tester);
   });
 }

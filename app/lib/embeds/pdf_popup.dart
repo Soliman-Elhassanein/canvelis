@@ -40,7 +40,7 @@ class PdfPopup extends StatelessWidget {
       };
       if (window == null || beside == null) return const SizedBox.shrink();
       return CustomSingleChildLayout(
-        delegate: PdfPopupPlace(_onScreen(beside, window), below: note != null),
+        delegate: PdfPopupPlace(_onScreen(beside, window), pageTop: window.top, below: note != null),
         child: PopoverCard(
           key: const ValueKey('pdf-popup'),
           child: note != null
@@ -238,9 +238,10 @@ class _NoteCardState extends State<_NoteCard> {
 }
 
 class PdfPopupPlace extends SingleChildLayoutDelegate {
-  const PdfPopupPlace(this.beside, {this.below = false});
+  const PdfPopupPlace(this.beside, {required this.pageTop, this.below = false});
 
   final Rect beside;
+  final double pageTop;
   final bool below;
 
   static const _gap = 8.0;
@@ -254,7 +255,7 @@ class PdfPopupPlace extends SingleChildLayoutDelegate {
     double fit(double at, double side, double room) => at.clamp(_gap, math.max(_gap, room - side - _gap));
     final above = beside.top - childSize.height - _gap;
     final under = beside.bottom + _gap;
-    final fitsAbove = above >= _gap;
+    final fitsAbove = above >= math.max(_gap, pageTop);
     final fitsBelow = under + childSize.height + _gap <= size.height;
     return Offset(
       fit(beside.left - 20, childSize.width, size.width),
@@ -263,5 +264,5 @@ class PdfPopupPlace extends SingleChildLayoutDelegate {
   }
 
   @override
-  bool shouldRelayout(PdfPopupPlace old) => old.beside != beside || old.below != below;
+  bool shouldRelayout(PdfPopupPlace old) => old.beside != beside || old.pageTop != pageTop || old.below != below;
 }
