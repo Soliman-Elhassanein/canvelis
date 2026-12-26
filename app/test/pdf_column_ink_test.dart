@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../integration_test/heavy_scene.dart';
 import 'support/pdf_windows.dart';
+import 'support/text_boxes.dart' show addText, press;
 
 const stride = 516 * 842 / 595 + 12;
 const pen = 0xff204060;
@@ -291,6 +292,7 @@ void main() {
     await wait(tester, 100);
     expect(await marksIn(tester, 0), isEmpty);
     expect(strokes(), 0);
+    expect(core.takeBackDot(x: 480, y: 350), isFalse);
     await history(tester);
     await wait(tester, 100);
     expect(await marksIn(tester, 0), hasLength(1));
@@ -299,6 +301,45 @@ void main() {
     await close(tester);
     expect(await marksIn(tester, 0), isEmpty);
     expect(strokes(), 0);
+  });
+
+  testWidgets('the pen writes over a box, edits on double click and resumes on paper after clicking away', (tester) async {
+    final id = pin();
+    addText('A text box over a page', at: const Offset(430, 280));
+    await showBook(tester);
+    const at = Offset(490, 295);
+    await press(tester, at, to: at + const Offset(80, 0));
+    expect(strokes(), 1);
+    expect(core.pdfMarks(id: id), isEmpty);
+    await press(tester, at, times: 2);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(strokes(), 1);
+    expect(core.pdfMarks(id: id), isEmpty);
+    const away = Offset(500, 460);
+    await press(tester, away);
+    expect(find.byType(TextField), findsNothing);
+    expect(strokes(), 1);
+    expect(core.pdfMarks(id: id), isEmpty);
+    await press(tester, away, to: away + const Offset(100, 20));
+    expect(core.pdfMarks(id: id), hasLength(1));
+    expect(strokes(), 1);
+    await close(tester);
+  });
+
+  testWidgets('the top and side controls and contents take the press before the pen', (tester) async {
+    final id = pin();
+    await showBook(tester);
+    for (final bar in ['top', 'side']) {
+      if (bar == 'side') await wheel(tester, start, 400);
+      expect(find.byKey(ValueKey('pdf-$bar-$id')), findsOneWidget);
+      await press(tester, tester.getCenter(find.byTooltip('Contents and marks')));
+      await press(tester, tester.getCenter(find.text('Marks')));
+      await press(tester, tester.getCenter(find.text('Contents')));
+      await press(tester, tester.getCenter(find.byTooltip('Hide contents and marks')));
+      expect(core.pdfMarks(id: id), isEmpty);
+      expect(strokes(), 0);
+    }
+    await close(tester);
   });
 
   testWidgets('a picture above a page keeps the stroke on the canvas', (tester) async {
