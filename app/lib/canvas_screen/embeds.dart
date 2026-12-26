@@ -8,7 +8,7 @@ import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/values.dart';
-import '../canvas/render/embed_images.dart' show FloatingPicture, ListedPicture, PinnedPicture;
+import '../canvas/render/embed_images.dart' show EmbedKindName, FloatingPicture, ListedPicture, PinnedPicture;
 import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
@@ -79,6 +79,7 @@ class CanvasEmbeds {
     required this.editText,
     required this.pasteText,
     required this.dropText,
+    required this.joinText,
   }) {
     _windows;
   }
@@ -94,9 +95,10 @@ class CanvasEmbeds {
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
   final String? Function() canvasIdHex;
-  final void Function(int id) editText;
+  final void Function(int id, {Offset? at, Offset? local, Color? paper}) editText;
   final void Function(Offset, String) pasteText;
   final void Function(Offset, String) dropText;
+  final void Function(int id, String text) joinText;
 
   late final _intake = ImageIntake(
     controller: _host.controller,
@@ -314,7 +316,7 @@ class CanvasEmbeds {
   );
 
   List<EmbedFrame> _pinned = const [];
-  PointerDownEvent? _lastPress;
+  ({PointerDownEvent event, Offset at, bool draws})? _lastPress;
 
   late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
 
@@ -338,24 +340,33 @@ class CanvasEmbeds {
     return _websites.renewPictures();
   }
 
-  bool pressTaken(PointerDownEvent event, {required bool alone}) {
+  bool _cornerPressed(EmbedFrame embed, PointerDownEvent event) => embed.text &&
+      pressTaken(event, (_host.stackKey.currentContext!.findRenderObject()! as RenderBox).globalToLocal(event.position), alone: true);
+
+  bool pressTaken(PointerDownEvent event, Offset at, {required bool alone, bool draws = true}) {
     final last = _lastPress;
     _lastPress = null;
     final tool = _host.controller;
-    if (!alone || !(tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
-    final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < embedDoublePressTime &&
-        (event.position - last.position).distance < embedDoublePressSlop;
+    final inks = !tool.handSelected && event.kind == PointerDeviceKind.mouse &&
+        const {CanvasTool.draw, CanvasTool.highlight, CanvasTool.shape}.contains(tool.tool);
+    if (!alone || !(inks || tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
+    final again = last != null && event.kind == last.event.kind && event.timeStamp - last.event.timeStamp < embedDoublePressTime &&
+        (event.position - last.event.position).distance < embedDoublePressSlop;
     if (!again) {
-      _lastPress = event;
+      _lastPress = (event: event, at: at, draws: draws);
       return false;
     }
-    final embed = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
+    final embed = _pinned.where((embed) => embed.pictureRect.contains(at)).lastOrNull;
     if (embed == null) return false;
     if (embed.text) {
-      editText(embed.id);
+      if (inks) {
+        if (last.draws && !tool.takeBackDot(last.at.dx, last.at.dy) && tool.tool != CanvasTool.shape) return false;
+        _host.feed.invalidatePresentation();
+      }
+      editText(embed.id, at: at);
       return true;
     }
-    if (!embed.pdf) return false;
+    if (inks || !embed.pdf) return false;
     _inUse.use(embed);
     return true;
   }
@@ -443,15 +454,9 @@ class CanvasEmbeds {
       accepts: accepts,
       controls: (child) => _host.quiet(child, opacity: 0.12),
       onResize: _resizePinned,
+      onCorner: _cornerPressed,
       titleOf: _title,
-      textButton: (embed) => TextBackground(
-        width: embed.pageWidth,
-        current: _host.pictures?.texts.of(embed)?.background?.toARGB32(),
-        highlights: _host.settings.highlighterPresets.colors,
-        choose: (color) {
-          if (_host.controller.setTextBackground(embed.id, color)) _host.frames.changed(FrameReason.text);
-        },
-      ),
+      textButton: (embed) => _background(embed.id, embed.pageWidth, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
       barInk: _host.pictures?.barInk,
       onHold: _holdPinned,
       onSignal: onSignal,
@@ -521,7 +526,7 @@ class CanvasEmbeds {
   }
 
   bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (_inUse.id != null ||
-      frame.floatingEmbeds.any((embed) => embed.kind != EmbedKind.image && embed.state == FloatingState.open));
+      frame.floatingEmbeds.any((embed) => embed.kind.windowed && embed.state == FloatingState.open));
 
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
@@ -531,9 +536,9 @@ class CanvasEmbeds {
     _host.images.follow(
         picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio), listed: {
       for (final embed in frame.floatingEmbeds)
-        if (embed.state == FloatingState.minimized || embed.kind != EmbedKind.image) embed.picture,
+        if (embed.kind.windowed || embed.state == FloatingState.minimized && embed.kind == EmbedKind.image) embed.picture,
       if (listOpen)
-        for (final item in _host.engine.listEmbeds()) item.picture,
+        for (final item in _host.engine.listEmbeds()) if (item.kind != EmbedKind.text) item.picture,
     });
     final floating = {for (final embed in frame.floatingEmbeds) embed.id};
     _pinned = [
@@ -561,6 +566,11 @@ class CanvasEmbeds {
     onDelete: actions.delete,
   );
 
+  Widget textDrop(int id, Size size) => acceptsDrops
+      ? CanvasDropRegion(images: false, onText: (_, text) => joinText(id, text), area: Offset.zero & size,
+          paletteBounds: () => null, onDrop: _intake.drop)
+      : const SizedBox.shrink();
+
   Widget dropRegion({required bool blocked, required Rect? Function() paletteBounds}) => Positioned.fill(
     child: CanvasDropRegion(
       images: _intake.acceptsImages,
@@ -571,7 +581,16 @@ class CanvasEmbeds {
     ),
   );
 
-  Widget floatingLayer({required Rect? Function() paletteBounds}) => Positioned.fill(
+  Widget _background(int id, double width, int? current) => TextBackground(
+    width: width,
+    current: current,
+    highlights: _host.settings.highlighterPresets.colors,
+    choose: (color) {
+      if (_host.controller.setTextBackground(id, color)) _host.frames.changed(FrameReason.text);
+    },
+  );
+
+  Widget floatingLayer({required Rect? Function() paletteBounds, required Color paper, required int? typing}) => Positioned.fill(
     key: const ValueKey('floating-layer'),
     child: FloatingLayer(
       key: actions.layerKey,
@@ -585,6 +604,12 @@ class CanvasEmbeds {
       accepts: accepts,
       pdfWindow: _windows.window,
       webWindow: _websites.window,
+      textOf: _host.engine.textEmbed,
+      textButton: _background,
+      textDrop: textDrop,
+      editText: (id, local) => editText(id, paper: paper, local: local),
+      paper: paper,
+      typing: typing,
       onMove: actions.move,
       onActions: actions.showActions,
       onFocus: (id) {

@@ -10,7 +10,7 @@ use crate::session::Session;
 
 impl Session {
     pub fn text_embed(&self, id: u32) -> Option<&TextEmbed> {
-        embed_lists(&self.document.space, &[]).flat_map(|(_, list)| list).find(|e| e.id == id).and_then(|e| e.content.text())
+        embed_lists(&self.document.space, &self.document.floating_embeds).flat_map(|(_, list)| list).find(|e| e.id == id).and_then(|e| e.content.text())
     }
 
     pub fn start_text(&mut self, x: f64, y: f64) -> bool {
@@ -84,10 +84,17 @@ impl Session {
     }
 
     fn changed_text(embed: &Embed, text: TextEmbed, window: f64, height: f64) -> Option<(EmbedContent, EmbedPlace)> {
-        let (EmbedContent::Text(old), EmbedPlace::Pinned { origin, size, window: shown }) = (&embed.content, &embed.place) else { return None; };
-        let text = text.with_background(old.background);
-        let scale = size[0] / shown;
-        let place = EmbedPlace::Pinned { origin: origin.clone(), size: [window * scale, height * scale], window };
+        let text = text.with_background(embed.content.text()?.background);
+        let place = match &embed.place {
+            EmbedPlace::Pinned { origin, size, window: shown } => {
+                let scale = size[0] / shown;
+                EmbedPlace::Pinned { origin: origin.clone(), size: [window * scale, height * scale], window }
+            }
+            EmbedPlace::Floating { rect: [x, y, w, _], window: shown, state } => {
+                let scale = w / shown;
+                EmbedPlace::Floating { rect: [*x, *y, window * scale, height * scale], window, state: *state }
+            }
+        };
         let valid = text.is_valid() && valid_size([window, height]);
         let content = EmbedContent::Text(Arc::new(text));
         (valid && content.fits(&place)).then_some((content, place))
@@ -130,12 +137,18 @@ impl Session {
                     scene.place_embed(embed);
                 }
             },
-            Some(id) => if let Some(embed) = Arc::make_mut(&mut document).scenes_mut().flat_map(|(_, scene)| &mut scene.embeds).find(|e| e.id == id) {
+            Some(id) => {
+                let Some((scene, index)) = self.find_embed(id) else { return document; };
+                let saved = Arc::make_mut(&mut document);
+                let embed = match scene {
+                    None => &mut saved.floating_embeds[index],
+                    Some(pid) => &mut saved.scenes_mut().find(|(page, _)| *page == pid).unwrap().1.embeds[index],
+                };
                 if let Some((content, place)) = Self::changed_text(embed, text, window, height) {
                     embed.content = content;
                     embed.place = place;
                 }
-            },
+            }
         }
         document
     }
@@ -240,15 +253,49 @@ mod tests {
     }
 
     #[test]
-    fn text_boxes_never_float_and_empty_or_oversized_text_is_refused() {
+    fn empty_or_oversized_text_is_refused() {
         let mut session = session();
         for bad in ["", " \n", &"a".repeat(canvas_model::embed::MAX_TEXT_BYTES + 1)] {
             assert_eq!(add(&mut session, bad, [0.0, 0.0, 60.0, 35.0]), None);
         }
         let id = add(&mut session, "Hello", [0.0, 0.0, 60.0, 35.0]).unwrap();
         assert_eq!(session.change_text(id, text(""), 60.0, 35.0), None);
-        assert!(!session.float_embed(id));
         assert_eq!(session.list_embeds().len(), 1);
+    }
+
+    #[test]
+    fn floating_text_keeps_its_words_and_each_placement_undoes_separately() {
+        let mut session = session();
+        let id = add(&mut session, "Hello", [100.0, 50.0, 120.0, 35.0]).unwrap();
+        let original = session.snapshot();
+        assert!(session.float_embed(id));
+        let floated = session.snapshot();
+        assert_eq!(session.text_embed(id), Some(&text("Hello")));
+        assert!(session.move_floating_embed(id, [200.0, 80.0, 120.0, 35.0], None, true));
+        let moved = session.snapshot();
+        let shown = [200.0, 80.0, 240.0, 70.0];
+        assert!(session.move_floating_embed(id, shown, None, true));
+        let resized = session.snapshot();
+        assert!(session.pin_embed(id, shown, None));
+        assert_eq!(rect(&session, id), shown);
+        let pinned = session.snapshot();
+        for state in [&resized, &moved, &floated, &original] {
+            session.undo();
+            assert!(session.snapshot().all_embeds().eq(state.all_embeds()));
+        }
+        for state in [&floated, &moved, &resized, &pinned] {
+            session.redo();
+            assert!(session.snapshot().all_embeds().eq(state.all_embeds()));
+        }
+        assert!(session.float_embed(id));
+        session.keep_typed(Some(id), text("Saved"), 120.0, 70.0);
+        assert_eq!(session.snapshot_to_save().floating_embeds[0].content.text().unwrap().text, "Saved");
+        assert_eq!(session.change_text(id, text("Edited"), 120.0, 70.0), Some(true));
+        assert!(session.copy_floating_embed(id, false));
+        session.paste(500.0, 400.0);
+        assert_eq!(session.infinite_scene().embeds[0].content.text(), Some(&text("Edited")));
+        let clone = session.clone_embed(id).unwrap();
+        assert_eq!(session.text_embed(clone), Some(&text("Edited")));
     }
 
     fn saved(session: &Session) -> Vec<(u32, String, [f64; 2])> {
@@ -365,5 +412,25 @@ mod tests {
         let strokes = session.minimap_update(1.4, 0).snapshot.unwrap().strokes;
         assert_eq!(strokes.iter().filter(|s| s.color == 0xFF80_8080).count(), 2000);
         assert!(ink(&mut session) * 2 >= alone, "{alone}");
+    }
+
+    #[test]
+    fn only_a_dot_at_the_press_is_taken_back() {
+        let mut session = session();
+        session.set_tool(crate::Tool::Draw);
+        let draw = |session: &mut Session, to: f64| {
+            session.pointer_down(1, 300.0, 200.0, None, 0);
+            if to > 0.0 { session.pointer_move(1, 300.0 + to, 200.0, None, 9_000); }
+            session.pointer_up(1, 20_000);
+        };
+        draw(&mut session, 40.0);
+        assert!(!session.take_back_dot([300.0, 200.0]));
+        draw(&mut session, 0.0);
+        assert!(!session.take_back_dot([320.0, 200.0]));
+        assert!(session.take_back_dot([301.0, 200.0]));
+        assert!(!session.can_redo());
+        assert!(!session.take_back_dot([301.0, 200.0]));
+        session.undo();
+        assert!(!session.can_undo());
     }
 }

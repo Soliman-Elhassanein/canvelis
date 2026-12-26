@@ -142,8 +142,9 @@ impl Session {
     }
 
     pub fn clone_embed(&mut self, id: u32) -> Option<u32> {
-        if !self.embeds_idle() || !self.can_add_embeds([EmbedKind::Web]) { return None; }
+        if !self.embeds_idle() { return None; }
         let (None, index) = self.find_embed(id)? else { return None; };
+        if !self.can_add_embeds([self.document.floating_embeds[index].content.kind()]) { return None; }
         let mut copy = self.document.floating_embeds[index].clone();
         let EmbedPlace::Floating { rect, .. } = &mut copy.place else { return None; };
         rect[0] += CLONE_SHIFT_PX;
@@ -408,6 +409,22 @@ mod tests {
         session.undo();
         assert_eq!(session.find_embed(a).unwrap().0, Some(p0));
         assert_eq!(embed_key(&session, a), raised);
+    }
+
+    #[test]
+    fn pinning_floating_text_raises_it_over_new_ink_and_undo_restores_the_order() {
+        let mut session = session();
+        let id = add_text_at(&mut session, 500.0, 400.0, "Note");
+        assert!(session.float_embed(id));
+        let before = embed_key(&session, id);
+        draw_line(&mut session, 1, 450.0, 410.0, 550.0, 410.0);
+        assert!(session.pin_embed(id, [500.0, 400.0, 80.0, 40.0], None));
+        let after = embed_key(&session, id);
+        assert!(after > before);
+        session.undo();
+        assert_eq!(embed_key(&session, id), before);
+        session.redo();
+        assert_eq!(embed_key(&session, id), after);
     }
 
     #[test]

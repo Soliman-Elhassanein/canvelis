@@ -162,6 +162,8 @@ class CanvasController {
     return true;
   }
 
+  bool takeBackDot(double x, double y) => _editedIf(_engine.takeBackDot(x, y));
+
   bool redo() {
     if (!_engine.canRedo()) return false;
     _engine.redo();

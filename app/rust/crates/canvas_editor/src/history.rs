@@ -9,6 +9,8 @@ use canvas_model::scene::Change;
 use crate::embeds::MarkChange;
 use crate::session::{move_slot, History, SceneEvent, Session};
 
+const DOT_REACH_PX: f32 = 4.0;
+
 pub enum EmbedChange {
     Marked(MarkChange),
     Shown { id: u32, before: EmbedContent, after: EmbedContent },
@@ -185,6 +187,18 @@ impl Session {
             self.bump_nav();
             self.publish();
         }
+    }
+
+    pub fn take_back_dot(&mut self, at: [f64; 2]) -> bool {
+        let Some(UndoAction::Edit { strokes, embeds }) = self.history.undo.last() else { return false; };
+        let [(page_id, change @ Change::Splice { removed, inserted, .. })] = strokes.as_slice() else { return false; };
+        if !self.idle() || !self.can_undo() || !embeds.is_empty() || !removed.is_empty() || inserted.len() != 1 { return false; }
+        let (Some(scene), Some(camera)) = (self.scene_by_id(*page_id), self.page_camera_for_id(*page_id)) else { return false; };
+        let lines = scene.screen_lines(&camera, self.view.viewport, &[change.tile_index()], at);
+        if lines.is_empty() || lines.iter().flatten().any(|p| p.x.hypot(p.y) > DOT_REACH_PX) { return false; }
+        self.undo();
+        self.history.redo.pop();
+        true
     }
 
     pub fn redo(&mut self) {

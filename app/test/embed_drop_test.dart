@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
+import 'support/pump.dart';
 import 'support/text_boxes.dart';
 
 const _area = Rect.fromLTRB(80, 100, 800, 700);
@@ -119,8 +120,9 @@ void main() {
     List<_Item> items, {
     Offset point = _point,
     int? width,
+    Finder? on,
   }) async {
-    final region = tester.widget<DropRegion>(find.byType(DropRegion));
+    final region = tester.widget<DropRegion>(on ?? find.byType(DropRegion));
     final event = _event(point, items);
     final result = await region.onDropOver(
       DropOverEvent(session: event.session, position: event.position),
@@ -181,6 +183,27 @@ void main() {
     await drop(tester, [_Item.text('more')], point: const Offset(305, 305));
     expect(core.textEmbed(id: first)!.text, 'first\nmore');
     expect(core.textEmbed(id: boxes['other']!)!.text, 'other');
+  });
+
+  testWidgets('text dropped on a floating text box joins its end, or the caret while typing in it', (tester) async {
+    await openCanvas(tester);
+    final id = addText('first', at: const Offset(500, 350));
+    expect(core.floatEmbed(id: id), isTrue);
+    coreChanged(tester);
+    await frames(tester);
+    final box = find.byKey(ValueKey('floating-picture-$id'));
+    final region = find.descendant(of: box, matching: find.byType(DropRegion));
+    expect(region.hitTestable(), findsOneWidget);
+    await drop(tester, [_Item.text('second')], point: const Offset(5, 5), on: region);
+    expect(core.listEmbeds(), hasLength(1));
+    expect(core.textEmbed(id: id)!.text, 'first\nsecond');
+    await press(tester, tester.getTopLeft(box) + const Offset(6, 15), times: 2);
+    expect(find.byType(EditableText), findsOneWidget);
+    final typing = find.byType(DropRegion).last;
+    expect(typing.hitTestable(), findsOneWidget);
+    await drop(tester, [_Item.text('new ')], point: const Offset(5, 5), on: typing);
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(core.textEmbed(id: id)!.text, 'new first\nsecond');
   });
 
   testWidgets('file drop never reads the path as text', (tester) async {

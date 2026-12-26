@@ -40,6 +40,7 @@ abstract interface class CanvasEngine {
   void paste(double x, double y);
 
   bool canUndo();
+  bool takeBackDot(double x, double y);
   bool canRedo();
   void undo();
   void redo();

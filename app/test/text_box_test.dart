@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:canvelis/canvas/render/text_box.dart';
 import 'package:canvelis/canvas/render/text_marks.dart';
 import 'package:canvelis/screens/canvas_controls.dart' show SelectionActionBar;
+import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
@@ -11,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
 import 'support/text_boxes.dart';
 
 const everything = '# Title\n## Smaller heading\n### Smallest\nSome **bold**, *slanted*, ==highlighted== and ~~struck~~ words '
@@ -146,6 +148,78 @@ void main() {
     expect(written, 'Hello');
   });
 
+  for (final (words, tool) in [('Hi', LogicalKeyboardKey.keyS), ('A few more words here', LogicalKeyboardKey.keyS)]) {
+    testWidgets('a double press anywhere on "$words" starts typing', (tester) async {
+      await openCanvas(tester);
+      await write(tester, words);
+      await key(tester, tool);
+      final box = onlyText(tester);
+      final area = Rect.fromLTWH(box.rect[0], box.rect[1], box.rect[2], box.rect[3]);
+      for (final (across, down) in [(0.5, 0.5), (0.05, 0.1), (0.95, 0.9), (0.05, 0.9), (0.95, 0.1)]) {
+        await press(tester, outside);
+        await press(tester, outside);
+        await press(tester, Offset(area.left + area.width * across, area.top + area.height * down), times: 2);
+        expect(field, findsOneWidget, reason: 'at $across, $down');
+        await key(tester, LogicalKeyboardKey.escape);
+        await press(tester, Offset(area.left + area.width * across, area.top + area.height * down), times: 2);
+        expect(field, findsOneWidget, reason: 'when selected, at $across, $down');
+      }
+    });
+  }
+
+  for (final (name, tool, drawn) in [('pen', LogicalKeyboardKey.keyP, 2), ('shape', LogicalKeyboardKey.keyU, 0)]) {
+    testWidgets('a mouse double press with the $name starts typing and leaves no dot, a stylus draws', (tester) async {
+      await openCanvas(tester, settings: const DeviceSettings(penPopupShown: true));
+      await write(tester, 'A few more words here');
+      await press(tester, outside);
+      await press(tester, outside);
+      final box = onlyText(tester);
+      final at = Offset(box.rect[0] + 60, box.rect[1] + 15);
+      await key(tester, tool);
+      int count() => core.debugSessionStats().strokeCount.toInt();
+      final strokes = count();
+      await press(tester, at, times: 2, kind: PointerDeviceKind.stylus);
+      expect(field, findsNothing);
+      expect(count(), strokes + drawn);
+      await press(tester, at, times: 2);
+      expect(field, findsOneWidget);
+      await press(tester, outside);
+      expect(field, findsNothing);
+      expect(count(), strokes + drawn, reason: 'clicking away only ends typing');
+      await press(tester, at, times: 2);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(field, findsNothing);
+      addText('Another box', at: const Offset(300, 450));
+      coreChanged(tester);
+      await frames(tester);
+      await press(tester, at, times: 2);
+      await press(tester, const Offset(320, 465), times: 2);
+      expect(tester.widget<TextField>(field).controller!.text, 'Another box');
+      expect(count(), strokes + drawn);
+      await press(tester, outside);
+      await press(tester, outside, to: outside + const Offset(80, 60));
+      expect(count(), strokes + drawn + 1, reason: 'the $name is still in hand');
+    });
+  }
+
+  testWidgets('typing starts where the words were pressed, past grey marks and line gaps', (tester) async {
+    await openCanvas(tester);
+    const words = '# Title\n\nOne **bold** word\n\n- first\n- second\n\nLast line';
+    await write(tester, words);
+    await key(tester, LogicalKeyboardKey.escape);
+    for (final (part, into) in [('Title', 2), ('One', 0), ('bold', 2), (' word', 3), ('second', 4), ('Last line', 9)]) {
+      await press(tester, outside);
+      await press(tester, outside);
+      final box = onlyText(tester);
+      final layout = laidOut(box);
+      final block = layout.blocks.firstWhere((block) => block.text.contains(part));
+      final at = block.at + block.painter.getOffsetForCaret(TextPosition(offset: block.text.indexOf(part) + into), Rect.zero) +
+          Offset(0, block.painter.height / 2);
+      await press(tester, Offset(box.rect[0], box.rect[1]) + at, times: 2);
+      expect(tester.widget<TextField>(field).controller!.selection, TextSelection.collapsed(offset: words.indexOf(part) + into), reason: part);
+    }
+  });
+
   testWidgets('undo and redo work inside the field while typing', (tester) async {
     await openCanvas(tester);
     await key(tester, LogicalKeyboardKey.keyT);
@@ -209,14 +283,14 @@ void main() {
     expect(core.textEmbed(id: before.id)!.wrap, greaterThan(0));
   });
 
-  testWidgets('a picked text box has no Float action, and the action bar keeps its size', (tester) async {
+  testWidgets('a picked text box has a Float action, and the action bar keeps its size', (tester) async {
     await openCanvas(tester);
     await write(tester, 'Hello');
-    expect(find.byTooltip('Float on screen'), findsNothing);
+    expect(find.byTooltip('Float on screen'), findsOneWidget);
     for (final action in ['Rename', 'Clone (Ctrl+D)', 'Cut (Ctrl+X)', 'Copy (Ctrl+C)', 'Delete (Del)']) {
       expect(find.byTooltip(action), findsOneWidget);
     }
-    expect(tester.getSize(find.byType(SelectionActionBar)), SelectionActionBar.sizeFor(image: true, floats: false));
+    expect(tester.getSize(find.byType(SelectionActionBar)), SelectionActionBar.sizeFor(image: true, floats: true));
   });
 
   testWidgets('screen readers get the words of the box', (tester) async {

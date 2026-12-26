@@ -154,9 +154,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _pointers.hold(event, select: select);
     },
     canvasIdHex: () => widget.canvasIdHex,
-    editText: (id) => _texts.edit(id),
+    editText: _texts.edit,
     pasteText: (at, text) => _texts.paste(at, text),
     dropText: (at, text) => _texts.drop(at, text),
+    joinText: (id, text) => _texts.join(id, text),
   );
   late final CanvasTexts _texts = CanvasTexts(
     _host,
@@ -507,8 +508,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   bool _pressTaken(PointerDownEvent event) {
     _embeds.unfocus();
-    if (_embeds.accepts(event) && _texts.pressTaken(event)) return true;
-    if (_embeds.pressTaken(event, alone: !_pointers.held)) return true;
+    if (_embeds.accepts(event) && _texts.pressTaken(event)) {
+      _embeds.pressTaken(event, event.localPosition, alone: !_pointers.held, draws: false);
+      return true;
+    }
+    if (_embeds.pressTaken(event, event.localPosition, alone: !_pointers.held)) return true;
     final settingsOpen = switch (_inspector) {
       InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
       _ => false,
@@ -750,7 +754,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
           ?_texts.field(viewport, layout.floatingArea),
           if (_texts.typing) ?dropRegion,
-          _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds),
+          _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds, paper: Color(_paperColor(frame)), typing: _texts.floatingId),
+          if (_texts.floatingId case final id?)
+            if (_embeds.actions.shownFit(id) case final fit?) ...[
+              _texts.floatingField(fit),
+              Positioned.fromRect(rect: fit.rect, child: _embeds.textDrop(id, fit.rect.size)),
+            ],
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           _view.topBar(
             layout,

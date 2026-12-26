@@ -110,6 +110,9 @@ class RustEngine implements CanvasEngine {
   bool canUndo() => core.canUndo();
 
   @override
+  bool takeBackDot(double x, double y) => core.takeBackDot(x: x, y: y);
+
+  @override
   bool canRedo() => core.canRedo();
 
   @override
