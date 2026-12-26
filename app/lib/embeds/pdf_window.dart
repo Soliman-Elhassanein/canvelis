@@ -47,16 +47,12 @@ class PdfBar extends StatelessWidget {
           title: title,
           leading: PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
               ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
-          named: reading.finder == null,
           pinned: pinned,
-          children: switch (reading.finder) {
-            final finder? => [Expanded(child: PdfSearchBar(finder: finder, narrow: narrow, onClose: reading.closeFinder))],
-            null => [
-              _PageButton(reading: reading, short: narrow),
-              PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
-              PdfToolButton(choice: tool),
-            ],
-          },
+          children: [
+            _PageButton(reading: reading, short: narrow),
+            PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
+            PdfToolButton(choice: tool),
+          ],
         );
       },
     )),

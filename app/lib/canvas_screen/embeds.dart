@@ -13,6 +13,7 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
+import '../canvas/render/vello_texture.dart' show inkMoved;
 import '../canvas_feed.dart' show inputDeviceOf;
 import '../canvas_folder.dart';
 import '../embeds/embed_bar.dart' show pinnedEmbedGroup;
@@ -29,6 +30,7 @@ import '../embeds/page_presses.dart';
 import '../embeds/pdf_import.dart';
 import '../embeds/pdf_popup.dart';
 import '../embeds/pdf_reading.dart';
+import '../embeds/pdf_search_bar.dart';
 import '../embeds/pdf_tools.dart';
 import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
@@ -41,7 +43,7 @@ import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show LayerMenu;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
-import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, LayerStep;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FloatingEmbedOut, FloatingState, FrameOut, InkMark, LayerStep;
 import 'canvas_host.dart';
 
 Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut> floating, double pixelRatio) {
@@ -77,7 +79,7 @@ class CanvasEmbeds {
     required this.canvasIdHex,
     required this.editText,
   }) {
-    _windows;
+    _windows.search = _openSearch;
   }
 
   final CanvasHost _host;
@@ -200,6 +202,109 @@ class CanvasEmbeds {
     find: _troubles.find,
     cannotSpeak: () => _host.toasts.show("This device has no voice that can read this text aloud."),
   );
+
+  final _searchFocus = FocusNode();
+  int? _searchId;
+  final _cards = <int, Rect>{};
+  InkMark? _previous;
+
+  void _trackWindows(FrameOut frame) {
+    final moved = inkMoved(_previous, frame.mark);
+    _previous = frame.mark;
+    _cards.removeWhere((id, _) => id != _windows.lastTouched && id != _searchId && id != _windows.focused);
+    if (moved != null) {
+      _cards.updateAll((_, card) => (card.topLeft * moved.scale + Offset(moved.x, moved.y)) & (card.size * moved.scale));
+    }
+    for (final embed in _pinned.where((e) => e.pdf)) {
+      _cards[embed.id] = embed.card(_host.feed.viewport!).outerRect;
+    }
+    for (final embed in frame.floatingEmbeds) {
+      _cards.remove(embed.id);
+    }
+    if (_searchId case final id? when _windows.readingOf(id)?.finder == null) _searchId = null;
+  }
+
+  void searchPdf() {
+    final visible = [
+      for (final e in actions.floating) if (e.pdf && e.state == FloatingState.open) e.id,
+      for (final e in _pinned) if (e.pdf && e.card(_host.feed.viewport!).outerRect.overlaps(Offset.zero & _host.feed.viewport!)) e.id,
+    ];
+    final last = _windows.focused ?? _windows.lastTouched;
+    if (last != null && (visible.contains(last) || _cards.containsKey(last) && _host.engine.pdfEmbed(last) != null)) {
+      _openSearch(last);
+    } else if (visible.length == 1) {
+      _openSearch(visible.single);
+    } else {
+      _host.toasts.show(visible.isEmpty ? 'No PDF in view to search.' : 'Click the PDF you want to search.');
+    }
+  }
+
+  Future<void> _openSearch(int id) async {
+    _windows.lastTouched = id;
+    if (_cards.containsKey(id) && !_windows.inUse(id)) {
+      _windows.use(id);
+      await _host.frames.drawn;
+    }
+    final reading = _windows.readingOf(id);
+    if (reading == null) return;
+    await reading.pdf.ready;
+    if (!_host.mounted() || reading != _windows.readingOf(id) || reading.scroll == null) return;
+    if (_searchId != id) closeSearch();
+    _searchId = id;
+    reading.openFinder((match) => _showWindow(id, match));
+    _host.frames.changed(FrameReason.tools);
+    _searchFocus.requestFocus();
+  }
+
+  void _showWindow(int id, Rect match) {
+    final card = _cards[id];
+    final size = _host.feed.viewport;
+    if (card == null || size == null) return;
+    final phone = size.width < 600;
+    final area = Rect.fromLTRB(8, phone ? 122 : 66, size.width - (phone ? 8 : 64), size.height - 78);
+    final hit = (card.bottomLeft + Offset(match.left, match.top) * card.width) & (match.size * card.width);
+    if (hit.left >= 8 && hit.right <= size.width - 8 && hit.top >= area.top && hit.bottom <= area.bottom) return;
+    double shift(double start, double end, double low, double high, double first, double last) {
+      if (end - start > high - low) return first < low ? low - first + 30 : last > high ? high - last - 30 : 0;
+      return start < low ? low - start : end > high ? high - end : 0;
+    }
+    final dx = shift(card.left, card.right, area.left, area.right, hit.left, hit.right);
+    final dy = shift(card.top, card.bottom, area.top, area.bottom, hit.top, hit.bottom);
+    if (dx == 0 && dy == 0) return;
+    _host.navigate(() {
+      _host.controller
+        ..beginMinimap(size.aspectRatio)
+        ..pan(dx, dy)
+        ..endMinimap();
+      return true;
+    });
+  }
+
+  bool closeSearch() {
+    final id = _searchId;
+    if (id == null) return false;
+    _searchId = null;
+    _windows.readingOf(id)?.closeFinder();
+    _host.focus.requestFocus();
+    _host.frames.changed(FrameReason.tools);
+    return true;
+  }
+
+  Widget? searchBar(CanvasChromeLayout layout) {
+    final id = _searchId;
+    final finder = id == null ? null : _windows.readingOf(id)?.finder;
+    if (finder == null) return null;
+    final phone = layout.viewport.width < 600;
+    return Positioned(
+      top: layout.topSafe + (phone ? 56 : 0),
+      right: layout.rightSafe + (phone ? 0 : 60),
+      width: (layout.viewport.width - layout.leftSafe - layout.rightSafe).clamp(0.0, 330.0),
+      height: 48,
+      child: TapRegion(groupId: pinnedEmbedGroup, child: PdfSearchBar(
+        key: ObjectKey(finder), finder: finder, focus: _searchFocus, onClose: closeSearch,
+      )),
+    );
+  }
 
   void followHistory() {
     _windows.followHistory();
@@ -324,13 +429,14 @@ class CanvasEmbeds {
     _lastPress = null;
     final tool = _host.controller;
     if (!alone || !(tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
+    final embed = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
+    if (embed != null && embed.pdf) _windows.lastTouched = embed.id;
     final again = last != null && event.kind == last.kind && event.timeStamp - last.timeStamp < embedDoublePressTime &&
         (event.position - last.position).distance < embedDoublePressSlop;
     if (!again) {
       _lastPress = event;
       return false;
     }
-    final embed = _pinned.where((embed) => embed.pictureRect.contains(event.localPosition)).lastOrNull;
     if (embed == null) return false;
     if (embed.text) {
       editText(embed.id);
@@ -514,6 +620,7 @@ class CanvasEmbeds {
         })
           embed,
     ];
+    _trackWindows(_host.feed.visibleFrame ?? frame);
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     _inUse.follow(_pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
@@ -556,6 +663,7 @@ class CanvasEmbeds {
       onActions: actions.showActions,
       onFocus: (id) {
         _inUse.release();
+        if (actions.floating.any((e) => e.id == id && e.pdf)) _windows.lastTouched = id;
         actions.focus(id);
       },
       onPin: actions.pin,
@@ -611,6 +719,7 @@ class CanvasEmbeds {
   void cancelIntake() => _intake.cancel();
 
   void dispose() {
+    _searchFocus.dispose();
     _windows.dispose();
     _websites.dispose();
     actions.dispose();
