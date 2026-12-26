@@ -1,3 +1,4 @@
+import 'package:canvelis/screens/canvas_dock.dart';
 
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
@@ -681,10 +682,15 @@ void main() {
   testWidgets('search steps through the chosen pages and typing never reaches the canvas', (tester) async {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     await open(tester);
-    final tool = core.canUndo();
+    core.Tool tool() => tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
+    final before = tool();
+    final undo = core.canUndo();
     await tester.tap(find.byTooltip('Search'));
     await wait(tester, 3);
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('pdf-search-field'))).focusNode!.hasPrimaryFocus, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    await tester.pump();
+    expect(tool(), before);
     await tester.enterText(find.byKey(const ValueKey('pdf-search-field')), 'evict');
     await wait(tester, 40);
     expect(find.text('1 of 8'), findsOneWidget);
@@ -698,7 +704,8 @@ void main() {
     await tester.tap(find.byTooltip('Close search'));
     await wait(tester, 3);
     expect(find.byKey(const ValueKey('pdf-page')), findsOneWidget);
-    expect(core.canUndo(), tool);
+    expect(tool(), before);
+    expect(core.canUndo(), undo);
     await close(tester);
   });
 }
