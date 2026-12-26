@@ -21,6 +21,8 @@ fi
 appdir="$work/Canvelis.AppDir"
 mkdir -p "$appdir"
 cp -r "$bundle"/. "$appdir/"
+secret="$(ldd "$appdir/lib/libflutter_secure_storage_linux_plugin.so" | sed -n 's/.*libsecret-1.so.0 => \([^ ]*\).*/\1/p')"
+cp -L "$secret" "$appdir/lib/libsecret-1.so.0"
 cp "$here/AppRun" "$appdir/AppRun"
 cp "$here/../canvelis.desktop" "$appdir/canvelis.desktop"
 cp "$here/../icons/hicolor/256x256/apps/canvelis.png" "$appdir/canvelis.png"

@@ -845,6 +845,25 @@ fn image_canvas() -> Canvas {
     core
 }
 
+#[test]
+fn full_length_pdf_frames_keep_fractional_places_and_refuse_page_canvases() {
+    for (mut core, allowed) in [(Canvas::default(), true), (a4_pages_core(false), false)] {
+        core.frame(W, H, 0);
+        let rect = [20.0, 30.0, 540.0, 500.0];
+        let id = core.add_pdf("Book", PdfLink::Copy { file_name: "book.pdf".into() },
+            vec![PageRange { first: 0, count: 20000 }], rect).unwrap();
+        assert!(core.pin_embed(id, rect, None));
+        assert_eq!(core.set_pdf_length(id, Some(10_001_000.375)), allowed);
+        if allowed {
+            assert!(core.resize_pinned_embed(id, [20.0, -10_000_000.25, 540.0, 10_001_000.375], None, true));
+            let frame = image_frame(&mut core);
+            assert!(frame.full_length);
+            assert!((frame.rect[1] + 10_000_000.25).abs() < 0.1);
+            assert!((frame.rect[1] + frame.rect[3] - 1000.125).abs() < 0.1);
+        }
+    }
+}
+
 fn image_frame(core: &mut Canvas) -> EmbedFrame {
     core.frame(W, H, 0).pinned_embeds.remove(0)
 }
@@ -885,14 +904,14 @@ fn only_a_selected_image_moves_and_undo_restores_it() {
 fn a_stretched_image_keeps_its_shape_when_saved_undone_and_unpinned() {
     let mut core = image_canvas();
     let before = image_frame(&mut core);
-    let [x, y] = [0, 1].map(|i| f64::from(before.rect[i]));
+    let [x, y] = [0, 1].map(|i| before.rect[i]);
     let wide = [x, y, 400.0, 60.0];
     for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert!(!core.resize_pinned_embed(before.id, wide, Some(bad), true), "{bad}");
     }
     assert!(core.resize_pinned_embed(before.id, [x, y, 300.0, 50.0], Some(1593.75), false));
     assert!(core.resize_pinned_embed(before.id, wide, Some(2125.0), true));
-    let is_wide = |rect: &[f32]| rect.iter().zip(wide).all(|(a, b)| (f64::from(*a) - b).abs() < 1e-3);
+    let is_wide = |rect: &[f64]| rect.iter().zip(wide).all(|(a, b)| (*a - b).abs() < 1e-3);
     let shown = |core: &mut Canvas| { let image = image_frame(core); (is_wide(&image.rect), image.page_width) };
     assert_eq!(shown(&mut core), (true, 2125.0));
     core.undo();
@@ -927,8 +946,8 @@ fn added_images_select_drag_live_and_delete_in_one_step() {
         assert!(selection.has_embed && core.selection_count() == 1);
         let [x, y, w, h] = frame.pages.first().map_or_else(|| frame.pinned_embeds[0].rect.clone(),
             |p| p.pinned_embeds[0].rect.clone())[..] else { unreachable!() };
-        for (a, b) in selection.bounds.iter().zip([x, y, x + w, y + h]) { assert!((a - b).abs() < 1e-3); }
-        let center = [f64::from(x + w / 2.0), f64::from(y + h / 2.0)];
+        for (a, b) in selection.bounds.iter().zip([x, y, x + w, y + h]) { assert!((f64::from(*a) - b).abs() < 1e-3); }
+        let center = [x + w / 2.0, y + h / 2.0];
         core.pointer_down(9, center[0], center[1], None, 0);
         core.pointer_move(9, center[0] + 30.0, center[1], None, 4000);
         let live = core.frame(W, H, 0);
@@ -995,7 +1014,7 @@ fn pinned_embed_frames_keep_draw_order_damage_and_page_overflow() {
     let frame = pages.frame(1000.0, 1200.0, 0);
     let page = &frame.pages[0];
     assert!(page.has_overflow);
-    assert!(page.pinned_embeds[0].rect[0] < page.rect_screen[0]);
+    assert!(page.pinned_embeds[0].rect[0] < f64::from(page.rect_screen[0]));
 }
 
 #[test]
@@ -1224,7 +1243,7 @@ fn group_fits_width_and_restyles_merge_only_with_ink() {
 fn pinned_rect(core: &mut Canvas, id: u32) -> Option<[f64; 4]> {
     let frame = core.frame(W, H, 0);
     frame.pinned_embeds.iter().chain(frame.pages.iter().flat_map(|p| &p.pinned_embeds))
-        .find(|e| e.id == id).map(|e| std::array::from_fn(|i| f64::from(e.rect[i])))
+        .find(|e| e.id == id).map(|e| std::array::from_fn(|i| e.rect[i]))
 }
 
 fn floating_rect(core: &mut Canvas, id: u32) -> Option<[f64; 4]> {

@@ -13,13 +13,19 @@ class WebHelper {
       : _program = program ?? '${File(Platform.resolvedExecutable).parent.path}/web/canvelis_web',
         _profile = profile ?? '${dataDirectory()}/web';
 
+  WebHelper.visual({String? program})
+      : _program = program ?? '${File(Platform.resolvedExecutable).parent.path}/web/canvelis_web',
+        _profile = null;
+
+  bool get visual => _profile == null;
+
   static final shared = WebHelper();
 
   static const _startTries = 6;
   static const _tryAgainAfter = Duration(seconds: 1);
 
   final String _program;
-  final String _profile;
+  final String? _profile;
   final _pages = <int, void Function(WebEvent event)>{};
   Future<void> _turn = Future.value();
   Process? _process;
@@ -42,7 +48,7 @@ class WebHelper {
           return;
         }
       }
-      _write(id, 'open', page);
+      if (_pages.containsKey(id)) _write(id, 'open', page);
     }));
     return id;
   }
@@ -66,7 +72,7 @@ class WebHelper {
   Future<WebTrouble?> _start() async {
     for (var attempt = 1; ; attempt++) {
       final trouble = await _startOnce();
-      if (trouble != WebTrouble.cannotStart || attempt == _startTries || !File(_program).existsSync()) return trouble;
+      if (visual || trouble != WebTrouble.cannotStart || attempt == _startTries || !File(_program).existsSync()) return trouble;
       await Future<void>.delayed(_tryAgainAfter);
     }
   }
@@ -74,8 +80,20 @@ class WebHelper {
   Future<WebTrouble?> _startOnce() async {
     final Process process;
     try {
-      await Directory(_profile).create(recursive: true);
-      process = await Process.start(_program, [_profile, _languages]);
+      if (_profile case final profile?) {
+        await Directory(profile).create(recursive: true);
+        process = await Process.start(_program, [profile, _languages]);
+      } else {
+        if (!Platform.isLinux || !File(_program).existsSync()) return WebTrouble.cannotStart;
+        process = await Process.start('/usr/bin/systemd-run', [
+          '--user', '--pipe', '--wait', '--collect', '--quiet',
+          '--property=RuntimeDirectory=canvelis-visual-$pid-${DateTime.now().microsecondsSinceEpoch}',
+          '--property=RuntimeDirectoryMode=0700',
+          '--property=MemoryMax=1G', '--property=MemorySwapMax=0', '--property=OOMPolicy=kill',
+          '--property=KillMode=control-group', '--property=TimeoutStopSec=250ms',
+          _program, '', _languages, '--visual',
+        ]);
+      }
     } on IOException catch (error) {
       log('Starting the web helper failed', error: error);
       return WebTrouble.cannotStart;
@@ -114,7 +132,10 @@ class WebHelper {
         hear({'event': 'broken', 'trouble': WebTrouble.crashed});
       }
     });
-    final trouble = await ready.future;
+    final trouble = visual
+        ? await ready.future.timeout(const Duration(seconds: 3), onTimeout: () => WebTrouble.unsafe)
+        : await ready.future;
+    if (visual && trouble != null) unawaited(process.stdin.close());
     if (trouble == null) _process = process;
     return trouble;
   }

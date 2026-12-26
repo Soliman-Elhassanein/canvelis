@@ -57,8 +57,6 @@ void main() {
   double pinnedBar(WidgetTester tester, int id) =>
       tester.getRect(find.byKey(ValueKey('pinned-bar-$id'))).height / canvas.uiScale;
 
-  double pinnedShare(WidgetTester tester, int id) => pinnedBar(tester, id) / card(id).pictureRect.width;
-
   double floatingShare(WidgetTester tester, int id) => tester.getRect(find.byType(EmbedBar)).height /
       tester.getRect(find.byKey(ValueKey('floating-picture-$id'))).width;
 
@@ -83,19 +81,35 @@ void main() {
     'website': (_) => canvas.pin('a.example', const Rect.fromLTWH(550, 300, 340, 300)),
   };
 
+  testWidgets('a narrow website keeps the address reachable until its picture is shorter than the bar', (tester) async {
+    await open(tester);
+    final id = await canvas.pin('a.example', const Rect.fromLTWH(550, 300, 340, 400));
+    for (final width in [304.0, 160.0, 112.0, 80.0, 56.0]) {
+      expect(core.resizePinnedEmbed(id: id, rect: [550, 300, width, 100], commit: true), isTrue);
+      await redraw(tester);
+      expect(pinnedBar(tester, id), closeTo(embedBarHeight, .01));
+      expect(find.byKey(const ValueKey('web-address')), findsOneWidget);
+      expect(find.byTooltip('Reload'), width >= 160 ? findsOneWidget : findsNothing);
+    }
+    expect(core.resizePinnedEmbed(id: id, rect: [550, 300, 160, 48], commit: true), isTrue);
+    await redraw(tester);
+    expect(find.byKey(ValueKey('pinned-bar-$id')), findsNothing);
+    await canvas.close();
+  }, variant: onLinux);
+
   for (final MapEntry(key: kind, value: add) in kinds.entries) {
-    testWidgets('the bar of a pinned $kind and its width keep one ratio at every canvas zoom', (tester) async {
+    testWidgets('the bar of a pinned $kind keeps its height at every canvas zoom', (tester) async {
       await open(tester);
       final id = await add(tester);
-      for (final zoom in const [.25, 1.0, 4.0]) {
+      for (final zoom in const [.4, 1.0, 3.0]) {
         await zoomTo(tester, id, 700 * zoom);
-        expect(pinnedShare(tester, id), closeTo(_smallImageShare, 1e-4), reason: 'at $zoom');
+        expect(pinnedBar(tester, id), closeTo(embedBarHeight, 1e-4), reason: 'at $zoom');
       }
       await canvas.close();
     }, variant: onLinux);
 
-    testWidgets('the left corner of a pinned $kind scales its bar and the right corner leaves the bar as it is', (tester) async {
-      for (final uiScale in const [1.0, .75]) {
+    testWidgets('the left corner of a pinned $kind and the right corner keep the bar height', (tester) async {
+      for (final uiScale in const [1.0, 1.5]) {
         await open(tester, uiScale: uiScale);
         final id = await add(tester);
         await zoomTo(tester, id, 500);
@@ -105,29 +119,28 @@ void main() {
         await drag(tester, 'pinned-scale-$id', Offset(-100, 100 * first.height / first.width));
         final scaled = card(id).pictureRect;
         expect(scaled.width, closeTo(600, 1), reason: '$uiScale');
-        expect(pinnedShare(tester, id), closeTo(_smallImageShare, 1e-4), reason: '$uiScale');
+        expect(pinnedBar(tester, id), closeTo(embedBarHeight, 1e-4), reason: '$uiScale');
 
         final bar = pinnedBar(tester, id);
         await drag(tester, 'pinned-resize-$id', const Offset(90, 40));
         expect(card(id).pictureRect.size, within(distance: 1, from: scaled.size + const Offset(90, 40)), reason: '$uiScale');
         expect(pinnedBar(tester, id), closeTo(bar, .05), reason: '$uiScale');
-        final share = pinnedShare(tester, id);
         await zoomTo(tester, id, 1000);
-        expect(pinnedShare(tester, id), closeTo(share, 1e-4), reason: '$uiScale');
+        expect(pinnedBar(tester, id), closeTo(embedBarHeight, 1e-4), reason: '$uiScale');
 
         core.undo();
         await redraw(tester);
-        expect(pinnedShare(tester, id), closeTo(_smallImageShare, 1e-4), reason: 'undone at $uiScale');
+        expect(pinnedBar(tester, id), closeTo(embedBarHeight, 1e-4), reason: 'undone at $uiScale');
         core.redo();
         await redraw(tester);
-        expect(pinnedShare(tester, id), closeTo(share, 1e-4), reason: 'done again at $uiScale');
+        expect(pinnedBar(tester, id), closeTo(embedBarHeight, 1e-4), reason: 'done again at $uiScale');
       }
       await canvas.close();
     }, variant: onLinux);
   }
 
-  testWidgets('an image keeps the ratio of its bar when it floats, is resized there, pinned, copied and reopened', (tester) async {
-    for (final uiScale in const [1.0, .75]) {
+  testWidgets('an image scales its floating bar and restores fixed height when pinned, copied and reopened', (tester) async {
+    for (final uiScale in const [1.0, 1.5]) {
       await open(tester, uiScale: uiScale);
       final id = await smallImage(tester);
       await zoomTo(tester, id, 500);
@@ -161,7 +174,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byTooltip('Pin to canvas'));
       await redraw(tester);
-      expect(pinnedShare(tester, id), closeTo(share, 1e-3), reason: '$uiScale');
+      expect(pinnedBar(tester, id), closeTo(embedBarHeight, 1e-3), reason: '$uiScale');
 
       await select(tester, id);
       expect(core.copySelection(), isTrue);
@@ -170,14 +183,14 @@ void main() {
       await redraw(tester);
       final copy = canvas.frame.pinned.last;
       expect(copy.id, isNot(id));
-      expect(pinnedShare(tester, copy.id), closeTo(share, 1e-3), reason: '$uiScale');
+      expect(pinnedBar(tester, copy.id), closeTo(embedBarHeight, 1e-3), reason: '$uiScale');
 
       final saved = (await tester.runAsync(() => core.saveDocument(canvasId: Uint8List(16))))!;
       core.loadScene(seed: BigInt.zero, strokes: 0);
       await tester.runAsync(() => core.openDocument(bytes: saved));
       await redraw(tester);
       for (final embed in [id, copy.id]) {
-        expect(pinnedShare(tester, embed), closeTo(share, 1e-3), reason: 'reopened at $uiScale');
+        expect(pinnedBar(tester, embed), closeTo(embedBarHeight, 1e-3), reason: 'reopened at $uiScale');
       }
     }
     await canvas.close();
@@ -200,7 +213,7 @@ void main() {
     await canvas.close();
   }, variant: onLinux);
 
-  testWidgets('images of an older file open with a bar that keeps its ratio', (tester) async {
+  testWidgets('images of an older file open with a fixed height bar', (tester) async {
     await open(tester);
     final older = File('test/fixtures/corpus/images_pinned_floating.cnvl').readAsBytesSync();
     expect(older[4], lessThan(11));
@@ -210,7 +223,7 @@ void main() {
       core.goToEmbed(id: embed.id, width: _viewport.width, height: _viewport.height);
       for (final width in const [200.0, 700.0, 2800.0]) {
         await zoomTo(tester, embed.id, width);
-        expect(card(embed.id).bar(_viewport)!.height / width, closeTo(_smallImageShare, 1e-4), reason: '${embed.name} at $width');
+        expect(card(embed.id).bar(_viewport)!.height, closeTo(embedBarHeight, 1e-4), reason: '${embed.name} at $width');
       }
     }
     await canvas.close();

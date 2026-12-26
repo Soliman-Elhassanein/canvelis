@@ -174,23 +174,25 @@ class _WebBarState extends State<WebBar> {
       final forward = page != null && page.canGoForward;
       final signIn = widget.title == null;
       final address = signIn ? page!.currentAddress : _tab.address;
+      final compact = widget.start != null && constraints.maxWidth < 304 + (microphone ? _button : 0);
       final controls = [
-        if (back || !tight || signIn) PdfHeaderButton(Icons.arrow_back, 'Back', back ? _inUse((page) => page.back()) : null),
-        if (forward || !tight || signIn) PdfHeaderButton(Icons.arrow_forward, 'Forward', forward ? _inUse((page) => page.forward()) : null),
-        if (!signIn && page != null && page.loading && _tab.live)
-          PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
-        else
-          PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : widget.start),
+        if (!compact && (back || !tight || signIn)) PdfHeaderButton(Icons.arrow_back, 'Back', back ? _inUse((page) => page.back()) : null),
+        if (!compact && (forward || !tight || signIn)) PdfHeaderButton(Icons.arrow_forward, 'Forward', forward ? _inUse((page) => page.forward()) : null),
+        if (!compact || !_typing && constraints.maxWidth >= 160)
+          if (!signIn && page != null && page.loading && _tab.live)
+            PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
+          else
+            PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : widget.start),
         if (_typing)
           Expanded(child: _AddressField(key: signIn ? ValueKey(address) : null, address: address, go: _go, onLeave: _close))
         else if (wide || signIn)
           Expanded(child: _AddressButton(address: address, onPressed: _type, signIn: signIn))
         else
           PdfHeaderButton(Icons.language, 'Change the address', _type, key: const ValueKey('web-address')),
-        if (microphone) _MicrophoneButton(tab: _tab),
+        if (microphone && (!compact || constraints.maxWidth >= 208)) _MicrophoneButton(tab: _tab),
       ];
       if (widget.title case final title?) {
-        return EmbedBar(title: title, named: wide || !_typing, children: controls);
+        return EmbedBar(title: title, named: wide || !_typing && (!compact || constraints.maxWidth >= 112), children: controls);
       }
       final t = BrandTokens.of(context);
       return Container(

@@ -1691,7 +1691,8 @@ impl Scene {
 
     fn embed_bounds<'a>(&'a self, reference: &'a CanvasPos, level: i64, zoom: f64)
         -> impl Iterator<Item = (&'a Embed, [f64; 4])> + 'a {
-        self.pinned().filter_map(move |(embed, origin, [w, h])| {
+        self.pinned().filter_map(move |(embed, origin, size)| {
+            let [w, h] = embed.content.pdf_window(size[0]).unwrap_or(size);
             let (scale, [x, y]) = Self::project_origin(origin, reference, level, zoom)?;
             let bounds = [x, y, x + w * scale, y + h * scale];
             bounds.iter().all(|v| v.is_finite()).then_some((embed, bounds))
