@@ -102,7 +102,7 @@ void main() {
       final trashed = await trash.moveToTrash(root.path, moved.path);
       await reopen(trashed.payloadPath);
       final restored = await trash.restore(root.path, trashed.id);
-      await reopen(restored.restoredPath);
+      await reopen('${movedTo.path}/${restored.finalName}');
       final exported = await File('${root.path}/export.cnvl').writeAsBytes(
         await core.saveDocument(canvasId: List<int>.filled(16, 15)),
       );

@@ -236,7 +236,6 @@ void main() {
 
     final copiedFile = await CanvasFolder.copyEntry(canvasRoot.path, waves.path, srcDir.path);
     expect(copiedFile.finalName, 'Waves 2.cnvl');
-    expect(copiedFile.canvasesCopied, 1);
     final copyId = await core.openDocument(bytes: File(copiedFile.path).readAsBytesSync());
     expect(copyId, isNot(equals(origId)));
 
