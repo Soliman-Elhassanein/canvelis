@@ -46,16 +46,22 @@ class ToolControlsSlot extends StatelessWidget {
       ToolPosition.top || ToolPosition.bottom => layout.clearTop,
     },
     bottom: layout.clearBottom,
-    child: Align(
-      alignment: switch (layout.toolPosition) {
-        ToolPosition.left => Alignment.topLeft,
-        ToolPosition.right => Alignment.topRight,
-        ToolPosition.top => Alignment.topCenter,
-        ToolPosition.bottom => Alignment.bottomCenter,
-      },
-      child: child,
-    ),
+    child: _aligned(),
   );
+
+  Widget _aligned() {
+    final alignment = switch (layout.toolPosition) {
+      ToolPosition.left => layout.compact ? Alignment.centerLeft : Alignment.topLeft,
+      ToolPosition.right => layout.compact ? Alignment.centerRight : Alignment.topRight,
+      ToolPosition.top => Alignment.topCenter,
+      ToolPosition.bottom => Alignment.bottomCenter,
+    };
+    final aligned = Align(alignment: alignment, child: child);
+    if (!layout.compact || layout.cell <= 44) return aligned;
+    return LayoutBuilder(builder: (context, limits) => FittedBox(
+      child: SizedBox.fromSize(size: limits.biggest * (44 / layout.cell), child: aligned),
+    ));
+  }
 }
 
 class DockMoreSlot extends StatelessWidget {
@@ -107,7 +113,9 @@ class PagePullSlot extends StatelessWidget {
       return Positioned(
         left: slot.left,
         width: slot.width,
-        top: math.max(layout.clearTop, bottomY + 14),
+        top: math.max(layout.clearTop, layout.compact
+            ? math.min(bottomY + 14, layout.viewport.height - layout.clearBottom - 96)
+            : bottomY + 14),
         child: Align(alignment: Alignment.topCenter, child: indicator),
       );
     }

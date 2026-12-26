@@ -11,6 +11,7 @@ import '../screens/canvas_controls.dart' show DockMoreOptionsPopover, OneTimeHin
 import '../screens/canvas_dock.dart';
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
+import '../screens/compact_dock.dart';
 import '../screens/floating_palette.dart';
 import '../screens/hold_to_straighten.dart';
 import '../screens/pen_setup.dart';
@@ -25,6 +26,11 @@ class CanvasDrawing {
   final CanvasHost _host;
   final bool Function() inkSelected;
   final VoidCallback toolChanging;
+
+  final toolsFocus = FocusNode(debugLabel: 'Compact tools');
+  Tool? _previous = Tool.draw;
+  CompactPanel? get panel => _tools.panel;
+  void toggleMap() => _tools.togglePanel(CompactPanel.map);
 
   final _dockKey = GlobalKey();
   final _dockMoreAnchor = GlobalKey();
@@ -69,7 +75,7 @@ class CanvasDrawing {
   bool get inkWanted => _inkWanted;
   bool get _brushTool => !handSelected && (tool == Tool.draw || tool == Tool.highlight);
   bool get _shaping => !handSelected && tool == Tool.shape;
-  bool get _paletteVisible => (_brushTool || _shaping) && _host.settings.floatingPaletteVisible;
+  bool get _paletteVisible => !_host.settings.compact && (_brushTool || _shaping) && _host.settings.floatingPaletteVisible;
   double get _cursorDiameter => isEraserTool(tool) ? eraserCursorDiameterPx : _host.prefs.brushWidth;
 
   void start() {
@@ -102,12 +108,14 @@ class CanvasDrawing {
   void _applyBrushes() {
     final settings = _host.settings;
     _host.controller.applyBrushes(
+      kind: settings.penKind,
       pen: (color: settings.penColor, widthPx: settings.penWidth),
       highlighter: (color: settings.highlighterColor, widthPx: settings.highlighterWidth),
     );
   }
 
   bool get _nativeInkDrawsBrush => !handSelected && tool == Tool.draw &&
+      switch (_host.settings.penKind) { PenKind.fountain || PenKind.ballpoint || PenKind.dashed => false } &&
       (_uiScale - defaultUiScale).abs() < 1e-4 &&
       _host.settings.penColor == DrawingPresets.pen.defaultColor &&
       _host.settings.penWidth == DrawingPresets.pen.defaultWidth;
@@ -152,8 +160,11 @@ class CanvasDrawing {
   }
 
   void activate(Tool? tool) {
+    if (tool != null && isEraserTool(tool) && (handSelected || !isEraserTool(this.tool))) {
+      _previous = handSelected ? null : this.tool;
+    }
     toolChanging();
-    if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app);
+    if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app, dashed: _host.settings.shapeDashed);
     _host.controller.activateTool(tool?.app);
     _tools
       ..clear()
@@ -196,6 +207,12 @@ class CanvasDrawing {
 
   void _measureNativePalette() {
     if (!InkLayer.supported) return;
+    _host.ink.followCompactControls([
+      if (_host.settings.compact)
+        for (final key in [_dockKey, _host.compactPanelKey, _host.inspectorKey])
+          if (key.currentContext?.findRenderObject() case final RenderBox box when box.hasSize)
+            Rect.fromPoints(box.localToGlobal(Offset.zero), box.localToGlobal(box.size.bottomRight(Offset.zero))),
+    ]);
     final box = _paletteSurface.currentContext?.findRenderObject() as RenderBox?;
     final bounds = _host.ink.enabled && box != null && box.hasSize
         ? Rect.fromPoints(
@@ -213,24 +230,29 @@ class CanvasDrawing {
     await _host.keep(_host.settings.copyWith(floatingPaletteVisible: visible));
   }
 
-  Widget _styleRegion(Widget child) =>
-      TapRegion(groupId: #drawingStyle, onTapOutside: (_) {
+  Widget _styleRegion(Widget child, {bool enabled = true}) =>
+      TapRegion(enabled: enabled, groupId: #drawingStyle, onTapOutside: (_) {
+        if (panel == CompactPanel.map || panel == CompactPanel.gauge) return;
         if (ModalRoute.of(_host.context())?.isCurrent ?? true) closePopovers();
       }, child: child);
 
-  Widget dock(ToolPosition position, {required bool panning, required bool canUndo, required bool canRedo,
+  Widget dock(CanvasChromeLayout layout, {required bool panning,
+      required VoidCallback onFull, required VoidCallback? onBack, required String title,
+      required VoidCallback? onRename, required VoidCallback onSettings, required VoidCallback? onPages,
+      required VoidCallback onBookmarks, required bool canUndo, required bool canRedo,
       required VoidCallback onUndo, required VoidCallback onRedo}) {
     final settings = _host.settings;
-    return _host.quiet(_styleRegion(CanvasDock(
-      position: position,
+    final dock = CanvasDock(
+      position: layout.toolPosition,
       selectedTool: tool,
-      handSelected: handSelected || panning,
+      handSelected: handSelected || !settings.compact && panning,
       onSelectHand: selectHand,
       selectMode: settings.selectMode,
       shapeKind: settings.shapeKind,
       eraserMode: settings.eraserMode,
       canUndo: canUndo,
       canRedo: canRedo,
+      penKind: settings.penKind,
       pen: (settings.penColor, settings.penWidth),
       highlighter: (settings.highlighterColor, settings.highlighterWidth),
       onSelectTool: _tools.select,
@@ -241,7 +263,24 @@ class CanvasDrawing {
       dockKey: _dockKey,
       onUndo: onUndo,
       onRedo: onRedo,
-    )));
+    );
+    if (!settings.compact) return _host.quiet(_styleRegion(dock));
+    return _styleRegion(CompactDock(
+      layout: layout, dock: dock, controls: _tools, focus: toolsFocus,
+      panelKey: _host.compactPanelKey, drawing: _host.input.drawing,
+      onFull: () { closePopovers(); onFull(); },
+      onEraser: () => activate(!handSelected && isEraserTool(tool) ? _previous : settings.eraserMode.tool),
+      actions: [
+        if (onBack != null) ('Back', Icons.arrow_back, onBack),
+        (title, Icons.edit, onRename),
+        ('Settings', Icons.tune, onSettings),
+        ('Map', Icons.map_outlined, toggleMap),
+        ('Zoom gauge', Icons.zoom_in, () => _tools.togglePanel(CompactPanel.gauge)),
+        if (onPages != null) ('Pages', Icons.description_outlined, onPages),
+        ('Bookmarks', Icons.bookmarks_outlined, onBookmarks),
+        ('More options', Icons.more_horiz, dock.onMoreOptions),
+      ],
+    ));
   }
 
   ({CanvasCursorKind? kind, MouseCursor cursor}) cursor(
@@ -291,25 +330,32 @@ class CanvasDrawing {
     ]),
   );
 
-  Widget? popover(CanvasChromeLayout layout, {required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
-      required VoidCallback onAddWebsite, required VoidCallback onEmbeds}) {
+  Widget? popover(CanvasChromeLayout layout, {required Future<int?> Function() onPickColor, required bool picking,
+      required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
+      required VoidCallback onAddWebsite, required VoidCallback? onAddVisual, required VoidCallback onEmbeds}) {
+    if (panel != null) return null;
     if (_tools.moreOpen) {
-      return DockMoreSlot(
-        layout: layout,
-        button: _tools.moreButton,
-        dock: _tools.dock,
-        child: _styleRegion(DockMoreOptionsPopover(
+      final more = _styleRegion(DockMoreOptionsPopover(
           onAddImage: onAddImage,
           onAddPdf: onAddPdf,
           onAddWebsite: onAddWebsite,
+          onAddVisual: onAddVisual == null ? null : () {
+            selectHand();
+            onAddVisual();
+          },
           onEmbeds: onEmbeds,
           floatingPaletteVisible: _host.settings.floatingPaletteVisible,
           onFloatingPaletteChanged: _setPaletteVisible,
-        )),
-      );
+      ));
+      if (layout.compact) return ToolControlsSlot(layout: layout, child: SingleChildScrollView(key: _host.compactPanelKey, child: more));
+      return DockMoreSlot(layout: layout, button: _tools.moreButton, dock: _tools.dock, child: more);
     }
     if (!popoverOpen) return null;
-    return ToolControlsSlot(layout: layout, child: _styleRegion(ToolControlsPopover(controls: _tools, tool: tool, paperColor: paperColor)));
+    return ToolControlsSlot(key: const ValueKey('brush-controls'), layout: layout, child: Offstage(
+      key: layout.compact ? _host.compactPanelKey : null, offstage: picking,
+      child: _styleRegion(ToolControlsPopover(onPickColor: onPickColor, controls: _tools, tool: tool, paperColor: paperColor),
+          enabled: !picking),
+    ));
   }
 
   Widget? menuHint(CanvasChromeLayout layout) {
@@ -323,6 +369,7 @@ class CanvasDrawing {
   }
 
   void dispose() {
+    toolsFocus.dispose();
     hold.cancel();
     _tools.dispose();
   }

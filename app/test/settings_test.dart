@@ -20,6 +20,57 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
   });
 
+  test('compact restores the legacy header choice across restarts', () async {
+    expect(DeviceSettings.fromJson({}).layout, CanvasLayout.full);
+    for (final hidden in [true, false]) {
+      final legacy = DeviceSettings.fromJson({'keepHeaderHidden': hidden});
+      expect(legacy.layout, hidden ? CanvasLayout.hideHeader : CanvasLayout.full);
+      await SettingsStore(directory: root.path).save(legacy.withLayout(CanvasLayout.compact));
+      final restarted = await SettingsStore(directory: root.path).load();
+      expect(restarted.layout, CanvasLayout.compact);
+      expect(restarted.withLayout(restarted.fullLayout).layout, legacy.layout);
+    }
+  });
+
+  test('picked colors survive restart without changing saved colors or legacy reads', () async {
+    for (final palette in <List<int>?>[null, [], [0xFF123456]]) {
+      final next = DeviceSettings(penPalette: palette, highlighterPalette: palette,
+          penColor: 0xFF010203, ballpointColor: 0xFF040506, dashedColor: 0xFF070809, highlighterColor: 0xFFAABBCC);
+      await SettingsStore(directory: root.path).save(next);
+      final read = await SettingsStore(directory: root.path).load();
+      expect(read.penPalette, palette);
+      expect(read.highlighterPalette, palette);
+      for (final pen in PenKind.values) {
+        expect(read.colorFor(pen), next.colorFor(pen));
+      }
+      expect(read.highlighterColor, next.highlighterColor);
+    }
+    final old = DeviceSettings.fromJson({'paletteVersion': 2, 'penColor': 0xFF010203});
+    expect(old.penColor, DrawingPresets.darkInk);
+    expect(DeviceSettings.fromJson({'paletteVersion': 2, 'penPalette': [], 'penColor': 0xFF010203}).penColor, 0xFF010203);
+  });
+
+  test('old pen settings seed all pens and switching survives a restart', () async {
+    final old = DeviceSettings.fromJson({'penColor': 0xFFD93025, 'penWidth': 5.0});
+    expect((old.penKind, old.penColor, old.penWidth), (PenKind.fountain, 0xFFD93025, 5.0));
+    final ball = old.copyWith(penKind: PenKind.ballpoint);
+    expect((ball.penColor, ball.penWidth), (0xFFD93025, 5.0));
+    await SettingsStore(directory: root.path).save(ball.copyWith(ballpointColor: 0xFF1E64E8, ballpointWidth: 8));
+    final saved = await SettingsStore(directory: root.path).load();
+    expect((saved.penKind, saved.penColor, saved.penWidth), (PenKind.ballpoint, 0xFF1E64E8, 8.0));
+    expect((saved.dashedColor, saved.dashedWidth, saved.shapeDashed), (0xFFD93025, 5.0, false));
+    await SettingsStore(directory: root.path).save(saved.copyWith(
+      penKind: PenKind.dashed, dashedColor: 0xFF202020, dashedWidth: 3, shapeDashed: true,
+    ));
+    final dashed = await SettingsStore(directory: root.path).load();
+    expect((dashed.penKind, dashed.penColor, dashed.penWidth), (PenKind.dashed, 0xFF202020, 3.0));
+    expect(dashed.copyWith(penKind: PenKind.ballpoint).shapeDashed, isTrue);
+    expect(dashed.copyWith(shapeDashed: false).penKind, PenKind.dashed);
+    expect((dashed.ballpointColor, dashed.ballpointWidth), (0xFF1E64E8, 8.0));
+    final fountain = dashed.copyWith(penKind: PenKind.fountain);
+    expect((fountain.penColor, fountain.penWidth), (0xFFD93025, 5.0));
+  });
+
   test('defaults match clarify-questions and restart keeps defaults and per-canvas overrides', () async {
     final store = SettingsStore(directory: root.path);
     final initial = await store.load();

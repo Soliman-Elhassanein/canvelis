@@ -63,6 +63,9 @@ class _Page extends WebPage {
 }
 
 class _Helper implements WebHelper {
+  @override
+  bool get visual => false;
+
   final said = <(String, Map<String, Object?>)>[];
   late void Function(WebEvent event) hear;
   var _next = 0;

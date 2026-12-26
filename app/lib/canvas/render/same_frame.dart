@@ -79,6 +79,7 @@ bool _sameSelection(SelectionOut? last, SelectionOut? next) =>
         listEquals(last.moved, next.moved) &&
         last.hasEmbed == next.hasEmbed &&
         last.hasInk == next.hasInk &&
+        last.paperColor == next.paperColor &&
         last.stretch == next.stretch;
 
 bool _sameEmbed(EmbedFrame last, EmbedFrame next) =>
@@ -93,7 +94,8 @@ bool _sameEmbed(EmbedFrame last, EmbedFrame next) =>
     last.selected == next.selected &&
     last.inkFrom == next.inkFrom &&
     last.barInkFrom == next.barInkFrom &&
-    last.seeThrough == next.seeThrough;
+    last.seeThrough == next.seeThrough &&
+    last.fullLength == next.fullLength;
 
 bool _sameWindow(FloatingEmbedOut last, FloatingEmbedOut next) =>
     last.id == next.id &&

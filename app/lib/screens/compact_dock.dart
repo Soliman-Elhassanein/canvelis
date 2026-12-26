@@ -1,0 +1,260 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../src/rust/api.dart' show Tool;
+import '../theme/brand.dart';
+import 'canvas_dock.dart';
+import 'canvas_layout.dart';
+import 'canvas_overlays.dart';
+import 'tool_controls.dart';
+
+class CompactDock extends StatelessWidget {
+  const CompactDock({
+    super.key,
+    required this.layout,
+    required this.dock,
+    required this.controls,
+    required this.focus,
+    required this.panelKey,
+    required this.drawing,
+    required this.onEraser,
+    required this.onFull,
+    required this.actions,
+  });
+
+  final CanvasChromeLayout layout;
+  final CanvasDock dock;
+  final ToolControls controls;
+  final FocusNode focus;
+  final Key panelKey;
+  final bool drawing;
+  final VoidCallback onEraser;
+  final VoidCallback onFull;
+  final List<(String, IconData, VoidCallback?)> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = BrandTokens.of(context);
+    final size = layout.cell;
+    final tools = dock.tools(tokens);
+    final active = tools.firstWhere((t) => t.$6);
+    final open = controls.panel == CompactPanel.tools;
+    final vertical = layout.vertical;
+    final brush = dock.selectedTool == Tool.highlight ? dock.highlighter : dock.pen;
+    final width = brush.$2.toStringAsFixed(brush.$2 % 1 == 0 ? 0 : 1);
+    Widget cell(
+      String label,
+      Widget child,
+      VoidCallback? press, {
+      bool selected = false,
+      bool? expanded,
+      FocusNode? node,
+      bool autofocus = false,
+      bool menu = false,
+    }) => Semantics(
+      button: true,
+      enabled: press != null,
+      selected: selected,
+      expanded: expanded,
+      label: label,
+      excludeSemantics: true,
+      onTap: press,
+      child: Tooltip(
+        message: label,
+        child: InkWell(
+          focusNode: node,
+          autofocus: autofocus,
+          onTap: press,
+          borderRadius: BorderRadius.circular(22),
+          child: SizedBox(
+            width: menu ? 76 : size,
+            height: menu ? 62 : size,
+            child: Center(
+              child: menu
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        child,
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              color: tokens.ink,
+                              fontSize: 12,
+                              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : child,
+            ),
+          ),
+        ),
+      ),
+    );
+    Widget tip(DockToolKind kind, Color color, bool selected) => DecoratedBox(
+      decoration: BoxDecoration(shape: BoxShape.circle, color: selected ? color : Colors.transparent),
+      child: SizedBox.square(
+        dimension: 36,
+        child: Center(
+          child: RotatedBox(
+            quarterTurns:
+                kind.upright ||
+                    [DockToolKind.line, DockToolKind.arrow, DockToolKind.box, DockToolKind.ellipse].contains(kind)
+                ? 0
+                : dock.turns,
+            child: CustomPaint(
+              size: kind.upright ? const Size.square(24) : const Size(20, 32),
+              painter: DockToolPainter(kind: kind, tokens: tokens),
+            ),
+          ),
+        ),
+      ),
+    );
+    void choose(Tool? tool) {
+      controls.close();
+      if (tool == null) {
+        dock.onSelectHand();
+      } else {
+        dock.onSelectTool(tool);
+      }
+    }
+
+    final eraser = tools.firstWhere((t) => t.$1 != null && isEraserTool(t.$1!));
+    final buttons = [
+      cell(
+        'Tools, ${active.$3}',
+        tip(active.$2, active.$5, true),
+        () => controls.togglePanel(CompactPanel.tools),
+        node: focus,
+        expanded: open,
+      ),
+      cell('Eraser', tip(eraser.$2, eraser.$5, eraser.$6), onEraser, selected: eraser.$6),
+      cell(
+        'Color and width, ${controls.prefs.brushPresets.colorName(brush.$1)}, $width px',
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 18,
+              height: 18,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(brush.$1),
+                border: Border.all(color: tokens.graphite),
+              ),
+            ),
+            Text(width, style: TextStyle(fontSize: 11, color: tokens.ink)),
+          ],
+        ),
+        controls.toggleStyle,
+        expanded: controls.styleOpen,
+      ),
+      for (final (name, icon, enabled, action) in [
+        ('Undo', Icons.undo, dock.canUndo, dock.onUndo),
+        ('Redo', Icons.redo, dock.canRedo, dock.onRedo),
+      ])
+        cell(
+          name,
+          Icon(icon, color: enabled ? tokens.ink : tokens.ink.withValues(alpha: 0.35)),
+          enabled
+              ? () {
+                  controls.close();
+                  action?.call();
+                }
+              : null,
+        ),
+      cell('Full layout', Text('Full', style: TextStyle(fontSize: 13, color: tokens.ink)), onFull),
+    ];
+    return Stack(
+      children: [
+        Positioned.fromRect(
+          rect: layout.compactRect,
+          child: Material(
+            key: dock.dockKey,
+            color: tokens.dock,
+            elevation: 3,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(color: tokens.line),
+            ),
+            child: AbsorbPointer(
+              absorbing: drawing,
+              child: Wrap(direction: vertical ? Axis.vertical : Axis.horizontal, children: buttons),
+            ),
+          ),
+        ),
+        if (open)
+          ToolControlsSlot(
+            layout: layout,
+            child: FocusScope(
+              autofocus: true,
+              child: CallbackShortcuts(
+                bindings: {
+                  for (final (key, direction) in [
+                    (LogicalKeyboardKey.arrowLeft, TraversalDirection.left),
+                    (LogicalKeyboardKey.arrowRight, TraversalDirection.right),
+                    (LogicalKeyboardKey.arrowUp, TraversalDirection.up),
+                    (LogicalKeyboardKey.arrowDown, TraversalDirection.down),
+                  ])
+                    SingleActivator(key): () => FocusManager.instance.primaryFocus?.focusInDirection(direction),
+                },
+                child: Material(
+                  key: panelKey,
+                  color: tokens.surface,
+                  elevation: 6,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                    side: BorderSide(color: tokens.line),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SizedBox(
+                      width: 324,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('Tools', style: Theme.of(context).textTheme.titleSmall),
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              children: [
+                                for (final (tool, kind, name, _, color, selected) in tools)
+                                  cell(
+                                    name,
+                                    tip(kind, color, selected),
+                                    () => choose(tool),
+                                    selected: selected,
+                                    autofocus: selected,
+                                    menu: true,
+                                  ),
+                              ],
+                            ),
+                            Divider(color: tokens.line),
+                            for (final (name, icon, action) in actions)
+                              ListTile(
+                                minTileHeight: 44,
+                                leading: Icon(icon),
+                                title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                onTap: action == null
+                                    ? null
+                                    : () {
+                                        controls.close();
+                                        action();
+                                      },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

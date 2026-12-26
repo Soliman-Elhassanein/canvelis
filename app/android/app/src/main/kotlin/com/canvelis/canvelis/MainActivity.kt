@@ -73,6 +73,8 @@ class MainActivity : FlutterActivity() {
     private var penMode = false
     private var canvasTop: Float? = null
     private var paletteBounds: List<Double>? = null
+    private var compactControls = emptyList<android.graphics.RectF>()
+    private var pdfPages = emptyList<android.graphics.RectF>()
     private val points = mutableListOf<Point>()
     private val renderedSamples = mutableListOf<Map<String, Any?>>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -123,7 +125,7 @@ class MainActivity : FlutterActivity() {
                             when (uri.scheme) {
                                 "market" -> intent.setPackage("com.android.vending")
                                 "appmarket" -> intent.setPackage("com.huawei.appmarket")
-                                "https" -> Unit
+                                "http", "https", "mailto" -> Unit
                                 else -> error("Unsupported update link")
                             }
                             startActivity(intent)
@@ -194,6 +196,13 @@ class MainActivity : FlutterActivity() {
                 }
                 "setCanvasTop" -> {
                     canvasTop = (call.arguments as Number).toFloat()
+                    result.success(null)
+                }
+                "setPdfPages", "setCompactControls" -> {
+                    val bounds = call.arguments<List<Double>>().orEmpty().chunked(4).map { (l, t, r, b) ->
+                        android.graphics.RectF(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
+                    }
+                    if (call.method == "setPdfPages") pdfPages = bounds else compactControls = bounds
                     result.success(null)
                 }
                 "setPaletteBounds" -> {
@@ -558,6 +567,8 @@ class MainActivity : FlutterActivity() {
                 dx * dx + dy * dy <= 1
             } ?: false
             val inCanvas = y >= top && !overPalette &&
+                compactControls.none { it.contains(x / density, y / density) } &&
+                pdfPages.none { it.contains(x / density, y / density) } &&
                 event.buttonState and MotionEvent.BUTTON_TERTIARY == 0
             activePointer = if (inCanvas &&
                 (!penMode || event.getToolType(index) == MotionEvent.TOOL_TYPE_STYLUS))

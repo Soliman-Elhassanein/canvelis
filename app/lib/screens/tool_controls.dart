@@ -9,6 +9,8 @@ import '../settings.dart';
 import '../src/rust/api.dart' show SelectMode, ShapeKind, Tool;
 import 'canvas_controls.dart';
 
+enum CompactPanel { tools, map, gauge }
+
 bool isEraserTool(Tool tool) => tool == Tool.erasePart || tool == Tool.eraseStroke;
 
 class ToolControls extends ChangeNotifier {
@@ -37,6 +39,15 @@ class ToolControls extends ChangeNotifier {
   final void Function({required bool prediction}) feelChanged;
   final void Function(HighlighterOverlap overlap) overlapChanged;
 
+  CompactPanel? panel;
+
+  void togglePanel(CompactPanel value) {
+    final next = panel == value ? null : value;
+    close();
+    panel = next;
+    notifyListeners();
+  }
+
   bool styleOpen = false;
   bool selectModeOpen = false;
   bool shapesOpen = false;
@@ -50,9 +61,10 @@ class ToolControls extends ChangeNotifier {
   Rect? moreButton;
   Rect? dock;
 
-  bool get anyOpen => styleOpen || selectModeOpen || shapesOpen || eraserModeOpen || moreOpen || restyleTool != null;
+  bool get anyOpen => panel != null || styleOpen || selectModeOpen || shapesOpen || eraserModeOpen || moreOpen || restyleTool != null;
 
   void clear() {
+    panel = null;
     styleOpen = selectModeOpen = shapesOpen = eraserModeOpen = moreOpen = addingColor = false;
     moreButton = null;
     dock = null;
@@ -89,6 +101,18 @@ class ToolControls extends ChangeNotifier {
       return;
     }
     activate(tool);
+  }
+
+  void toggleStyle() {
+    final open = styleOpen || restyleTool != null;
+    close();
+    if (open) return;
+    if (inkSelected()) {
+      _restyle(Tool.draw, Tool.draw);
+      return;
+    }
+    styleOpen = true;
+    notifyListeners();
   }
 
   void hold(Tool tool) {
@@ -143,9 +167,15 @@ class ToolControls extends ChangeNotifier {
   }
 
   void setShape(ShapeKind kind) {
-    controller.setShape(kind.app);
+    controller.setShape(kind.app, dashed: prefs.settings.shapeDashed);
     unawaited(prefs.keep(prefs.settings.copyWith(shapeKind: kind)));
     shapesOpen = false;
+    notifyListeners();
+  }
+
+  void setShapeDashed(bool dashed) {
+    controller.setShape(prefs.settings.shapeKind.app, dashed: dashed);
+    unawaited(prefs.keep(prefs.settings.copyWith(shapeDashed: dashed)));
     notifyListeners();
   }
 
@@ -155,6 +185,14 @@ class ToolControls extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setPen(PenKind kind) {
+    if (kind == prefs.settings.penKind) return;
+    prefs.settings = prefs.settings.copyWith(penKind: kind);
+    prefs.saveBrushes();
+    notifyListeners();
+    brushChanged();
+  }
+
   void setBrush(int color, double width) {
     prefs.setBrush(color, width);
     notifyListeners();
@@ -162,7 +200,11 @@ class ToolControls extends ChangeNotifier {
   }
 
   void addColor(int color) {
-    if (!prefs.addColor(color)) return;
+    if (prefs.brushPresets.colors.length >= BrushPresets.savedColorLimit) {
+      prefs.setBrush(color, prefs.brushWidth);
+    } else if (!prefs.addColor(color)) {
+      return;
+    }
     addingColor = false;
     notifyListeners();
     brushChanged();
@@ -201,18 +243,22 @@ class ToolControls extends ChangeNotifier {
 }
 
 class ToolControlsPopover extends StatelessWidget {
-  const ToolControlsPopover({super.key, required this.controls, required this.tool, required this.paperColor});
+  const ToolControlsPopover({super.key, required this.controls, required this.tool, required this.paperColor, required this.onPickColor});
 
   final ToolControls controls;
   final Tool tool;
   final int paperColor;
+  final Future<int?> Function() onPickColor;
 
   @override
   Widget build(BuildContext context) {
     final prefs = controls.prefs;
     final settings = prefs.settings;
     if (controls.selectModeOpen) return SelectModePopover(mode: settings.selectMode, onChanged: controls.setSelectMode);
-    if (controls.shapesOpen) return ShapePopover(shape: settings.shapeKind, onChanged: controls.setShape);
+    if (controls.shapesOpen) {
+      return ShapePopover(shape: settings.shapeKind, onChanged: controls.setShape,
+        dashed: settings.shapeDashed, onDashed: controls.setShapeDashed);
+    }
     if (controls.eraserModeOpen) return EraserModePopover(mode: settings.eraserMode, onChanged: controls.setEraserMode);
     final restyling = controls.restyleTool != null;
     final highlighting = (controls.restyleTool ?? tool) == Tool.highlight;
@@ -221,7 +267,11 @@ class ToolControlsPopover extends StatelessWidget {
       presets: highlighting ? settings.highlighterPresets : settings.penPresets,
       color: restyling ? controls.restyleStyle.$1 : highlighting ? settings.highlighterColor : settings.penColor,
       width: restyling ? controls.restyleStyle.$2 : highlighting ? settings.highlighterWidth : settings.penWidth,
+      onPreset: settings.compact ? controls.close : null,
       onChanged: controls.setBrush,
+      onPickColor: restyling ? null : onPickColor,
+      pens: highlighting || restyling ? null : settings,
+      onPen: controls.setPen,
       onColor: restyling ? (color) => controls.restyle(color: color) : null,
       onWidth: restyling ? (width) => controls.restyle(width: width) : null,
       overlap: settings.highlighterOverlap,
@@ -231,8 +281,7 @@ class ToolControlsPopover extends StatelessWidget {
       onSmoothingChanged: restyling ? null : controls.setSmoothing,
       onPredictionChanged: restyling ? null : controls.setPrediction,
       forSelection: restyling,
-      onAddColor: restyling || prefs.brushPresets.colors.length >= BrushPresets.savedColorLimit
-          ? null : controls.addColor,
+      onAddColor: restyling ? null : controls.addColor,
       onClose: restyling ? null : controls.close,
       onMoveColor: restyling ? null : controls.moveColor,
       onMoveSize: restyling ? null : controls.moveSize,

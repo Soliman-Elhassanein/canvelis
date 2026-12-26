@@ -104,6 +104,7 @@ fn preview_embeds(
     const MAX_BYTES: usize = 32 * 1024 * 1024;
     let mut visible: Vec<_> = pinned_rects(embeds, camera, [w, h])
         .filter_map(|(embed, [x, y, width, height])| {
+            let height = embed.content.pdf_window(width).map_or(height, |size| size[1]);
             let (right, bottom) = (x + width, y + height);
             let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
             (x < w && y < h && right > 0.0 && bottom > 0.0
@@ -141,6 +142,7 @@ fn collect_candidates<'a>(
     tiles: &'a [DocumentTile],
     ref_w: f64,
     ref_h: f64,
+    mut dash_points: usize,
     project_tile: impl Fn(&DocumentTile) -> (f64, [f64; 2]),
 ) -> Vec<Candidate<'a>> {
     let mut tiles: Vec<_> = tiles.iter().collect();
@@ -155,37 +157,40 @@ fn collect_candidates<'a>(
             if pts.is_empty() {
                 continue;
             }
-            let mut min_x = f32::INFINITY;
-            let mut min_y = f32::INFINITY;
-            let mut max_x = f32::NEG_INFINITY;
-            let mut max_y = f32::NEG_INFINITY;
-            let mut mapped = Vec::with_capacity(pts.len());
-            for p in pts.iter() {
-                let nx = (((f64::from(p.x) + f64::from(offset[0])) * scale + origin[0]) / ref_w) as f32;
-                let ny = (((f64::from(p.y) + f64::from(offset[1])) * scale + origin[1]) / ref_h) as f32;
-                if !nx.is_finite() || !ny.is_finite() {
-                    continue;
+            let mut add = |pts: &[canvas_model::stroke::Point]| {
+                let mut min_x = f32::INFINITY;
+                let mut min_y = f32::INFINITY;
+                let mut max_x = f32::NEG_INFINITY;
+                let mut max_y = f32::NEG_INFINITY;
+                let mut mapped = Vec::with_capacity(pts.len());
+                for p in pts.iter() {
+                    let nx = (((f64::from(p.x) + f64::from(offset[0])) * scale + origin[0]) / ref_w) as f32;
+                    let ny = (((f64::from(p.y) + f64::from(offset[1])) * scale + origin[1]) / ref_h) as f32;
+                    if !nx.is_finite() || !ny.is_finite() {
+                        continue;
+                    }
+                    min_x = min_x.min(nx);
+                    min_y = min_y.min(ny);
+                    max_x = max_x.max(nx);
+                    max_y = max_y.max(ny);
+                    mapped.push([nx, ny]);
                 }
-                min_x = min_x.min(nx);
-                min_y = min_y.min(ny);
-                max_x = max_x.max(nx);
-                max_y = max_y.max(ny);
-                mapped.push([nx, ny]);
-            }
-            if mapped.is_empty() {
-                continue;
-            }
-            if max_x >= -0.05 && min_x <= 1.05 && max_y >= -0.05 && min_y <= 1.05 {
-                let mean_width = pts.iter().map(|p| f64::from(p.width)).sum::<f64>() / pts.len() as f64;
-                candidates.push(Candidate {
-                    order: &tile.order,
-                    points: mapped,
-                    color: style.color,
-                    is_highlighter: style.kind == BrushKind::Highlight,
-                    width_norm: (mean_width * scale / ref_w) as f32,
-                    group: *group,
-                });
-            }
+                if mapped.is_empty() {
+                    return;
+                }
+                if max_x >= -0.05 && min_x <= 1.05 && max_y >= -0.05 && min_y <= 1.05 {
+                    let mean_width = pts.iter().map(|p| f64::from(p.width)).sum::<f64>() / pts.len() as f64;
+                    candidates.push(Candidate {
+                        order: &tile.order,
+                        points: mapped,
+                        color: style.color,
+                        is_highlighter: style.kind == BrushKind::Highlight,
+                        width_norm: (mean_width * scale / ref_w) as f32,
+                        group: *group,
+                    });
+                }
+            };
+            if let Some(dash) = style.dash { dash.preview_runs(pts, &mut dash_points, add); } else { add(pts); }
         }
     }
     candidates
@@ -253,7 +258,7 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
             let candidates = if budget == 0 {
                 Vec::new()
             } else {
-                collect_candidates(&tiles, REF_WIDTH, REF_HEIGHT, |tile| {
+                collect_candidates(&tiles, REF_WIDTH, REF_HEIGHT, budget, |tile| {
                     (
                         cell_scale(tile.origin.level, camera.view_level, camera.zoom),
                         camera.canvas_to_screen(&tile.origin, REF_WIDTH, REF_HEIGHT),
@@ -288,7 +293,7 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
             let candidates = if budget == 0 {
                 Vec::new()
             } else {
-                collect_candidates(&first.tiles, page_w_px, page_h_px, |tile| {
+                collect_candidates(&first.tiles, page_w_px, page_h_px, budget, |tile| {
                     (
                         cell_scale(tile.origin.level, 0, 1.0),
                         tile.origin.relative_to(&origin_zero, 0, 1.0),
@@ -335,6 +340,19 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_bounds_dash_runs_and_shows_the_rest_as_solid_lines() {
+        use canvas_model::stroke::{Point, StrokeStyle};
+        let style = StrokeStyle { dash: Some(Default::default()), ..StrokeStyle::DEFAULT_PEN };
+        let points = |group| [0., if group == 0 { 60. } else { 196_608. }].map(|x| Point { x, y: 0., width: 1. });
+        let strokes = (0..8).map(|group| DocumentStroke {
+            style, group, offset: [0.; 2], drawn_zoom: 1., points: points(group).into(),
+        }).collect();
+        let tiles = [DocumentTile { origin: Default::default(), order: Default::default(), strokes }];
+        let candidates = collect_candidates(&tiles, 200_000., 100., 32, |_| (1., [0.; 2]));
+        assert_eq!(candidates.len(), 10 + 7);
+    }
 
     fn pinned_preview(id: u32, asset_id: u32, x: f64) -> Embed {
         Embed {

@@ -7,9 +7,12 @@ use crate::order::OrderKey;
 use crate::pdf::PdfEmbed;
 
 pub const MAX_EMBEDS: usize = 200;
+pub const MAX_VISUAL_BYTES: usize = 200_000;
+pub const MAX_VISUAL_VERSIONS: usize = 5;
 pub const MAX_TEXTS: usize = 10_000;
 pub const MAX_TEXT_BYTES: usize = 200_000;
 pub const MAX_TEXT_SIZE: f64 = 1000.0;
+const MAX_PDF_HEIGHT: f64 = 1e8;
 const MAX_TEXT_HEIGHT: f64 = 1e8;
 pub const MAX_EMBED_BYTES: usize = 100 * 1024 * 1024;
 pub const MAX_NAME_BYTES: usize = 255;
@@ -38,6 +41,7 @@ pub enum EmbedContent {
     Pdf(Arc<PdfEmbed>),
     Web { address: Arc<str>, picture: Option<u32> },
     Text(Arc<TextEmbed>),
+    Visual { versions: Arc<[Arc<str>]>, shown: u8, picture: Option<u32> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +79,7 @@ pub enum EmbedKind {
     Pdf,
     Web,
     Text,
+    Visual,
 }
 
 impl EmbedContent {
@@ -84,10 +89,18 @@ impl EmbedContent {
             Self::Pdf(_) => EmbedKind::Pdf,
             Self::Web { .. } => EmbedKind::Web,
             Self::Text(_) => EmbedKind::Text,
+            Self::Visual { .. } => EmbedKind::Visual,
         }
     }
 
     pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. } | Self::Text(_)) }
+
+    pub fn pdf_window(&self, width: f64) -> Option<[f64; 2]> {
+        match self {
+            Self::Pdf(pdf) => pdf.window_at(width),
+            _ => None,
+        }
+    }
 
     pub fn fits(&self, place: &EmbedPlace) -> bool {
         let (size, window) = match *place {
@@ -95,6 +108,8 @@ impl EmbedContent {
             EmbedPlace::Floating { rect: [_, _, w, h], window, .. } => ([w, h], window),
         };
         valid_size(size) && match (self, place) {
+            (Self::Pdf(pdf), EmbedPlace::Pinned { .. }) if pdf.window_size.is_some() =>
+                pdf.window_at(size[0]).is_some_and(|saved| valid_pdf_length(window, saved, size[1])),
             (Self::Image { .. }, _) => valid_size([window, 1.0]),
             (Self::Text(_), _) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
             (_, EmbedPlace::Pinned { .. }) => valid_window(window, size),
@@ -113,7 +128,7 @@ impl EmbedContent {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
             Self::Pdf(_) | Self::Text(_) => None,
-            Self::Web { picture, .. } => *picture,
+            Self::Web { picture, .. } | Self::Visual { picture, .. } => *picture,
         }
     }
 }
@@ -184,6 +199,11 @@ pub fn valid_address(address: &str) -> bool {
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     !host.is_empty() && !host.contains(['@', '\\']) && address.len() <= MAX_ADDRESS_BYTES
         && !address.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+pub fn valid_pdf_length(width: f64, saved: [f64; 2], height: f64) -> bool {
+    valid_size(saved) && valid_window(width, saved)
+        && (1.0..=MAX_PDF_HEIGHT).contains(&(width * height / saved[0]))
 }
 
 pub fn valid_window(width: f64, size: [f64; 2]) -> bool {

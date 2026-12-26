@@ -82,6 +82,8 @@ class CanvasHost {
   final toasts = CanvasToasts();
   final focus = FocusNode(debugLabel: 'canvas');
   final stackKey = GlobalKey();
+  final compactPanelKey = GlobalKey();
+  final inspectorKey = GlobalKey();
 
   DeviceSettings get settings => prefs.settings;
 

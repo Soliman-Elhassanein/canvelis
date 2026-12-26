@@ -106,6 +106,8 @@ class WebWindows implements PictureFile {
 
   int? get used => _used;
 
+  Iterable<WebTab> get visibleTabs => _windows.values.where((tab) => tab.page != null && tab.viewKey.currentContext != null);
+
   Widget window(int id, EmbedTitle title, double zoom) {
     final tab = this.tab(id);
     final built = _built[id];

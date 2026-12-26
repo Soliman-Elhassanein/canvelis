@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+
+import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/screens/canvas_picker.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -11,6 +15,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump.dart';
+
+class _PickPresenter extends TilePictures {
+  _PickPresenter({required this.damaged});
+
+  final bool damaged;
+  bool ready = false;
+
+  @override
+  bool settled(core.FrameOut frame) => ready;
+
+  @override
+  void paintScreen(Canvas canvas, core.FrameOut frame, {required double pixelRatio, required bool deviceAligned, bool selectionChrome = true}) {
+    final shown = damaged ? core.FrameOut(
+      tiles: frame.tiles, activeMesh: frame.activeMesh, pages: frame.pages, activePageIndex: 0, pageCount: 0, spaceKind: frame.spaceKind,
+      pinnedEmbeds: [core.EmbedFrame(id: 1, assetId: 1, name: '', rect: Float64List.fromList([10, 10, 80, 80]),
+          kind: core.EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: true, selected: false, fullLength: false, seeThrough: false)],
+      floatingEmbeds: [core.FloatingEmbedOut(id: 2, assetId: 2, name: '', rect: Float64List.fromList([120, 10, 80, 80]),
+          kind: core.EmbedKind.image, pageWidth: 340, damaged: true, state: core.FloatingState.open)],
+    ) : frame;
+    super.paintScreen(canvas, shown, pixelRatio: pixelRatio, deviceAligned: deviceAligned, selectionChrome: selectionChrome);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
@@ -20,7 +48,7 @@ void main() {
   const phone = Size(375, 740);
   const settings = DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});
 
-  Future<void> open(WidgetTester tester, Size size, DeviceSettings start) async {
+  Future<void> open(WidgetTester tester, Size size, DeviceSettings start, {_PickPresenter? presenter}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -30,6 +58,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: CanvasScreen(
       inkLayer: false,
       settings: start,
+      presenter: presenter == null ? null : (_) => presenter,
       onUpdateSettings: (next) async => saved = next,
     )));
     await tester.pump();
@@ -41,6 +70,173 @@ void main() {
   List<String> row(WidgetTester tester) => [
     for (final (name, _) in tester.widget<DrawingStylePopover>(find.byType(DrawingStylePopover)).presets.colors) name,
   ];
+
+  final hex = find.byKey(const ValueKey('color-picker-hex'));
+  String draft(WidgetTester tester) => tester.widget<TextField>(hex).controller!.text;
+
+  Future<void> pick(WidgetTester tester, {String? typed}) async {
+    expect(find.byTooltip('Pick from canvas'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('add-color')));
+    await tester.pump();
+    if (typed != null) await tester.enterText(hex, typed);
+    final dropper = find.byTooltip('Pick from canvas');
+    await tester.ensureVisible(dropper);
+    await tester.pump();
+    await tester.tap(dropper);
+    await tester.pump();
+    expect(hex, findsNothing);
+  }
+
+  Future<int> releaseSample(WidgetTester tester) async {
+    await tester.pump();
+    final image = find.descendant(of: find.byType(CanvasPicker), matching: find.byType(RawImage));
+    for (var i = 0; i < 50 && image.evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump();
+    }
+    expect(image, findsOneWidget);
+    final gesture = await tester.startGesture(desktop.center(Offset.zero));
+    await tester.pump();
+    final preview = tester.widget<Text>(find.textContaining('#')).data!;
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(CanvasPicker), findsNothing);
+    expect(draft(tester), preview);
+    return int.parse('FF${preview.substring(1)}', radix: 16);
+  }
+
+  testWidgets('an unready canvas allows Cancel and returns to the draft with a toast after 1500 ms', (tester) async {
+    final presenter = _PickPresenter(damaged: false);
+    await open(tester, desktop, settings, presenter: presenter);
+    await pick(tester, typed: '#0192ab');
+    final failure = find.text("Canvelis couldn't pick a colour here. Try again.");
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Pick from canvas'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(failure, findsNothing);
+    expect(draft(tester), '#0192ab');
+    await tester.tap(find.byTooltip('Pick from canvas'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1499));
+    expect(find.text('Pick from canvas'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    expect(failure, findsOneWidget);
+    expect(draft(tester), '#0192ab');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('damaged pinned and floating images allow picking once the frame settles', (tester) async {
+    final presenter = _PickPresenter(damaged: true);
+    await open(tester, desktop, settings, presenter: presenter);
+    await pick(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    presenter.ready = true;
+    await tester.pump(const Duration(milliseconds: 100));
+    await releaseSample(tester);
+    expect(saved.penColor, settings.penColor);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a sample reaches the hex and Add byte for byte', (tester) async {
+    const rgb = 0xFF0281FE;
+    final added = <int>[];
+    await tester.pumpWidget(MaterialApp(home: Material(child: ColorPickerPanel(
+      initial: Colors.black, full: false, onPick: () async => rgb,
+      onAdd: (color) => added.add(color.toARGB32()), onCancel: () {},
+    ))));
+    await tester.tap(find.byTooltip('Pick from canvas'));
+    await tester.pump();
+    expect(draft(tester), '#0281FE');
+    expect(added, isEmpty);
+    await tester.tap(find.text('Add'));
+    expect(added, [rgb]);
+  });
+
+  testWidgets('Escape closes a pick and canvas shortcuts stay inactive', (tester) async {
+    await open(tester, desktop, settings);
+    await pick(tester, typed: '#2194ba');
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CanvasPicker), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(CanvasPicker), findsNothing);
+    expect(draft(tester), '#2194ba');
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool, core.Tool.draw);
+    expect(saved.penColor, settings.penColor);
+    expect(core.canUndo(), isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('losing focus drops the capture and late release without drawing', (tester) async {
+    await open(tester, phone, settings);
+    await pick(tester);
+    await tester.pump();
+    expect(find.byType(CanvasPicker), findsOneWidget);
+    final press = await tester.startGesture(const Offset(100, 220));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await press.up();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(CanvasPicker), findsNothing);
+    expect(saved.penColor, settings.penColor);
+    expect(core.canUndo(), isFalse);
+  });
+
+  Future<int> sample(WidgetTester tester) async {
+    await pick(tester);
+    return releaseSample(tester);
+  }
+
+  testWidgets('Cancel discards a sample while Add saves it and selects it', (tester) async {
+    await open(tester, desktop, settings);
+    final before = row(tester);
+    await sample(tester);
+    await tester.ensureVisible(find.text('Cancel'));
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(row(tester), before);
+    expect(saved.penColor, settings.penColor);
+    final color = await sample(tester);
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(saved.penColor, color);
+    expect(saved.penPalette!.last, color);
+    expect(core.canUndo(), isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a full palette still picks for each tip and highlighter without editing the document', (tester) async {
+    final palette = List.generate(12, (i) => 0xff102030 + i);
+    for (final kind in [...PenKind.values, null]) {
+      final start = settings.copyWith(penKind: kind, penPalette: palette, highlighterPalette: palette);
+      await open(tester, desktop, start);
+      if (kind == null) {
+        for (var i = 0; i < 2; i++) {
+          await tester.tap(find.byTooltip('Highlighter'));
+          await tester.pump();
+        }
+      }
+      expect(find.byKey(const ValueKey('add-color')), findsOneWidget);
+      final color = await sample(tester);
+      expect(saved.penColor, start.penColor);
+      expect(saved.highlighterColor, start.highlighterColor);
+      await tester.ensureVisible(find.text('Use'));
+      await tester.tap(find.text('Use'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(saved.penKind, start.penKind);
+      expect(saved.penWidth, start.penWidth);
+      expect(saved.highlighterWidth, start.highlighterWidth);
+      expect(saved.penColor, kind == null ? start.penColor : color);
+      expect(saved.highlighterColor, kind == null ? color : start.highlighterColor);
+      expect(saved.penPalette, palette);
+      expect(saved.highlighterPalette, palette);
+      expect(core.canUndo(), isFalse);
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('+ opens the picker; Add puts the color at the end of the row, draws with it and saves it',
     (tester) async {
@@ -129,7 +325,7 @@ void main() {
     expect(BrushPresets.savedSizeLimit, 8);
     expect(find.text('12 of 12 saved'), findsOneWidget);
     expect(find.text('8 of 8 saved'), findsOneWidget);
-    expect(find.byKey(const ValueKey('add-color')), findsNothing);
+    expect(find.byKey(const ValueKey('add-color')), findsOneWidget);
     expect(find.byKey(const ValueKey('add-size')), findsNothing);
     expect(find.byTooltip('Quick color White'), findsNothing);
 
@@ -295,13 +491,13 @@ void main() {
       }
       expect(core.canUndo(), isFalse);
       expect(core.navigationRevision(), revision);
-      await tester.tap(find.byTooltip('Select'));
+      await tapDockTool(tester, 'Select');
       await tester.pump();
       expect(palette, findsNothing);
-      await tester.tap(find.byTooltip('Highlighter'));
+      await tapDockTool(tester, 'Highlighter');
       await tester.pump();
       expect(find.byTooltip('Quick color Yellow'), findsOneWidget);
-      await tester.tap(find.byTooltip('Hand'));
+      await tapDockTool(tester, 'Hand');
       await tester.pump();
       expect(palette, findsNothing);
     }
@@ -603,7 +799,7 @@ void main() {
     expect(bottom.menu.right, closeTo(bottom.more.right, 1.0));
     expect(bottom.menu.center.dx, greaterThan(bottom.dock.center.dx));
 
-    const tablet = Size(820, 1180);
+    const tablet = Size(820, 1280);
     final left = await openMoreAt(tablet, ToolPosition.left);
     expect(left.menu.top, greaterThanOrEqualTo(left.dock.bottom));
     expect(left.menu.left, closeTo(left.dock.left, 1.0));

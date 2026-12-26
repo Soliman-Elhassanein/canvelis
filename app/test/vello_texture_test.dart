@@ -22,7 +22,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/frames.dart';
-import 'render_contract_test.dart' show infinite, page, paged, pinned, selected, spread, square, tile, triangles, white, wide;
+import 'render_contract_test.dart' show infinite, page, paged, pinned, selected, spread, square, styled, tile, triangles, white, wide;
 
 class _Render {
   _Render(this.target, this.generation, this.changed, this.keep, this.picture);
@@ -1474,7 +1474,7 @@ void main() {
       await pumpEventQueue();
       final still = of(send: false);
       both(still);
-      while (still.pinned.any((embed) => images.lookup(embed.assetId, 12, 1) == null)) {
+      while (still.pinned.any((embed) => !embed.fullLength && images.lookup(embed.assetId, 12, 1) == null)) {
         await Future<void>.delayed(const Duration(milliseconds: 2));
       }
     }
@@ -1594,6 +1594,33 @@ void main() {
       await looksPainted(frame(), 'highlighters');
     });
 
+    for (final raised in [false, true]) {
+      test('a full PDF between photos and ink on the ${raised ? 'raised' : 'base'} pass', () async {
+        images.paintColumn = (canvas, id, rect, viewport, ratio) =>
+            canvas.drawRect(rect, ui.Paint()..color = const ui.Color(0xff8040a0));
+        EmbedFrame item(int id, List<double> at, {bool book = false}) => EmbedFrame(
+            id: id, assetId: book ? 0 : 5, name: '', rect: Float64List.fromList(at), kind: book ? EmbedKind.pdf : EmbedKind.image,
+            textStamp: 0, pageWidth: 340, damaged: false, selected: false, fullLength: book, seeThrough: false,
+            inkFrom: raised && id > 1 ? 1 : null);
+        FrameOut frame({bool send = false}) => infinite([
+          box(1, 16, 20, 70, 26, send: send),
+          box(2, 30, 34, 80, 40, color: red, send: send),
+        ], images: [
+          item(1, [10, 45, 36, 26]),
+          item(2, [20, -100000, 60, 200000], book: true),
+          item(3, [54, 45, 40, 26]),
+        ], mark: mark(1, 0, 0));
+        await settled(frame);
+        final shown = await screen(presenter, frame());
+        int at(int x, int y) => shown.getUint32((y * 120 + x) * 4) >>> 8;
+        expect(at(40, 23), raised ? 0x8040a0 : pen & 0xffffff);
+        expect(at(40, 37), red & 0xffffff);
+        expect(at(36, 60), 0x8040a0);
+        expect(at(64, 60), 0x3aa06a);
+        await looksPainted(frame(), 'full PDF');
+      });
+    }
+
     test('ink lies on a live website past an edge', () async {
       presenter.livePages = {1};
       FrameOut frame({bool send = false}) => paged([
@@ -1607,8 +1634,8 @@ void main() {
 
     for (final pages in [false, true]) {
       test('a raised live page on ${pages ? 'a page' : 'an endless canvas'} hides older ink and photos and shows later ink', () async {
-        EmbedFrame raised(int id, List<double> at, int from) => EmbedFrame(id: id, assetId: 5, name: '', rect: Float32List.fromList(at), kind: EmbedKind.image,
-            textStamp: 0, pageWidth: 340, damaged: false, selected: false, seeThrough: false, inkFrom: from);
+        EmbedFrame raised(int id, List<double> at, int from) => EmbedFrame(id: id, assetId: 5, name: '', rect: Float64List.fromList(at), kind: EmbedKind.image,
+            textStamp: 0, pageWidth: 340, damaged: false, selected: false, fullLength: false, seeThrough: false, inkFrom: from);
         FrameOut frame({bool send = false}) {
           final tiles = [box(1, 16, 20, 70, 26, send: send), box(2, 30, 34, 80, 40, color: red, send: send)];
           final cards = [raised(2, [20, 16, 24, 30], 1), raised(1, [36, 14, 28, 32], 1)];
@@ -2388,6 +2415,29 @@ void main() {
       }
 
       setUp(() => settle(still()));
+
+      for (final x in [2.0, 0.5, -1.0]) {
+        test('floating highlighter follows the direct texture at stretch $x', () async {
+          final left = math.min(0.0, 20 * x), right = math.max(0.0, 20 * x);
+          final mesh = square(left, 0, right, 10);
+          FrameOut pull({bool send = false}) => infinite([tile(1)], view: 1, selection: SelectionOut(
+            hasEmbed: false, hasInk: true, outline: Float32List(0),
+            bounds: Float32List.fromList([40 + left, 10, 40 + right, 20]),
+            mesh: send ? mesh : null, styles: send ? [styled(mesh, 0xfff5c518, highlighter: true)] : null,
+            pivot: Float32List.fromList([40, 10]), scale: 1, angle: 0, moved: Float32List(2),
+            stretch: Stretch(drag: 1, x: x, y: 1),
+          ));
+          presenter.update(pull(send: true));
+          await settle(pull());
+          expect(texture.floatingExact, isTrue);
+          expect(placed(core.of(1).last).single, (-2, 1.0, 0.0, 40.0, 10.0));
+          await painted(pull());
+          final pixels = await colors(presenter.paintBetween, [
+            for (final px in [39 + left, 41 + left, 39 + right, 41 + right]) (px.toInt(), 15),
+          ]);
+          expect(pixels.map((color) => color != clear), [false, true, true, false]);
+        });
+      }
 
       test('a grab keeps the screen on its last image until both new images are up', () async {
         core.answer = null;

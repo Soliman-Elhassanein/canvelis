@@ -12,7 +12,9 @@ use crate::session::{move_slot, History, SceneEvent, Session};
 const DOT_REACH_PX: f32 = 4.0;
 
 pub enum EmbedChange {
+    Outside(u64),
     Marked(MarkChange),
+    PdfLength { id: u32, window_size: [f64; 2], full_height: f64, expand: bool },
     Shown { id: u32, before: EmbedContent, after: EmbedContent },
     Added(Option<u64>, usize, Embed),
     Removed(Option<u64>, usize, Embed),
@@ -30,7 +32,6 @@ pub enum EmbedChange {
 }
 
 pub enum UndoAction {
-    Outside(u64),
     Edit { strokes: Vec<(u64, Change)>, embeds: Vec<EmbedChange> },
     Paper {
         edits: Vec<(u64, PaperSpec, PaperSpec)>,
@@ -105,7 +106,6 @@ impl Session {
     pub(crate) fn apply_undo_action(&mut self, action: &mut UndoAction, forward: bool) {
         let inserted = matches!(action, UndoAction::PageInserted { .. });
         match action {
-            UndoAction::Outside(step) => self.history.outside_steps.push((*step, forward)),
             UndoAction::Edit { strokes, embeds } => {
                 self.apply_stroke_changes(strokes, forward);
                 if forward {
@@ -215,10 +215,15 @@ impl Session {
     }
 
 
-    pub fn record_outside_change(&mut self) -> u64 {
+    pub(crate) fn outside_change(&mut self) -> (u64, EmbedChange) {
         self.history.outside_count += 1;
         let step = self.history.outside_count;
-        self.record_action(UndoAction::Outside(step));
+        (step, EmbedChange::Outside(step))
+    }
+
+    pub fn record_outside_change(&mut self) -> u64 {
+        let (step, change) = self.outside_change();
+        self.record_edit(vec![], vec![change]);
         step
     }
 

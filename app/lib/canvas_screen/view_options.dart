@@ -22,9 +22,9 @@ class CanvasViewOptions {
     if (_host.settings.keepHeaderHidden) _backHidden = _settingsHidden = true;
   }
 
-  void setKeepHeaderHidden(bool hidden) {
+  void setLayout(CanvasLayout layout) {
     _backHidden = _settingsHidden = false;
-    _host.keep(_host.settings.copyWith(keepHeaderHidden: hidden));
+    _host.keep(_host.settings.withLayout(layout));
   }
 
   ToolPosition get toolPosition =>
@@ -55,6 +55,7 @@ class CanvasViewOptions {
       _host.keep(_host.settings.copyWith(zoomGaugePosition: position));
 
   void remeasure() {
+    if (_host.settings.compact) return _host.ink.followCanvasTop(0);
     final box = _toolbar.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     _host.ink.followCanvasTop(box.localToGlobal(Offset(0, box.size.height)).dy);

@@ -1,12 +1,18 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'ai/service.dart';
+import 'canvas/app/values.dart' show PenKind;
 import 'export/export_choice.dart';
 import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'keyboard_shortcuts.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/canvas_file.dart';
+
+export 'canvas/app/values.dart' show PenKind;
+
+enum CanvasLayout { full, hideHeader, compact }
 
 enum ToolPosition { left, right, top, bottom }
 
@@ -600,8 +606,13 @@ class DeviceSettings {
     this.defaultPdfTool = PdfTool.select,
     this.pdfTools = const {},
     this.pdfHighlightColor,
-    this.penColor = DrawingPresets.darkInk,
-    this.penWidth = DrawingPresets.penWidth,
+    this.penKind = PenKind.fountain,
+    int? ballpointColor,
+    int? dashedColor,
+    double? ballpointWidth,
+    double? dashedWidth,
+    int penColor = DrawingPresets.darkInk,
+    double penWidth = DrawingPresets.penWidth,
     this.highlighterColor = DrawingPresets.yellow,
     this.highlighterWidth = DrawingPresets.highlighterWidth,
     this.highlighterOverlap = HighlighterOverlap.blend,
@@ -614,12 +625,14 @@ class DeviceSettings {
     this.penSizes,
     this.highlighterSizes,
     this.selectMode = core.SelectMode.lasso,
+    this.shapeDashed = false,
     this.shapeKind = core.ShapeKind.rectangle,
     this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
     this.floatingPaletteVisible = true,
     this.minimapCorner = MinimapPosition.bottomRight,
     this.zoomGaugePosition,
+    this.compact = false,
     this.keepHeaderHidden = false,
     this.autoUpdate = true,
     this.setupDefaults = const CanvasSetupDefaults(),
@@ -627,12 +640,21 @@ class DeviceSettings {
     this.uiScale = defaultUiScale,
     this.recent = const [],
     this.seenHints = const {},
+    this.aiService = AiService.claude,
+    this.aiModel = defaultModel,
+    this.aiAddress = '',
+    this.visualHashes = const {},
     this.microphoneSites = const {},
     this.shortcutOverrides = const {},
     this.exportFormat,
     this.exportRange,
     this.exportDirectory,
-  });
+  }) : fountainColor = penColor,
+       fountainWidth = penWidth,
+       ballpointColor = ballpointColor ?? penColor,
+       dashedColor = dashedColor ?? penColor,
+       ballpointWidth = ballpointWidth ?? penWidth,
+       dashedWidth = dashedWidth ?? penWidth;
 
   final String? canvasFolder;
   final ToolPosition? defaultToolPosition;
@@ -644,8 +666,28 @@ class DeviceSettings {
   final PdfTool defaultPdfTool;
   final Map<String, Map<int, PdfTool>> pdfTools;
   final int? pdfHighlightColor;
-  final int penColor;
-  final double penWidth;
+  final PenKind penKind;
+  final int fountainColor;
+  final double fountainWidth;
+  final int ballpointColor;
+  final int dashedColor;
+  final double ballpointWidth;
+  final double dashedWidth;
+
+  int get penColor => colorFor(penKind);
+  double get penWidth => widthFor(penKind);
+
+  int colorFor(PenKind kind) => switch (kind) {
+    PenKind.fountain => fountainColor,
+    PenKind.ballpoint => ballpointColor,
+    PenKind.dashed => dashedColor,
+  };
+
+  double widthFor(PenKind kind) => switch (kind) {
+    PenKind.fountain => fountainWidth,
+    PenKind.ballpoint => ballpointWidth,
+    PenKind.dashed => dashedWidth,
+  };
   final int highlighterColor;
   final double highlighterWidth;
   final HighlighterOverlap highlighterOverlap;
@@ -662,13 +704,23 @@ class DeviceSettings {
   BrushPresets get penPresets => DrawingPresets.pen.withPalette(penPalette, savedSizes: penSizes);
   BrushPresets get highlighterPresets => DrawingPresets.highlighter.withPalette(highlighterPalette, savedSizes: highlighterSizes);
   final core.SelectMode selectMode;
+  final bool shapeDashed;
   final core.ShapeKind shapeKind;
   final EraserMode eraserMode;
   final bool minimapVisible;
   final bool floatingPaletteVisible;
   final MinimapPosition minimapCorner;
   final ZoomGaugePosition? zoomGaugePosition;
+  final bool compact;
   final bool keepHeaderHidden;
+
+  CanvasLayout get fullLayout => keepHeaderHidden ? CanvasLayout.hideHeader : CanvasLayout.full;
+  CanvasLayout get layout => compact ? CanvasLayout.compact : fullLayout;
+
+  DeviceSettings withLayout(CanvasLayout value) => copyWith(
+    compact: value == CanvasLayout.compact,
+    keepHeaderHidden: value == CanvasLayout.compact ? keepHeaderHidden : value == CanvasLayout.hideHeader,
+  );
 
   final bool autoUpdate;
   final CanvasSetupDefaults setupDefaults;
@@ -679,6 +731,10 @@ class DeviceSettings {
 
   final Set<String> seenHints;
 
+  final AiService aiService;
+  final String aiModel;
+  final String aiAddress;
+  final Set<String> visualHashes;
   final Set<String> microphoneSites;
 
   final Map<String, List<StoredKey>> shortcutOverrides;
@@ -716,6 +772,11 @@ class DeviceSettings {
     PdfTool? defaultPdfTool,
     Map<String, Map<int, PdfTool>>? pdfTools,
     int? pdfHighlightColor,
+    int? ballpointColor,
+    int? dashedColor,
+    double? ballpointWidth,
+    double? dashedWidth,
+    PenKind? penKind,
     int? penColor,
     double? penWidth,
     int? highlighterColor,
@@ -730,12 +791,14 @@ class DeviceSettings {
     List<double>? penSizes,
     List<double>? highlighterSizes,
     core.SelectMode? selectMode,
+    bool? shapeDashed,
     core.ShapeKind? shapeKind,
     EraserMode? eraserMode,
     bool? minimapVisible,
     bool? floatingPaletteVisible,
     MinimapPosition? minimapCorner,
     ZoomGaugePosition? zoomGaugePosition,
+    bool? compact,
     bool? keepHeaderHidden,
     bool? autoUpdate,
     CanvasSetupDefaults? setupDefaults,
@@ -743,6 +806,10 @@ class DeviceSettings {
     double? uiScale,
     List<RecentCanvas>? recent,
     Set<String>? seenHints,
+    AiService? aiService,
+    String? aiModel,
+    String? aiAddress,
+    Set<String>? visualHashes,
     Set<String>? microphoneSites,
     Map<String, List<StoredKey>>? shortcutOverrides,
     ExportFormat? exportFormat,
@@ -761,8 +828,13 @@ class DeviceSettings {
     defaultPdfTool: defaultPdfTool ?? this.defaultPdfTool,
     pdfTools: pdfTools ?? this.pdfTools,
     pdfHighlightColor: pdfHighlightColor ?? this.pdfHighlightColor,
-    penColor: penColor ?? this.penColor,
-    penWidth: penWidth ?? this.penWidth,
+    penKind: penKind ?? this.penKind,
+    penColor: penColor ?? fountainColor,
+    penWidth: penWidth ?? fountainWidth,
+    ballpointColor: ballpointColor ?? this.ballpointColor,
+    dashedColor: dashedColor ?? this.dashedColor,
+    ballpointWidth: ballpointWidth ?? this.ballpointWidth,
+    dashedWidth: dashedWidth ?? this.dashedWidth,
     highlighterColor: highlighterColor ?? this.highlighterColor,
     highlighterWidth: highlighterWidth ?? this.highlighterWidth,
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
@@ -775,12 +847,14 @@ class DeviceSettings {
     penSizes: penSizes ?? this.penSizes,
     highlighterSizes: highlighterSizes ?? this.highlighterSizes,
     selectMode: selectMode ?? this.selectMode,
+    shapeDashed: shapeDashed ?? this.shapeDashed,
     shapeKind: shapeKind ?? this.shapeKind,
     eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
     floatingPaletteVisible: floatingPaletteVisible ?? this.floatingPaletteVisible,
     minimapCorner: minimapCorner ?? this.minimapCorner,
     zoomGaugePosition: zoomGaugePosition ?? this.zoomGaugePosition,
+    compact: compact ?? this.compact,
     keepHeaderHidden: keepHeaderHidden ?? this.keepHeaderHidden,
     autoUpdate: autoUpdate ?? this.autoUpdate,
     setupDefaults: setupDefaults ?? this.setupDefaults,
@@ -789,6 +863,10 @@ class DeviceSettings {
     recent: recent ??
         (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
     seenHints: seenHints ?? this.seenHints,
+    aiService: aiService ?? this.aiService,
+    aiModel: aiModel ?? this.aiModel,
+    aiAddress: aiAddress ?? this.aiAddress,
+    visualHashes: visualHashes ?? this.visualHashes,
     microphoneSites: microphoneSites ?? this.microphoneSites,
     shortcutOverrides: shortcutOverrides ?? this.shortcutOverrides,
     exportFormat: exportFormat ?? this.exportFormat,
@@ -812,8 +890,13 @@ class DeviceSettings {
         canvas: {for (final MapEntry(key: id, value: tool) in tools.entries) '$id': tool.name},
     },
     'pdfHighlightColor': pdfHighlightColor,
-    'penColor': penColor,
-    'penWidth': penWidth,
+    'penKind': penKind.name,
+    'penColor': fountainColor,
+    'penWidth': fountainWidth,
+    'ballpointColor': ballpointColor,
+    'dashedColor': dashedColor,
+    'ballpointWidth': ballpointWidth,
+    'dashedWidth': dashedWidth,
     'highlighterColor': highlighterColor,
     'highlighterWidth': highlighterWidth,
     'highlighterOverlap': highlighterOverlap.name,
@@ -823,16 +906,18 @@ class DeviceSettings {
     'highlighterPrediction': highlighterPrediction,
     if (penPalette != null) 'penPalette': penPalette,
     if (highlighterPalette != null) 'highlighterPalette': highlighterPalette,
-    if (penPalette != null || highlighterPalette != null) 'paletteVersion': 2,
+    'paletteVersion': 3,
     if (penSizes != null) 'penSizes': penSizes,
     if (highlighterSizes != null) 'highlighterSizes': highlighterSizes,
     'selectMode': selectMode.name,
     'shapeKind': shapeKind.name,
+    'shapeDashed': shapeDashed,
     'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
     'floatingPaletteVisible': floatingPaletteVisible,
     'minimapCorner': minimapCorner.name,
     'zoomGaugePosition': zoomGaugePosition?.name,
+    'compact': compact,
     'keepHeaderHidden': keepHeaderHidden,
     'autoUpdate': autoUpdate,
     'setupDefaults': setupDefaults.toJson(),
@@ -840,6 +925,10 @@ class DeviceSettings {
     'uiScale': uiScale,
     'recent': [for (final entry in recent) entry.toJson()],
     'seenHints': [...seenHints],
+    'aiService': aiService.name,
+    'aiModel': aiModel,
+    'aiAddress': aiAddress,
+    'visualHashes': [...visualHashes],
     'microphoneSites': [...microphoneSites],
     'shortcutOverrides': StoredKey.overridesToJson(shortcutOverrides),
     'exportFormat': exportFormat?.name,
@@ -888,7 +977,8 @@ class DeviceSettings {
         }
       }
     }
-    final legacyPalette = json['paletteVersion'] != 2;
+    final pickedColors = json['paletteVersion'] == 3;
+    final legacyPalette = !pickedColors && json['paletteVersion'] != 2;
     final penPalette = DrawingPresets.pen.readPalette(json['penPalette'], legacy: legacyPalette);
     final highlighterPalette = DrawingPresets.highlighter.readPalette(json['highlighterPalette'], legacy: legacyPalette);
     final pdfTools = json['pdfTools'];
@@ -908,9 +998,16 @@ class DeviceSettings {
             if (canvas is String && tools is Map) canvas: _parsePdfTools(tools),
       },
       pdfHighlightColor: BrushPresets._opaqueColor(pdfHighlightColor) ? pdfHighlightColor as int : null,
-      penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: !legacyPalette && penPalette != null),
+      penKind: PenKind.values.asNameMap()[json['penKind']] ?? PenKind.fountain,
+      ballpointColor: json['ballpointColor'] == null ? null : DrawingPresets.pen.withPalette(penPalette)
+          .readColor(json['ballpointColor'], allowUnsaved: pickedColors || !legacyPalette && penPalette != null),
+      dashedColor: json['dashedColor'] == null ? null : DrawingPresets.pen.withPalette(penPalette)
+          .readColor(json['dashedColor'], allowUnsaved: pickedColors || !legacyPalette && penPalette != null),
+      ballpointWidth: json['ballpointWidth'] == null ? null : DrawingPresets.pen.readWidth(json['ballpointWidth']),
+      dashedWidth: json['dashedWidth'] == null ? null : DrawingPresets.pen.readWidth(json['dashedWidth']),
+      penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: pickedColors || !legacyPalette && penPalette != null),
       penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
-      highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: !legacyPalette && highlighterPalette != null),
+      highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: pickedColors || !legacyPalette && highlighterPalette != null),
       penPalette: penPalette,
       highlighterPalette: highlighterPalette,
       penSizes: DrawingPresets.pen.readSizes(json['penSizes']),
@@ -923,6 +1020,7 @@ class DeviceSettings {
       highlighterSmoothing: _parseSmoothing(json['highlighterSmoothing']),
       highlighterPrediction: json['highlighterPrediction'] == true,
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
+      shapeDashed: json['shapeDashed'] == true,
       shapeKind: core.ShapeKind.values.asNameMap()[json['shapeKind']] ?? core.ShapeKind.rectangle,
       eraserMode: EraserMode.values.asNameMap()[json['eraserMode']] ?? EraserMode.part,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
@@ -932,6 +1030,7 @@ class DeviceSettings {
           ?? MinimapPosition.bottomRight,
       zoomGaugePosition: ZoomGaugePosition.values.where((value) =>
         value.name == json['zoomGaugePosition']).firstOrNull,
+      compact: json['compact'] == true,
       keepHeaderHidden: json['keepHeaderHidden'] == true,
       autoUpdate: json['autoUpdate'] is bool ? json['autoUpdate'] as bool : true,
       setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),
@@ -940,6 +1039,12 @@ class DeviceSettings {
       recent: _parseRecent(json['recent']),
       seenHints: json['seenHints'] is List
           ? Set.unmodifiable((json['seenHints'] as List).whereType<String>())
+          : const {},
+      aiService: AiService.values.where((s) => s.name == json['aiService']).firstOrNull ?? AiService.claude,
+      aiModel: json['aiModel'] is String ? json['aiModel'] as String : defaultModel,
+      aiAddress: json['aiAddress'] is String ? json['aiAddress'] as String : '',
+      visualHashes: json['visualHashes'] is List
+          ? Set.unmodifiable((json['visualHashes'] as List).whereType<String>())
           : const {},
       microphoneSites: json['microphoneSites'] is List
           ? Set.unmodifiable((json['microphoneSites'] as List).whereType<String>())

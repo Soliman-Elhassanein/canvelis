@@ -568,9 +568,7 @@ void main() {
     void checkMinTargets(Finder finder) {
       for (final element in finder.evaluate()) {
         final box = element.renderObject as RenderBox;
-        final narrow = tester.view.physicalSize.width < 498 &&
-            find.ancestor(of: find.byWidget(element.widget), matching: find.byType(CanvasDock)).evaluate().isNotEmpty;
-        expect(box.size.width, greaterThanOrEqualTo(narrow ? 42 : 48));
+        expect(box.size.width, greaterThanOrEqualTo(48));
         expect(box.size.height, greaterThanOrEqualTo(48));
       }
     }

@@ -339,6 +339,12 @@ impl Session {
         self.interaction.select.gesture = Some(Selecting::Lasso { id, points: vec![at], target_page_id });
     }
 
+    pub fn ink_above_embed(&self, x: f64, y: f64) -> bool {
+        self.scene_by_id(0).is_some_and(|scene| {
+            scene.pick_at(&self.view.camera, self.view.viewport, [x, y], TAP_PX).is_some()
+        })
+    }
+
     pub(crate) fn finish_select(&mut self) {
         let Some(gesture) = self.interaction.select.gesture.take() else { return; };
         match gesture {
@@ -648,7 +654,7 @@ impl Session {
             if s.style.kind != kind {
                 return StrokeEdit::Keep;
             }
-            let style = StrokeStyle { kind, color: color.unwrap_or(s.style.color) };
+            let style = StrokeStyle { dash: s.style.dash, kind, color: color.unwrap_or(s.style.color) };
             let widest = s.iter_points().map(|p| p.width).fold(0.0f32, f32::max);
             let factor = width_px.map_or(1.0, |w| (f64::from(w) / scale) as f32 / widest);
             let resize = factor.is_finite() && factor != 1.0;
