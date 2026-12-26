@@ -27,6 +27,7 @@ class _Client extends AiClient {
   late VisualRequest request;
   int calls = 0;
   AiFault? checkFault;
+  late Future<String?> Function(String) check;
   @override
   Future<void> checkKey(AiService service, String key, {String? address, Future<void>? cancel}) async {
     expect(key, 'fake-secret');
@@ -35,7 +36,13 @@ class _Client extends AiClient {
   }
 
   @override
-  Stream<VisualEvent> generate(VisualRequest request, {String key = '', String? address}) {
+  Stream<VisualEvent> generate(
+    VisualRequest request, {
+    String key = '',
+    String? address,
+    Future<String?> Function(String)? checkPage,
+  }) {
+    check = checkPage!;
     expect(key, 'fake-secret');
     expect(address, isNull);
     calls++;
@@ -66,7 +73,14 @@ void _joined(WidgetTester tester) {
   expect(prompt.width, closeTo(box.width, .01));
 }
 
-Future<_Client> _open(WidgetTester tester, int width, {bool saved = true, bool dark = false, double scale = 1}) async {
+Future<_Client> _open(
+  WidgetTester tester,
+  int width, {
+  bool saved = true,
+  bool dark = false,
+  double scale = 1,
+  SealedPage Function(String)? start,
+}) async {
   const channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
   String? value = saved ? 'fake-secret' : null;
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
@@ -81,7 +95,7 @@ Future<_Client> _open(WidgetTester tester, int width, {bool saved = true, bool d
     settings: _settings,
     dark: dark,
     uiScale: scale,
-    startVisual: helper == null ? _Page.new : (code) => SealedPage(code, program: helper),
+    startVisual: start ?? (helper == null ? _Page.new : (code) => SealedPage(code, program: helper)),
   );
   await _tap(tester, find.byKey(const ValueKey('dock-more-options')));
   await _tap(tester, find.text('Add visual'));
@@ -215,7 +229,9 @@ void main() {
       await closeSettings(tester, width);
       expect(find.text(_words), findsOneWidget);
       expect(windows.prefs.settings.toJson().toString(), isNot(contains('fake-secret')));
+      expect(find.textContaining('may cost a second request'), findsOneWidget);
       await tap('What is sent');
+      expect(find.textContaining('the answer and error go back'), findsOneWidget);
       await shot('sent');
       await tap('Less');
       await tap('Make it');
@@ -231,6 +247,12 @@ void main() {
       await frames(tester);
       expect(find.textContaining('about 120'), findsOneWidget);
       await shot('waiting');
+      client.stream.add(VisualFixing());
+      await frames(tester);
+      expect(find.textContaining('is fixing the answer'), findsOneWidget);
+      expect(find.text('Fixing the answer…'), findsOneWidget);
+      expect(find.textContaining('about 120'), findsNothing);
+      await shot('fixing');
       await tap('Stop');
       expect(client.stream.hasListener, isFalse);
       client.stream.add(VisualAnswer('late', 1, 1, null));
@@ -251,7 +273,10 @@ void main() {
           expect(windows.prompt!.fault, isNull);
         }
         if (fault == AiFault.capped) {
-          expect(find.textContaining('Anthropic cut the answer short. Try again or pick another model.'), findsOneWidget);
+          expect(
+            find.textContaining('Anthropic cut the answer short. Try again or pick another model.'),
+            findsOneWidget,
+          );
         }
         if (fault == AiFault.quota) await shot('fault');
       }
@@ -285,6 +310,79 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     }, skip: !Platform.isLinux);
   }
+
+  testWidgets('discard a broken page and keep only the checked repair', (tester) async {
+    final pages = <_Page>[];
+    final client = await _open(
+      tester,
+      820,
+      start: (code) {
+        final page = _Page(code);
+        pages.add(page);
+        return page;
+      },
+    );
+    final windows = tester.widget<VisualBox>(find.byType(VisualBox)).windows;
+    final id = core.listEmbeds().single.id;
+    await tester.enterText(field, _words);
+    await _tap(tester, find.text('Make it'));
+    final first = client.check('<html>broken</html>');
+    pages.single.onVisualEvent({'event': 'error', 'text': 'ReferenceError: missing'});
+    expect(await first, 'ReferenceError: missing');
+    expect(pages.single.disposed, isTrue);
+    expect(core.visual(id: id)!.$1, isEmpty);
+    client.stream.add(VisualFixing());
+    await frames(tester);
+    final second = client.check(_code);
+    pages.last.onVisualEvent({'event': 'alive', 'top': 0, 'end': 0});
+    expect(await second, isNull);
+    client.stream.add(VisualAnswer(_code, 1, 1, .06));
+    await frames(tester);
+    expect(core.visual(id: id), (_code, 0, 1));
+    expect(pages, hasLength(2));
+    expect(windows.page, same(pages.last));
+    expect(find.textContaining(r'$0.06'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('a script error in the repair keeps the original words and page', (tester) async {
+    late _Page page;
+    final client = await _open(tester, 820, start: (code) => page = _Page(code));
+    final id = core.listEmbeds().single.id;
+    core.setVisualCode(id: id, code: _code);
+    coreChanged(tester);
+    await frames(tester);
+    await tester.enterText(field, _words);
+    await _tap(tester, find.text('Change it'));
+    client.stream.add(VisualFixing());
+    await frames(tester);
+    final check = client.check('<html>broken</html>');
+    page.onVisualEvent({'event': 'error', 'text': 'ReferenceError: missing'});
+    expect(await check, 'ReferenceError: missing');
+    client.stream.addError(AiFault.malformed);
+    await frames(tester);
+    expect(find.textContaining('ReferenceError: missing'), findsOneWidget);
+    expect(find.text(_words), findsOneWidget);
+    expect(core.visual(id: id)!.$1, _code);
+    expect(page.disposed, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('Stop discards the page being checked during repair', (tester) async {
+    late _Page page;
+    final client = await _open(tester, 375, start: (code) => page = _Page(code));
+    await tester.enterText(field, _words);
+    await _tap(tester, find.text('Make it'));
+    client.stream.add(VisualFixing());
+    await frames(tester);
+    final check = client.check(_code);
+    await _tap(tester, find.text('Stop'));
+    await check;
+    expect(page.disposed, isTrue);
+    expect(client.stream.hasListener, isFalse);
+    expect(find.text(_words), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
 
   testWidgets('keep a change that arrives during a stroke', (tester) async {
     final client = await _open(tester, 820);

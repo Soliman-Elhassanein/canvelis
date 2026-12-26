@@ -6,14 +6,21 @@ import '../ai/answer.dart';
 import '../ai/client.dart';
 import '../ai/keys.dart';
 import '../ai/service.dart';
+import '../canvas/adapters/sealed_page.dart';
 import '../canvas_prefs.dart';
 
 class VisualDraft {
-  VisualDraft(this.target, this.prefs, this.changed, this.accept);
+  VisualDraft(this.target, this.prefs, this.changed, this.start, this.accept);
 
   final int target;
   final CanvasPrefs prefs;
   final VoidCallback changed;
+  final SealedPage Function(String) start;
+  Size? size;
+  SealedPage? _candidate;
+  Completer<void>? _loaded;
+  bool fixing = false;
+  String? scriptError;
   final Future<AiFault?> Function((String, int, int), VisualAnswer, bool Function()) accept;
   double? height;
   final words = TextEditingController();
@@ -59,12 +66,48 @@ class VisualDraft {
     changed();
   }
 
+  SealedPage? takePage() {
+    final page = _candidate;
+    _candidate = null;
+    return page;
+  }
+
+  Future<String?> _checkPage(String code) async {
+    final room = size;
+    if (room == null || room.isEmpty) return null;
+    final page = _candidate = start(code);
+    final loaded = _loaded = Completer<void>();
+    void finish() {
+      if (!loaded.isCompleted) loaded.complete();
+    }
+
+    void check() {
+      if (page.error != null || page.trouble != null) finish();
+    }
+
+    page.measured = (_, _) => finish();
+    page.addListener(check);
+    page.resize(room.width.round(), room.height.round(), 1);
+    await loaded.future.timeout(const Duration(seconds: 4), onTimeout: finish);
+    if (_candidate != page) return null;
+    _loaded = null;
+    page.measured = null;
+    page.removeListener(check);
+    if (page.error != null) {
+      if (fixing) scriptError = page.error;
+      takePage()?.dispose();
+    }
+    return page.error;
+  }
+
   Future<void> send((String, int, int) before) async {
     if (busy || words.text.trim().isEmpty || !ready) return;
     final ticket = ++_generation;
     final ask = request(before.$1);
     final url = ask.service.customAddress ? prefs.settings.aiAddress : null;
     busy = true;
+    fixing = false;
+    scriptError = null;
     fault = null;
     progress = null;
     seconds = 0;
@@ -84,11 +127,15 @@ class VisualDraft {
         changed();
       });
       _stream = client
-          .generate(ask, key: found.key ?? '', address: url)
+          .generate(ask, key: found.key ?? '', address: url, checkPage: _checkPage)
           .listen(
             (event) async {
               if (ticket != _generation) return;
               switch (event) {
+                case VisualFixing():
+                  fixing = true;
+                  progress = null;
+                  changed();
                 case VisualProgress():
                   progress = event;
                   changed();
@@ -126,6 +173,9 @@ class VisualDraft {
 
   void stop() {
     _generation++;
+    if (_loaded case final loaded? when !loaded.isCompleted) loaded.complete();
+    _loaded = null;
+    takePage()?.dispose();
     _timer?.cancel();
     _timer = null;
     unawaited(_stream?.cancel());

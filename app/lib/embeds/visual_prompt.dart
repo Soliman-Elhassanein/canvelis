@@ -77,7 +77,7 @@ class VisualPrompt extends StatelessWidget {
     final receipt = windows.receipt(draft.target, visual.$1);
     final max = ask.maximumDollars;
     final price = max != null
-        ? 'Costs at most \$${max.toStringAsFixed(2)}.'
+        ? 'First request up to \$${max.toStringAsFixed(2)}.'
         : ask.cost(0, 0) == null
         ? 'The price is not known.'
         : 'Cost depends on usage.';
@@ -85,7 +85,10 @@ class VisualPrompt extends StatelessWidget {
     final progress = draft.progress;
     final children = [
       if (draft.fault case final error?)
-        Text('${aiFaultMessage(error, who)} Your words are kept.', style: TextStyle(color: t.danger)),
+        Text(
+          '${draft.scriptError ?? aiFaultMessage(error, who)} Your words are kept.',
+          style: TextStyle(color: t.danger),
+        ),
       if (draft.memoryOnly) _small('This key is kept only until Canvelis closes.'),
       if (draft.waiting) ...[
         const LinearProgressIndicator(),
@@ -96,7 +99,13 @@ class VisualPrompt extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(progress == null ? '$model is working' : '$model is writing'),
+                  Text(
+                    draft.fixing
+                        ? '$model is fixing the answer'
+                        : progress == null
+                        ? '$model is working'
+                        : '$model is writing',
+                  ),
                   _small(
                     '${draft.seconds} s${progress == null ? '' : ' · ${progress.estimated ? 'about ' : ''}${progress.tokens} tokens so far'}',
                   ),
@@ -193,7 +202,7 @@ class VisualPrompt extends StatelessWidget {
           ),
           Row(
             children: [
-              Expanded(child: _small('Goes to $who: $sent. $price')),
+              Expanded(child: _small('Goes to $who: $sent. $price A failed answer may cost a second request.')),
               TextButton(
                 onPressed: () {
                   draft.details = !draft.details;
@@ -206,6 +215,7 @@ class VisualPrompt extends StatelessWidget {
           if (draft.details)
             _small(
               'Sent to $who: Canvelis’s rules for a visual, $sent.\n'
+              'If it fails, the answer and error go back to $who once for a fix.\n'
               'Not sent: your drawing, other boxes, the name of the canvas, your files.'
               '${service == AiService.claude && ask.model == defaultModel ? '\nKept by Anthropic for 30 days.' : ''}'
               '${max == null ? '' : '\nThe estimate includes 64,000 tokens for thinking and writing.'}',

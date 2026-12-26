@@ -72,7 +72,7 @@ class VisualRequest {
     return dollars == null ? null : (dollars * 100).ceil() / 100;
   }
 
-  Map<String, Object> get body {
+  Map<String, Object> body({({String answer, String message})? repair}) {
     final claude = service == AiService.claude;
     return {
       'model': model,
@@ -83,6 +83,10 @@ class VisualRequest {
       'messages': [
         if (!claude) {'role': 'system', 'content': visualRules},
         {'role': 'user', 'content': _content},
+        if (repair != null) ...[
+          if (repair.answer.isNotEmpty) {'role': 'assistant', 'content': repair.answer},
+          {'role': 'user', 'content': repair.message},
+        ],
       ],
     };
   }

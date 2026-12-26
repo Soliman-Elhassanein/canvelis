@@ -81,6 +81,7 @@ class VisualWindows {
       (target, _hash(target, code), size.width.round(), size.height.round());
 
   void layout(int target, Size size) {
+    if (prompt?.target == target) prompt!.size = size;
     final current = page;
     if (id != target || current == null) return;
     if (_playing case (_, _, final width, final height)) {
@@ -225,7 +226,7 @@ class VisualWindows {
     cancel();
     if (id != target) unawaited(rest());
     promptFocus.requestFocus();
-    prompt = VisualDraft(target, prefs, _changed, (before, answer, current) async {
+    prompt = VisualDraft(target, prefs, _changed, start, (before, answer, current) async {
       while (current() && engine.gestureActive()) {
         await frames.drawn;
       }
@@ -234,7 +235,7 @@ class VisualWindows {
       final last = page?.picture.value?.clone();
       _receipts[(target, _hash(target, answer.code))] = (prompt!.words.text, answer.dollars);
       edited();
-      _run(target, answer.code);
+      _run(target, answer.code, measured: prompt!.takePage());
       previous = last;
       return null;
     });
