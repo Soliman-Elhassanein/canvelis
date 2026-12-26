@@ -36,16 +36,12 @@ class TrashItem {
 
 class RestoreResult {
   const RestoreResult({
-    required this.restoredPath,
     required this.finalName,
     required this.renamedOnCollision,
-    required this.createdParentFolders,
   });
 
-  final String restoredPath;
   final String finalName;
   final bool renamedOnCollision;
-  final int createdParentFolders;
 }
 
 class _TrashRecord {
@@ -418,7 +414,6 @@ class TrashStore {
     }
 
     var currentDir = realRoot;
-    var createdParents = 0;
     if (match.originalParentRel.isNotEmpty) {
       for (final segment in match.originalParentRel.split('/')) {
         if (!LibraryPaths.isSafeSegment(segment)) {
@@ -434,7 +429,6 @@ class TrashStore {
         }
         if (type == FileSystemEntityType.notFound) {
           await Directory(next).create();
-          createdParents++;
         }
         currentDir = next;
       }
@@ -464,10 +458,8 @@ class TrashStore {
     }
 
     return RestoreResult(
-      restoredPath: moved.path,
       finalName: moved.finalName,
       renamedOnCollision: moved.renamed,
-      createdParentFolders: createdParents,
     );
   }
 

@@ -20,6 +20,9 @@ void _drawStroke(int id, double y) {
 FileSystemException _osError(int code) =>
     FileSystemException('write failed', '/x', OSError('error', code));
 
+Future<ExportFailReason?> _save(String target, Uint8List bytes, {String? openCanvasPath}) async =>
+    (await saveExportCancellable(target, bytes, openCanvasPath: openCanvasPath)).fail;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
@@ -46,7 +49,7 @@ void main() {
 
   test('saves the bytes and leaves no temporary file', () async {
     final target = '${root.path}/Diagram.png';
-    expect(await saveExport(target, Uint8List.fromList([1, 2, 3])), isNull);
+    expect(await _save(target, Uint8List.fromList([1, 2, 3])), isNull);
     expect(File(target).readAsBytesSync(), [1, 2, 3]);
     expect(names(root), ['Diagram.png']);
   });
@@ -54,7 +57,7 @@ void main() {
   test('replaces an existing file only with the complete new bytes', () async {
     final target = '${root.path}/Diagram.png';
     File(target).writeAsBytesSync([9, 9]);
-    expect(await saveExport(target, Uint8List.fromList([4, 5, 6, 7])), isNull);
+    expect(await _save(target, Uint8List.fromList([4, 5, 6, 7])), isNull);
     expect(File(target).readAsBytesSync(), [4, 5, 6, 7]);
     expect(names(root), ['Diagram.png']);
   });
@@ -65,14 +68,14 @@ void main() {
     File(target).writeAsBytesSync([9, 9]);
     expect((await Process.run('chmod', ['a-w', folder.path])).exitCode, 0);
 
-    expect(await saveExport(target, Uint8List.fromList([1, 2, 3])), ExportFailReason.noPermission);
+    expect(await _save(target, Uint8List.fromList([1, 2, 3])), ExportFailReason.noPermission);
     expect(File(target).readAsBytesSync(), [9, 9]);
     expect(names(folder), ['Diagram.png']);
   }, skip: Platform.isLinux ? false : 'uses chmod');
 
   test('a folder that went away fails as place gone', () async {
     final target = '${root.path}/gone/Diagram.png';
-    expect(await saveExport(target, Uint8List.fromList([1])), ExportFailReason.placeGone);
+    expect(await _save(target, Uint8List.fromList([1])), ExportFailReason.placeGone);
     expect(names(root), isEmpty);
   });
 
@@ -82,7 +85,7 @@ void main() {
     Directory(target).createSync();
     File('$target/inside').writeAsBytesSync([1]);
 
-    expect(await saveExport(target, Uint8List.fromList([1, 2])), ExportFailReason.other);
+    expect(await _save(target, Uint8List.fromList([1, 2])), ExportFailReason.other);
     expect(names(root), ['Diagram.png']);
     expect(FileSystemEntity.isDirectorySync(target), isTrue);
     expect(await logged(logs.path), ['Writing the export failed: FileSystemException 21']);
@@ -159,7 +162,7 @@ void main() {
 
     test('is never overwritten by its own path, however it is spelled', () async {
       for (final target in [canvasPath, '${folder.path}/../canvases/Notes.cnvl']) {
-        expect(await saveExport(target, Uint8List.fromList([1]), openCanvasPath: session.path),
+        expect(await _save(target, Uint8List.fromList([1]), openCanvasPath: session.path),
             ExportFailReason.isOpenCanvas, reason: target);
       }
       expect(File(canvasPath).readAsBytesSync(), original);
@@ -168,7 +171,7 @@ void main() {
 
     test('a link to it is replaced as a link and the canvas stays', () async {
       final link = Link('${root.path}/alias.cnvl')..createSync(canvasPath);
-      expect(await saveExport(link.path, Uint8List.fromList([1]), openCanvasPath: session.path), isNull);
+      expect(await _save(link.path, Uint8List.fromList([1]), openCanvasPath: session.path), isNull);
       expect(FileSystemEntity.isLinkSync(link.path), isFalse);
       expect(File(link.path).readAsBytesSync(), [1]);
       expect(File(canvasPath).readAsBytesSync(), original);
@@ -177,13 +180,13 @@ void main() {
     test('a Canvelis file export is a separate copy and keeps saving the original', () async {
       final copyPath = '${root.path}/Notes copy.cnvl';
       final bytes = await core.saveDocument(canvasId: LocalStore.newCanvasId());
-      expect(await saveExport(copyPath, bytes, openCanvasPath: session.path), isNull);
+      expect(await _save(copyPath, bytes, openCanvasPath: session.path), isNull);
       expect(File(canvasPath).readAsBytesSync(), original);
 
       _drawStroke(2, 300);
       session.autosave!.edited();
       await session.flush();
-      expect(session.lastOutcome, core.SaveStatus.saved);
+      expect(session.hasUnsavedChanges, isFalse);
       expect(File(copyPath).readAsBytesSync(), bytes);
 
       final originalId = await core.openDocument(bytes: File(canvasPath).readAsBytesSync());

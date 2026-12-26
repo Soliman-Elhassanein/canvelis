@@ -102,7 +102,8 @@ void main() {
     expect(r2.renamedOnCollision, isTrue);
 
     final rFolder = await store.restore(canvasRoot.path, items[1].id);
-    expect(File('${rFolder.restoredPath}/Drafts/Waves.cnvl').readAsBytesSync(), bytes);
+    expect(rFolder.finalName, 'Physics');
+    expect(File('${physics.path}/Drafts/Waves.cnvl').readAsBytesSync(), bytes);
     expect(note.existsSync(), isTrue);
   });
 
@@ -117,8 +118,7 @@ void main() {
     await CanvasFolder.renameFolder(canvasRoot.path, math.path, 'Calculus');
     expect(Directory('${canvasRoot.path}/Math').existsSync(), isFalse);
 
-    final restored = await store.restore(canvasRoot.path, trashed.id);
-    expect(restored.createdParentFolders, 1);
+    await store.restore(canvasRoot.path, trashed.id);
     expect(File('${canvasRoot.path}/Math/Algebra.cnvl').existsSync(), isTrue);
     expect(Directory('${canvasRoot.path}/Calculus').existsSync(), isTrue);
   });

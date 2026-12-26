@@ -39,10 +39,8 @@ class FileStore implements CanvasStore {
   core.SaveStatus? _lastOutcome;
 
   Autosave? get autosave => _autosave;
-  CanvasHandle? get handle => _handle;
   String? get path => _path;
   Uint8List? get canvasId => _canvasId;
-  core.SaveStatus? get lastOutcome => _lastOutcome;
   bool get hasUnsavedChanges => _autosave?.dirty ?? false;
 
   static String? _defaultJournalDirectory() {

@@ -119,11 +119,6 @@ void main() {
     }
     final common = records.metadata(refreshHz: refresh, prediction: false);
     records.check(common: common, name: 'zoom_trip', depth: '1', errorPx: tripError);
-    final checks = core.deepZoomChecks();
-    for (final check in checks) {
-      records.check(common: common, name: check.name, depth: check.depth,
-        errorPx: check.errorPx);
-    }
 
     core.loadScene(seed: BigInt.from(42), strokes: 0);
     var count = 0;
@@ -159,13 +154,6 @@ void main() {
     runs['deep_zoom'] = records.jsonLines();
     binding.reportData = {'runs': runs};
     expect(tripError, lessThanOrEqualTo(0.5));
-    for (final depth in ['1', '1e50', '1e100']) {
-      for (final name in ['draw', 'pan', 'level_cross']) {
-        final check = checks.singleWhere((check) => check.depth == depth && check.name == name);
-        expect(check.errorPx.isFinite, isTrue);
-        expect(check.errorPx, lessThanOrEqualTo(0.5));
-      }
-    }
     await tester.pumpWidget(const SizedBox.shrink());
   }, timeout: const Timeout(Duration(minutes: 3)));
 

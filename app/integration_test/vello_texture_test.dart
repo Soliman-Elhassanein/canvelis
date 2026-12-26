@@ -7,11 +7,9 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/renderer_policy.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
-import 'package:canvelis/main.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -19,60 +17,16 @@ import 'package:integration_test/integration_test.dart';
 import '../test/support/pump.dart';
 import 'vello_parity.dart';
 
-final _boundary = GlobalKey();
+const _skip = String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force';
 
-const _clear = Rect.fromLTRB(20, 345, 210, 500);
-
-Future<ByteData> _screen(WidgetTester tester, Size size) async {
-  final boundary = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-  final image = await boundary.toImage(pixelRatio: tester.view.devicePixelRatio);
-  final bytes = (await image.toByteData())!;
-  image.dispose();
-  return bytes;
-}
-
-int _gap(int a, int b) {
-  var most = 0;
-  for (var shift = 8; shift < 32; shift += 8) {
-    most = math.max(most, (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs());
+void _lines(int count, {required double left, required double right, required double top, int first = 1}) {
+  for (var n = 0; n < count; n++) {
+    final id = BigInt.from(first + n);
+    final t = (first + n - 1) * 10000;
+    core.pointerDown(id: id, x: left, y: top + n * 0.5, tUs: BigInt.from(t));
+    core.pointerMove(id: id, x: right, y: top + n * 0.5, tUs: BigInt.from(t + 4000));
+    core.pointerUp(id: id, tUs: BigInt.from(t + 8000));
   }
-  return most;
-}
-
-Future<void> _matchesVectors(
-    WidgetTester tester, TilePictures pictures, core.FrameOut frame, Size size, String step) async {
-  final ratio = tester.view.devicePixelRatio;
-  final shownSize = _boundary.currentContext!.size!;
-  final width = (shownSize.width * ratio).round();
-  final shown = await _screen(tester, size);
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder)..scale(ratio);
-  pictures.paint(canvas, frame);
-  paintShownSelection(pictures, canvas, frame);
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(width, (shownSize.height * ratio).round());
-  final vector = (await image.toByteData())!;
-  image.dispose();
-  picture.dispose();
-  final paper = vector.getUint32(0);
-  final marks = cornerMarks(tester);
-  var ink = 0, far = 0, stray = 0;
-  for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
-    for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
-      if (marks.any((mark) => mark.contains(Offset(x / ratio, y / ratio)))) continue;
-      final i = (y * width + x) * 4;
-      final g = _gap(shown.getUint32(i), vector.getUint32(i));
-      if (_gap(vector.getUint32(i), paper) > 64) {
-        ink++;
-        if (g > 64) far++;
-      } else if (g > 64) {
-        stray++;
-      }
-    }
-  }
-  expect(ink, greaterThan(1000), reason: '$step at $size');
-  expect(far / ink, lessThan(0.02), reason: '$step at $size: $far of $ink ink pixels differ from vectors');
-  expect(stray, lessThan(ink ~/ 50), reason: '$step at $size: $stray stray pixels');
 }
 
 void main() {
@@ -84,20 +38,10 @@ void main() {
       for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
-        for (var n = 0; n < 128; n++) {
-          final id = BigInt.from(n + 1);
-          core.pointerDown(id: id, x: 125, y: 300 + n * 0.5, tUs: BigInt.from(n * 10000));
-          core.pointerMove(id: id, x: 225, y: 300 + n * 0.5, tUs: BigInt.from(n * 10000 + 4000));
-          core.pointerUp(id: id, tUs: BigInt.from(n * 10000 + 8000));
-        }
-        Widget app(Size size) => Align(
-              alignment: Alignment.topLeft,
-              child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-            );
-        await tester.pumpWidget(app(size));
-        final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+        _lines(128, left: 125, right: 225, top: 300);
+        await tester.pumpWidget(appAt(size));
         await tester.pump();
-        final painter = tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+        final painter = canvasPainter(tester);
         final direct = (painter.presenter as TilePictures).vello! as DirectVelloTiles;
         for (var i = 0; i < 200 && !direct.usedInLastPaint; i++) {
           await tester.pump(const Duration(milliseconds: 20));
@@ -120,7 +64,7 @@ void main() {
           await covers('the texture follows a pan');
         }
         final imported = (await texture.platformStats())['imported']! as int;
-        await tester.pumpWidget(app(Size(size.width - 50, size.height - 30)));
+        await tester.pumpWidget(appAt(Size(size.width - 50, size.height - 30)));
         await covers('the texture follows a resize');
         var importedNow = imported;
         for (var i = 0; i < 100 && importedNow == imported; i++) {
@@ -128,12 +72,12 @@ void main() {
           importedNow = (await texture.platformStats())['imported']! as int;
         }
         expect(importedNow, greaterThan(imported), reason: 'resized frames use new images');
-        await tester.pumpWidget(app(size));
+        await tester.pumpWidget(appAt(size));
         await covers('the texture follows the size back');
         core.pan(dx: -42, dy: 18);
         coreChanged(tester);
         await covers('the texture covers the captured frame');
-        final shown = await _screen(tester, size);
+        final shown = await screenPixels(tester.view.devicePixelRatio);
         final stats = await texture.platformStats();
         expect(stats['failure'], '');
         expect(stats['released'], greaterThan(0), reason: 'replaced images went back to Vulkan');
@@ -146,25 +90,17 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(find.byType(Texture), findsNothing);
-        final drawn = await _screen(tester, size);
+        final drawn = await screenPixels(tester.view.devicePixelRatio);
         core.loadScene(seed: BigInt.zero, strokes: 0);
         coreChanged(tester);
         await tester.pump();
         await tester.pump();
-        final empty = await _screen(tester, size);
-        int gap(int a, int b) {
-          var most = 0;
-          for (var shift = 8; shift < 32; shift += 8) {
-            final d = (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs();
-            if (d > most) most = d;
-          }
-          return most;
-        }
+        final empty = await screenPixels(tester.view.devicePixelRatio);
         var ink = 0, far = 0, stray = 0, worst = 0;
         for (var i = 0; i < drawn.lengthInBytes; i += 4) {
           final a = shown.getUint32(i), b = drawn.getUint32(i);
-          final g = gap(a, b);
-          if (gap(b, empty.getUint32(i)) > 64) {
+          final g = channelGap(a, b);
+          if (channelGap(b, empty.getUint32(i)) > 64) {
             ink++;
             if (g > 64) far++;
             if (g > worst) worst = g;
@@ -183,7 +119,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       }
     },
-    skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force',
+    skip: _skip,
   );
 
   testWidgets(
@@ -192,19 +128,10 @@ void main() {
       for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
-        for (var n = 0; n < 128; n++) {
-          final id = BigInt.from(n + 1);
-          core.pointerDown(id: id, x: 40, y: 380 + n * 0.5, tUs: BigInt.from(n * 10000));
-          core.pointerMove(id: id, x: 200, y: 380 + n * 0.5, tUs: BigInt.from(n * 10000 + 4000));
-          core.pointerUp(id: id, tUs: BigInt.from(n * 10000 + 8000));
-        }
-        await tester.pumpWidget(Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-        ));
-        final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+        _lines(128, left: 40, right: 200, top: 380);
+        await tester.pumpWidget(appAt(size));
         await tester.pump();
-        CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+        CanvasPainter painter() => canvasPainter(tester);
         final pictures = painter().presenter as TilePictures;
         final direct = pictures.vello! as DirectVelloTiles;
         for (var i = 0; i < 200 && !direct.usedInLastPaint; i++) {
@@ -215,42 +142,11 @@ void main() {
         final ratio = tester.view.devicePixelRatio;
         final width = (size.width * ratio).round();
         int at(ByteData image, double x, double y) => image.getUint32((((y * ratio).round()) * width + (x * ratio).round()) * 4);
-        int gap(int a, int b) {
-          var most = 0;
-          for (var shift = 8; shift < 32; shift += 8) {
-            final d = (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs();
-            if (d > most) most = d;
-          }
-          return most;
-        }
 
         Future<ByteData> matchesVectors(String step) async {
-          final shown = await _screen(tester, size);
-          final recorder = ui.PictureRecorder();
-          pictures.paint(ui.Canvas(recorder)..scale(ratio), painter().frame, selectionChrome: false);
-          final picture = recorder.endRecording();
-          final image = await picture.toImage(width, (size.height * ratio).round());
-          final vector = (await image.toByteData())!;
-          image.dispose();
-          picture.dispose();
-          final paper = vector.getUint32(0);
-          var ink = 0, far = 0, stray = 0;
-          for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
-            for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
-              final i = (y * width + x) * 4;
-              final g = gap(shown.getUint32(i), vector.getUint32(i));
-              if (gap(vector.getUint32(i), paper) > 64) {
-                ink++;
-                if (g > 64) far++;
-              } else if (g > 64) {
-                stray++;
-              }
-            }
-          }
-          expect(ink, greaterThan(1000), reason: '$step at $size');
-          expect(far / ink, lessThan(0.01), reason: '$step at $size: $far of $ink ink pixels differ from vectors');
-          expect(stray, lessThan(ink ~/ 100), reason: '$step at $size: $stray stray pixels');
-          return shown;
+          final match = await matchInk(tester, size);
+          expectInkMatch(match, '$step at $size');
+          return match.shown;
         }
 
         const live = 0xff2e7d32;
@@ -274,18 +170,14 @@ void main() {
               reason: 'live ink is in the layer above the texture at $size');
           if (step % 4 == 0) {
             final shown = await matchesVectors('moving pen, step $step');
-            expect(gap(at(shown, 127, 390), liveRgba), lessThan(64),
+            expect(channelGap(at(shown, 127, 390), liveRgba), lessThan(64),
                 reason: 'live ink is visible over committed ink at $size');
             final scaled = ui.PictureRecorder();
             ui.Canvas(scaled)
               ..scale(ratio)
               ..drawPicture(painter().recording!);
-            final picture = scaled.endRecording();
-            final image = await picture.toImage(width, (size.height * ratio).round());
-            picture.dispose();
-            final painted = (await image.toByteData())!;
-            image.dispose();
-            expect(gap(at(shown, 60, 400), at(painted, 60, 400)), greaterThan(64),
+            final painted = await picturePixels(scaled.endRecording(), size, ratio);
+            expect(channelGap(at(shown, 60, 400), at(painted, 60, 400)), greaterThan(64),
                 reason: 'committed ink on screen at $size comes from the sampled texture, not the painter');
           }
         }
@@ -293,6 +185,7 @@ void main() {
         final fallback = direct.fallback;
         final heldDraws = fallback?.debugDraws ?? 0;
         for (var i = 0; i < 100 && fallback != null && fallback.debugDraws == heldDraws; i++) {
+          coreChanged(tester);
           await tester.pump(const Duration(milliseconds: 10));
         }
         if (fallback != null) {
@@ -307,8 +200,8 @@ void main() {
         for (var frame = 0; frame < 30; frame++) {
           await tester.pump(const Duration(milliseconds: 8));
           expect(painter().frame.activeTransform, isNull);
-          final shown = await _screen(tester, size);
-          expect(gap(at(shown, 127, 390), liveRgba), lessThan(64),
+          final shown = await screenPixels(tester.view.devicePixelRatio);
+          expect(channelGap(at(shown, 127, 390), liveRgba), lessThan(64),
               reason: 'the released stroke shows on frame $frame at $size');
           if (texture.exactCovering && texture.rendered > rendered) {
             settledAfter = frame;
@@ -327,7 +220,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       }
     },
-    skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force',
+    skip: _skip,
   );
 
   testWidgets(
@@ -337,19 +230,10 @@ void main() {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
         core.setTool(tool: core.Tool.draw);
-        for (var n = 0; n < 96; n++) {
-          final id = BigInt.from(n + 1);
-          core.pointerDown(id: id, x: 40, y: 360 + n * 0.5, tUs: BigInt.from(n * 10000));
-          core.pointerMove(id: id, x: 120, y: 360 + n * 0.5, tUs: BigInt.from(n * 10000 + 4000));
-          core.pointerUp(id: id, tUs: BigInt.from(n * 10000 + 8000));
-        }
-        await tester.pumpWidget(Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-        ));
-        final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+        _lines(96, left: 40, right: 120, top: 360);
+        await tester.pumpWidget(appAt(size));
         await tester.pump();
-        CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+        CanvasPainter painter() => canvasPainter(tester);
         final pictures = painter().presenter as TilePictures;
         final direct = pictures.vello! as DirectVelloTiles;
         final texture = direct.texture!;
@@ -366,8 +250,8 @@ void main() {
         await covered('committed ink is on the texture', fresh: false);
         final ratio = tester.view.devicePixelRatio;
         final width = (size.width * ratio).round();
-        Future<void> matchesVectors(String step) =>
-            _matchesVectors(tester, pictures, painter().frame, size, step);
+        Future<void> matchesVectors(String step) async =>
+            expectInkMatch(await matchInk(tester, size, selection: true), '$step at $size', oneIn: 50);
 
         core.setTool(tool: core.Tool.select);
         final lasso = [(30.0, 350.0), (140.0, 350.0), (140.0, 415.0), (30.0, 415.0), (30.0, 351.0)];
@@ -395,12 +279,7 @@ void main() {
               find.byWidgetPredicate((w) => w is CustomPaint && w.painter is RecordingPainter))) {
             canvas.drawPicture((above.painter! as RecordingPainter).picture);
           }
-          final picture = recorder.endRecording();
-          final image = await picture.toImage(width, (size.height * ratio).round());
-          picture.dispose();
-          final bytes = (await image.toByteData())!;
-          image.dispose();
-          return bytes;
+          return picturePixels(recorder.endRecording(), size, ratio);
         }
 
         int at(ByteData image, Offset p) =>
@@ -447,10 +326,10 @@ void main() {
               floating++;
               expect(find.byType(Texture), findsNWidgets(2), reason: '$what step $step shows the floating texture');
               final p = posed(inkPoint);
-              final screen = await _screen(tester, size);
+              final screen = await screenPixels(tester.view.devicePixelRatio);
               final own = await painted();
-              expect(_gap(at(screen, p), paper), greaterThan(64), reason: '$what step $step shows floating ink at $p');
-              expect(_gap(at(own, p), paper), lessThan(64),
+              expect(channelGap(at(screen, p), paper), greaterThan(64), reason: '$what step $step shows floating ink at $p');
+              expect(channelGap(at(own, p), paper), lessThan(64),
                   reason: '$what step $step: the painter left the moving selection to Vello at $size');
               gpuFloating++;
             }
@@ -507,7 +386,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       }
     },
-    skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force',
+    skip: _skip,
   );
 
   testWidgets(
@@ -519,27 +398,14 @@ void main() {
           details.exception is DirectUnavailable ? reported.add(details) : previous?.call(details);
       try {
         for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
-          void strokes(double y, int first) {
-            for (var n = 0; n < 48; n++) {
-              final id = BigInt.from(first + n);
-              final t = (first + n) * 10000;
-              core.pointerDown(id: id, x: 40, y: y + n * 0.5, tUs: BigInt.from(t));
-              core.pointerMove(id: id, x: 190, y: y + n * 0.5, tUs: BigInt.from(t + 4000));
-              core.pointerUp(id: id, tUs: BigInt.from(t + 8000));
-            }
-          }
 
           core.loadScene(seed: BigInt.zero, strokes: 0);
           core.setTool(tool: core.Tool.draw);
           core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
-          strokes(360, 1);
-          await tester.pumpWidget(Align(
-            alignment: Alignment.topLeft,
-            child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-          ));
-          final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+          _lines(48, left: 40, right: 190, top: 360, first: 1);
+          await tester.pumpWidget(appAt(size));
           await tester.pump();
-          CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+          CanvasPainter painter() => canvasPainter(tester);
           final pictures = painter().presenter as TilePictures;
           final direct = pictures.vello! as DirectVelloTiles;
           for (var i = 0; i < 200 && !direct.usedInLastPaint; i++) {
@@ -551,7 +417,7 @@ void main() {
           final failures = reported.length;
 
           await core.velloDirectClose(target: lost);
-          strokes(440, 100);
+          _lines(48, left: 40, right: 190, top: 440, first: 100);
           coreChanged(tester);
           for (var i = 0; i < 300 && !(texture.targetId != null && texture.targetId != lost && texture.opened &&
               direct.usedInLastPaint); i++) {
@@ -562,48 +428,14 @@ void main() {
           expect(texture.targetId, isNot(lost));
           expect(direct.usedInLastPaint, isTrue, reason: 'the new target covers the ink at $size');
 
-          final ratio = tester.view.devicePixelRatio;
-          final width = (size.width * ratio).round();
-          final shown = await _screen(tester, size);
-          final recorder = ui.PictureRecorder();
-          pictures.paint(ui.Canvas(recorder)..scale(ratio), painter().frame, selectionChrome: false);
-          final picture = recorder.endRecording();
-          final image = await picture.toImage(width, (size.height * ratio).round());
-          final vector = (await image.toByteData())!;
-          image.dispose();
-          picture.dispose();
-          int gap(int a, int b) {
-            var most = 0;
-            for (var shift = 8; shift < 32; shift += 8) {
-              final d = (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs();
-              if (d > most) most = d;
-            }
-            return most;
-          }
-
-          final paper = vector.getUint32(0);
-          var ink = 0, inkAfter = 0, far = 0, stray = 0;
-          for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
-            for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
-              final i = (y * width + x) * 4;
-              final g = gap(shown.getUint32(i), vector.getUint32(i));
-              if (gap(vector.getUint32(i), paper) > 64) {
-                ink++;
-                if (y >= 440 * ratio) inkAfter++;
-                if (g > 64) far++;
-              } else if (g > 64) {
-                stray++;
-              }
-            }
-          }
-          expect(inkAfter, greaterThan(1000), reason: 'ink drawn while the target was gone is kept at $size');
-          expect(far / ink, lessThan(0.01), reason: 'the new target matches vectors at $size: $far of $ink differ');
-          expect(stray, lessThan(ink ~/ 100), reason: '$stray stray pixels at $size');
+          final match = await matchInk(tester, size, lowerFrom: 440);
+          expect(match.lowerInk, greaterThan(1000), reason: 'ink drawn while the target was gone is kept at $size');
+          expectInkMatch(match, 'the new target at $size');
           final stats = await texture.platformStats();
           expect(stats['failure'], '');
-          debugPrint('vello recovery ${size.width.toInt()}x${size.height.toInt()} at ${ratio}x: lost target $lost, '
+          debugPrint('vello recovery ${size.width.toInt()}x${size.height.toInt()} at ${tester.view.devicePixelRatio}x: lost target $lost, '
               'new ${texture.targetId}, reports ${reported.length - failures}, platform $stats, '
-              'ink $ink of which drawn while lost $inkAfter, differing $far, stray $stray');
+              'ink ${match.ink} of which drawn while lost ${match.lowerInk}, differing ${match.far}, stray ${match.stray}');
           await texture.dispose();
           await tester.pumpWidget(const SizedBox.shrink());
         }
@@ -611,34 +443,21 @@ void main() {
         FlutterError.onError = previous;
       }
     },
-    skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force',
+    skip: _skip,
   );
 
   testWidgets(
     'memory pressure releases targets, collects GL imports without another Vello paint, keeps unsaved edits and recovers',
     (tester) async {
       const size = Size(800, 700);
-      void strokes(double y, int first) {
-        for (var n = 0; n < 48; n++) {
-          final id = BigInt.from(first + n);
-          final t = (first + n) * 10000;
-          core.pointerDown(id: id, x: 40, y: y + n * 0.5, tUs: BigInt.from(t));
-          core.pointerMove(id: id, x: 190, y: y + n * 0.5, tUs: BigInt.from(t + 4000));
-          core.pointerUp(id: id, tUs: BigInt.from(t + 8000));
-        }
-      }
 
       core.loadScene(seed: BigInt.zero, strokes: 0);
       core.setTool(tool: core.Tool.draw);
       core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
-      strokes(360, 1);
-      await tester.pumpWidget(Align(
-        alignment: Alignment.topLeft,
-        child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-      ));
-      final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+      _lines(48, left: 40, right: 190, top: 360, first: 1);
+      await tester.pumpWidget(appAt(size));
       await tester.pump();
-      CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+      CanvasPainter painter() => canvasPainter(tester);
       final pictures = painter().presenter as TilePictures;
       final direct = pictures.vello! as DirectVelloTiles;
       for (var i = 0; i < 200 && !direct.usedInLastPaint; i++) {
@@ -648,6 +467,7 @@ void main() {
       expect(direct.usedInLastPaint, isTrue);
       final beforeId = texture.targetId!;
 
+      tester.binding.handleMemoryPressure();
       tester.binding.handleMemoryPressure();
       await tester.pump();
       Map<String, Object?> pressureStats = const {};
@@ -667,7 +487,7 @@ void main() {
       expect(pressureStats['collectedImports'], pressureStats['retiredImports']);
       expect(pressureStats['pendingImports'], 0);
 
-      strokes(440, 200);
+      _lines(48, left: 40, right: 190, top: 440, first: 200);
       coreChanged(tester);
       await tester.pump(const Duration(milliseconds: 20));
       expect(direct.usedInLastPaint, isFalse);
@@ -679,43 +499,9 @@ void main() {
       expect(texture.targetId, isNot(beforeId));
       expect(direct.usedInLastPaint, isTrue);
 
-      final ratio = tester.view.devicePixelRatio;
-      final width = (size.width * ratio).round();
-      final shown = await _screen(tester, size);
-      final recorder = ui.PictureRecorder();
-      pictures.paint(ui.Canvas(recorder)..scale(ratio), painter().frame, selectionChrome: false);
-      final picture = recorder.endRecording();
-      final image = await picture.toImage(width, (size.height * ratio).round());
-      final vector = (await image.toByteData())!;
-      image.dispose();
-      picture.dispose();
-      int gap(int a, int b) {
-        var most = 0;
-        for (var shift = 8; shift < 32; shift += 8) {
-          final d = (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs();
-          if (d > most) most = d;
-        }
-        return most;
-      }
-
-      final paper = vector.getUint32(0);
-      var ink = 0, inkDuringPressure = 0, far = 0, stray = 0;
-      for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
-        for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
-          final i = (y * width + x) * 4;
-          final g = gap(shown.getUint32(i), vector.getUint32(i));
-          if (gap(vector.getUint32(i), paper) > 64) {
-            ink++;
-            if (y >= 440 * ratio) inkDuringPressure++;
-            if (g > 64) far++;
-          } else if (g > 64) {
-            stray++;
-          }
-        }
-      }
-      expect(inkDuringPressure, greaterThan(1000));
-      expect(far / ink, lessThan(0.01));
-      expect(stray, lessThan(ink ~/ 100));
+      final match = await matchInk(tester, size, lowerFrom: 440);
+      expect(match.lowerInk, greaterThan(1000));
+      expectInkMatch(match, 'after memory pressure');
 
       final retiredBeforeFinal = pressureStats['retiredImports']! as int;
       await texture.dispose();
@@ -734,10 +520,10 @@ void main() {
       expect(finalStats['collectedImports'], finalStats['retiredImports']);
       expect(finalStats['pendingImports'], 0);
       debugPrint('vello pressure & cleanup: after pressure $pressureStats, recovered target ${texture.targetId}, '
-          'ink $ink (during pressure $inkDuringPressure, diff $far, stray $stray), after final close $finalStats');
+          'ink ${match.ink} (during pressure ${match.lowerInk}, diff ${match.far}, stray ${match.stray}), after final close $finalStats');
       await tester.pumpWidget(const SizedBox.shrink());
     },
-    skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force',
+    skip: _skip,
   );
 
   testWidgets(
@@ -747,10 +533,7 @@ void main() {
       var id = 0, t = 0;
       for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
         core.loadScene(seed: BigInt.zero, strokes: 0);
-        await tester.pumpWidget(Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-        ));
+        await tester.pumpWidget(appAt(size));
         await tester.pump();
         core.setTool(tool: core.Tool.draw);
         void stroke(double x, double y) {
@@ -772,10 +555,9 @@ void main() {
         for (var n = 0; n < between; n++) {
           stroke(200 + n % 20 * 3, 375 + n ~/ 20 * 6);
         }
-        final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         coreChanged(tester);
         await tester.pump();
-        CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+        CanvasPainter painter() => canvasPainter(tester);
         final pictures = painter().presenter as TilePictures;
         final direct = pictures.vello! as DirectVelloTiles;
         final texture = direct.texture!;
@@ -787,7 +569,8 @@ void main() {
           expect(done(), isTrue, reason: '$why at $size');
         }
 
-        Future<void> matches(String step) => _matchesVectors(tester, pictures, painter().frame, size, step);
+        Future<void> matches(String step) async =>
+            expectInkMatch(await matchInk(tester, size, selection: true), '$step at $size', oneIn: 50);
 
         Future<void> drag(String what, (double, double) Function(List<double>) grab, (double, double) by,
             {bool cancel = false, bool underOthers = false, bool pull = false}) async {
@@ -871,7 +654,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       }
     },
-    skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force',
+    skip: _skip,
   );
 
   testWidgets(
@@ -885,16 +668,12 @@ void main() {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         core.setTool(tool: core.Tool.draw);
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
-        await tester.pumpWidget(Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-        ));
-        final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
+        await tester.pumpWidget(appAt(size));
         await tester.pump();
         for (var i = 0; i < 30; i++) {
           await tester.pump(const Duration(milliseconds: 20));
         }
-        final painter = tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+        final painter = canvasPainter(tester);
         final pictures = painter.presenter as TilePictures;
         final direct = pictures.vello! as DirectVelloTiles;
         final texture = direct.texture!;
@@ -902,13 +681,7 @@ void main() {
         expect(texture.failure, isNotNull);
         expect(reported, isEmpty, reason: 'direct=on falls back quietly without FlutterError');
 
-        for (var n = 0; n < 48; n++) {
-          final id = BigInt.from(1 + n);
-          final t = (1 + n) * 10000;
-          core.pointerDown(id: id, x: 40, y: 360 + n * 0.5, tUs: BigInt.from(t));
-          core.pointerMove(id: id, x: 190, y: 360 + n * 0.5, tUs: BigInt.from(t + 4000));
-          core.pointerUp(id: id, tUs: BigInt.from(t + 8000));
-        }
+        _lines(48, left: 40, right: 190, top: 360);
         coreChanged(tester);
         await tester.pump(const Duration(milliseconds: 20));
         expect(direct.usedInLastPaint, isFalse);
@@ -916,18 +689,12 @@ void main() {
 
         final ratio = tester.view.devicePixelRatio;
         final width = (size.width * ratio).round();
-        final shown = await _screen(tester, size);
+        final shown = await screenPixels(tester.view.devicePixelRatio);
         final paper = shown.getUint32(0);
         var ink = 0;
-        for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
-          for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
-            final px = shown.getUint32((y * width + x) * 4);
-            var diff = 0;
-            for (var shift = 8; shift < 32; shift += 8) {
-              final d = (((px >> shift) & 0xff) - ((paper >> shift) & 0xff)).abs();
-              if (d > diff) diff = d;
-            }
-            if (diff > 64) ink++;
+        for (var y = (clearOfControls.top * ratio).round(); y < (clearOfControls.bottom * ratio).round(); y++) {
+          for (var x = (clearOfControls.left * ratio).round(); x < (clearOfControls.right * ratio).round(); x++) {
+            if (channelGap(shown.getUint32((y * width + x) * 4), paper) > 64) ink++;
           }
         }
         expect(ink, greaterThan(1000), reason: 'ordinary drawing renders visibly via automatic fallback');
@@ -977,19 +744,15 @@ void main() {
       line(core.Tool.draw, 0xffc62828, 7, const [Offset(30, 352), Offset(200, 492)]);
       line(core.Tool.highlight, 0xffff60a0, 26, const [Offset(170, 350), Offset(170, 495)]);
 
-      await tester.pumpWidget(Align(
-        alignment: Alignment.topLeft,
-        child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-      ));
+      await tester.pumpWidget(appAt(size));
       await tester.pump();
-      final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
-      CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+      CanvasPainter painter() => canvasPainter(tester);
       final pictures = painter().presenter as TilePictures;
       final direct = pictures.vello! as DirectVelloTiles;
       Future<void> matches(String step) async {
         final ratio = tester.view.devicePixelRatio;
         final width = (size.width * ratio).round();
-        final shown = await _screen(tester, size);
+        final shown = await screenPixels(tester.view.devicePixelRatio);
         final recorder = ui.PictureRecorder();
         final canvas = ui.Canvas(recorder)..scale(ratio);
         pictures.paint(canvas, painter().frame);
@@ -998,14 +761,12 @@ void main() {
         final blank = ui.PictureRecorder();
         ui.Canvas(blank);
         CanvasPainter(painter().frame, pictures, recording: blank.endRecording()).paint(canvas, size);
-        final image = await recorder.endRecording().toImage(width, (size.height * ratio).round());
-        final drawn = (await image.toByteData())!;
-        image.dispose();
+        final drawn = await picturePixels(recorder.endRecording(), size, ratio);
         var all = 0, near = 0, far = 0, worst = 0;
-        for (var y = (_clear.top * ratio).round(); y < (_clear.bottom * ratio).round(); y++) {
-          for (var x = (_clear.left * ratio).round(); x < (_clear.right * ratio).round(); x++) {
+        for (var y = (clearOfControls.top * ratio).round(); y < (clearOfControls.bottom * ratio).round(); y++) {
+          for (var x = (clearOfControls.left * ratio).round(); x < (clearOfControls.right * ratio).round(); x++) {
             if (marks.any((mark) => mark.contains(Offset(x / ratio, y / ratio)))) continue;
-            final gap = _gap(shown.getUint32((y * width + x) * 4), drawn.getUint32((y * width + x) * 4));
+            final gap = channelGap(shown.getUint32((y * width + x) * 4), drawn.getUint32((y * width + x) * 4));
             all++;
             if (gap > 2) near++;
             if (gap > 40) far++;
@@ -1093,7 +854,7 @@ void main() {
       }
       await tester.pumpWidget(const SizedBox.shrink());
     }
-  }, skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force');
+  }, skip: _skip);
 
   testWidgets('ink, highlighters and cards past page edges look as the painter draws them', (tester) async {
     core.PaperSpecOut paper(int color) => core.PaperSpecOut(pattern: core.PaperPattern.blank, paperColor: color,
@@ -1159,17 +920,9 @@ void main() {
       begin(core.Tool.highlight, 0xff40c060, 16, [Offset(corner.dx - 85, second.top + 25), Offset(corner.dx + 31, second.top + 25)]);
       end();
 
-      await tester.pumpWidget(OverflowBox(
-        alignment: Alignment.topLeft,
-        minWidth: 0,
-        maxWidth: size.width,
-        minHeight: 0,
-        maxHeight: size.height,
-        child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-      ));
+      await tester.pumpWidget(appAt(size));
       await tester.pump();
-      final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
-      CanvasPainter painter() => tester.widget<CustomPaint>(target).painter! as CanvasPainter;
+      CanvasPainter painter() => canvasPainter(tester);
       final pictures = painter().presenter as TilePictures;
       final direct = pictures.vello! as DirectVelloTiles;
       Future<void> settle(String why) async {
@@ -1184,7 +937,7 @@ void main() {
         expect(direct.usedInLastPaint, isTrue, reason: '$step at $size is on the texture');
         final ratio = tester.view.devicePixelRatio;
         final width = (size.width * ratio).round();
-        final seen = (await _screen(tester, size)).buffer.asUint8List();
+        final seen = (await screenPixels(tester.view.devicePixelRatio)).buffer.asUint8List();
         final drawn = await shot(pictures, painter().frame, ratio, vello: false);
         final left = (clear.left * ratio).round(), wide = (clear.width * ratio).round();
         Uint8List part(Uint8List whole) => Uint8List.fromList([
@@ -1227,5 +980,5 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
     expect(faults, isEmpty);
-  }, skip: const String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force');
+  }, skip: _skip);
 }

@@ -12,7 +12,7 @@ import 'scene.dart';
 import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`, `web_picture`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -307,18 +307,6 @@ Future<IntakeResult> finishDecoded({
   budgetLeft: budgetLeft,
 );
 
-Future<IntakeItem?> fixtureImage({
-  required List<int> bytes,
-  required int width,
-  required int height,
-  required bool jpeg,
-}) => RustLib.instance.api.crateApiFixtureImage(
-  bytes: bytes,
-  width: width,
-  height: height,
-  jpeg: jpeg,
-);
-
 void logPanics({required String path, required String about}) =>
     RustLib.instance.api.crateApiLogPanics(path: path, about: about);
 
@@ -357,9 +345,6 @@ int registerImageAsset({
 
 Uint8List? imageAssetBytes({required int assetId}) =>
     RustLib.instance.api.crateApiImageAssetBytes(assetId: assetId);
-
-String? setInfiniteZoom({required bool enable}) =>
-    RustLib.instance.api.crateApiSetInfiniteZoom(enable: enable);
 
 String? setPaper({required PaperSpecOut spec, required bool allPages}) =>
     RustLib.instance.api.crateApiSetPaper(spec: spec, allPages: allPages);
@@ -758,9 +743,6 @@ Future<PreviewOut> previewStrokes({
   maxPoints: maxPoints,
 );
 
-List<CheckResult> deepZoomChecks() =>
-    RustLib.instance.api.crateApiDeepZoomChecks();
-
 Future<VelloRaster?> rasterizeInkFills({
   required List<double> points,
   required List<int> counts,
@@ -1022,30 +1004,6 @@ class ChangedInk {
           right == other.right &&
           bottom == other.bottom &&
           onlyAdded == other.onlyAdded;
-}
-
-class CheckResult {
-  final String name;
-  final String depth;
-  final double errorPx;
-
-  const CheckResult({
-    required this.name,
-    required this.depth,
-    required this.errorPx,
-  });
-
-  @override
-  int get hashCode => name.hashCode ^ depth.hashCode ^ errorPx.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is CheckResult &&
-          runtimeType == other.runtimeType &&
-          name == other.name &&
-          depth == other.depth &&
-          errorPx == other.errorPx;
 }
 
 enum Corner { shape, size }
