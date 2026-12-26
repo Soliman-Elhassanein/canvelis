@@ -44,12 +44,13 @@ class _Page extends SealedPage {
   }
 }
 
-Future<List<_Page>> _open(WidgetTester tester, double end) async {
+Future<List<_Page>> _open(WidgetTester tester, double end, {bool fingerToPan = false}) async {
   final pages = <_Page>[];
   await openCanvas(
     tester,
     blank: false,
     settings: DeviceSettings(
+      fingerToPan: fingerToPan,
       visualHashes: {sha256.convert(utf8.encode('trusted')).toString()},
       floatingPaletteVisible: false,
       penPopupShown: true,
@@ -194,6 +195,35 @@ void main() {
   }, skip: !Platform.isLinux);
 
   for (final pinned in [true, false]) {
+    testWidgets('one finger draws over a resting visual and Hand scrolls it, pinned $pinned', (tester) async {
+      core.newCanvas();
+      core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+      const rect = [200.0, 100.0, 480.0, 400.0];
+      final id = core.addVisual(name: '', code: 'trusted', rect: rect);
+      if (pinned) expect(core.pinEmbed(id: id, shown: rect), isTrue);
+      final pages = await _open(tester, 300);
+      final box = find.byType(VisualBox);
+      final windows = tester.widget<VisualBox>(box).windows;
+      windows.use(id);
+      await frames(tester);
+      await windows.rest();
+      await frames(tester);
+      Future<void> drag() async {
+        await tester.dragFrom(tester.getCenter(box), const Offset(0, -48));
+        await frames(tester, 8);
+      }
+      await drag();
+      expect(core.debugSessionStats().strokeCount.toInt(), 1);
+      expect(windows.id, isNull);
+      expect(pages.single.top, 0);
+      await tester.tap(find.byTooltip('Hand'));
+      await frames(tester);
+      await drag();
+      expect(pages.last.top, greaterThan(0));
+      expect(core.debugSessionStats().strokeCount.toInt(), 1);
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+
     testWidgets('a known bottom keeps the wheel without restarting, pinned $pinned', (tester) async {
       core.newCanvas();
       core.FrameOut frame() => core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
@@ -260,7 +290,7 @@ void main() {
         if (pinned) expect(core.pinEmbed(id: id, shown: rect), isTrue);
         final marker = core.addVisual(name: '', code: '', rect: [850, 180, 340, 200]);
         expect(core.pinEmbed(id: marker, shown: [850, 180, 340, 200]), isTrue);
-        final pages = await _open(tester, end);
+        final pages = await _open(tester, end, fingerToPan: true);
         final box = find.byWidgetPredicate((w) => w is VisualBox && w.id == id);
         final windows = tester.widget<VisualBox>(box).windows;
         double width() => frame().pinnedEmbeds.firstWhere((e) => e.id == marker).rect[2];
