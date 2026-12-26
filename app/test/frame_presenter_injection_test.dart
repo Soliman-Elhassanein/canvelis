@@ -76,8 +76,8 @@ void main() {
 
     Future<Uint8List> paintImage(TilePictures presenter) async {
       final frame = core.FrameOut(floatingEmbeds: const [], tiles: const [], activeMesh: _noMesh,
-        pinnedEmbeds: [core.EmbedFrame(id: 1, assetId: 1, name: '', rect: Float32List.fromList([0, 0, 8, 8]),
-          kind: core.EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: false, selected: false, seeThrough: false)],
+        pinnedEmbeds: [core.EmbedFrame(id: 1, assetId: 1, name: '', rect: Float64List.fromList([0, 0, 8, 8]),
+          kind: core.EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: false, selected: false, fullLength: false, seeThrough: false)],
         spaceKind: core.SpaceKind.infinite, pages: const [], activePageIndex: 0, pageCount: 0);
       presenter.viewport = const Size(8, 8);
       presenter.update(frame);

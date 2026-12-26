@@ -339,6 +339,12 @@ impl Session {
         self.interaction.select.gesture = Some(Selecting::Lasso { id, points: vec![at], target_page_id });
     }
 
+    pub fn ink_above_embed(&self, x: f64, y: f64) -> bool {
+        self.scene_by_id(0).is_some_and(|scene| {
+            scene.pick_at(&self.view.camera, self.view.viewport, [x, y], TAP_PX).is_some()
+        })
+    }
+
     pub(crate) fn finish_select(&mut self) {
         let Some(gesture) = self.interaction.select.gesture.take() else { return; };
         match gesture {

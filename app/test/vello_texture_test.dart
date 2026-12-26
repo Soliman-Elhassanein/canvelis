@@ -1474,7 +1474,7 @@ void main() {
       await pumpEventQueue();
       final still = of(send: false);
       both(still);
-      while (still.pinned.any((embed) => images.lookup(embed.assetId, 12, 1) == null)) {
+      while (still.pinned.any((embed) => !embed.fullLength && images.lookup(embed.assetId, 12, 1) == null)) {
         await Future<void>.delayed(const Duration(milliseconds: 2));
       }
     }
@@ -1594,6 +1594,33 @@ void main() {
       await looksPainted(frame(), 'highlighters');
     });
 
+    for (final raised in [false, true]) {
+      test('a full PDF between photos and ink on the ${raised ? 'raised' : 'base'} pass', () async {
+        images.paintColumn = (canvas, id, rect, viewport, ratio) =>
+            canvas.drawRect(rect, ui.Paint()..color = const ui.Color(0xff8040a0));
+        EmbedFrame item(int id, List<double> at, {bool book = false}) => EmbedFrame(
+            id: id, assetId: book ? 0 : 5, name: '', rect: Float64List.fromList(at), kind: book ? EmbedKind.pdf : EmbedKind.image,
+            textStamp: 0, pageWidth: 340, damaged: false, selected: false, fullLength: book, seeThrough: false,
+            inkFrom: raised && id > 1 ? 1 : null);
+        FrameOut frame({bool send = false}) => infinite([
+          box(1, 16, 20, 70, 26, send: send),
+          box(2, 30, 34, 80, 40, color: red, send: send),
+        ], images: [
+          item(1, [10, 45, 36, 26]),
+          item(2, [20, -100000, 60, 200000], book: true),
+          item(3, [54, 45, 40, 26]),
+        ], mark: mark(1, 0, 0));
+        await settled(frame);
+        final shown = await screen(presenter, frame());
+        int at(int x, int y) => shown.getUint32((y * 120 + x) * 4) >>> 8;
+        expect(at(40, 23), raised ? 0x8040a0 : pen & 0xffffff);
+        expect(at(40, 37), red & 0xffffff);
+        expect(at(36, 60), 0x8040a0);
+        expect(at(64, 60), 0x3aa06a);
+        await looksPainted(frame(), 'full PDF');
+      });
+    }
+
     test('ink lies on a live website past an edge', () async {
       presenter.livePages = {1};
       FrameOut frame({bool send = false}) => paged([
@@ -1607,8 +1634,8 @@ void main() {
 
     for (final pages in [false, true]) {
       test('a raised live page on ${pages ? 'a page' : 'an endless canvas'} hides older ink and photos and shows later ink', () async {
-        EmbedFrame raised(int id, List<double> at, int from) => EmbedFrame(id: id, assetId: 5, name: '', rect: Float32List.fromList(at), kind: EmbedKind.image,
-            textStamp: 0, pageWidth: 340, damaged: false, selected: false, seeThrough: false, inkFrom: from);
+        EmbedFrame raised(int id, List<double> at, int from) => EmbedFrame(id: id, assetId: 5, name: '', rect: Float64List.fromList(at), kind: EmbedKind.image,
+            textStamp: 0, pageWidth: 340, damaged: false, selected: false, fullLength: false, seeThrough: false, inkFrom: from);
         FrameOut frame({bool send = false}) {
           final tiles = [box(1, 16, 20, 70, 26, send: send), box(2, 30, 34, 80, 40, color: red, send: send)];
           final cards = [raised(2, [20, 16, 24, 30], 1), raised(1, [36, 14, 28, 32], 1)];

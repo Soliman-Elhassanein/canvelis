@@ -5,6 +5,7 @@ import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/page_presses.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -577,7 +578,7 @@ Future<void> main() async {
       store.onSave = () => saved = canvas.asset(id);
       switch (way) {
         case 'Back':
-          await tester.tap(find.byTooltip('Back'));
+          await tester.tap(find.descendant(of: find.byType(CanvasTopBar), matching: find.byTooltip('Back')));
           await pumpUntil(tester, () => left, waitingFor: 'the canvas to close');
         case 'quitting':
           var quit = false;

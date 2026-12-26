@@ -93,7 +93,8 @@ bool _sameEmbed(EmbedFrame last, EmbedFrame next) =>
     last.selected == next.selected &&
     last.inkFrom == next.inkFrom &&
     last.barInkFrom == next.barInkFrom &&
-    last.seeThrough == next.seeThrough;
+    last.seeThrough == next.seeThrough &&
+    last.fullLength == next.fullLength;
 
 bool _sameWindow(FloatingEmbedOut last, FloatingEmbedOut next) =>
     last.id == next.id &&

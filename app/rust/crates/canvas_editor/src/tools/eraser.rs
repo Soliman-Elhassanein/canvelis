@@ -28,13 +28,13 @@ impl EraserState {
     pub(crate) fn changes_on(&self, page_id: u64) -> Vec<Change> {
         self.changes().iter().filter(|(pid, _)| *pid == page_id).map(|(_, change)| change.clone()).collect()
     }
-
-    pub(crate) fn take_changes(&mut self) -> Vec<(u64, Change)> {
-        self.gesture.take().map(|gesture| gesture.changes).unwrap_or_default()
-    }
 }
 
 impl Session {
+    pub(crate) fn take_erase_changes(&mut self) -> Vec<(u64, Change)> {
+        self.interaction.eraser.gesture.take().map(|gesture| gesture.changes).unwrap_or_default()
+    }
+
     pub(crate) fn start_erase(&mut self, id: u64, x: f64, y: f64, mode: EraseMode) {
         self.interaction.eraser.gesture = Some(Erasing { id, last: [x, y], mode, changes: Vec::new() });
         self.erase_to(x, y);
@@ -73,7 +73,7 @@ impl Session {
     }
 
     pub(crate) fn cancel_erase(&mut self) {
-        let changes = self.interaction.eraser.take_changes();
+        let changes = self.take_erase_changes();
         if !changes.is_empty() {
             self.apply_stroke_changes(&changes, false);
             self.publish();

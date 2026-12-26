@@ -14,14 +14,29 @@ import '../src/rust/export.dart';
 import 'export_canvas.dart';
 import 'text_export.dart';
 
+enum _Encoding { jpeg, rgba, flate }
+
 class PdfImage {
-  const PdfImage.jpeg(this.bytes, this.width, this.height, {required this.components}) : rgba = false;
-  const PdfImage.rgba(this.bytes, this.width, this.height) : rgba = true, components = 4;
+  const PdfImage.jpeg(this.bytes, this.width, this.height, {required this.components}) : _encoding = _Encoding.jpeg;
+  const PdfImage.rgba(this.bytes, this.width, this.height) : _encoding = _Encoding.rgba, components = 4;
+
+  PdfImage.opaque(Uint8List pixels, this.width, this.height)
+      : _encoding = _Encoding.flate, components = 3, bytes = _compressRgb(pixels);
+
+  static Uint8List _compressRgb(Uint8List pixels) {
+    final rgb = Uint8List(pixels.length ~/ 4 * 3);
+    for (int i = 0, j = 0; i < pixels.length; i += 4) {
+      rgb[j++] = pixels[i];
+      rgb[j++] = pixels[i + 1];
+      rgb[j++] = pixels[i + 2];
+    }
+    return Uint8List.fromList(ZLibCodec(level: 6).encode(rgb));
+  }
 
   final Uint8List bytes;
   final int width;
   final int height;
-  final bool rgba;
+  final _Encoding _encoding;
   final int components;
 }
 
@@ -100,7 +115,10 @@ class _PdfFile {
 
   int image(PdfImage image) {
     final size = '/Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /BitsPerComponent 8';
-    if (!image.rgba) {
+    if (image._encoding == _Encoding.flate) {
+      return stream('$size /ColorSpace /DeviceRGB /Filter /FlateDecode', image.bytes, compress: false);
+    }
+    if (image._encoding == _Encoding.jpeg) {
       final space = image.components == 1 ? '/DeviceGray' : '/DeviceRGB';
       return stream('$size /ColorSpace $space /Filter /DCTDecode', image.bytes, compress: false);
     }

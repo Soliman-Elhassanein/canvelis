@@ -73,6 +73,16 @@ void main() {
         expect(calls.map((call) => call.arguments), [true, true, null, false, false]);
       });
 
+      test('the native preview skips PDF pages until they leave the screen', () async {
+        const pages = [Rect.fromLTRB(20, 40, 600, 800)];
+        ink.followPdfPages(pages);
+        ink.followPdfPages(pages);
+        ink.followPdfPages(const []);
+        expect(calls.map((call) => call.method), ['setPdfPages', 'setPdfPages']);
+        expect(calls.first.arguments, [20.0, 40.0, 600.0, 800.0]);
+        expect(calls.last.arguments, isEmpty);
+      });
+
       test('only Android receives the toolbar bottom', () async {
         await ink.setCanvasTop(96.5);
         expect(calls.map((call) => [call.method, call.arguments]),
