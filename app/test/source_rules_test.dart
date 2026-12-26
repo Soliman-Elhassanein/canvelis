@@ -28,6 +28,7 @@ List<String> _trackedFiles() {
   return (result.stdout as String)
       .split('\n')
       .where((path) => !path.startsWith('app/vendor/wgpu-hal/'))
+      .where((path) => !(path.startsWith('app/rust/lists/') && path.endsWith('.txt')))
       .where((path) => path.isNotEmpty && !_binary.any(path.endsWith))
       .map((path) => '../$path')
       .where((path) => FileSystemEntity.typeSync(path, followLinks: false) == FileSystemEntityType.file)

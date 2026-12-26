@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../canvas/adapters/web_page.dart';
+import '../canvas/adapters/web_blocking.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../embeds/sign_in_page.dart';
 import '../embeds/web_address_field.dart';
@@ -264,6 +265,22 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   List<Widget> _websites(BrandTokens t) {
     final note = TextStyle(fontSize: 13, height: 1.4, color: t.graphite);
     return [
+      if (includesBlocking && supportsBlocking) ...[
+        ListenableBuilder(
+          listenable: webBlocking,
+          builder: (context, _) => Column(children: [
+            for (final (bit, title) in const [(1, 'Block ads'), (2, 'Block known third-party trackers'), (4, 'Hide YouTube Shorts')])
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(title, style: TextStyle(fontSize: 15, color: t.ink)),
+                value: webBlocking.selected(bit),
+                onChanged: (_) => webBlocking.toggle(bit),
+              ),
+          ]),
+        ),
+        Text('Use the shield in the address bar to turn these off for one website.', style: note),
+        const Divider(height: 40),
+      ],
       Text('Sign in to a website', style: _heading(t)),
       const SizedBox(height: 4),
       Text('Sign in here once. The website is then signed in on all your canvases.', style: note),
