@@ -350,7 +350,7 @@ class _HeavyCanvas {
     if (identical(painter, _seen)) return;
     _seen = painter;
     final pictures = _pictures;
-    if (identical(pictures.screenFrame, painter.frame) && (_texture?.covering != true || _texture!.exactCovering)) {
+    if (identical(pictures.screenFrame, painter.frame) && (_texture?.covering != true || _texture!.exactCovering || _texture!.patch != null)) {
       _shownAt.add(_bench._nowUs());
     }
     final frame = pictures.screenFrame ?? painter.frame;

@@ -847,12 +847,21 @@ void main() {
   test('cells clip to the same fill as the whole tile', () {
     Set<(double, double)> corners(List<double> xy) => {for (var i = 0; i < xy.length; i += 2) (xy[i], xy[i + 1])};
     final ring = <double>[0, 0, 10, 0, 10, 10, 0, 10];
-    final spare = <double>[];
-    final clipped = clipPolygon([...ring], spare, const ui.Rect.fromLTRB(5, -1, 20, 4));
+    List<double> clip(ui.Rect rect) {
+      final points = InkPoints()..add(-7, -7);
+      for (var i = 0; i < ring.length; i += 2) {
+        points.add(ring[i], ring[i + 1]);
+      }
+      points.clip(2, rect);
+      expect((points[0], points[1]), (-7, -7));
+      return [for (var i = 2; i < points.length; i++) points[i]];
+    }
+
+    final clipped = clip(const ui.Rect.fromLTRB(5, -1, 20, 4));
     expect(clipped, hasLength(8));
     expect(corners(clipped), {(5.0, 0.0), (10.0, 0.0), (10.0, 4.0), (5.0, 4.0)});
-    expect(clipPolygon([...ring], spare, const ui.Rect.fromLTRB(20, 20, 30, 30)), isEmpty);
-    final around = clipPolygon([...ring], spare, const ui.Rect.fromLTRB(2, 2, 3, 3));
+    expect(clip(const ui.Rect.fromLTRB(20, 20, 30, 30)), isEmpty);
+    final around = clip(const ui.Rect.fromLTRB(2, 2, 3, 3));
     expect(around, hasLength(8));
     expect(corners(around), {(2.0, 2.0), (3.0, 2.0), (3.0, 3.0), (2.0, 3.0)},
         reason: 'a contour around the cell fills all of it');
