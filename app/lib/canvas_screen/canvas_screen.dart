@@ -222,62 +222,36 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   Future<void> _preparePick() async {
-    final snapshots = _snapshots = <WebPage, ui.Image?>{};
+    final snapshots = _snapshots = <WebPage, ui.Image?>{
+      for (final tab in _embeds.visibleTabs)
+        if (tab.page is! HelperPage) tab.page!: null,
+    };
     _frames.changed(FrameReason.tools);
-    try {
-      for (final page in _embeds.visibleTabs.map((tab) => tab.page!).toList()) {
-        if (page is HelperPage) continue;
-        final png = await page.systemPicture();
-        if (_snapshots != snapshots) return;
-        final image = png == null ? null : await decodeImageFromList(png);
-        if (_snapshots != snapshots) {
-          image?.dispose();
+    if (snapshots.isNotEmpty) {
+      await Future.wait(snapshots.keys.map((page) async {
+        try {
+          final png = await page.systemPicture();
+          if (png == null || _snapshots != snapshots || _prepared) return;
+          final image = await decodeImageFromList(png);
+          if (_snapshots != snapshots || _prepared) {
+            image.dispose();
+          } else {
+            snapshots[page] = image;
+          }
+        } catch (_) {
           return;
         }
-        snapshots[page] = image;
-      }
-      _prepared = true;
-      _frames.changed(FrameReason.tools);
-    } catch (_) {
-      if (_snapshots == snapshots) _pickFailed();
+      })).timeout(const Duration(milliseconds: 1500), onTimeout: () => []);
+      if (_snapshots != snapshots) return;
     }
+    _prepared = true;
+    _frames.changed(FrameReason.tools);
   }
 
   void _pickFailed() {
     if (!_picking) return;
     _finishPick(null);
     _host.toasts.show("Canvelis couldn't pick a colour here. Try again.");
-  }
-
-  List<Rect>? _unreadable() {
-    if (!_picking) return null;
-    final blocked = _host.input.drawing ? null : _checkLayers();
-    if (blocked == null) _frames.changed(FrameReason.tools);
-    return blocked;
-  }
-
-  List<Rect>? _checkLayers() {
-    final frame = _feed.visibleFrame;
-    if (frame == null || _host.pictures?.settled(frame) == false || !_embeds.readyToPick(frame)) return null;
-    final direct = _direct;
-    if (direct != null && direct.usedInLastPaint) {
-      final texture = direct.texture;
-      if (texture == null || !texture.opened || texture.outdated || texture.floatingFailure != null) return null;
-      if (!texture.covering && !texture.showsFloating) return null;
-    }
-    final blocked = <Rect>[];
-    final boundary = _content.currentContext!.findRenderObject();
-    for (final tab in _embeds.visibleTabs) {
-      final page = tab.page!;
-      if (page is HelperPage && page.picture.value != null) continue;
-      if (!_snapshots!.containsKey(page)) return null;
-      if (_snapshots![page] == null) {
-        final box = tab.viewKey.currentContext!.findRenderObject()! as RenderBox;
-        blocked.add(Rect.fromPoints(box.localToGlobal(Offset.zero, ancestor: boundary),
-            box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: boundary)));
-      }
-    }
-    return blocked;
   }
 
   void _finishPick(int? color) {
@@ -957,7 +931,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               images: _prepared ? _snapshots! : const {}, child: content,
             )),
           ))),
-          if (_picking) CanvasPicker(boundary: _content, unreadable: _prepared ? _unreadable : null,
+          if (_picking) CanvasPicker(boundary: _content, prepared: _prepared,
               finish: _finishPick, failed: _pickFailed),
         ]);
       }),

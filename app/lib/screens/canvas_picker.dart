@@ -9,10 +9,10 @@ import 'package:flutter/services.dart';
 import '../theme/brand.dart';
 
 class CanvasPicker extends StatefulWidget {
-  const CanvasPicker({super.key, required this.boundary, required this.unreadable, required this.finish, required this.failed});
+  const CanvasPicker({super.key, required this.boundary, required this.prepared, required this.finish, required this.failed});
 
   final GlobalKey boundary;
-  final List<Rect>? Function()? unreadable;
+  final bool prepared;
   final ValueChanged<int?> finish;
   final VoidCallback failed;
 
@@ -25,17 +25,15 @@ class _CanvasPickerState extends State<CanvasPicker> {
   final _focus = FocusNode();
   ui.Image? _image;
   ByteData? _pixels;
-  List<Rect> _blocked = const [];
   late double _ratio;
   int? _owner;
   Offset? _point;
   bool _done = false;
-  late final Timer _deadline;
+  Timer? _deadline;
 
   @override
   void initState() {
     super.initState();
-    _deadline = Timer(const Duration(milliseconds: 1500), _fail);
     _focus.requestFocus();
     _prepare();
   }
@@ -43,11 +41,12 @@ class _CanvasPickerState extends State<CanvasPicker> {
   @override
   void didUpdateWidget(CanvasPicker oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.unreadable == null) _prepare();
+    if (!oldWidget.prepared) _prepare();
   }
 
   void _prepare() {
-    if (widget.unreadable != null) {
+    if (widget.prepared) {
+      _deadline = Timer(const Duration(milliseconds: 1500), _fail);
       WidgetsBinding.instance.addPostFrameCallback((_) => _capture());
     }
   }
@@ -57,17 +56,14 @@ class _CanvasPickerState extends State<CanvasPicker> {
     ui.Image? image;
     try {
       final boundary = widget.boundary.currentContext?.findRenderObject();
-      final blocked = widget.unreadable!();
-      if (blocked == null) return _prepare();
       if (boundary is! RenderRepaintBoundary) return _fail();
-      _blocked = blocked;
       _ratio = MediaQuery.devicePixelRatioOf(context);
       image = await boundary.toImage(pixelRatio: _ratio);
       if (!mounted || _done) return;
       final bytes = await image.toByteData();
       if (!mounted || _done) return;
       if (bytes == null) return _fail();
-      _deadline.cancel();
+      _deadline?.cancel();
       setState(() {
         _image = image;
         _pixels = bytes;
@@ -85,7 +81,7 @@ class _CanvasPickerState extends State<CanvasPicker> {
   void _finish(int? color, {bool failed = false}) {
     if (_done) return;
     _done = true;
-    _deadline.cancel();
+    _deadline?.cancel();
     if (failed) {
       widget.failed();
     } else {
@@ -95,7 +91,8 @@ class _CanvasPickerState extends State<CanvasPicker> {
 
   @override
   void dispose() {
-    _deadline.cancel();
+    _deadline?.cancel();
+    _owner = null;
     _focus.dispose();
     _image?.dispose();
     super.dispose();
@@ -110,7 +107,7 @@ class _CanvasPickerState extends State<CanvasPicker> {
 
   int? _sample(Offset at) {
     final image = _image;
-    if (image == null || _blocked.any((rect) => rect.contains(at)) || !_overCanvas(at)) return null;
+    if (image == null || !_overCanvas(at)) return null;
     final x = (at.dx * _ratio).floor();
     final y = (at.dy * _ratio).floor();
     if (x < 0 || y < 0 || x >= image.width || y >= image.height) return null;
@@ -119,7 +116,7 @@ class _CanvasPickerState extends State<CanvasPicker> {
   }
 
   void _preview(PointerEvent event) {
-    if (_owner != null && event.pointer != _owner) return;
+    if (!mounted || _done || _owner != null && event.pointer != _owner) return;
     setState(() => _point = event.localPosition);
   }
 
@@ -156,9 +153,7 @@ class _CanvasPickerState extends State<CanvasPicker> {
               if (event.pointer != _owner) return;
               _owner = null;
               if (_image == null) return;
-              final at = event.localPosition;
-              final color = _sample(at);
-              _finish(color, failed: color == null && _overCanvas(at));
+              _finish(_sample(event.localPosition));
             },
             onPointerCancel: (event) {
               if (event.pointer == _owner) _finish(null);
