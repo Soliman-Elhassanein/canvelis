@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:canvelis/canvas/render/text_box.dart';
 import 'package:canvelis/canvas/render/text_marks.dart';
 import 'package:canvelis/screens/canvas_controls.dart' show SelectionActionBar;
+import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
@@ -162,6 +163,26 @@ void main() {
         await press(tester, Offset(area.left + area.width * across, area.top + area.height * down), times: 2);
         expect(field, findsOneWidget, reason: 'when selected, at $across, $down');
       }
+    });
+  }
+
+  for (final (name, tool, drawn) in [('pen', LogicalKeyboardKey.keyP, 2), ('shape', LogicalKeyboardKey.keyU, 0)]) {
+    testWidgets('a mouse double press with the $name starts typing and leaves no dot, a stylus draws', (tester) async {
+      await openCanvas(tester, settings: const DeviceSettings(penPopupShown: true));
+      await write(tester, 'A few more words here');
+      await press(tester, outside);
+      await press(tester, outside);
+      final box = onlyText(tester);
+      final at = Offset(box.rect[0] + 60, box.rect[1] + 15);
+      await key(tester, tool);
+      int count() => core.debugSessionStats().strokeCount.toInt();
+      final strokes = count();
+      await press(tester, at, times: 2, kind: PointerDeviceKind.stylus);
+      expect(field, findsNothing);
+      expect(count(), strokes + drawn);
+      await press(tester, at, times: 2);
+      expect(field, findsOneWidget);
+      expect(count(), strokes + drawn);
     });
   }
 

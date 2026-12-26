@@ -110,6 +110,9 @@ abstract class NotedEngine implements CanvasEngine {
   bool canUndo() => answer('canUndo()', (e) => e.canUndo(), query: true);
 
   @override
+  bool takeBackDot(double x, double y) => answer('takeBackDot($x, $y)', (e) => e.takeBackDot(x, y));
+
+  @override
   bool canRedo() => answer('canRedo()', (e) => e.canRedo(), query: true);
 
   @override

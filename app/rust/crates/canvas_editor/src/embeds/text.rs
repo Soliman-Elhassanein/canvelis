@@ -413,4 +413,24 @@ mod tests {
         assert_eq!(strokes.iter().filter(|s| s.color == 0xFF80_8080).count(), 2000);
         assert!(ink(&mut session) * 2 >= alone, "{alone}");
     }
+
+    #[test]
+    fn only_a_dot_at_the_press_is_taken_back() {
+        let mut session = session();
+        session.set_tool(crate::Tool::Draw);
+        let draw = |session: &mut Session, to: f64| {
+            session.pointer_down(1, 300.0, 200.0, None, 0);
+            if to > 0.0 { session.pointer_move(1, 300.0 + to, 200.0, None, 9_000); }
+            session.pointer_up(1, 20_000);
+        };
+        draw(&mut session, 40.0);
+        assert!(!session.take_back_dot([300.0, 200.0]));
+        draw(&mut session, 0.0);
+        assert!(!session.take_back_dot([320.0, 200.0]));
+        assert!(session.take_back_dot([301.0, 200.0]));
+        assert!(!session.can_redo());
+        assert!(!session.take_back_dot([301.0, 200.0]));
+        session.undo();
+        assert!(!session.can_undo());
+    }
 }
