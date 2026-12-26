@@ -760,7 +760,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     });
     final selection = frame.selection;
     if (selection != null) {
-      _paintSceneOutline(sceneCanvas, selection.outline, boundedRatio);
+      if (selectionChrome) _paintSceneOutline(sceneCanvas, selection.outline, boundedRatio);
       if (selection.pivot case [final px, final py] when selection.moved.length == 2) {
         sceneCanvas.save();
         sceneCanvas.translate(px + selection.moved[0], py + selection.moved[1]);
@@ -984,7 +984,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
       if (frame.selection case final selection?) {
         if (selectionChrome && selection.outline.length >= 4) {
-          _paintSelectionOutline(output, selection.outline);
+          paintSelectionOutline(output, selection.outline);
         }
         if (floating && !(direct && directFloating)) {
           _paintSyncFloating(output, frame, selection, ink, rough: rough);
@@ -1173,7 +1173,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       if (_hasFloatingInk(frame)) tiles.paintFloating();
     }
     if (frame.selection?.outline case final outline? when selectionChrome && outline.length >= 4) {
-      void paint(ui.Canvas canvas) => _paintSelectionOutline(canvas, outline);
+      void paint(ui.Canvas canvas) => paintSelectionOutline(canvas, outline);
       tiles?.leftToTexture == true ? _above.add(paint) : paint(ink);
     }
     _recordInkPath(
@@ -1559,7 +1559,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       final height = (bounds.bottom * ratio).ceil() - y;
       final rect = ui.Rect.fromLTWH(x / ratio, y / ratio, width / ratio, height / ratio);
       final recorder = ui.PictureRecorder();
-      _paintSelectionOutline(
+      paintSelectionOutline(
         ui.Canvas(recorder)
           ..scale(ratio)
           ..translate(-rect.left, -rect.top),
@@ -2015,7 +2015,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     return path..close();
   }
 
-  void _paintSelectionOutline(ui.Canvas canvas, Float32List outline) {
+  void paintSelectionOutline(ui.Canvas canvas, Float32List outline) {
     canvas.drawPath(_selectionOutline(outline), ui.Paint()..color = selectionColor.withValues(alpha: 0.05));
     _dashed(
       canvas,
