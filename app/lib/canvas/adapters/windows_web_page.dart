@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' show log;
 
 import 'package:flutter/services.dart';
 import 'package:webview_windows/webview_windows.dart';
 
 import 'local_store_io.dart';
+import 'web_blocking.dart';
 import 'web_page.dart';
 
 class WindowsWebPage extends WebPage {
@@ -16,6 +18,19 @@ class WindowsWebPage extends WebPage {
 
   final controller = WebviewController();
   bool _ready = false;
+  String? _script;
+  late final _blocking = PageBlocking(_configure, () => Uri.parse(currentAddress).host, reload);
+
+  Future<void> _configure(int mask, List<String> paused) async {
+    final source = await controller.configureBlocking(mask, paused);
+    if (disposed) return;
+    final old = _script;
+    if (old != null) await controller.removeScriptToExecuteOnDocumentCreated(old);
+    _script = null;
+    if (!disposed && source != null && source.isNotEmpty) {
+      _script = await controller.addScriptToExecuteOnDocumentCreated('$source(${jsonEncode(paused)})');
+    }
+  }
 
   bool get ready => _ready;
 
@@ -34,7 +49,6 @@ class WindowsWebPage extends WebPage {
       await controller.dispose();
       return;
     }
-    _ready = true;
     controller.url.listen((url) => follow(address: url));
     controller.historyChanged.listen((history) => follow(canGoBack: history.canGoBack, canGoForward: history.canGoForward));
     controller.loadingState.listen((state) {
@@ -48,6 +62,12 @@ class WindowsWebPage extends WebPage {
       if (error != WebErrorStatus.WebErrorStatusOperationCanceled) fail(WebTrouble.unreachable);
     });
     await controller.setPopupWindowPolicy(WebviewPopupWindowPolicy.sameWindow);
+    if (includesBlocking && !disposed) await _blocking.start();
+    if (disposed) {
+      await controller.dispose();
+      return;
+    }
+    _ready = true;
     go(address);
   }
 
@@ -96,6 +116,7 @@ class WindowsWebPage extends WebPage {
 
   @override
   void dispose() {
+    if (includesBlocking) _blocking.dispose();
     if (_ready) unawaited(controller.dispose());
     super.dispose();
   }
