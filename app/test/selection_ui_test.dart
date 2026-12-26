@@ -13,9 +13,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'package:canvelis/screens/canvas_dock.dart';
 
 import 'support/controller_sequences.dart';
+import 'support/pump.dart';
 import 'support/recording_engine.dart';
 
 List<(int, bool)> committedRuns(Size size) {
@@ -73,7 +75,7 @@ void main() {
 
   Future<void> drawAndSelect(WidgetTester tester, Offset from, Offset to) async {
     await path(tester, [from, Offset.lerp(from, to, 0.5)!, to]);
-    await tester.tap(find.byTooltip('Select'));
+    await tapDockTool(tester, 'Select');
     await tester.pump();
     final r = Rect.fromPoints(from, to).inflate(20);
     await path(tester, [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft, r.topLeft.translate(0, 1)]);
@@ -154,7 +156,7 @@ void main() {
         for (final y in [150.0, c.dy, size.height - 170]) {
           if (y != 150) {
             core.clearSelection();
-            await tester.tap(find.byTooltip('Pen'));
+            await tapDockTool(tester, 'Pen');
             await tester.pump();
           }
           final palette = tester.getRect(find.byKey(const ValueKey('floating-palette')));

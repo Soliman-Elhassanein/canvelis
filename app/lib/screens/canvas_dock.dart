@@ -55,7 +55,8 @@ class CanvasDock extends StatelessWidget {
   final Key? dockKey;
 
   static const holdDuration = Duration(milliseconds: 400);
-  static const length = 7 * 52.0 + 10 + 3 * 48 + 2 * 8;
+  static const _tipSize = 52.0;
+  static const length = 7 * _tipSize + 10 + 3 * 48 + 2 * 8;
 
   bool get _vertical => position == ToolPosition.left || position == ToolPosition.right;
 
@@ -70,8 +71,6 @@ class CanvasDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final neutral = t.dockChip;
-    final padding = MediaQuery.paddingOf(context);
-    final room = MediaQuery.sizeOf(context).width - padding.horizontal;
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
     final erasing = selectedTool == Tool.erasePart || selectedTool == Tool.eraseStroke;
     final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase stroke';
@@ -99,17 +98,13 @@ class CanvasDock extends StatelessWidget {
         'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, selectedTool == Tool.select),
       (Tool.text, DockToolKind.text, 'Text', 'Text', neutral, selectedTool == Tool.text),
     ];
-    final compact = !_vertical && room < (tools.length + 1) * 52 + 3 * 48 + 42;
-    final tipSize = compact ? 48.0 : 52.0;
-    final tipWidth = compact ? ((room - 34) / (tools.length + 3)).clamp(42.0, 48.0) : tipSize;
-    final items = <Widget>[
+    final tips = <_DockTip>[
       for (final (tool, kind, tooltip, label, chip, active) in tools)
         _DockTip(
           key: ValueKey('dock-tip-${kind == DockToolKind.erasePart || kind == DockToolKind.eraseStroke ? 'erase' : tool.name}'),
           kind: kind,
           chip: chip,
           active: active && !handSelected,
-          size: Size(tipWidth, tipSize),
           turns: kind.upright || tool == Tool.shape ? 0 : _turns,
           tooltip: tooltip,
           semanticLabel: active && !handSelected && (tool == Tool.draw || tool == Tool.highlight)
@@ -125,17 +120,18 @@ class CanvasDock extends StatelessWidget {
         kind: DockToolKind.hand,
         chip: neutral,
         active: handSelected,
-        size: Size(tipWidth, tipSize),
         turns: 0,
         tooltip: 'Hand',
         semanticLabel: 'Hand',
         onTap: onSelectHand,
       ),
+    ];
+    final actions = <Widget>[
       _vertical
           ? SizedBox(width: 30, child: Divider(height: 10, color: t.line))
           : SizedBox(height: 30, child: VerticalDivider(width: 10, color: t.line)),
-      _DockButton(icon: Icons.undo, tooltip: 'Undo', enabled: canUndo, width: tipWidth, onPressed: onUndo),
-      _DockButton(icon: Icons.redo, tooltip: 'Redo', enabled: canRedo, width: tipWidth, onPressed: onRedo),
+      _DockButton(icon: Icons.undo, tooltip: 'Undo', enabled: canUndo, onPressed: onUndo),
+      _DockButton(icon: Icons.redo, tooltip: 'Redo', enabled: canRedo, onPressed: onRedo),
       if (onMoreOptions != null)
         KeyedSubtree(
           key: moreOptionsAnchorKey,
@@ -144,7 +140,6 @@ class CanvasDock extends StatelessWidget {
             icon: _vertical ? Icons.more_vert : Icons.more_horiz,
             tooltip: 'More options',
             enabled: true,
-            width: tipWidth,
             selected: moreOptionsOpen,
             onPressed: onMoreOptions,
           ),
@@ -160,14 +155,154 @@ class CanvasDock extends StatelessWidget {
         borderRadius: BorderRadius.circular(22),
         side: BorderSide(color: t.line),
       ),
+      child: _DockStrip(vertical: _vertical, tips: tips, actions: actions),
+    );
+  }
+}
+
+class _DockStrip extends StatefulWidget {
+  const _DockStrip({required this.vertical, required this.tips, required this.actions});
+
+  final bool vertical;
+  final List<_DockTip> tips;
+  final List<Widget> actions;
+
+  int get selected => tips.indexWhere((tip) => tip.active);
+
+  @override
+  State<_DockStrip> createState() => _DockStripState();
+}
+
+class _DockStripState extends State<_DockStrip> {
+  final _scroll = ScrollController(keepScrollOffset: false);
+  bool _before = false;
+  bool _after = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_DockStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selected != oldWidget.selected) _revealSelected();
+  }
+
+  void _revealSelected() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.selected >= 0) _reveal(widget.selected);
+    });
+  }
+
+  void _reveal(int index) {
+    final position = _scroll.position;
+    const side = CanvasDock._tipSize;
+    final start = index * side;
+    final end = start + side - position.viewportDimension;
+    final target = position.pixels.clamp(math.min(start, end), start).toDouble();
+    if (target == position.pixels) {
+      if (position.isScrollingNotifier.value) position.jumpTo(target);
+    } else if (MediaQuery.disableAnimationsOf(context)) {
+      position.jumpTo(target);
+    } else {
+      position.animateTo(target, duration: const Duration(milliseconds: 160), curve: Curves.easeOutCubic);
+    }
+  }
+
+  void _edges(ScrollMetrics metrics) {
+    final before = metrics.extentBefore > 0;
+    final after = metrics.extentAfter > 0;
+    if (_before == before && _after == after) return;
+    setState(() {
+      _before = before;
+      _after = after;
+    });
+  }
+
+  void _wheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      final delta = event.scrollDelta;
+      _scroll.position.pointerScroll(delta.dy != 0 ? delta.dy : delta.dx);
+    });
+  }
+
+  Widget _fade(AlignmentGeometry edge) {
+    final color = BrandTokens.of(context).dock;
+    return Align(
+      alignment: edge,
+      child: DecoratedBox(
+        decoration: BoxDecoration(gradient: LinearGradient(
+          begin: edge,
+          end: -edge,
+          colors: [color, color.withValues(alpha: 0)],
+        )),
+        child: SizedBox(width: widget.vertical ? double.infinity : 18, height: widget.vertical ? 18 : double.infinity),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vertical = widget.vertical;
+    final axis = vertical ? Axis.vertical : Axis.horizontal;
+    final behavior = ScrollConfiguration.of(context);
+    final tools = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) {
+        _edges(notification.metrics);
+        _revealSelected();
+        return false;
+      },
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (notification) {
+          _edges(notification.metrics);
+          return false;
+        },
+        child: ScrollConfiguration(
+          behavior: behavior.copyWith(
+            scrollbars: false,
+            dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse},
+          ),
+          child: SingleChildScrollView(
+            controller: _scroll,
+            scrollDirection: axis,
+            child: Flex(direction: axis, mainAxisSize: MainAxisSize.min, children: [
+              for (final (i, tip) in widget.tips.indexed)
+                FocusableActionDetector(
+                  onFocusChange: (focused) {
+                    if (focused) _reveal(i);
+                  },
+                  actions: {
+                    ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
+                      tip.onTap();
+                      return null;
+                    }),
+                  },
+                  child: tip,
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerSignal: _wheel,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: _vertical || compact ? 4 : 8, vertical: _vertical ? 8 : 4),
-        child: _vertical
-            ? SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: items))
-            : SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(mainAxisSize: MainAxisSize.min, children: items),
-              ),
+        padding: EdgeInsets.symmetric(horizontal: vertical ? 4 : 8, vertical: vertical ? 8 : 4),
+        child: Flex(direction: axis, mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: Stack(children: [
+            tools,
+            if (_before || _after)
+              Positioned.fill(child: IgnorePointer(child: Stack(children: [
+                if (_before) _fade(vertical ? Alignment.topCenter : AlignmentDirectional.centerStart),
+                if (_after) _fade(vertical ? Alignment.bottomCenter : AlignmentDirectional.centerEnd),
+              ]))),
+          ])),
+          ...widget.actions,
+        ]),
       ),
     );
   }
@@ -185,7 +320,6 @@ class _DockTip extends StatelessWidget {
     required this.kind,
     required this.chip,
     required this.active,
-    required this.size,
     required this.turns,
     required this.tooltip,
     required this.semanticLabel,
@@ -196,7 +330,6 @@ class _DockTip extends StatelessWidget {
   final DockToolKind kind;
   final Color chip;
   final bool active;
-  final Size size;
   final int turns;
   final String tooltip;
   final String semanticLabel;
@@ -205,14 +338,19 @@ class _DockTip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tip = SizedBox.fromSize(
-      size: size,
+    void activate() {
+      if (active) context.findAncestorStateOfType<_DockStripState>()!._revealSelected();
+      onTap();
+    }
+
+    final tip = SizedBox.square(
+      dimension: CanvasDock._tipSize,
       child: Stack(alignment: Alignment.center, children: [
         AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOutCubic,
-          width: math.min(46, size.width),
-          height: math.min(46, size.width),
+          width: 46,
+          height: 46,
           decoration: BoxDecoration(color: active ? chip : chip.withValues(alpha: 0), shape: BoxShape.circle),
         ),
         RotatedBox(
@@ -227,6 +365,8 @@ class _DockTip extends StatelessWidget {
     return Semantics(
       button: true,
       selected: active,
+      onTap: activate,
+      onLongPress: onHold,
       label: semanticLabel,
       excludeSemantics: true,
       child: Tooltip(
@@ -236,7 +376,7 @@ class _DockTip extends StatelessWidget {
           gestures: {
             TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
               TapGestureRecognizer.new,
-              (r) => r.onTap = onTap,
+              (r) => r.onTap = activate,
             ),
             if (onHold != null)
               LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
@@ -257,7 +397,6 @@ class _DockButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.enabled,
-    required this.width,
     this.selected = false,
     this.onPressed,
   });
@@ -265,7 +404,6 @@ class _DockButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final bool enabled;
-  final double width;
   final bool selected;
   final VoidCallback? onPressed;
 
@@ -274,10 +412,8 @@ class _DockButton extends StatelessWidget {
     final t = BrandTokens.of(context);
     return IconButton(
       style: IconButton.styleFrom(
-        minimumSize: Size(math.min(width, 48), 48),
-        fixedSize: width < 48 ? Size(width, 48) : null,
+        minimumSize: const Size.square(48),
         padding: EdgeInsets.zero,
-        tapTargetSize: width < 48 ? MaterialTapTargetSize.shrinkWrap : null,
         backgroundColor: selected ? t.desk : null,
         side: selected ? BorderSide(color: t.ink) : null,
       ),
