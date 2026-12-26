@@ -24,6 +24,16 @@ abstract class WebPage extends ChangeNotifier {
   WebTrouble? _trouble;
   void Function(bool allowed)? _answer;
 
+  String? _current;
+  String get currentAddress => _current ?? _address;
+
+  @protected
+  void requested(String address) {
+    _current ??= _address;
+    _address = address;
+    follow(loading: true);
+  }
+
   String get address => _address;
   bool get loading => _loading;
   bool get canGoBack => _canGoBack;
@@ -56,7 +66,7 @@ abstract class WebPage extends ChangeNotifier {
 
   @protected
   void follow({String? address, bool? loading, bool? canGoBack, bool? canGoForward, bool? microphoneOn}) {
-    _address = address ?? _address;
+    if (address != null) _current = _address = address;
     _loading = loading ?? _loading;
     _canGoBack = canGoBack ?? _canGoBack;
     _canGoForward = canGoForward ?? _canGoForward;

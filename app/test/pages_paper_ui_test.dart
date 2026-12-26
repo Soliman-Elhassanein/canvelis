@@ -113,6 +113,13 @@ Future<void> _pumpFrames(WidgetTester tester, [int count = 4]) async {
   }
 }
 
+Future<void> _closeCanvas(WidgetTester tester) async {
+  final autosave = tester.widget<CanvasScreen>(find.byType(CanvasScreen)).autosave!;
+  await tester.runAsync(autosave.flush);
+  expect(autosave.dirty, isFalse);
+  await tester.pumpWidget(const SizedBox.shrink());
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
@@ -495,7 +502,7 @@ void main() {
     expect(info.defaultPaper.paperColor, 0xFF23262E);
     expect(info.defaultPaper.pattern, core.PaperPattern.grid);
 
-    await tester.pumpWidget(const SizedBox.shrink());
+    await _closeCanvas(tester);
     final reloaded = (await tester.runAsync(() => SettingsStore(directory: folders.settings.path).load()))!;
     await pumpApp(reloaded);
     await tester.tap(find.text('New canvas'));
@@ -506,7 +513,7 @@ void main() {
     expect(quickInfo.defaultPaper.paperColor, 0xFF23262E);
     expect(quickInfo.cover.builtInDesign, 4);
 
-    await tester.pumpWidget(const SizedBox.shrink());
+    await _closeCanvas(tester);
   }));
 
   testWidgets('Canvas options guard, Pages CRUD + Undo, Fit actions, bookmarks, and pull-below-last-page gesture',
@@ -809,7 +816,7 @@ void main() {
     await infPull.up();
     await _pumpFrames(tester);
 
-    await tester.pumpWidget(const SizedBox.shrink());
+    await _closeCanvas(tester);
   }));
 
   testWidgets('4-size layout verification across library, setup, paged canvas, options, and pages panel',
@@ -933,7 +940,7 @@ void main() {
       expect(find.byKey(const ValueKey('locked-structure-card')), findsNothing);
     }
 
-    await tester.pumpWidget(const SizedBox.shrink());
+    await _closeCanvas(tester);
     } finally {
       semantics.dispose();
     }
@@ -1030,6 +1037,6 @@ void main() {
       await _pumpFrames(tester);
     }
 
-    await tester.pumpWidget(const SizedBox.shrink());
+    await _closeCanvas(tester);
   }));
 }

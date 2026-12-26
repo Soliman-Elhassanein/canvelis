@@ -64,14 +64,23 @@ class _Page extends WebPage {
 
 class _Helper implements WebHelper {
   final said = <(String, Map<String, Object?>)>[];
+  late void Function(WebEvent event) hear;
+  var _next = 0;
 
   Iterable<Map<String, Object?>> told(String what) => [for (final (kind, values) in said) if (kind == what) values];
 
   @override
   int open(void Function(WebEvent event) hear, Map<String, Object?> page) {
+    this.hear = hear;
     said.add(('open', page));
-    return 1;
+    return ++_next;
   }
+
+  @override
+  Future<void> get idle => Future.value();
+
+  @override
+  void attach(int id, void Function(WebEvent event) hear) => throw UnsupportedError('Canvas pop-up');
 
   @override
   void tell(int id, String what, [Map<String, Object?> values = const {}]) => said.add((what, values));
@@ -112,6 +121,88 @@ void main() {
     }
     expect(webSite('https://www.example.com/a'), 'example.com');
     expect(webSite(webAddress('مثال.example')!), 'مثال.example');
+  });
+
+  test('only YouTube embed addresses get the app Referer', () {
+    for (final embed in [
+      'https://www.youtube.com/embed/dQw4w9WgXcQ',
+      'https://youtube.com/embed/dQw4w9WgXcQ?start=10#t=5',
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
+      'https://youtube-nocookie.com/embed/dQw4w9WgXcQ',
+      'HTTPS://WWW.YOUTUBE.COM/embed/dQw4w9WgXcQ',
+      'https://www.youtube.com:443/embed/dQw4w9WgXcQ',
+      'https://www.youtube.com/embed/?list=PL123',
+    ]) {
+      expect(webReferer(embed), 'https://com.canvelis.canvelis/', reason: embed);
+    }
+    for (final other in [
+      'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://www.youtube.com/embed',
+      'https://www.youtube.com/embedded/dQw4w9WgXcQ',
+      'https://www.youtube.com/embed/../watch?v=dQw4w9WgXcQ',
+      'https://www.youtube.com/embed/%2e%2e/watch?v=dQw4w9WgXcQ',
+      'https://www.youtube.com//embed/dQw4w9WgXcQ',
+      'https://youtube.com.example.org/embed/dQw4w9WgXcQ',
+      'https://www.youtube-nocookie.com.example.org/embed/dQw4w9WgXcQ',
+      'https://notyoutube.com/embed/dQw4w9WgXcQ',
+      'https://sub.youtube.com/embed/dQw4w9WgXcQ',
+      'https://www.youtube.com@example.org/embed/dQw4w9WgXcQ',
+      'https://user:pass@www.youtube.com/embed/dQw4w9WgXcQ',
+      'http://www.youtube.com/embed/dQw4w9WgXcQ',
+      'https://www.youtube.com:8443/embed/dQw4w9WgXcQ',
+      'https://example.com/embed/dQw4w9WgXcQ',
+      'https://www.youtube.com/?next=/embed/dQw4w9WgXcQ',
+      'https://www.youtube.com/#/embed/dQw4w9WgXcQ',
+      '',
+      'about:blank',
+      'javascript:alert(1)',
+    ]) {
+      expect(webReferer(other), isNull, reason: other);
+    }
+  });
+
+  test('HelperPage passes the app Referer only for YouTube embeds', () {
+    const referer = 'https://com.canvelis.canvelis/';
+    const embed = 'https://www.youtube.com/embed/dQw4w9WgXcQ';
+    final helper = _Helper();
+    final page = HelperPage(embed, helper: helper);
+    addTearDown(page.dispose);
+    page.resize(400, 300, 1);
+    expect(helper.told('open').last, containsPair('referer', referer));
+
+    helper.hear({'event': 'failed'});
+    page.reload();
+    expect(helper.told('go').last, {'url': embed, 'referer': referer});
+
+    helper.hear({'event': 'started'});
+    helper.hear({'event': 'crashed'});
+    page.reload();
+    expect(helper.told('go').last, {'url': embed, 'referer': referer});
+
+    helper.hear({'event': 'started'});
+    page.reload();
+    expect(helper.told('go').last, {'url': embed, 'referer': referer});
+
+    helper.hear({'event': 'broken', 'trouble': WebTrouble.crashed});
+    page.reload();
+    expect(helper.told('open').last, containsPair('referer', referer));
+
+    page.go('https://www.youtube-nocookie.com/embed/abc');
+    expect(helper.told('go').last, {'url': 'https://www.youtube-nocookie.com/embed/abc', 'referer': referer});
+
+    page.go('https://www.youtube.com/watch?v=abc');
+    expect(helper.told('go').last, isNot(contains('referer')));
+
+    final beforeReload = helper.told('go').length;
+    page.reload();
+    expect(helper.told('go'), hasLength(beforeReload));
+    expect(helper.told('reload'), hasLength(1));
+
+    final plainHelper = _Helper();
+    final plain = HelperPage('https://a.example/', helper: plainHelper);
+    addTearDown(plain.dispose);
+    plain.resize(400, 300, 1);
+    expect(plainHelper.told('open').last, isNot(contains('referer')));
   });
 
   group('a website window', () {
