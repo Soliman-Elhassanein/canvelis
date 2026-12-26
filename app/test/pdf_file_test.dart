@@ -56,6 +56,30 @@ void main() {
     }
   }
 
+  test('viewer raster leaves our note to the overlay and restores the PDF for other readers', () async {
+    final path = copy('reading');
+    const area = (page: 2, pageWidth: 440, pageHeight: 600, left: 0, top: 0, width: 440, height: 600);
+    const own = PdfNoteMark(id: 'canvelis-test', color: 0xFFC98A00, at: (x: .5, y: .5), text: 'Here');
+    await openPdf(path);
+    final blank = await renderPdf(path, area);
+    final foreign = AddPdfMark(2, _marks.last);
+    await changePdf(path, [foreign]);
+    final other = await renderPdf(path, area);
+    expect(other, isNot(equals(blank)));
+    const added = AddPdfMark(2, own);
+    await changePdf(path, [added]);
+    final both = await renderPdf(path, area);
+    expect(both, isNot(equals(other)));
+    expect(await renderPdf(path, area, overlayNotes: true), other);
+    expect(await renderPdf(path, area), both);
+    await savePdf(path, [foreign, added]);
+    await closePdf(path);
+    await openPdf(path);
+    addTearDown(() => closePdf(path));
+    expect((await readPdfMarks(path, [2])).single.map((mark) => mark.id), ['note', own.id]);
+    expect(await renderPdf(path, area), both);
+  });
+
   for (final MapEntry(key: name, value: password) in _saved.entries) {
     test('marks are added after the untouched bytes of $name.pdf', () {
       final path = copy(name);

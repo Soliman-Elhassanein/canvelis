@@ -122,6 +122,13 @@ class PdfPagesArea extends StatelessWidget {
       bindings: _keys,
       child: Focus(
         focusNode: reading.focus,
+        onKeyEvent: (_, event) {
+          if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape && reading.marking.notePointer != null) {
+            reading.marking.endNote(cancel: true);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
         child: Semantics(label: 'PDF pages', child: PdfPagesView(key: reading.viewKey, reading: reading, press: press, cursor: cursor, pen: pen)),
       ),
     );
