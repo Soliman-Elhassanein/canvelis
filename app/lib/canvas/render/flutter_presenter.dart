@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show listEquals, setEquals, visibleForT
 import 'package:flutter/material.dart' show Colors, IconData, Icons;
 import 'package:flutter/rendering.dart';
 
+import 'edge_slices.dart';
 import 'embed_images.dart';
 import 'frame_presenter.dart';
 import 'paper_painter.dart';
@@ -83,6 +84,9 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     DirectVelloTiles(:final texture) => texture?.patch,
     _ => null,
   };
+
+  final _edges = EdgeSlices();
+  Map<BigInt, bool> _edgesDark = const {};
 
   void _dropPatch() {
     _patchPicture?.dispose();
@@ -531,6 +535,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       if (_patchPicture != null && (_patch == null || frame.changed != null || _lastChangedMeshTiles != 0)) {
         _dropPatch();
       }
+      if (frame.changed != null) _edges.clear();
       if (pieces != null && pieces.any((piece) => piece.changedMesh != null)) {
         _pieces = [
           for (final piece in pieces)
@@ -1394,19 +1399,49 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
       }
       canvas.drawPicture(_patchPicture!);
     }
-    if (kept == null) return patch != null;
-    final sheets = _sheetsOf(frame);
-    var rendered = patch != null;
-    for (final edge in [
-      ui.Rect.fromLTRB(0, 0, viewport.width, kept.top),
-      ui.Rect.fromLTRB(0, kept.bottom, viewport.width, viewport.height),
-      ui.Rect.fromLTRB(0, kept.top, kept.left, kept.bottom),
-      ui.Rect.fromLTRB(kept.right, kept.top, viewport.width, kept.bottom),
-    ]) {
-      if (!edge.isEmpty) rendered |= _paintSheets(canvas, frame, edge, sheets, ratio);
+    if (kept == null) {
+      _edges.clear();
+      return patch != null;
     }
-    return rendered;
+    final dark = _darkPages(frame);
+    if (dark.entries.any((page) => _edgesDark[page.key] == !page.value)) _edges.clear();
+    _edgesDark = dark;
+    List<_Sheet>? sheets;
+    final rendered = _edges.paint(
+      canvas,
+      mark: frame.mark,
+      kept: kept,
+      viewport: viewport,
+      ratio: ratio,
+      look: (viewport, ratio, overlap),
+      draw: (canvas, part, nudge) => _paintSheets(canvas, frame, part, sheets ??= _nudged(_sheetsOf(frame), nudge), ratio),
+    );
+    if (_missesInk(frame)) _edges.clear();
+    return rendered || patch != null;
   }
+
+  static Map<BigInt, bool> _darkPages(FrameOut frame) => {
+    if (frame.infinitePaper case final paper?) BigInt.zero: isDarkPaper(paper.paperColor),
+    for (final page in frame.pages) page.pageId: isDarkPaper(page.paper.paperColor),
+  };
+
+  bool _missesInk(FrameOut frame) =>
+      frame.tiles.any((tile) => !_pictures.containsKey(tile.id)) ||
+      frame.pages.any((page) => page.tiles.any((tile) => !_pictures.containsKey(tile.id)));
+
+  static List<_Sheet> _nudged(List<_Sheet> sheets, ui.Offset by) => by == ui.Offset.zero
+      ? sheets
+      : [
+          for (final (:page, :dark, :inks) in sheets)
+            (
+              page: page?.shift(by),
+              dark: dark,
+              inks: [
+                for (final (t, ink) in inks)
+                  (core.Transform(scale: t.scale, translateX: t.translateX + by.dx, translateY: t.translateY + by.dy), ink),
+              ],
+            ),
+        ];
 
   bool _paintSheets(ui.Canvas canvas, FrameOut frame, ui.Rect part, List<_Sheet> sheets, double ratio) {
     var rendered = false;
@@ -1445,6 +1480,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     final strip = ui.Canvas(recorder);
     try {
       for (final (t, picture) in inks) {
+        if (!_placedBox((t, picture)).inflate(1).overlaps(part)) continue;
         if (picture.inkFor(overlap, dark) case final content?) ink.add(strip, content, _placed(t, _still));
       }
       ink.flush(strip);
@@ -2008,6 +2044,7 @@ class TilePictures implements FramePresenter, ScreenFramePresenter, ScreenStyle,
     vello?.onRetainedLost = null;
     _dropPatch();
     _raised.dispose();
+    _edges.clear();
     vello?.dispose();
     composer?.dispose();
     _outlineImage?.image.dispose();
