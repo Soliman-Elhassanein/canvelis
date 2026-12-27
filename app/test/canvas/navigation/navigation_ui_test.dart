@@ -17,8 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 
-import 'support/pump.dart';
-import 'support/settings.dart';
+import '../../support/pump.dart';
+import '../../support/settings.dart';
 
 class _RecordingSink implements InputSink {
   int draws = 0;
