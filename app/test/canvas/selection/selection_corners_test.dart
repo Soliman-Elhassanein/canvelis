@@ -18,7 +18,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pump.dart';
+import '../../support/pump.dart';
 
 const _desktop = Size(1440, 900);
 final _shape = find.byKey(const ValueKey('selection-lowerRight'));
