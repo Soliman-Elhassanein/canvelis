@@ -117,12 +117,12 @@ void main() {
     await RustLib.init();
     await loadTextFonts();
   });
-  late TilePictures presenter;
+  late FlutterPresenter presenter;
   late _Photos photos;
   setUp(() {
     newCanvas();
     photos = _Photos();
-    presenter = TilePictures(embeds: photos)..viewport = size;
+    presenter = FlutterPresenter(embeds: photos)..viewport = size;
   });
   tearDown(() {
     presenter.dispose();
@@ -357,7 +357,7 @@ void main() {
       addedAfter: 0,
     );
     final held = _HeldTexture({BigInt.from(1): const ui.Color(0xff2040c0)}, [addedMarker]);
-    final live = TilePictures(embeds: photos, vello: held)
+    final live = FlutterPresenter(embeds: photos, vello: held)
       ..viewport = size
       ..overlap = HighlighterOverlap.blend;
     final frame = infinite([old, addedMarker], images: [card(from: 1, alpha: false)], paper: dark);
@@ -400,7 +400,7 @@ void main() {
     final old = stroke(1, 0xff2040c0), first = adding(0xff409020, 0), second = adding(0xff802060, 1);
     final added = [first];
     final held = _HeldTexture({BigInt.from(1): const ui.Color(0xff2040c0)}, added);
-    final live = TilePictures(embeds: photos, vello: held)..viewport = size;
+    final live = FlutterPresenter(embeds: photos, vello: held)..viewport = size;
     late ui.Canvas c;
     late ui.PictureRecorder r;
     for (final next in [first, second]) {

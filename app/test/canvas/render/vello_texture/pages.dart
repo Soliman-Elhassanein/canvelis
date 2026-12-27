@@ -9,7 +9,7 @@ extension _PagesCases on _TextureCases {
           spacingMm: 8, marginEnabled: false, marginMm: 25, lineColor: 0xff3a4150, imageCoverFit: true);
       late EmbedImages images;
       late VelloTexture texture;
-      late TilePictures presenter, painter;
+      late FlutterPresenter presenter, painter;
 
       setUp(() async {
         final recorder = ui.PictureRecorder();
@@ -18,8 +18,8 @@ extension _PagesCases on _TextureCases {
         images = EmbedImages((_) => png.buffer.asUint8List());
         texture = await opened()
           ..viewport = size;
-        presenter = TilePictures(embeds: images, vello: DirectVelloTiles(Frames())..texture = texture)..viewport = size;
-        painter = TilePictures(embeds: images)..viewport = size;
+        presenter = FlutterPresenter(embeds: images, vello: DirectVelloTiles(Frames())..texture = texture)..viewport = size;
+        painter = FlutterPresenter(embeds: images)..viewport = size;
       });
 
       tearDown(() {
@@ -89,7 +89,7 @@ extension _PagesCases on _TextureCases {
         }
       }
 
-      Future<ByteData> screen(TilePictures from, FrameOut frame, {Set<int> live = const {}}) async {
+      Future<ByteData> screen(FlutterPresenter from, FrameOut frame, {Set<int> live = const {}}) async {
         final recorder = ui.PictureRecorder();
         final canvas = ui.Canvas(recorder)..clipRect(ui.Offset.zero & size);
         from.vello == null ? from.paintExportScreen(canvas, frame, pixelRatio: 1) : from.paint(canvas, frame, pixelRatio: 1);
@@ -429,7 +429,7 @@ extension _PagesCases on _TextureCases {
         const view = ui.Size(800, 600);
         final sheets = await opened()
           ..viewport = view;
-        final shown = TilePictures(vello: DirectVelloTiles(Frames())..texture = sheets,
+        final shown = FlutterPresenter(vello: DirectVelloTiles(Frames())..texture = sheets,
             onRetainedAcks: (acks) => rust.acknowledgeRetainedTiles(acks: acks))..viewport = view;
         addTearDown(shown.dispose);
         rust.loadScene(seed: BigInt.zero, strokes: 0);

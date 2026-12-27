@@ -19,7 +19,7 @@ List<StyleRun> _run(int color, {bool highlighter = false}) => [
 FrameOut _frame(List<VisibleTile> tiles, {SelectionOut? selection, PaperSpecOut? paper}) =>
     infiniteFrame(tiles, selection: selection, paper: paper, marked: false);
 
-Future<int> _pixel(TilePictures presenter, FrameOut frame, int x, int y) => pixelAt(presenter, frame, x, y, size: _size);
+Future<int> _pixel(FlutterPresenter presenter, FrameOut frame, int x, int y) => pixelAt(presenter, frame, x, y, size: _size);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -44,7 +44,7 @@ void main() {
       clonedFrom: srcId,
     );
 
-    final legacy = TilePictures()..viewport = _size;
+    final legacy = FlutterPresenter()..viewport = _size;
     addTearDown(legacy.dispose);
     legacy.update(_frame([srcTile]));
     legacy.update(_frame([
@@ -53,7 +53,7 @@ void main() {
     ]));
     expect(legacy.debugClonedReused, 0);
 
-    final optIn = TilePictures(onRetainedAcks: (_) {})..viewport = _size;
+    final optIn = FlutterPresenter(onRetainedAcks: (_) {})..viewport = _size;
     addTearDown(optIn.dispose);
     optIn.update(_frame([srcTile]));
     optIn.overlap = HighlighterOverlap.darken;
@@ -89,7 +89,7 @@ void main() {
   test('duplicate-of-duplicate, source edit/reload, highlighter order, lifted subset, relieve, and dispose stay exact', () async {
     final fallback = VelloTiles(Frames(), preferGpu: false);
     final ackLog = <List<RetainedTileAck>>[];
-    final presenter = TilePictures(vello: fallback, onRetainedAcks: ackLog.add)..viewport = _size;
+    final presenter = FlutterPresenter(vello: fallback, onRetainedAcks: ackLog.add)..viewport = _size;
 
     final t0 = BigInt.from(1);
     final t1 = BigInt.from(2);
@@ -115,7 +115,7 @@ void main() {
       ),
     ]);
     presenter.update(f0);
-    expect(presenter.debugPicturesRecorded, 2);
+    expect(presenter.debugMeshUpdates, 2);
 
     final f1 = _frame([
       VisibleTile(id: t0, transform: unmoved, bounds: Float32List.fromList([10, 10, 30, 30]), contentGeneration: BigInt.from(1)),

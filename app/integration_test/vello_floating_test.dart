@@ -45,7 +45,7 @@ void main() {
         await tester.pumpWidget(appAt(size));
         await tester.pump();
         CanvasPainter painter() => canvasPainter(tester);
-        final pictures = painter().presenter as TilePictures;
+        final pictures = painter().presenter as FlutterPresenter;
         final VelloComposer composer = pictures.composer!;
         final ratio = pictures.pixelRatio;
         final where = 'at ${size.width.toInt()}';

@@ -101,7 +101,7 @@ class RendererPolicy {
     );
   }
 
-  TilePictures createPresenter({
+  FlutterPresenter createPresenter({
     required FrameOwner frames,
     EmbedImages? embeds,
     void Function(List<RetainedTileAck>)? onRetainedAcks,
@@ -113,13 +113,14 @@ class RendererPolicy {
         : (DirectVelloTiles(frames, fallback: readback)
           ..texture = VelloTexture(frames: frames, mode: directMode, memory: memory));
     final composer = composeEnabled ? VelloComposer(frames, preferGpu: composePreferGpu, memory: memory) : null;
-    return TilePictures(
+    return FlutterPresenter(
       embeds: embeds,
       vello: tiles,
       composer: composer,
       screenUpload: ScreenUpload(
         composer?.compositor ?? const BridgeCompositor(preferGpu: false),
         frames: frames,
+        memory: memory,
       ),
       onRetainedAcks: onRetainedAcks,
     );

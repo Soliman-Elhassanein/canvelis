@@ -46,7 +46,7 @@ class _Page extends WebPage {
   void wake() {}
 }
 
-class _PickPresenter extends TilePictures {
+class _PickPresenter extends FlutterPresenter {
   _PickPresenter({required this.damaged});
 
   final bool damaged;

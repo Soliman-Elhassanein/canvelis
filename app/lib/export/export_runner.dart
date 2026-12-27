@@ -103,7 +103,7 @@ Future<Uint8List> screenPng(
   HighlighterOverlap? overlap,
   ui.Color? deskColor,
 }) async {
-  if (presenter is! TilePictures) {
+  if (presenter is! FlutterPresenter) {
     return _encodeScreen(viewport, (canvas) => presenter.paint(canvas, frame, selectionChrome: false));
   }
   final isolated = presenter.createExportPresenter();
