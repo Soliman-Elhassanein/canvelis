@@ -88,6 +88,8 @@ void main() {
     expect(core.canUndo(), isFalse);
 
     await tester.tap(find.byTooltip('Back'));
+    await pumpUntilFound(tester, find.text('Recent'));
+    await tester.tap(find.text('Recent'));
     await pumpUntilFound(tester, _recent(find.byKey(const ValueKey('tile-page-badge'))));
     expect(_recent(find.byKey(const ValueKey('tile-page-badge'))), findsOneWidget);
 
@@ -107,9 +109,13 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('setup-size-dropdown')));
     await settle(tester);
-    await tester.tap(find.text('A3 (297 × 420 mm)').last);
+    expect(find.text('297 × 420 mm'), findsOneWidget);
+    await tester.tap(find.text('A3'));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('setup-orient-landscape')));
+    await settle(tester);
+    await tester.ensureVisible(find.byTooltip('Paper color'));
+    await tester.tap(find.byTooltip('Paper color'));
     await settle(tester);
     await tester.tap(find.bySemanticsLabel('Paper color Dark charcoal'));
     await settle(tester);
@@ -147,6 +153,8 @@ void main() {
     expect(core.canUndo(), isTrue);
 
     await tester.tap(find.byTooltip('Back'));
+    await pumpUntilFound(tester, find.text('Recent'));
+    await tester.tap(find.text('Recent'));
     await pumpUntilFound(tester, _recent(find.text('Studio Notes')));
     await settle(tester);
     await tester.tap(_recent(find.text('Studio Notes')));
@@ -386,6 +394,8 @@ void main() {
     expect(inPattern.fineAlpha, inInclusiveRange(0.0, 1.0));
 
     await tester.tap(find.byTooltip('Back'));
+    await pumpUntilFound(tester, find.text('Recent'));
+    await tester.tap(find.text('Recent'));
     await pumpUntilFound(tester, _recent(find.byKey(const ValueKey('tile-infinite-badge'))));
     expect(_recent(find.byKey(const ValueKey('tile-infinite-badge'))), findsOneWidget);
 
@@ -407,6 +417,8 @@ void main() {
       tester.view.physicalSize = size;
       await settle(tester);
       expect(tester.takeException(), isNull, reason: 'Canvas at $size');
+      await tester.ensureVisible(find.byTooltip('Hand'));
+      await tester.pump();
       final hand = find.byTooltip('Hand').hitTestable();
       expect(hand, findsOneWidget, reason: 'Hand is reachable at $size');
       await tester.tap(hand);

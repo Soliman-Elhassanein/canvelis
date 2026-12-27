@@ -839,13 +839,6 @@ void _floating(IntegrationTestWidgetsFlutterBinding binding) {
       }
     }
 
-    Future<void> view(String item) async {
-      await tester.tap(find.byTooltip('View'));
-      await frames(20);
-      await tester.tap(find.text(item).last);
-      await frames(30);
-    }
-
     final clock = Stopwatch()..start();
     var round = 0;
     while (clock.elapsed < const Duration(seconds: 60)) {
@@ -869,10 +862,18 @@ void _floating(IntegrationTestWidgetsFlutterBinding binding) {
       await a.up();
       await b.up();
       await frames();
-      await view('Zoom in');
-      await view('Zoom out');
-      await view('Home');
-      await view('Fit everything');
+      for (final dy in [-240.0, 240.0]) {
+        await tester.sendEventToBinding(PointerScrollEvent(position: const Offset(550, 450), scrollDelta: Offset(0, dy)));
+        await frames(30);
+      }
+      await tester.tap(find.byKey(const ValueKey('header-bookmarks')));
+      await frames(20);
+      await tester.tap(find.text('Home'));
+      await frames(30);
+      await tester.tap(find.byKey(const ValueKey('gauge-menu')));
+      await frames(20);
+      await tester.tap(find.text('Fit everything'));
+      await frames(30);
       await tester.sendKeyEvent(LogicalKeyboardKey.pageDown, physicalKey: PhysicalKeyboardKey.pageDown);
       await frames(20);
       await tester.sendKeyEvent(round.isEven ? LogicalKeyboardKey.pageUp : LogicalKeyboardKey.pageDown,

@@ -12,7 +12,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
-import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/instant_dropdown.dart';
 
 import '../test/support/app_folders.dart';
@@ -25,7 +24,7 @@ void main() {
   final folders = useAppFolders();
 
   testWidgets(
-      'minimap navigation, Previous view, bookmarks, Fit all, Options, locks, and 4 sizes work in Linux app',
+      'minimap navigation, Previous view, bookmarks, Fit all, Options, locks, and 5 sizes work in Linux app',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1180, 820);
@@ -129,6 +128,8 @@ void main() {
 
     await tester.tap(find.byTooltip('Back'));
     await pumpUntilGone(tester, find.byType(CanvasScreen));
+    await pumpUntilFound(tester, find.text('Recent'));
+    await tester.tap(find.text('Recent'));
     final recentCanvas = find.descendant(
       of: find.byKey(const ValueKey('desk-recent-row')),
       matching: find.text('Studio notes'),
@@ -171,17 +172,24 @@ void main() {
     await pumpUntilGone(tester, find.byKey(const ValueKey('inspector')));
 
     expect(find.text('View locked'), findsOneWidget);
-    expect(tester.widgetList<IconButton>(find.descendant(
-      of: find.byType(DepthGauge), matching: find.byType(IconButton),
-    )).singleWhere((button) => button.tooltip == 'Zoom in').onPressed, isNull);
+    final lockedZoom = core.zoomReadout();
+    Future<void> zoom() async {
+      await tester.sendEventToBinding(const PointerScrollEvent(position: Offset(400, 400), scrollDelta: Offset(0, -240)));
+      await settle(tester);
+    }
+    await zoom();
+    expect(core.zoomReadout(), lockedZoom);
     await tester.tap(find.text('Unlock'));
     await pumpUntilGone(tester, find.byKey(const ValueKey('view-lock-pill')));
+    await zoom();
+    expect(core.zoomReadout(), isNot(lockedZoom));
 
     for (final size in const [
       Size(375, 740),
       Size(820, 1180),
       Size(1180, 820),
       Size(1440, 900),
+      Size(1600, 1000),
     ]) {
       tester.view.physicalSize = size;
       await settle(tester);
@@ -189,7 +197,7 @@ void main() {
 
       final dockRect = tester.getRect(find.byType(CanvasDock));
       final options = tester.getRect(find.byTooltip('More'));
-      expect(dockRect.top, size.width < 1000 ? options.bottom + 8 : options.top, reason: 'Top dock place at $size');
+      expect(dockRect.top, size.width < 1600 ? options.bottom + 8 : options.top, reason: 'Top dock place at $size');
       expect(find.byTooltip('Pen').hitTestable(), findsOneWidget, reason: 'Pen at $size');
       final mmCardRect = tester.getRect(find.byKey(const ValueKey('minimap-card')));
       expect(mmCardRect.overlaps(dockRect), isFalse, reason: 'Overlap at $size');
@@ -247,12 +255,8 @@ void main() {
     expect(tester.widget<InstantDropdown<ZoomGaugePosition>>(gaugeSetting).items
         .singleWhere((item) => item.value == ZoomGaugePosition.right).enabled, isFalse);
     await choose(gaugeSetting, 'Off');
-    final hideSetting = find.text('Keep Back and Settings hidden');
-    await tester.ensureVisible(hideSetting);
-    await tester.tap(hideSetting);
-    await settle(tester);
-    await tester.tap(find.byTooltip('Close'));
-    await settle(tester);
+    await choose(find.byKey(const ValueKey('Layout')), 'Auto-hide');
+    await pumpUntilGone(tester, find.byKey(const ValueKey('inspector')));
 
     final display = await store.load();
     expect(display.minimapVisible, isTrue);
@@ -268,17 +272,15 @@ void main() {
     final back = find.byTooltip('Back').hitTestable();
     expect(more, findsOneWidget);
     expect(back, findsOneWidget);
-    final backCenter = tester.getCenter(back);
-    final moreCenter = tester.getCenter(more);
     await drawStroke(tester, const Offset(480, 320), const Offset(700, 320));
     await settle(tester);
     expect(more, findsNothing);
     expect(back, findsNothing);
-    await tester.tapAt(moreCenter);
+    await tester.tap(find.bySemanticsLabel('Show Canvas settings'));
     await settle(tester);
     expect(more, findsOneWidget);
     expect(back, findsNothing);
-    await tester.tapAt(backCenter);
+    await tester.tap(find.bySemanticsLabel('Show Back'));
     await settle(tester);
     expect(back, findsOneWidget);
     expect(tester.takeException(), isNull);

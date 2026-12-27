@@ -89,6 +89,7 @@ void main() {
     'zoom and reopening', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1000, 800);
+    tester.view.padding = FakeViewPadding.zero;
     addTearDown(tester.view.reset);
     addTearDown(() {
       core.setPenStyle(color: 0xFF202020, widthPx: 3);
@@ -201,10 +202,10 @@ void main() {
       expect(canvas.contains(moved.center), isTrue);
       expect(core.canUndo(), isFalse);
       expect(core.navigationRevision(), navigation);
-      await tester.tap(find.byTooltip('Hand'));
+      await tapDockTool(tester, 'Hand');
       await tester.pump();
       expect(palette, findsNothing);
-      await tester.tap(find.byTooltip('Pen'));
+      await tapDockTool(tester, 'Pen');
       await tester.pump();
       expect(palette, findsOneWidget);
       await stroke(tester, canvas.center - const Offset(80, -60), canvas.center + const Offset(80, 100));
