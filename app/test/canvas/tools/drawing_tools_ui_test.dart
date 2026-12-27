@@ -88,10 +88,10 @@ void main() {
     await open(tester, desktop, settings);
     await tester.tap(find.byTooltip('Pen'));
     await tester.pump();
-    for (final sample in ['Ballpoint', 'Fountain', 'Ballpoint']) {
+    for (final sample in ['Ballpoint', 'Dashed', 'Fountain', 'Ballpoint']) {
       await tester.tap(find.text(sample));
       await tester.pump();
-      if (sample == 'Fountain') {
+      if (sample == 'Fountain' || sample == 'Dashed') {
         expect(find.text('3 px'), findsOneWidget);
         expect(find.text('Dark ink'), findsOneWidget);
       } else if (saved.penWidth == 3) {

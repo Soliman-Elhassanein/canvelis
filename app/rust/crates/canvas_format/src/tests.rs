@@ -18,7 +18,7 @@ fn sample() -> (Vec<DocumentTile>, Camera) {
         Point { x: 10.5, y: -3.25, width: 2.0 },
     ]
     .into();
-    let highlight = StrokeStyle { kind: BrushKind::Highlight, color: 0xFF38_BDF8 };
+    let highlight = StrokeStyle { dash: None, kind: BrushKind::Highlight, color: 0xFF38_BDF8 };
     let tiles = vec![DocumentTile {
         origin,
         order: OrderKey::default(),

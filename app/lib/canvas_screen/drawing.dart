@@ -102,14 +102,14 @@ class CanvasDrawing {
   void _applyBrushes() {
     final settings = _host.settings;
     _host.controller.applyBrushes(
-      ballpoint: settings.penKind == PenKind.ballpoint,
+      kind: settings.penKind,
       pen: (color: settings.penColor, widthPx: settings.penWidth),
       highlighter: (color: settings.highlighterColor, widthPx: settings.highlighterWidth),
     );
   }
 
   bool get _nativeInkDrawsBrush => !handSelected && tool == Tool.draw &&
-      switch (_host.settings.penKind) { PenKind.fountain || PenKind.ballpoint => false } &&
+      switch (_host.settings.penKind) { PenKind.fountain || PenKind.ballpoint || PenKind.dashed => false } &&
       (_uiScale - defaultUiScale).abs() < 1e-4 &&
       _host.settings.penColor == DrawingPresets.pen.defaultColor &&
       _host.settings.penWidth == DrawingPresets.pen.defaultWidth;
@@ -155,7 +155,7 @@ class CanvasDrawing {
 
   void activate(Tool? tool) {
     toolChanging();
-    if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app);
+    if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app, dashed: _host.settings.shapeDashed);
     _host.controller.activateTool(tool?.app);
     _tools
       ..clear()

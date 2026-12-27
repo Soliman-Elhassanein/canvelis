@@ -121,6 +121,20 @@ impl Mesh {
         }
     }
 
+    pub fn append_ink(&mut self, points: &[Point], offset: [f32; 2], dash: Option<crate::dash::Dash>, outlines_only: bool) {
+        if let Some(dash) = dash {
+            dash.runs(points, |run| {
+                let normals = normals(run);
+                if !outlines_only { self.append_triangles(run, &normals, offset); }
+                self.append_curve_outline(run, &normals, offset);
+            });
+        } else if outlines_only {
+            self.append_outline(points, offset);
+        } else {
+            self.append_points(points, offset);
+        }
+    }
+
     pub fn append_points(&mut self, points: &[Point], offset: [f32; 2]) {
         let curve = curved(points);
         let normals = normals(&curve);
@@ -443,7 +457,7 @@ fn union_point_bounds(bounds: &mut [f32; 4], p: Point, offset: [f32; 2]) {
     bounds[3] = bounds[3].max(p.y + p.width / 2.0 + offset[1]);
 }
 
-fn curved(points: &[Point]) -> Vec<Point> {
+pub(crate) fn curved(points: &[Point]) -> Vec<Point> {
     let unique = dedup_points(points);
     if unique.len() < 3 {
         return unique;

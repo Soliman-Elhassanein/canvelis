@@ -17,14 +17,15 @@ pub enum BrushKind {
     Highlight,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StrokeStyle {
+    pub dash: Option<crate::dash::Dash>,
     pub kind: BrushKind,
     pub color: u32,
 }
 
 impl StrokeStyle {
-    pub const DEFAULT_PEN: Self = Self { kind: BrushKind::Pen, color: DEFAULT_PEN_COLOR };
+    pub const DEFAULT_PEN: Self = Self { dash: None, kind: BrushKind::Pen, color: DEFAULT_PEN_COLOR };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,7 +36,7 @@ pub struct Point {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PenKind { Pressure, Fountain, Ballpoint }
+pub enum PenKind { Pressure, Fountain, Ballpoint, Dashed }
 
 pub const MAX_SMOOTHING: usize = 8;
 
@@ -71,6 +72,7 @@ impl Stroke {
 
     pub fn with_pen(mut self, kind: PenKind) -> Self {
         self.kind = kind;
+        self.style.dash = (kind == PenKind::Dashed).then(Default::default);
         self.fountain = (kind == PenKind::Fountain).then(Box::default);
         self
     }
@@ -98,6 +100,15 @@ impl Stroke {
 
     pub fn redraw(&mut self, figure: Option<&Figure>) {
         self.points = figure.map(|figure| figure.points(self.base_width, self.px_per_unit)).unwrap_or_default();
+        if let Some(dash) = &mut self.style.dash {
+            dash.solid_from = match figure {
+                Some(Figure::Arrow(_, tip)) => {
+                    let [x, y] = tip.map(|v| (v / self.px_per_unit) as f32);
+                    self.points.iter().position(|p| p.x == x && p.y == y).map(|i| i as u32)
+                }
+                _ => None,
+            };
+        }
         self.finish();
     }
 
@@ -125,7 +136,7 @@ impl Stroke {
                 nib.merge(x, y, &mut self.raw);
                 nib.width(xy, t_us, pressure.unwrap_or(1.0), self.base_width, floor)
             }
-            None if self.kind == PenKind::Ballpoint => self.base_width,
+            None if matches!(self.kind, PenKind::Ballpoint | PenKind::Dashed) => self.base_width,
             None => self.base_width * pressure.unwrap_or(1.0),
         };
         let point = Point { x, y, width };
@@ -165,9 +176,9 @@ impl Stroke {
         if let Some(predicted) = prediction_us.and_then(|us| self.prediction(us)) {
             let mut points = self.points.clone();
             points.push(predicted);
-            target.append_points(&points, [0.0; 2]);
+            target.append_ink(&points, [0.0; 2], self.style.dash, false);
         } else {
-            target.append_points(&self.points, [0.0; 2]);
+            target.append_ink(&self.points, [0.0; 2], self.style.dash, false);
         }
     }
 }
@@ -463,7 +474,7 @@ mod tests {
 
     #[test]
     fn highlighter_ignores_pressure_and_keeps_its_full_width() {
-        let style = StrokeStyle { kind: BrushKind::Highlight, color: DEFAULT_HIGHLIGHTER_COLOR };
+        let style = StrokeStyle { dash: None, kind: BrushKind::Highlight, color: DEFAULT_HIGHLIGHTER_COLOR };
         let mut stroke = Stroke::new(CanvasPos::default(), 20.0, 1.0).styled(style);
         stroke.push(0.0, 0.0, Some(0.1), 0);
         stroke.push(10.0, 0.0, Some(0.5), 10);

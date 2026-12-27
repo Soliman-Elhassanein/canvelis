@@ -20,11 +20,11 @@ abstract interface class CanvasEngine {
 
   void setTool(CanvasTool tool);
   void setSelectMode(CanvasSelectMode mode);
-  void setShape(CanvasShape shape);
+  void setShape(CanvasShape shape, {required bool dashed});
   void setShapeExact(bool exact);
   void setSmoothing(double strength);
   void setPrediction(bool on);
-  void setPenStyle(BrushStyle style, {required bool ballpoint});
+  void setPenStyle(BrushStyle style, {required PenKind kind});
   void setHighlighterStyle(BrushStyle style);
 
   int selectionCount();

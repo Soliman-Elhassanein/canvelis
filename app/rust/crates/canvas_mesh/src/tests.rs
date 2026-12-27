@@ -158,9 +158,9 @@ fn assert_strokes_drawn(scene: &Scene, camera: &Camera, triangles: &[[[f64; 2]; 
     }
 }
 
-const RED: StrokeStyle = StrokeStyle { kind: BrushKind::Pen, color: 0xFFD9_3025 };
-const BLUE: StrokeStyle = StrokeStyle { kind: BrushKind::Pen, color: 0xFF1E_64E8 };
-const MARKER: StrokeStyle = StrokeStyle { kind: BrushKind::Highlight, color: 0xFFF5_C518 };
+const RED: StrokeStyle = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 };
+const BLUE: StrokeStyle = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF1E_64E8 };
+const MARKER: StrokeStyle = StrokeStyle { dash: None, kind: BrushKind::Highlight, color: 0xFFF5_C518 };
 
 fn kinds(runs: &[StyleRun]) -> Vec<(u32, bool)> {
     runs.iter().map(|run| (run.color, run.is_highlighter)).collect()
@@ -606,7 +606,7 @@ fn hidden_strokes_draw_nothing_but_still_save() {
 #[test]
 fn mesh_producer_cache_stays_within_byte_budgets_and_skips_oversized_strokes() {
     let mut producer = MeshProducer::default();
-    let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF00_0000 };
+    let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 };
     let mut huge_points = Vec::with_capacity(8_000);
     for i in 0..8_000 {
         huge_points.push(Point { x: i as f32 * 2.0, y: ((i % 7) as f32) * 3.0, width: 3.0 });

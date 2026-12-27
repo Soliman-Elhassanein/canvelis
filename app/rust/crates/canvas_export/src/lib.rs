@@ -569,7 +569,7 @@ pub fn geometry(
                         return;
                     }
                     stroke_mesh.clear();
-                    stroke_mesh.append_points(placed.stroke.points_in(&mut points), placed.stroke.offset);
+                    stroke_mesh.append_ink(placed.stroke.points_in(&mut points), placed.stroke.offset, placed.stroke.style.dash, false);
                     let mark = mesh.mark();
                     if let Some(view) = placed.exact {
                         view.append_clipped(&stroke_mesh, &mut mesh);

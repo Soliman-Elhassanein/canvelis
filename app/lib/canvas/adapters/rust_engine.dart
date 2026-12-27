@@ -10,6 +10,13 @@ import '../app/ports.dart';
 import '../app/values.dart';
 import 'pdf_mark_data.dart';
 
+Iterable<(double, double)> dashSample(double width, double length) sync* {
+  final spans = core.dashSample(width: width, length: length);
+  for (var i = 0; i < spans.length; i += 2) {
+    yield (spans[i], spans[i + 1]);
+  }
+}
+
 class RustEngine implements CanvasEngine {
   BigInt? _held;
   final _sheets = <BigInt, List<VisibleTile>>{};
@@ -54,7 +61,7 @@ class RustEngine implements CanvasEngine {
   void setSelectMode(CanvasSelectMode mode) => core.setSelectMode(mode: mode.bridge);
 
   @override
-  void setShape(CanvasShape shape) => core.setShapeKind(kind: shape.bridge);
+  void setShape(CanvasShape shape, {required bool dashed}) => core.setShapeKind(kind: shape.bridge, dashed: dashed);
 
   @override
   void setShapeExact(bool exact) => core.setShapeExact(exact: exact);
@@ -66,8 +73,8 @@ class RustEngine implements CanvasEngine {
   void setPrediction(bool on) => core.setPrediction(on_: on);
 
   @override
-  void setPenStyle(BrushStyle style, {required bool ballpoint}) {
-    core.setBallpoint(on_: ballpoint);
+  void setPenStyle(BrushStyle style, {required PenKind kind}) {
+    core.setPenKind(ballpoint: kind == PenKind.ballpoint, dashed: kind == PenKind.dashed);
     core.setPenStyle(color: style.color, widthPx: style.widthPx);
   }
 
