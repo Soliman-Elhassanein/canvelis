@@ -48,6 +48,15 @@ flutter:
 
   uses-material-design: true
 
+  assets:
+    - assets/licences/
+    - assets/fonts/OFL-IBMPlexMono.txt
+    - assets/fonts/OFL-IBMPlexSansArabic.txt
+    - assets/fonts/OFL-InstrumentSans.txt
+    - assets/fonts/OFL-InstrumentSerif.txt
+    - rust/lists/NOTICE
+    - rust/lists/MPL-2.0
+
   fonts:
     - family: InstrumentSans
       fonts:
