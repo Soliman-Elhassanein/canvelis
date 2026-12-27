@@ -220,7 +220,8 @@ void main() {
       expect(file.existsSync(), isTrue, reason: '${file.path} is missing; the corpus is recorded with CORPUS_WRITE=1');
       final original = file.readAsBytesSync();
       expect(await core.openDocument(bytes: original), _canvasId);
-      expect(listEquals(await core.saveDocument(canvasId: _canvasId), original), isTrue,
+      final saved = await core.saveDocument(canvasId: _canvasId);
+      expect(listEquals(saved, original), isTrue,
           reason: '$name re-saved to different bytes');
       final exports = await _exports();
       for (final extension in ['svg', 'pdf']) {
@@ -231,6 +232,10 @@ void main() {
       final (oldWidth, oldHeight, oldPixels) = await _pixels(File('$_dir/$name.png').readAsBytesSync());
       expect((width, height), (oldWidth, oldHeight), reason: '$name.png changed size');
       expect(listEquals(pixels, oldPixels), isTrue, reason: '$name.png changed pixels');
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      expect(await core.openDocument(bytes: saved), _canvasId);
+      expect(listEquals(await core.saveDocument(canvasId: _canvasId), original), isTrue,
+          reason: '$name changed after reopening the saved copy');
     }, skip: _write);
   }
 }
