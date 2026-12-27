@@ -8,7 +8,7 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/failure_log.dart';
+import '../support/failure_log.dart';
 
 void _drawStroke(int id, double y) {
   core.setTool(tool: core.Tool.draw);

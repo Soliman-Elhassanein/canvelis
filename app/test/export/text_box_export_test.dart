@@ -18,8 +18,8 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pdfium.dart';
-import 'support/text_boxes.dart';
+import '../support/pdfium.dart';
+import '../support/text_boxes.dart';
 
 const words = '# Title of the page\nSome **bold**, *slanted*, ==highlighted== and ~~struck~~ words with `code` in a line that wraps '
     'over the edge.\n- first office\n1. one\n- [ ] to do\n- [x] done\n> A quoted line\n---\n```\nlet x = 1;\n```\n'

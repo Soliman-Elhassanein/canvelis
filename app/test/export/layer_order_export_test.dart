@@ -15,7 +15,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pdfium.dart';
+import '../support/pdfium.dart';
 
 const _red = 0xFFFF0000;
 const _cardBlue = 0xFF1D4ED8;

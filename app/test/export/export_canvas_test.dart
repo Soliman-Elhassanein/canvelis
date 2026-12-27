@@ -26,7 +26,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pump.dart';
+import '../support/pump.dart';
 
 const _size = Size(1180, 820);
 

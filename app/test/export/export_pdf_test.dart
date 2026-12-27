@@ -10,7 +10,7 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/export_pages.dart';
+import '../support/export_pages.dart';
 
 const _a4 = (595.276, 841.89);
 

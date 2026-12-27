@@ -10,7 +10,7 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/export_pages.dart';
+import '../support/export_pages.dart';
 
 ExportStroke _outlineRun(int color, {bool highlighter = false, int? sheet, bool overflow = false}) =>
     ExportStroke(
