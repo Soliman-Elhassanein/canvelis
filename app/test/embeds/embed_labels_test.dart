@@ -62,6 +62,12 @@ void main() {
     semantics.dispose();
   }
 
+  Future<void> closeSettings(WidgetTester tester, int id) async {
+    await tester.tap(find.descendant(of: pillOf(id), matching: find.byIcon(Icons.more_horiz)));
+    await settlePill(tester);
+    expect(find.byType(MenuItemButton), findsNothing);
+  }
+
   Future<void> openCommandBar(WidgetTester tester) async {
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
@@ -124,8 +130,7 @@ void main() {
     await select(tester, [id]);
     await openSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 image'), findsOneWidget);
-    await tester.tap(pillButton(id, 'More'));
-    await settlePill(tester);
+    await closeSettings(tester, id);
     await openCommandBar(tester);
     expect(find.text('Float on screen'), findsOneWidget);
     expect(find.text('selected image'), findsOneWidget);
@@ -140,8 +145,7 @@ void main() {
     await select(tester, [id]);
     await openSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 PDF'), findsOneWidget);
-    await tester.tap(pillButton(id, 'More'));
-    await settlePill(tester);
+    await closeSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 image'), findsNothing);
     await openCommandBar(tester);
     expect(find.text('Float on screen'), findsOneWidget);
@@ -157,8 +161,7 @@ void main() {
     await select(tester, [id]);
     await openSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 website'), findsOneWidget);
-    await tester.tap(pillButton(id, 'More'));
-    await settlePill(tester);
+    await closeSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 image'), findsNothing);
     await openCommandBar(tester);
     expect(find.text('Float on screen'), findsOneWidget);
@@ -174,8 +177,7 @@ void main() {
     await select(tester, [id]);
     await openSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 text box'), findsOneWidget);
-    await tester.tap(pillButton(id, 'More'));
-    await settlePill(tester);
+    await closeSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 image'), findsNothing);
     await openCommandBar(tester);
     expect(find.text('Float on screen'), findsOneWidget);

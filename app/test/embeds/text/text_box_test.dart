@@ -289,8 +289,9 @@ void main() {
     await write(tester, 'Hello');
     expect(find.byTooltip('Float on screen'), findsOneWidget);
     final id = onlyText(tester).id;
+    expect(pillButton(id, 'Rename ${core.listEmbeds().single.name}').hitTestable(), findsOneWidget);
     await openSettings(tester, id);
-    for (final action in ['Rename', 'Clone', 'Cut', 'Copy', 'Delete']) {
+    for (final action in ['Clone', 'Cut', 'Copy', 'Delete']) {
       expect(find.text(action), findsOneWidget);
     }
     expect(find.byType(SelectionActionBar), findsNothing);

@@ -279,12 +279,15 @@ void main() {
     ));
     final gauge = find.byKey(const ValueKey('depth-gauge'));
     final id = await addImage(tester, zoom: 1);
+    expect(core.resizePinnedEmbed(id: id, rect: [100, 300, 170, 90], width: 170, commit: true), isTrue);
+    coreChanged(tester);
     await settlePill(tester);
     final labels = find.descendant(of: gauge, matching: find.byType(ZoomLabel));
     final ticks = labels.evaluate().where((e) => tester.getCenter(find.byWidget(e.widget)).dx < 320).toList();
     expect(ticks.length, greaterThan(2));
     final tick = find.byWidget(ticks[1].widget);
     final point = tester.getCenter(tick);
+    final text = tester.widget<ZoomLabel>(tick).readout;
     for (final onBar in [true, false]) {
       final top = point.dy + (onBar ? 24 : -90);
       expect(core.resizePinnedEmbed(id: id, rect: [point.dx - 170, top, 170, 90], width: 170, commit: true), isTrue);
@@ -293,7 +296,6 @@ void main() {
       await openPill(tester, id);
       expect(gauge, findsOneWidget);
       expect(tester.getRect(onBar ? faceOf(id) : find.byKey(ValueKey('pinned-resize-$id'))).contains(point), isTrue);
-      final text = (ticks[1].widget as ZoomLabel).readout;
       final label = find.descendant(of: gauge, matching: find.byWidgetPredicate((w) => w is ZoomLabel && w.readout == text));
       bool painted(Finder finder) {
         var child = tester.renderObject(finder);

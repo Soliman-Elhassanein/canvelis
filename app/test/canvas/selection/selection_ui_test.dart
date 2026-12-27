@@ -140,7 +140,9 @@ void main() {
     await tester.pump();
     expect(find.byType(SelectModePopover), findsOneWidget);
     final rectangle = find.bySemanticsLabel('Select with Rectangle');
-    expect(tester.getSize(rectangle).height, greaterThanOrEqualTo(48));
+    expect(rectangle.hitTestable(), findsOneWidget);
+    expect(tester.getSize(rectangle).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(rectangle).height, 32);
     await tester.tap(rectangle);
     await tester.pump();
     expect(find.byType(SelectModePopover), findsNothing);

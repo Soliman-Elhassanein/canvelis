@@ -686,7 +686,9 @@ void main() {
     expect(find.byType(DepthGauge), findsNothing);
     await openSettings(tester, id);
     expect(find.text('Clone'), findsOneWidget);
-    await tester.tap(find.text('Pin to canvas'));
+    await tester.tap(find.descendant(of: pillOf(id), matching: find.byIcon(Icons.more_horiz)));
+    await settlePill(tester);
+    await tester.tap(pillButton(id, 'Pin to canvas'));
     await settlePill(tester);
     expect(find.text('Open a.example first, then pin it.'), findsOneWidget);
     expect(core.listEmbeds().single.floating, isTrue);

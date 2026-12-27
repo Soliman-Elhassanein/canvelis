@@ -121,7 +121,7 @@ void main() {
 
   Future<void> openSheet(WidgetTester tester) async {
     if (find.byKey(const ValueKey('inspector-section-view')).evaluate().isEmpty) {
-      await tester.tap(find.byTooltip('More'));
+      await tester.tap(find.byKey(const ValueKey('inspector-button')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
     }
