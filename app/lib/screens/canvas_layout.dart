@@ -15,6 +15,8 @@ import 'minimap.dart';
 class CanvasChromeLayout {
   CanvasChromeLayout({
     required this.viewport,
+    this.compact = false,
+    this.cell = 44,
     required EdgeInsets padding,
     required this.titleWidth,
     required this.toolPosition,
@@ -30,6 +32,26 @@ class CanvasChromeLayout {
        bottomSafe = padding.bottom + 8;
 
   static const dockReach = 64.0;
+
+  final bool compact;
+  final double cell;
+  bool get vertical => toolPosition == ToolPosition.left || toolPosition == ToolPosition.right;
+
+  late final Rect compactRect = _compactRect();
+  Rect _compactRect() {
+    final area = Rect.fromLTRB(leftSafe, topSafe, viewport.width - rightSafe, viewport.height - bottomSafe);
+    final slots = ((vertical ? area.height : area.width) / cell).floor();
+    final count = slots >= 6 ? 6 : slots.clamp(1, 3);
+    final length = count * cell;
+    final breadth = (6 / count).ceil() * cell;
+    final alignment = switch (toolPosition) {
+      ToolPosition.left => Alignment.centerLeft,
+      ToolPosition.right => Alignment.centerRight,
+      ToolPosition.top => Alignment.topCenter,
+      ToolPosition.bottom => Alignment.bottomCenter,
+    };
+    return alignment.inscribe(vertical ? Size(breadth, length) : Size(length, breadth), area);
+  }
 
   final Size viewport;
   final double titleWidth;
@@ -49,17 +71,18 @@ class CanvasChromeLayout {
 
   bool get wide => viewport.width >= 720;
 
-  double _reach(ToolPosition side) => toolPosition == side ? dockReach : 0;
+  double _reach(ToolPosition side) => toolPosition != side ? 0 : !compact ? dockReach
+      : (vertical ? compactRect.width : compactRect.height) + 8;
 
   late final double clearLeft = leftSafe + _reach(ToolPosition.left);
   late final double clearRight = rightSafe + _reach(ToolPosition.right);
-  late final double titleBottom = topSafe + CanvasTopBar.actionSize;
+  late final double titleBottom = topSafe + (compact ? 0 : CanvasTopBar.actionSize);
   late final bool _dockFitsTitleRow = math.max(titleWidth, CanvasTopBar.optionsWidth) + 12 <=
       (viewport.width - leftSafe - rightSafe - CanvasDock.length) / 2;
-  late final double dockTop = toolPosition == ToolPosition.top
+  late final double dockTop = compact ? topSafe : toolPosition == ToolPosition.top
       ? (_dockFitsTitleRow ? topSafe : titleBottom + 8)
       : math.max(clearTop, (topSafe + viewport.height - bottomSafe - CanvasDock.length) / 2);
-  late final double clearTop = toolPosition == ToolPosition.top ? dockTop + dockReach : titleBottom + 14;
+  late final double clearTop = compact ? topSafe + _reach(ToolPosition.top) : toolPosition == ToolPosition.top ? dockTop + dockReach : titleBottom + 14;
   late final double clearBottom = bottomSafe + _reach(ToolPosition.bottom);
 
   late final Alignment minimapCorner = switch (minimapPosition) {
@@ -135,16 +158,21 @@ class CanvasChromeLayout {
         showMinimized: showMinimized);
   }
 
+  double get actionScale => compact ? math.max(1, cell / 48) : 1;
+
+  double actionWidth(bool image) => math.min((48 * (image ? 7 : 5) + 8) * actionScale,
+      math.max(0, floatingArea.width - 16));
+
   ({Offset at, bool twoRows}) selectionBar(Rect box, {required bool image, required bool oneImage, bool floats = true}) {
     final left = math.max(clearLeft, gaugeOnLeft ? gaugeReach : 0.0);
     var minX = left + 8;
     final right = viewport.width - math.max(clearRight, gaugeOnLeft ? 0.0 : gaugeReach) - 8;
     final twoRows = right - minX < SelectionActionBar.sizeFor(image: oneImage, floats: floats).width;
-    final bar = SelectionActionBar.sizeFor(image: oneImage, floats: floats, twoRows: twoRows);
+    final bar = compact ? Size(actionWidth(oneImage), 56 * actionScale) : SelectionActionBar.sizeFor(image: oneImage, floats: floats, twoRows: twoRows);
     var maxX = right - bar.width;
     if (maxX < minX) (minX, maxX) = (leftSafe + 8, viewport.width - rightSafe - 8 - bar.width);
     final minY = clearTop;
-    final bottom = image && showMinimized ? floatingArea.bottom : viewport.height - clearBottom;
+    final bottom = compact || image && showMinimized ? floatingArea.bottom : viewport.height - clearBottom;
     final maxY = bottom - bar.height;
     final above = box.top - (image ? 0 : selectionRotateHandle) - 16 - 8 - bar.height;
     final below = box.bottom + 16;

@@ -60,52 +60,58 @@ class CanvasDock extends StatelessWidget {
 
   bool get _vertical => position == ToolPosition.left || position == ToolPosition.right;
 
-  int get _turns => switch (position) {
+  int get turns => switch (position) {
     ToolPosition.bottom => 0,
     ToolPosition.left => 1,
     ToolPosition.top => 2,
     ToolPosition.right => 3,
   };
 
-  @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
+  List<(Tool?, DockToolKind, String, String, Color, bool)> tools(BrandTokens t) {
     final neutral = t.dockChip;
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
     final erasing = selectedTool == Tool.erasePart || selectedTool == Tool.eraseStroke;
     final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase stroke';
-    final tools = <(Tool, DockToolKind, String, String, Color, bool)>[
+    return [
       (Tool.draw, switch (penKind) {
         PenKind.fountain => DockToolKind.pen,
         PenKind.ballpoint => DockToolKind.ballpoint,
         PenKind.dashed => DockToolKind.dashed,
       }, 'Pen',
         'Pen, ${DrawingPresets.pen.colorName(pen.$1)}, ${px(pen.$2)} px', Color(pen.$1).withValues(alpha: 1),
-        selectedTool == Tool.draw),
+        !handSelected && selectedTool == Tool.draw),
       (Tool.highlight, DockToolKind.highlighter, 'Highlighter',
         'Highlighter, ${DrawingPresets.highlighter.colorName(highlighter.$1)}, ${px(highlighter.$2)} px',
-        Color(highlighter.$1).withValues(alpha: 1), selectedTool == Tool.highlight),
+        Color(highlighter.$1).withValues(alpha: 1), !handSelected && selectedTool == Tool.highlight),
       (Tool.shape, switch (shapeKind) {
         ShapeKind.line => DockToolKind.line,
         ShapeKind.arrow => DockToolKind.arrow,
         ShapeKind.rectangle => DockToolKind.box,
         ShapeKind.ellipse => DockToolKind.ellipse,
       }, 'Shapes', 'Shapes, ${shapeKind.name}, tap again to choose line, arrow, rectangle or ellipse', neutral,
-        selectedTool == Tool.shape),
+        !handSelected && selectedTool == Tool.shape),
       (eraserMode.tool, eraserMode == EraserMode.part ? DockToolKind.erasePart : DockToolKind.eraseStroke, 'Eraser',
-        'Eraser, $eraserLabel, tap again to choose part or whole stroke', neutral, erasing),
+        'Eraser, $eraserLabel, tap again to choose part or whole stroke', neutral, !handSelected && erasing),
       (Tool.select, selectMode == SelectMode.lasso ? DockToolKind.lasso : DockToolKind.rectangle, 'Select',
-        'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, selectedTool == Tool.select),
-      (Tool.text, DockToolKind.text, 'Text', 'Text', neutral, selectedTool == Tool.text),
+        'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, !handSelected && selectedTool == Tool.select),
+      (Tool.text, DockToolKind.text, 'Text', 'Text', neutral, !handSelected && selectedTool == Tool.text),
+      (null, DockToolKind.hand, 'Hand', 'Hand', neutral, handSelected),
     ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final neutral = t.dockChip;
+    final entries = tools(t);
     final tips = <_DockTip>[
-      for (final (tool, kind, tooltip, label, chip, active) in tools)
-        _DockTip(
+      for (final (tool, kind, tooltip, label, chip, active) in entries)
+        if (tool != null) _DockTip(
           key: ValueKey('dock-tip-${kind == DockToolKind.erasePart || kind == DockToolKind.eraseStroke ? 'erase' : tool.name}'),
           kind: kind,
           chip: chip,
           active: active && !handSelected,
-          turns: kind.upright || tool == Tool.shape ? 0 : _turns,
+          turns: kind.upright || tool == Tool.shape ? 0 : turns,
           tooltip: tooltip,
           semanticLabel: active && !handSelected && (tool == Tool.draw || tool == Tool.highlight)
               ? '$label, tap again for color and size, or hold to open menu'

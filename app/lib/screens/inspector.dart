@@ -7,6 +7,7 @@ enum InspectorSection { paper, pages, view, cover, bookmarks, embeds }
 class Inspector extends StatefulWidget {
   const Inspector({
     super.key,
+    this.panelKey,
     required this.section,
     required this.isPages,
     required this.wide,
@@ -15,6 +16,7 @@ class Inspector extends StatefulWidget {
     required this.builder,
   });
 
+  final Key? panelKey;
   final InspectorSection section;
   final bool isPages;
   final bool wide;
@@ -157,6 +159,7 @@ class _InspectorState extends State<Inspector> {
             ),
       clipBehavior: Clip.antiAlias,
       child: SafeArea(
+        key: widget.panelKey,
         top: widget.wide,
         left: false,
         child: Column(children: [
