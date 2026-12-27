@@ -630,7 +630,12 @@ impl Session {
                         TileStroke::shared(ink.style, group, ink.pasted_at(zoom), offset, zoom, &mut scratch).timed(ink.time)
                     });
                     sel.push(change.tile_index());
-                    changes.push((pid, change));
+                    match (changes.last_mut(), change) {
+                        (Some((_, Change::Splice { tile, index, inserted, .. })),
+                         Change::Splice { tile: next_tile, index: next_index, inserted: next, .. })
+                            if *tile == next_tile && *index + inserted.len() == next_index => inserted.extend(next),
+                        (_, change) => changes.push((pid, change)),
+                    }
                 }
             }
         }
