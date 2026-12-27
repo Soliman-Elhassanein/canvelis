@@ -22,8 +22,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
-import 'support/pump.dart';
-import 'support/settings.dart';
+import '../support/pump.dart';
+import '../support/settings.dart';
 
 Future<void> _chmod(String path, String mode) async {
   final result = await Process.run('chmod', [mode, path]);
