@@ -182,6 +182,9 @@ class _PdfSheetState extends State<PdfSheet> {
                   style: small,
                 ),
               ),
+            ] else ...[
+              const SizedBox(height: 10),
+              Text("Canvelis can only add a copy because it can’t keep write access to this file.", style: small),
             ],
             const SizedBox(height: 10),
             label('Show'),

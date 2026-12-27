@@ -66,11 +66,14 @@ class PdfTools {
 
   PdfPress press(int id, PointerDownEvent event) {
     if (!accepts(event)) return PdfPress.ignore;
-    if (event.kind == PointerDeviceKind.touch || event.buttons & kMiddleMouseButton != 0) return PdfPress.scroll;
+    if (event.buttons & kMiddleMouseButton != 0) return PdfPress.scroll;
     return switch (_inHand(id)) {
       null => PdfPress.scroll,
       PdfTool.select => PdfPress.select,
+      _ when event.kind == PointerDeviceKind.touch => PdfPress.scroll,
       PdfTool.eraser => PdfPress.erase,
+      _ when event.kind == PointerDeviceKind.stylus && chosen(id) == PdfTool.canvas && prefs.settings.holdToErase =>
+        PdfPress.holdToErase,
       _ => PdfPress.draw,
     };
   }

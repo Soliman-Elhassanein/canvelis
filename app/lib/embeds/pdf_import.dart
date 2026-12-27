@@ -14,12 +14,14 @@ import 'embed_messages.dart';
 import 'pdf_password.dart';
 import 'pdf_sheet.dart';
 
-typedef PickedPdf = ({String path, bool mayEdit});
+typedef PickedPdf = ({String path, String? original});
 
 Future<PickedPdf?> pickPdf() async {
   if (Platform.isAndroid) {
     final picked = await storageAccessChannel.invokeMapMethod<String, Object?>('pickPdf');
-    return picked == null ? null : (path: picked['path']! as String, mayEdit: picked['mayEdit']! as bool);
+    if (picked == null) return null;
+    final original = picked['original']! as String;
+    return (path: picked['path']! as String, original: original.isEmpty ? null : original);
   }
   final file = await openFile(acceptedTypeGroups: [
     const XTypeGroup(
@@ -29,7 +31,7 @@ Future<PickedPdf?> pickPdf() async {
       uniformTypeIdentifiers: ['com.adobe.pdf'],
     ),
   ]);
-  return file == null ? null : (path: file.path, mayEdit: Platform.isLinux || Platform.isWindows);
+  return file == null ? null : (path: file.path, original: Platform.isLinux || Platform.isWindows ? file.path : null);
 }
 
 class PdfImport {
@@ -81,7 +83,7 @@ class PdfImport {
       return;
     }
     if (picked == null || !alive()) return;
-    final (:path, :mayEdit) = picked;
+    final (:path, :original) = picked;
     final UnlockedPdf? read;
     final int bytes;
     try {
@@ -99,13 +101,14 @@ class PdfImport {
       fileName: File(path).uri.pathSegments.last,
       bytes: bytes,
       book: book,
-      mayEdit: mayEdit,
-      onAdd: (choice) => _add(path, folder, choice, password),
+      mayEdit: original != null,
+      onAdd: (choice) => _add((path: path, original: original), folder, choice, password),
     );
   }
 
-  Future<void> _add(String path, String folder, PdfChoice choice, String? password) async {
-    var link = path;
+  Future<void> _add(PickedPdf picked, String folder, PdfChoice choice, String? password) async {
+    final path = picked.path;
+    var link = picked.original ?? path;
     if (!choice.original) {
       final copied = await engine.copyPdf(path, folder: folder);
       if (!alive()) return;
@@ -116,7 +119,7 @@ class PdfImport {
         return;
       }
     }
-    remember(choice.original ? path : '$folder/$link', password);
+    remember(choice.original ? link : '$folder/$link', password);
     final name = File(path).uri.pathSegments.last.replaceFirst(RegExp(r'\.pdf$', caseSensitive: false), '');
     final rect = pdfWindowRect(area(), phone: phone());
     final id = controller.addPdf(name, link: link, original: choice.original, pages: choice.pages,

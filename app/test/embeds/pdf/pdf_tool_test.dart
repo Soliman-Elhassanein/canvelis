@@ -69,8 +69,13 @@ void main() {
       await wait(tester, 2);
       final page = _pages(tester);
       expect(_cursorAt(tester, page.center), SystemMouseCursors.text);
+      final reading = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading;
+      final first = (await tester.runAsync(() => reading.pdf.text(2)))!.box(0);
+      final spot = reading.scroll!.visible.first;
+      final glyph = Offset(spot.left + (first.left + first.right) * spot.width / 2,
+          spot.top + (first.top + first.bottom) * spot.height / 2);
       for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.stylus]) {
-        await _drag(tester, page.topLeft + const Offset(60, 40), kind: kind);
+        await _drag(tester, page.topLeft + glyph * scale, kind: kind);
         expect(_popup, findsOneWidget);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await wait(tester, 2);

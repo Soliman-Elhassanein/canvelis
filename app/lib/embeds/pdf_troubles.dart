@@ -133,14 +133,17 @@ class PdfTroubles {
     final picked = await pickPdf();
     final embed = engine.pdfEmbed(id);
     if (picked == null || !alive() || embed == null) return;
-    final (:path, :mayEdit) = picked;
+    final (:path, :original) = picked;
     final read = await readPdfAskingPassword(context, alive, path);
     if (read == null || !alive()) return;
     if (read.book.pageCount < windows().pagesNeededAt(missing)) {
       return toast("That PDF doesn't have all the pages this canvas shows.");
     }
+    if (embed.original && original != null) {
+      windows().remember(original, read.password);
+      return windows().relink(missing, link: original, original: true);
+    }
     windows().remember(path, read.password);
-    if (embed.original && mayEdit) return windows().relink(missing, link: path, original: true);
     final home = '${folder()}/';
     if (path.startsWith(home)) {
       return windows().relink(missing, link: path.substring(home.length), original: false);

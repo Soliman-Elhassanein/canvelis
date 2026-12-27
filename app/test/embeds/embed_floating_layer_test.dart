@@ -273,7 +273,7 @@ void main() {
   }));
 
   testWidgets('a floating picture and the palette keep to the pointer at every UI scale', (tester) => onLinux(() async {
-    for (final scale in const [0.75, 1.0, 1.25]) {
+    for (final scale in const [0.50, 0.75, 1.0, 1.25]) {
       await openCanvas(tester, uiScale: scale);
       final id = await floatImage(tester);
       final corner = find.byKey(const ValueKey('floating-resize'));

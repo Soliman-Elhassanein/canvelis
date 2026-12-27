@@ -182,6 +182,7 @@ void main() {
     await sheet(tester, book: (pageCount: 1, headings: const [], signed: false), mayEdit: false);
     expect(find.text('Chapters'), findsNothing);
     expect(find.text('Edit the original'), findsNothing);
+    expect(find.textContaining('only add a copy'), findsOneWidget);
     expect(find.text('Page range'), findsOneWidget);
   });
 

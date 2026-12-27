@@ -47,7 +47,7 @@ Future<int> addImage(WidgetTester tester, {double zoom = 3, Offset? at}) async {
   final intake = await tester.runAsync(() => core.intakeBytes(bytes: png!, budgetLeft: core.addBudget(ticket: ticket)));
   final id = core.addImages(ticket: ticket, items: [intake!.item!]).added.single;
   if (zoom != 1) {
-    final c = tester.view.physicalSize.center(Offset.zero);
+    final c = tester.getSize(find.byType(CanvasScreen)).center(Offset.zero);
     core.zoomAt(x: c.dx, y: c.dy, factor: zoom);
   }
   coreChanged(tester);
