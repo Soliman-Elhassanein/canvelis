@@ -15,7 +15,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pills.dart';
 import '../test/support/pump.dart';
+
+Offset _pagePoint(WidgetTester tester, Offset at) {
+  final area = tester.widget<WebPageArea>(find.byType(WebPageArea));
+  final box = tester.renderObject<RenderBox>(find.byKey(area.tab.viewKey));
+  return box.localToGlobal(at);
+}
 
 const _page = '''
 <!doctype html><meta name="viewport" content="width=device-width"><title>Notes</title>
@@ -130,10 +137,9 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('web-address-field')), 'localhost:${server.port}/passkeys');
     await tester.tap(find.text('Add'));
     await until(tester, 'the page', () => said.any((what) => what.startsWith('/passkeys ready')));
-    final top = tester.getTopLeft(find.byType(WebWindow)) + const Offset(0, 49);
 
     Future<void> press(Offset at) async {
-      await tester.tapAt(top + at, kind: PointerDeviceKind.mouse);
+      await tester.tapAt(_pagePoint(tester, at), kind: PointerDeviceKind.mouse);
       await tester.pump(const Duration(milliseconds: 300));
     }
 
@@ -181,13 +187,12 @@ void main() {
     await tester.tap(find.text('Add'));
     await until(tester, 'the page', () => said.contains('ready'));
     final window = find.byType(WebWindow);
-    final top = tester.getTopLeft(window) + const Offset(0, 49);
     await tester.pump(const Duration(milliseconds: 500));
 
     final desktop = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
     final kind = desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch;
     Future<void> press(Offset at) async {
-      await tester.tapAt(top + at, kind: kind);
+      await tester.tapAt(_pagePoint(tester, at), kind: kind);
       await tester.pump(const Duration(milliseconds: 300));
     }
 
@@ -211,17 +216,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     if (desktop) {
-      final mouse = TestPointer(7, PointerDeviceKind.mouse)..hover(top + const Offset(200, 300));
+      final mouse = TestPointer(7, PointerDeviceKind.mouse)..hover(_pagePoint(tester, const Offset(200, 300)));
       await tester.sendEventToBinding(mouse.scroll(const Offset(0, 200)));
     } else {
-      await tester.dragFrom(top + const Offset(200, 300), const Offset(0, -200));
+      await tester.dragFrom(_pagePoint(tester, const Offset(200, 300)), const Offset(0, -200));
     }
     await until(tester, 'scrolling', () => said.contains('scrolled'));
     if (desktop) {
-      final mouse = TestPointer(7, PointerDeviceKind.mouse)..hover(top + const Offset(200, 300));
+      final mouse = TestPointer(7, PointerDeviceKind.mouse)..hover(_pagePoint(tester, const Offset(200, 300)));
       await tester.sendEventToBinding(mouse.scroll(const Offset(0, -400)));
     } else {
-      await tester.dragFrom(top + const Offset(200, 150), const Offset(0, 300));
+      await tester.dragFrom(_pagePoint(tester, const Offset(200, 150)), const Offset(0, 300));
     }
     await tester.pump(const Duration(seconds: 1));
     await press(const Offset(210, 104));
@@ -231,12 +236,9 @@ void main() {
 
     expect(view(), before);
 
-    final grip = find.byKey(ValueKey('floating-grip-$id'));
-    await tester.tap(grip);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(grip);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byTooltip('Pin to canvas'));
+    await openPill(tester, id);
+    expect(find.byKey(ValueKey('embed-title-$id')), findsOneWidget);
+    await pillAction(tester, id, 'Pin to canvas');
     await until(tester, 'the pinned picture', () => !core.listEmbeds().single.floating);
     final codec = await ui.instantiateImageCodec(core.imageAssetBytes(assetId: core.listEmbeds().single.assetId)!);
     final picture = (await codec.getNextFrame()).image;
@@ -274,13 +276,14 @@ void main() {
     }
     final wide = card().pageWidth.round();
     said.clear();
+    await openPill(tester, id);
     await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(-40, 0), kind: kind);
     await until(tester, 'the page laid out narrower', () => said.contains('wide ${wide - 40}'));
     core.undo();
     coreChanged(tester);
     await until(tester, 'the page laid out as before', () => said.last == 'wide $wide');
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
-    await tester.tapAt(card().pictureRect.bottomRight + const Offset(20, 20), kind: kind);
+    await tester.tapAt(Offset(card().pictureRect.right + 30, card().pictureRect.center.dy), kind: kind);
     expect((fromMiddle() - place).distance, lessThan(1));
     expect((card().pictureRect.size - still.pictureRect.size as Offset).distance, lessThan(1));
     await tester.pump(const Duration(milliseconds: 500));
@@ -297,24 +300,23 @@ void main() {
     }
     core.selectEmbeds(ids: [id]);
     coreChanged(tester);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byTooltip('Float on screen'));
-    await until(tester, 'the floating page', () => find.byKey(const ValueKey('web-address')).evaluate().isNotEmpty);
+    await pillAction(tester, id, 'Float on screen');
+    await until(tester, 'the floating page', () => window.evaluate().isNotEmpty);
     await tester.pump(const Duration(milliseconds: 500));
-    final floating = tester.getTopLeft(window) + const Offset(0, 49);
     if (Platform.isLinux) {
-      await tester.tapAt(floating + const Offset(100, 110), kind: kind);
+      await tester.tapAt(_pagePoint(tester, const Offset(100, 110)), kind: kind);
       await tester.pump(const Duration(milliseconds: 300));
       await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
       await until(tester, 'the words typed before', () => said.any((what) => what.startsWith('typed') && what.length == 8));
     }
-    await tester.tapAt(floating + const Offset(90, 244), kind: kind);
+    await tester.tapAt(_pagePoint(tester, const Offset(90, 244)), kind: kind);
     await until(tester, 'the presses counted before', () => said.contains('press 5 at 0'));
     expect(said, isNot(contains('next')), reason: 'the page never loaded again');
 
     said.clear();
     var pressed = 5;
     for (final by in [.6, 1.5]) {
+      await openPill(tester, id);
       final from = tester.getRect(window);
       final page = tester.getSize(window);
       await tester.drag(find.byKey(const ValueKey('floating-scale')), (from.bottomLeft - from.topRight) * (by - 1), kind: kind);
@@ -323,11 +325,11 @@ void main() {
       final zoom = scaled.width / page.width;
       expect(scaled.width / from.width, closeTo(by, .01));
       expect(tester.getSize(window), page);
-      await tester.tapAt(scaled.topLeft + const Offset(90, 49 + 244) * zoom, kind: kind);
+      await tester.tapAt(_pagePoint(tester, const Offset(90, 244)), kind: kind);
       pressed++;
       await until(tester, 'a press on the page at scale $zoom', () => said.contains('press $pressed at 0'));
       if (Platform.isLinux) {
-        await tester.tapAt(scaled.topLeft + const Offset(100, 49 + 110) * zoom, kind: kind);
+        await tester.tapAt(_pagePoint(tester, const Offset(100, 110)), kind: kind);
         await tester.pump(const Duration(milliseconds: 300));
         said.clear();
         await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
@@ -336,6 +338,7 @@ void main() {
     }
     expect(said.where((what) => what.startsWith('wide')), isEmpty, reason: 'the page never reflows');
 
+    await openPill(tester, id);
     await tester.tap(find.byKey(const ValueKey('web-address')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(find.byKey(const ValueKey('web-address-field')), 'http://127.0.0.1:9/');

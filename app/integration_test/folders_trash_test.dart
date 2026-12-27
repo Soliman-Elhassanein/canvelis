@@ -4,7 +4,6 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvases.dart';
 import 'package:canvelis/screens/folder_picker.dart';
-import 'package:canvelis/screens/trash.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -160,7 +159,7 @@ void main() {
     await pumpUntilGone(tester, find.text('Temp'));
 
     await tester.tap(find.byTooltip('Trash'));
-    await pumpUntilFound(tester, find.byType(TrashScreen));
+    await pumpUntilFound(tester, find.byKey(const ValueKey('desk-trash')));
     await pumpUntilFound(tester, find.text('Temp'));
     await pumpUntilFound(tester, find.text('Untitled canvas'));
 
@@ -171,7 +170,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Restore Untitled canvas'));
     await pumpUntilGone(tester, find.text('Untitled canvas'));
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(find.text('All canvases'));
     await pumpUntilFound(tester, find.text('Temp'));
     expect(File('${canvasRoot.path}/Temp/Untitled canvas.cnvl').existsSync(), isTrue);
 
@@ -212,10 +211,10 @@ void main() {
       await pumpUntilGone(tester, find.text('Search all'));
 
       await tester.tap(find.byTooltip('Trash'));
-      await pumpUntilFound(tester, find.byType(TrashScreen));
+      await pumpUntilFound(tester, find.byKey(const ValueKey('desk-trash')));
       await settle(tester);
       expect(tester.takeException(), isNull, reason: 'Trash at $size');
-      await tester.tap(find.byTooltip('Back'));
+      await tester.tap(find.text('All canvases'));
       await pumpUntilFound(tester, find.byType(CanvasesScreen));
     }
 

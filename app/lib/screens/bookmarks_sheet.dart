@@ -4,47 +4,18 @@ import '../src/rust/api.dart' show BookmarkOut;
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
 
-Widget bookmarksSection({
-  required List<BookmarkOut> Function() loadBookmarks,
-  required String? Function(String name) onSaveBookmark,
-  required String? Function(int index, String newName) onRenameBookmark,
-  required void Function(int index) onDeleteBookmark,
-  required void Function(int index) onJumpBookmark,
-  FocusNode? nameFocus,
-}) => _BookmarksBody(
-    loadBookmarks: loadBookmarks,
-    onSaveBookmark: onSaveBookmark,
-    onRenameBookmark: onRenameBookmark,
-    onDeleteBookmark: onDeleteBookmark,
-    onJumpBookmark: onJumpBookmark,
-    nameFocus: nameFocus,
-  );
+class _NameDialog extends StatefulWidget {
+  const _NameDialog(this.initial, this.save);
 
-class _BookmarksBody extends StatefulWidget {
-  const _BookmarksBody({
-    required this.loadBookmarks,
-    required this.onSaveBookmark,
-    required this.onRenameBookmark,
-    required this.onDeleteBookmark,
-    required this.onJumpBookmark,
-    this.nameFocus,
-  });
-
-  final List<BookmarkOut> Function() loadBookmarks;
-  final String? Function(String name) onSaveBookmark;
-  final String? Function(int index, String newName) onRenameBookmark;
-  final void Function(int index) onDeleteBookmark;
-  final void Function(int index) onJumpBookmark;
-
-  final FocusNode? nameFocus;
+  final String initial;
+  final String? Function(String) save;
 
   @override
-  State<_BookmarksBody> createState() => _BookmarksBodyState();
+  State<_NameDialog> createState() => _NameDialogState();
 }
 
-class _BookmarksBodyState extends State<_BookmarksBody> {
-  final _controller = TextEditingController();
-  late List<BookmarkOut> _items = widget.loadBookmarks();
+class _NameDialogState extends State<_NameDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
   String? _error;
 
   @override
@@ -53,215 +24,158 @@ class _BookmarksBodyState extends State<_BookmarksBody> {
     super.dispose();
   }
 
-  void _handleSave() {
-    final error = widget.onSaveBookmark(_controller.text);
-    if (error != null) {
+  void _submit() {
+    final error = widget.save(_controller.text);
+    if (error == null) {
+      Navigator.of(context).pop(true);
+    } else {
       setState(() => _error = error);
-      return;
-    }
-    _controller.clear();
-    setState(() {
-      _error = null;
-      _items = widget.loadBookmarks();
-    });
-  }
-
-  Future<void> _handleRename(BookmarkOut item) async {
-    final nameController = TextEditingController(text: item.name);
-    String? dialogError;
-    final renamed = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          void submit() {
-            final error = widget.onRenameBookmark(item.index, nameController.text);
-            if (error != null) {
-              setDialogState(() => dialogError = error);
-              return;
-            }
-            Navigator.of(context).pop(true);
-          }
-
-          return AlertDialog(
-            title: const Text('Rename bookmark'),
-            content: TextField(
-              controller: nameController,
-              autofocus: true,
-              maxLength: 80,
-              decoration: InputDecoration(
-                hintText: 'Bookmark name',
-                errorText: dialogError,
-                border: const OutlineInputBorder(),
-              ),
-              onSubmitted: (_) => submit(),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(false),
-                style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: submit,
-                style: FilledButton.styleFrom(
-                  backgroundColor: BrandTokens.of(context).ink,
-                  minimumSize: const Size(64, 48),
-                ),
-                child: const Text('Save'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    nameController.dispose();
-    if (renamed == true && mounted) {
-      setState(() {
-        _error = null;
-        _items = widget.loadBookmarks();
-      });
     }
   }
 
   @override
+  Widget build(BuildContext context) => AlertDialog(
+    insetPadding: const EdgeInsets.all(20),
+    constraints: const BoxConstraints.tightFor(width: 316),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+    title: const Text('Rename bookmark'),
+    content: TextField(
+      key: const ValueKey('bookmark-name-field'),
+      controller: _controller,
+      autofocus: true,
+      maxLength: 80,
+      decoration: InputDecoration(errorText: _error, errorMaxLines: 3, border: const OutlineInputBorder()),
+      onSubmitted: (_) => _submit(),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+      FilledButton(
+        key: const ValueKey('bookmark-save-button'),
+        onPressed: _submit,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(76, 48),
+          shape: const StadiumBorder(),
+        ),
+        child: const Text('Save'),
+      ),
+    ],
+  );
+}
+
+class BookmarksSection extends StatelessWidget {
+  const BookmarksSection({
+    super.key,
+    required this.items,
+    required this.onHome,
+    required this.onRenameBookmark,
+    required this.onDeleteBookmark,
+    required this.onJumpBookmark,
+  });
+
+  final List<BookmarkOut> items;
+  final VoidCallback onHome;
+  final String? Function(int index, String newName) onRenameBookmark;
+  final ValueChanged<int> onDeleteBookmark;
+  final ValueChanged<int> onJumpBookmark;
+
+  @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const ValueKey('bookmark-name-field'),
-                          controller: _controller,
-                          focusNode: widget.nameFocus,
-                          maxLength: 80,
-                          decoration: InputDecoration(
-                            hintText: 'Bookmark name',
-                            errorText: _error,
-                            isDense: true,
-                            border: const OutlineInputBorder(),
-                          ),
-                          onSubmitted: (_) => _handleSave(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        key: const ValueKey('bookmark-save-button'),
-                        onPressed: _handleSave,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: BrandTokens.of(context).ink,
-                          minimumSize: const Size(76, 48),
-                        ),
-                        child: const Text('Save'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (_items.isEmpty)
-                    Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20),
-                      child: Text(
-                        'No bookmarks yet.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: BrandTokens.of(context).graphite),
-                      ),
-                    )
-                  else
-                    for (final item in _items) ...[
-                      Card(
-                        elevation: 0,
-                        margin: const EdgeInsets.only(bottom: 8),
-                        color: BrandTokens.of(context).surface,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          side: BorderSide(color: BrandTokens.of(context).line),
-                        ),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () => widget.onJumpBookmark(item.index),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 52),
-                            child: Padding(
-                              padding: const EdgeInsets.only(left: 12, right: 4),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      item.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: BrandTokens.of(context).ink,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: BrandTokens.of(context).desk,
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: ZoomLabel(
-                                      item.zoomLabel,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: BrandTokens.of(context).ink,
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Rename ${item.name}',
-                                    onPressed: () => _handleRename(item),
-                                    icon: Icon(
-                                      Icons.edit_outlined,
-                                      size: 20,
-                                      color: BrandTokens.of(context).ink,
-                                      semanticLabel: 'Rename ${item.name}',
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Delete ${item.name}',
-                                    onPressed: () {
-                                      widget.onDeleteBookmark(item.index);
-                                      setState(() {
-                                        _error = null;
-                                        _items = widget.loadBookmarks();
-                                      });
-                                    },
-                                    icon: Icon(
-                                      Icons.delete_outline,
-                                      size: 20,
-                                      color: BrandTokens.of(context).ink,
-                                      semanticLabel: 'Delete ${item.name}',
-                                    ),
-                                  ),
-                                ],
-                              ),
+          OutlinedButton.icon(
+            onPressed: onHome,
+            style: OutlinedButton.styleFrom(
+              alignment: AlignmentDirectional.centerStart,
+              minimumSize: const Size(0, 40),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              foregroundColor: BrandTokens.of(context).ink,
+              side: BorderSide(color: BrandTokens.of(context).line),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            icon: const Icon(Icons.home_outlined, size: 20),
+            label: const Text('Home', style: TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          for (final item in items)
+            Card(
+              elevation: 0,
+              margin: const EdgeInsets.only(top: 6),
+              color: BrandTokens.of(context).surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(color: BrandTokens.of(context).line),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => onJumpBookmark(item.index),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 12, right: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: BrandTokens.of(context).ink,
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                ],
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: BrandTokens.of(context).desk,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: ZoomLabel(
+                            item.zoomLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: BrandTokens.of(context).ink,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Rename ${item.name}',
+                          onPressed: () => showDialog<bool>(
+                            context: context,
+                            builder: (_) => _NameDialog(item.name, (name) => onRenameBookmark(item.index, name)),
+                          ),
+                          icon: Icon(
+                            Icons.edit_outlined,
+                            size: 20,
+                            color: BrandTokens.of(context).ink,
+                            semanticLabel: 'Rename ${item.name}',
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Delete ${item.name}',
+                          onPressed: () => onDeleteBookmark(item.index),
+                          icon: Icon(
+                            Icons.delete_outline,
+                            size: 20,
+                            color: BrandTokens.of(context).ink,
+                            semanticLabel: 'Delete ${item.name}',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-        ),
+            ),
         ],
       ),
     );
   }
 }
-

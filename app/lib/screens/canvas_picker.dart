@@ -270,7 +270,7 @@ class _CanvasPickerState extends State<CanvasPicker> {
           child: Material(
             key: _bar,
             color: t.surface,
-            shape: StadiumBorder(side: BorderSide(color: t.line)),
+            shape: StadiumBorder(side: BorderSide(color: t.edge)),
             elevation: 4,
             child: Padding(
               padding: const EdgeInsets.only(left: 20, right: 8),
@@ -292,7 +292,7 @@ class _CanvasPickerState extends State<CanvasPicker> {
     return Material(
       elevation: 4,
       color: t.surface,
-      shape: RoundedRectangleBorder(side: BorderSide(color: t.line), borderRadius: BorderRadius.circular(16)),
+      shape: RoundedRectangleBorder(side: BorderSide(color: t.edge), borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: const EdgeInsets.all(5),
         child: Column(children: [
@@ -302,7 +302,7 @@ class _CanvasPickerState extends State<CanvasPicker> {
           ),
           SizedBox(height: 31, child: Row(mainAxisSize: MainAxisSize.min, children: [
             Container(width: 18, height: 18, decoration: BoxDecoration(
-              shape: BoxShape.circle, color: Color(color), border: Border.all(color: t.line))),
+              shape: BoxShape.circle, color: Color(color), border: Border.all(color: t.edge))),
             const SizedBox(width: 7),
             Text('#$hex', style: TextStyle(color: t.ink, fontWeight: FontWeight.bold)),
           ])),

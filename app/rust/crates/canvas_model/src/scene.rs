@@ -9,8 +9,25 @@ use crate::erase::Eraser;
 use crate::order::OrderKey;
 use crate::stroke::{BrushKind, Point, Stroke, StrokeStyle};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InkTime {
+    pub key: u64,
+    pub start: u64,
+    pub end: u64,
+}
+
+impl InkTime {
+    pub fn clip(time: &mut Option<Self>, key: u64, samples: u64) {
+        if let Some(t) = time.as_mut().filter(|t| t.key == key) {
+            t.start = t.start.min(samples);
+            t.end = t.end.min(samples);
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TileStroke {
+    pub time: Option<InkTime>,
     pub style: StrokeStyle,
     pub group: u32,
     points: SharedPoints,
@@ -294,6 +311,11 @@ impl SharedPoints {
 }
 
 impl TileStroke {
+    pub fn timed(mut self, time: Option<InkTime>) -> Self {
+        self.time = time;
+        self
+    }
+
     pub fn new(
         style: StrokeStyle,
         group: u32,
@@ -302,7 +324,7 @@ impl TileStroke {
         drawn_zoom: f32,
     ) -> Self {
         let bounds = crate::shape::curve_bounds(&points, offset);
-        Self { style, group, points: points.into(), offset, drawn_zoom, bounds }
+        Self { time: None, style, group, points: points.into(), offset, drawn_zoom, bounds }
     }
 
     pub fn shared(
@@ -314,7 +336,7 @@ impl TileStroke {
         scratch: &mut Vec<Point>,
     ) -> Self {
         let bounds = crate::shape::curve_bounds(points.points_in(scratch), offset);
-        Self { style, group, points, offset, drawn_zoom, bounds }
+        Self { time: None, style, group, points, offset, drawn_zoom, bounds }
     }
 
     pub fn points(&self) -> &Arc<[Point]> { self.points.points() }
@@ -399,6 +421,7 @@ pub struct ScreenStroke {
 
 #[derive(Clone, Debug)]
 pub struct ScreenInstance {
+    pub time: Option<InkTime>,
     pub tile_index: (usize, usize),
     pub style: StrokeStyle,
     pub group: u32,
@@ -604,12 +627,29 @@ pub fn tile_touches_embed(tile: &TileData, place: &EmbedPlace) -> bool {
 }
 
 impl Scene {
+    pub fn clip_times(&mut self, key: u64, samples: u64) -> bool {
+        let mut changed = false;
+        for tile in &mut self.tiles {
+            if tile.strokes.iter().any(|s| s.time.is_some_and(|t| t.key == key && t.end > samples)) {
+                changed = true;
+                for stroke in &mut Arc::make_mut(tile).strokes {
+                    InkTime::clip(&mut stroke.time, key, samples);
+                }
+            }
+        }
+        changed
+    }
+
     pub fn add(&mut self, stroke: Stroke) -> Option<Change> {
+        self.add_timed(stroke, None)
+    }
+
+    pub fn add_timed(&mut self, stroke: Stroke, time: Option<InkTime>) -> Option<Change> {
         if stroke.points().is_empty() { return None; }
         let (anchor, style) = (stroke.anchor.clone(), stroke.style);
         let drawn_zoom = stroke.px_per_unit() as f32;
         let group = self.new_group();
-        Some(self.insert(&anchor, style, group, drawn_zoom, stroke.into_points()))
+        Some(self.insert_with(&anchor, |offset| TileStroke::new(style, group, stroke.into_points(), offset, drawn_zoom).timed(time)))
     }
 
     pub fn new_group(&mut self) -> u32 {
@@ -641,7 +681,7 @@ impl Scene {
         self.insert_with(anchor, |offset| TileStroke::shared(style, group, points, offset, drawn_zoom, scratch))
     }
 
-    fn insert_with(&mut self, anchor: &CanvasPos, stroke: impl FnOnce([f32; 2]) -> TileStroke) -> Change {
+    pub fn insert_with(&mut self, anchor: &CanvasPos, stroke: impl FnOnce([f32; 2]) -> TileStroke) -> Change {
         let last = self.tiles.len().wrapping_sub(1);
         let highest_is_last = self.tiles.last().is_some_and(|tile| Some(&tile.order) == self.highest_key_ref());
         let same = self.last_block.is_some()
@@ -705,7 +745,7 @@ impl Scene {
             let inserted = match f(stroke, scale, pu) {
                 StrokeEdit::Keep => continue,
                 StrokeEdit::Delete => Vec::new(),
-                StrokeEdit::Replace(next) => vec![next],
+                StrokeEdit::Replace(next) => vec![next.timed(stroke.time)],
             };
             let change = Change::Splice { tile, index, removed: vec![stroke.clone()], inserted };
             self.splice(&change, true);
@@ -794,6 +834,7 @@ impl Scene {
                         s.bounds[3] + dy,
                     ];
                     TileStroke {
+                        time: s.time,
                         style: s.style,
                         group: s.group,
                         points: s.shared_points().clone(),
@@ -834,7 +875,7 @@ impl Scene {
                     if !candidate.bounds.iter().all(|v| v.is_finite()) && s.point_count() > 0 {
                         continue;
                     }
-                    candidate
+                    candidate.timed(s.time)
                 };
                 let change = Change::Splice {
                     tile,
@@ -1012,6 +1053,7 @@ impl Scene {
             let base = [o[0] - origin[0] + f64::from(stroke.offset[0]) * scale, o[1] - origin[1] + f64::from(stroke.offset[1]) * scale];
             if !large_enough(stroke.bounds, scale) || !base.iter().all(|v| v.is_finite() && v.abs() < 1e7) { return None; }
             Some(ScreenInstance {
+                time: stroke.time,
                 tile_index: (id, index),
                 style: stroke.style,
                 group: stroke.group,
@@ -1319,7 +1361,7 @@ impl Scene {
                     let points = stroke.points_in(&mut scratch);
                     let keep = |dash, piece: Vec<Point>| TileStroke::new(
                         StrokeStyle { dash, ..stroke.style }, stroke.group, piece.into(), stroke.offset, stroke.drawn_zoom,
-                    );
+                    ).timed(stroke.time);
                     if let Some(dash) = stroke.style.dash {
                         dash.erase(points, local, &local_shields, mode == EraseMode::Stroke, keep)
                     } else if mode == EraseMode::Stroke {
@@ -1515,7 +1557,7 @@ impl Scene {
     pub fn reloaded(&self) -> Self {
         Self::from_tiles(self.tiles.iter().map(|tile| {
             let strokes = tile.strokes.iter()
-                .map(|s| TileStroke::new(s.style, s.group, s.points().clone(), s.offset, s.drawn_zoom))
+                .map(|s| TileStroke::new(s.style, s.group, s.points().clone(), s.offset, s.drawn_zoom).timed(s.time))
                 .collect();
             (tile.origin.clone(), tile.order.clone(), strokes)
         }), self.embeds.clone())
@@ -1690,10 +1732,10 @@ impl Scene {
         Some((scale, delta))
     }
 
-    fn embed_bounds<'a>(&'a self, reference: &'a CanvasPos, level: i64, zoom: f64)
+    fn embed_bounds<'a>(&'a self, reference: &'a CanvasPos, level: i64, zoom: f64, frame_windows: bool)
         -> impl Iterator<Item = (&'a Embed, [f64; 4])> + 'a {
         self.pinned().filter_map(move |(embed, origin, size)| {
-            let [w, h] = embed.content.pdf_window(size[0]).unwrap_or(size);
+            let [w, h] = if frame_windows { embed.content.pdf_window(size[0]).unwrap_or(size) } else { size };
             let (scale, [x, y]) = Self::project_origin(origin, reference, level, zoom)?;
             let bounds = [x, y, x + w * scale, y + h * scale];
             bounds.iter().all(|v| v.is_finite()).then_some((embed, bounds))
@@ -1706,9 +1748,13 @@ impl Scene {
     }
 
     pub fn content_bounds(&self, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64) -> Option<[f64; 4]> {
+        self.bounds(ref_origin, ref_level, ref_zoom, false)
+    }
+
+    fn bounds(&self, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64, frame_windows: bool) -> Option<[f64; 4]> {
         let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         let mut found = false;
-        for (_, [l, t, r, b]) in self.embed_bounds(ref_origin, ref_level, ref_zoom) {
+        for (_, [l, t, r, b]) in self.embed_bounds(ref_origin, ref_level, ref_zoom, frame_windows) {
             out = [out[0].min(l), out[1].min(t), out[2].max(r), out[3].max(b)];
             found = true;
         }
@@ -1756,7 +1802,7 @@ impl Scene {
         } else {
             self.nearest_ink_frame(camera.view_level)?
         };
-        self.content_bounds(&ref_origin, target_level, 1.0)
+        self.bounds(&ref_origin, target_level, 1.0, true)
             .map(|bounds| (ref_origin, target_level, bounds))
     }
 
@@ -1776,7 +1822,7 @@ impl Scene {
         let mut outlines = Vec::new();
         let mut positions = Vec::new();
         let mut remaining = max_points;
-        for (embed, [l, t, r, b]) in self.embed_bounds(ref_origin, ref_level, ref_zoom) {
+        for (embed, [l, t, r, b]) in self.embed_bounds(ref_origin, ref_level, ref_zoom, false) {
             if r < ex0 || b < ey0 || l > ex1 || t > ey1 { continue; }
             let [l, r] = [l, r].map(|x| ((x - ex0) / ew) as f32);
             let [t, b] = [t, b].map(|y| ((y - ey0) / eh) as f32);
@@ -2175,7 +2221,7 @@ mod tests {
         let naive_content_bounds = |scene: &Scene, ref_origin: &CanvasPos, ref_level: i64, ref_zoom: f64| -> Option<[f64; 4]> {
             let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
             let mut found = false;
-            for (_, [l, t, r, b]) in scene.embed_bounds(ref_origin, ref_level, ref_zoom) {
+            for (_, [l, t, r, b]) in scene.embed_bounds(ref_origin, ref_level, ref_zoom, false) {
                 out = [out[0].min(l), out[1].min(t), out[2].max(r), out[3].max(b)];
                 found = true;
             }

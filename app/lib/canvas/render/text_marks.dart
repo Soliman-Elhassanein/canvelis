@@ -1,4 +1,4 @@
-enum TextLineKind { plain, raw, heading, item, quote, rule, fence, code }
+enum TextLineKind { plain, raw, heading, item, quote, rule, fence, code, image }
 
 typedef TextLine = ({TextLineKind kind, int level, int start, int words, int end, String mark});
 
@@ -15,6 +15,8 @@ const headingHeight = [1.35, 1.2, 1.25, 1.35];
 const codeScale = 0.88;
 
 final listMark = RegExp(r'^([ \t]*)([-*]|(\d{1,9})\.) (?:\[([ xX])\] )?');
+final imageLine = RegExp(r'^!\[([^\]]*)\]\(([^)\n]+)\)\s*$');
+final assetImageRef = RegExp(r'^asset:(\d+)$');
 final _heading = RegExp(r'^(#{1,3}) +(?=\S)');
 final _quote = RegExp('^> ?');
 final _fence = RegExp(r'^```[\w+#-]*\s*$');
@@ -27,6 +29,25 @@ final _inline = RegExp(r'(`[^`\n]+`)'
     r'|(\*(?=\S)[^*\n]+(?<!\s)\*)'
     r'|(==(?=\S)[^=\n]+(?<!\s)==)'
     r'|(~~(?=\S)[^~\n]+(?<!\s)~~)');
+
+({String alt, String target, int? assetId})? parseImageLine(String line) {
+  final match = imageLine.firstMatch(line);
+  if (match == null) return null;
+  final target = match[2]!.trim();
+  final asset = assetImageRef.firstMatch(target);
+  final id = asset == null ? null : int.tryParse(asset[1]!);
+  return (alt: match[1]!, target: target, assetId: id != null && id > 0 ? id : null);
+}
+
+List<int> referencedAssetIds(String text) {
+  final ids = <int>[];
+  for (final line in textLines(text)) {
+    if (line.kind != TextLineKind.image) continue;
+    final id = parseImageLine(text.substring(line.start, line.end))?.assetId;
+    if (id != null && !ids.contains(id) && ids.length < 200) ids.add(id);
+  }
+  return ids;
+}
 
 List<TextLine> textLines(String text) {
   final source = text.split('\n');
@@ -57,6 +78,8 @@ List<TextLine> textLines(String text) {
       lines.add(as(TextLineKind.heading, level: match[1]!.length, words: match.end));
     } else if (_rule.hasMatch(line)) {
       lines.add(as(TextLineKind.rule));
+    } else if (imageLine.hasMatch(line)) {
+      lines.add(as(TextLineKind.image));
     } else if (listMark.firstMatch(line) case final match?) {
       final mark = match[4] == null ? match[2]! : match[4] == ' ' ? '[ ]' : '[x]';
       lines.add(as(TextLineKind.item, level: match[1]!.replaceAll('\t', '  ').length ~/ 2, words: match.end, mark: mark));
@@ -105,7 +128,7 @@ List<TextPart> textParts(String text, TextLine line) {
   }
 
   switch (line.kind) {
-    case TextLineKind.rule || TextLineKind.fence:
+    case TextLineKind.rule || TextLineKind.fence || TextLineKind.image:
       add(line.start, line.end, greyMark);
     case TextLineKind.code:
       add(line.start, line.end, codeText);

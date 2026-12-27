@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use canvas_model::asset::{may_be_see_through, ImageAsset, MAX_IMAGE_ASSETS, MAX_TOTAL_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
@@ -57,7 +58,31 @@ pub struct History {
     pub outside_steps: Vec<(u64, bool)>,
 }
 
+pub struct Recording {
+    pub key: u64,
+    samples: AtomicU64,
+    stopped: AtomicBool,
+}
+
+impl Recording {
+    pub fn new(key: u64) -> Self {
+        Self { key, samples: AtomicU64::new(0), stopped: AtomicBool::new(false) }
+    }
+
+    pub fn update(&self, samples: u64) { self.samples.store(samples, Ordering::Release); }
+
+    pub fn stop(&self, samples: u64) {
+        self.update(samples);
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn samples(&self) -> u64 { self.samples.load(Ordering::Acquire) }
+
+    pub(crate) fn running(&self) -> bool { !self.stopped.load(Ordering::Acquire) }
+}
+
 pub struct Session {
+    pub recording: Option<Arc<Recording>>,
     pub document: Document,
     pub view: View,
     pub tools: Tools,
@@ -77,6 +102,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         let mut session = Self {
+            recording: None,
             document: Document::default(),
             view: View {
                 camera: Camera::default(),
@@ -210,6 +236,10 @@ impl Session {
     }
 
     pub(crate) fn clamp_pages_camera(&mut self) {
+        self.clamp_pages_with_pull(0.0);
+    }
+
+    pub(crate) fn clamp_pages_with_pull(&mut self, pull_fraction: f64) {
         if self.view.viewport[0] <= 0.0 || self.view.viewport[1] <= 0.0 {
             return;
         }
@@ -241,7 +271,8 @@ impl Session {
         let max_x = (max_half_w - (vw * 0.5 - margin_x) / scale).max(0.0);
         let max_y = (stack_half_h - (vh * 0.5 - margin_y) / scale).max(0.0);
         let clamped_x = cam[0].clamp(-max_x, max_x);
-        let clamped_y = cam[1].clamp(stack_center_y - max_y, stack_center_y + max_y);
+        let pull_limit = stack_center_y + max_y + vh * pull_fraction.clamp(0.0, 0.5) / scale;
+        let clamped_y = cam[1].clamp(stack_center_y - max_y, pull_limit);
         if (clamped_x - cam[0]).abs() > 1e-9 || (clamped_y - cam[1]).abs() > 1e-9 {
             self.view.camera = normalize_scale_to_camera([clamped_x, clamped_y], &CanvasPos::default(), 0, scale);
         }
@@ -534,6 +565,16 @@ impl Session {
     }
 
     pub(crate) fn reset_canvas_state(&mut self) {
+        self.recording = None;
+        let sounds: HashSet<_> = self.clipboard.iter().filter_map(|clip| match clip {
+            Clip::Embed { content: crate::ClipContent::Sound { key, .. }, .. } => Some(*key),
+            _ => None,
+        }).collect();
+        for clip in &mut self.clipboard {
+            if let Clip::Ink(ink) = clip {
+                ink.time = ink.time.filter(|time| sounds.contains(&time.key));
+            }
+        }
         self.view.active_page_idx = 0;
         self.view.needs_initial_fit = false;
         self.interaction.reset();
@@ -554,7 +595,11 @@ impl Session {
         };
         self.canvas_generation = self.canvas_generation.wrapping_add(1);
         self.next_embed_id = document.all_embeds().map(|e| u64::from(e.id)).max().unwrap_or(0) + 1;
-        self.missing_asset_ids = embed_asset_ids(document.all_embeds().filter(|e| e.damaged));
+        let present: HashSet<u32> = document.assets.iter().map(|a| a.id).collect();
+        self.missing_asset_ids = embed_asset_ids(document.all_embeds())
+            .into_iter()
+            .filter(|id| !present.contains(id))
+            .collect();
         self.document.floating_embeds = document.floating_embeds;
         self.next_asset_id = document.assets.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1).max(1);
         self.document.assets = document.assets;

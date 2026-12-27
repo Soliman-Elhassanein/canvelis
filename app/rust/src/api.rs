@@ -48,6 +48,24 @@ pub enum _PaperPattern {
     Music,
     CustomPattern,
     CustomImage,
+    CalligraphyGuide,
+    Checklist,
+    DailyPlanner,
+    DotGrid,
+    EngineeringPaper,
+    GuitarTablature,
+    HandwritingPractice,
+    HexagonGrid,
+    IsometricDots,
+    IsometricGrid,
+    PleadingPaper,
+    PolarGrid,
+    RuledWithMargin,
+    SemiLogPaper,
+    Seyes,
+    Storyboard,
+    TwoPointPerspective,
+    WeeklyPlanner,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -214,6 +232,7 @@ impl From<PageSummary> for PageSummaryOut {
 
 #[derive(Clone, Debug)]
 pub struct EmbedFrame {
+    pub sound: Option<(u64, u64)>,
     pub id: u32,
     pub name: String,
     pub asset_id: u32,
@@ -336,6 +355,7 @@ pub struct ChangedInk {
 #[derive(Clone, Debug)]
 #[flutter_rust_bridge::frb]
 pub struct FrameOut {
+    pub replay: Option<Vec<ReplayGroup>>,
     pub tile_list: Option<u64>,
     #[frb(default = false)]
     pub tiles_changed_only: bool,
@@ -610,7 +630,111 @@ pub fn copy_pdf(source: String, folder: String) -> PdfCopyOut {
     }
 }
 
-pub fn unused_pdfs(root: String, folder: String) -> Result<Vec<String>, String> {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AudioMode {
+    #[default]
+    Idle,
+    Asking,
+    Recording,
+    Playing,
+    Paused,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReplayGroup {
+    pub index: u32,
+    pub page: u64,
+    pub revision: u64,
+    pub first: u32,
+    pub members: u64,
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReplayStroke {
+    pub start: u64,
+    pub end: u64,
+    pub color: u32,
+    pub highlight: bool,
+    pub count: u32,
+    pub points: Vec<f32>,
+    pub contours: Vec<u32>,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn clear_replay() { frames().clear_replay(); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn replay_strokes(group: u32, prefix: Option<(u32, u32)>) -> Vec<ReplayStroke> {
+    frames().replay.paths(group, prefix)
+}
+
+#[derive(Clone, Default)]
+pub struct AudioState {
+    pub id: u32,
+    pub mode: AudioMode,
+    pub samples: u64,
+    pub request: u64,
+    pub error: Option<String>,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn silent_audio() -> bool { cfg!(feature = "silent-audio") }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn audio_state() -> AudioState { crate::recorder::state() }
+
+pub fn press_record(id: u32) -> AudioState { crate::recorder::send(crate::recorder::Command::Press(id)) }
+
+pub fn answer_record(request: u64, allow: bool, folder: String, key: u64) -> AudioState {
+    let clock = std::sync::Arc::new(canvas_editor::Recording::new(key));
+    let state = crate::recorder::send(crate::recorder::Command::Answer(request, allow, folder, clock.clone()));
+    if state.mode == AudioMode::Recording && state.request == request && allow {
+        session().recording = Some(clock);
+    }
+    state
+}
+
+pub fn play_audio(id: u32, path: String, at: u64) -> AudioState {
+    crate::recorder::send(crate::recorder::Command::Play(id, path, at))
+}
+
+pub fn pause_audio() -> AudioState { crate::recorder::send(crate::recorder::Command::Pause) }
+
+pub fn seek_audio(at: u64) -> AudioState { crate::recorder::send(crate::recorder::Command::Seek(at)) }
+
+pub fn stop_audio() -> AudioState { crate::recorder::send(crate::recorder::Command::Stop) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn finish_sound(key: u64, samples: u64) -> bool { session().finish_sound(key, samples) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_recorder() -> Option<u32> { session().add_recorder() }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn recorder_sound(id: u32) -> Option<(String, u64)> {
+    let (key, samples) = session().sound(id)?;
+    (key != 0).then(|| (canvas_format::sound_name(key), samples))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_recorder_sound(id: u32, key: u64, samples: u64) -> bool {
+    session().set_sound(id, key, samples)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn new_sound_name() -> (u64, String) {
+    let key = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64;
+    (key, canvas_format::sound_name(key))
+}
+
+pub fn sound_samples(path: String) -> Result<u64, String> {
+    canvas_audio::Reader::open(Path::new(&path)).map(|reader| reader.len_samples()).map_err(|e| e.to_string())
+}
+
+pub fn unused_media(root: String, folder: String) -> Result<Vec<String>, String> {
     pdf_use::unused(root.as_ref(), folder.as_ref()).map_err(|error| error.to_string())
 }
 
@@ -639,7 +763,98 @@ pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
 pub enum _FloatingState { Open, Minimized, Closed }
 
 #[flutter_rust_bridge::frb(mirror(EmbedKind))]
-pub enum _EmbedKind { Image, Pdf, Web, Text, Visual }
+pub enum _EmbedKind { Image, Pdf, Web, Text, Visual, Page, Sound }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypedPageOut {
+    pub text: String,
+    pub images: Vec<u32>,
+    pub paper_width_mm: Option<f64>,
+    pub paper_height_mm: Option<f64>,
+    pub stamp: u32,
+}
+
+impl From<canvas_model::embed::TypedPageEmbed> for TypedPageOut {
+    fn from(page: canvas_model::embed::TypedPageEmbed) -> Self {
+        Self {
+            text: page.text,
+            images: page.images,
+            paper_width_mm: page.paper_mm.map(|[w, _]| w),
+            paper_height_mm: page.paper_mm.map(|[_, h]| h),
+            stamp: page.stamp,
+        }
+    }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn typed_page(id: u32) -> Option<TypedPageOut> {
+    let session = session();
+    let page = session.typed_page(id)?;
+    Some(page.clone().into())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn typed_page_images(id: u32) -> Option<Vec<u32>> {
+    session().typed_page_images(id)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn typed_page_stamp(id: u32) -> Option<u32> {
+    session().typed_page_stamp(id)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn page_image_budget() -> AddBudget {
+    session().add_budget()
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn register_page_images(items: Vec<IntakeItem>) -> Vec<u32> {
+    let items: Vec<images::IntakeItem> = items.into_iter().map(|item| item.0).collect();
+    session().register_page_images(&items)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn image_asset_info(asset_id: u32) -> Option<(u32, u32, bool)> {
+    session().image_asset_info(asset_id)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn typed_page_place(id: u32) -> Option<(f64, f64, f64)> {
+    session().typed_page_place(id).map(|[x, y, scale]| (x, y, scale))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_typed_page(
+    name: String,
+    text: String,
+    images: Vec<u32>,
+    paper_width_mm: Option<f64>,
+    paper_height_mm: Option<f64>,
+    rect: Vec<f64>,
+) -> Option<u32> {
+    let paper_mm = match (paper_width_mm, paper_height_mm) {
+        (Some(w), Some(h)) => Some([w, h]),
+        (None, None) => None,
+        _ => return None,
+    };
+    session().add_typed_page(&name, text, images, paper_mm, rect.try_into().ok()?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn change_typed_page(id: u32, text: String, images: Vec<u32>, width: f64, height: f64) -> Option<bool> {
+    session().change_typed_page(id, text, images, width, height)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn keep_typed_page(id: u32, text: String, images: Vec<u32>, width: f64, height: f64) {
+    session().keep_typed_page(id, text, images, width, height);
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn convert_text_to_page(id: u32, width: f64, height: f64) -> Option<bool> {
+    session().convert_text_to_page(id, width, height)
+}
 
 #[flutter_rust_bridge::frb(mirror(TextEmbed))]
 pub struct _TextEmbed {
@@ -693,6 +908,7 @@ pub struct FloatingEmbedOut {
     pub asset_id: u32,
     pub kind: EmbedKind,
     pub name: String,
+    pub text_stamp: u32,
     pub page_width: f64,
     pub rect: Vec<f64>,
     pub state: FloatingState,
@@ -716,6 +932,11 @@ pub struct _EmbedListItem {
 #[flutter_rust_bridge::frb(sync)]
 pub fn add_visual(name: String, code: String, rect: Vec<f64>) -> Result<u32, String> {
     session().add_visual(&name, &code, rect.try_into().map_err(|_| "Invalid visual rectangle")?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_visual_draft(rect: Vec<f64>) -> Result<u32, String> {
+    session().add_visual_draft(rect.try_into().map_err(|_| "Invalid visual rectangle")?).ok_or_else(|| "Cannot add visual".into())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -978,7 +1199,9 @@ pub fn finish_stroke() { session().finish_stroke(); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn cancel_stroke() { session().cancel_stroke(); }
 #[flutter_rust_bridge::frb(sync)]
-pub fn pan(dx: f64, dy: f64) { session().pan(dx, dy); }
+pub fn pan(dx: f64, dy: f64, pull_fraction: Option<f64>) {
+    session().pan_with_pull(dx, dy, pull_fraction.unwrap_or_default());
+}
 #[flutter_rust_bridge::frb(sync)]
 pub fn zoom_at(x: f64, y: f64, factor: f64) { session().zoom_at(x, y, factor); }
 
@@ -1199,9 +1422,13 @@ pub fn restyle_selection(highlighter: bool, color: Option<u32>, width_px: Option
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn frame(width: f64, height: f64, frame_interval_us: u64, held: Option<u64>) -> FrameOut {
+pub fn frame(width: f64, height: f64, frame_interval_us: u64, held: Option<u64>, replay: Option<(u32, u64)>) -> FrameOut {
     let mut frame = on_frame_path(
-        |session| FrameRead::for_frame(session, width, height),
+        |session| {
+            let mut read = FrameRead::for_frame(session, width, height);
+            read.replay = replay.and_then(|(id, key)| session.sound(id).filter(|s| s.0 == key && key != 0).map(|s| s.0));
+            read
+        },
         |frames, read| frames.frame(read, frame_interval_us, held),
     );
     frame.keep_outlines_only();
@@ -1678,4 +1905,72 @@ pub fn vello_direct_render(target: i64, generation: i64, changed: Vec<VelloInkTi
 #[flutter_rust_bridge::frb(sync)]
 pub fn vello_direct_discard(target: i64, slot: u32, generation: i64) -> VelloDirectStatus {
     crate::vello_direct::discard(target, slot, generation)
+}
+
+pub struct SearchSource {
+    pub id: u32,
+    pub text: String,
+    pub position: Vec<String>,
+    pub pdf: Option<SearchPdf>,
+    pub page: bool,
+}
+
+pub struct SearchPdf {
+    pub link: String,
+    pub original: bool,
+    pub pages: Vec<(u32, u32)>,
+}
+
+pub struct SearchDocument {
+    pub canvas_id: Vec<u8>,
+    pub sources: Vec<SearchSource>,
+}
+
+fn search_sources<'a>(
+    bookmarks: &[canvas_model::document::DocumentBookmark],
+    embeds: impl Iterator<Item = &'a canvas_model::embed::Embed>,
+) -> Vec<SearchSource> {
+    let mut sources: Vec<_> = bookmarks.iter().enumerate().map(|(index, bookmark)| {
+        let pos = &bookmark.pos;
+        SearchSource {
+            id: index as u32,
+            text: bookmark.name.clone(),
+            pdf: None,
+            page: false,
+            position: vec![
+                bookmark.page_id.to_string(), pos.level.to_string(),
+                pos.cell[0].to_string(), pos.cell[1].to_string(),
+                pos.offset[0].to_string(), pos.offset[1].to_string(),
+            ],
+        }
+    }).collect();
+    for embed in embeds {
+        if let canvas_model::embed::EmbedContent::Text(text) = &embed.content {
+            sources.push(SearchSource { id: embed.id, text: text.text.clone(), position: Vec::new(), pdf: None, page: false });
+        } else if let canvas_model::embed::EmbedContent::Page(page) = &embed.content {
+            sources.push(SearchSource { id: embed.id, text: page.text.clone(), position: Vec::new(), pdf: None, page: true });
+        } else if let canvas_model::embed::EmbedContent::Pdf(pdf) = &embed.content {
+            sources.push(SearchSource {
+                id: embed.id, text: embed.name.clone(), position: Vec::new(), page: false,
+                pdf: Some(SearchPdf {
+                    link: pdf.link.text().into(),
+                    original: matches!(pdf.link, PdfLink::Original { .. }),
+                    pages: pdf.pages.iter().map(|range| (range.first, range.count)).collect(),
+                }),
+            });
+        }
+    }
+    sources
+}
+
+pub fn search_document(path: String) -> Result<SearchDocument, String> {
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let doc = canvas_format::parse(&bytes)?;
+    let sources = search_sources(&doc.bookmarks, doc.meta.all_embeds());
+    Ok(SearchDocument { canvas_id: doc.canvas_id, sources })
+}
+
+pub fn active_search_sources() -> Vec<SearchSource> {
+    let doc = session().snapshot_to_save();
+    search_sources(&doc.bookmarks, doc.all_embeds())
 }

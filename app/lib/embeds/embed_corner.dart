@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/brand.dart';
+
 enum EmbedCorner { lowerRight, lowerLeft }
 
 bool inWindow(Rect area, Size window) => area.isFinite && area.overlaps(Offset.zero & window);
@@ -11,6 +13,7 @@ class EmbedCornerMark extends StatelessWidget {
     super.key,
     required this.name,
     this.flips = false,
+    this.proportional = false,
     required this.onDown,
     required this.onMove,
     required this.onEnd,
@@ -22,6 +25,7 @@ class EmbedCornerMark extends StatelessWidget {
   final EmbedCorner corner;
   final String name;
   final bool flips;
+  final bool proportional;
   final ValueChanged<PointerDownEvent> onDown;
   final ValueChanged<PointerMoveEvent> onMove;
   final ValueChanged<PointerEvent> onEnd;
@@ -31,6 +35,11 @@ class EmbedCornerMark extends StatelessWidget {
     EmbedCorner.lowerRight => SystemMouseCursors.resizeUpLeftDownRight,
     EmbedCorner.lowerLeft => SystemMouseCursors.resizeUpRightDownLeft,
   };
+
+  static Rect centered(EmbedCorner corner, Rect box) => Rect.fromCenter(
+    center: corner == EmbedCorner.lowerLeft ? box.bottomLeft : box.bottomRight,
+    width: side, height: side,
+  );
 
   static Rect areaOf(EmbedCorner corner, Rect box) {
     final out = math.max(0.0, side * 1.5 - box.width / 2);
@@ -44,7 +53,8 @@ class EmbedCornerMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final left = corner == EmbedCorner.lowerLeft;
+    final t = BrandTokens.of(context);
+    final left = corner == EmbedCorner.lowerLeft || proportional;
     final verb = flips && !left ? 'Reshape or flip' : 'Resize';
     return Listener(
       behavior: HitTestBehavior.opaque,
@@ -62,7 +72,20 @@ class EmbedCornerMark extends StatelessWidget {
             message: left ? 'Resize, keeping the shape' : verb,
             excludeFromSemantics: true,
             waitDuration: const Duration(milliseconds: 800),
-            child: CustomPaint(size: Size.infinite, painter: left ? const _ScaleMark() : const _ResizeMark()),
+            child: Center(child: Container(
+              width: 27, height: 27,
+              decoration: BoxDecoration(
+                color: t.surface,
+                borderRadius: BorderRadius.circular(left ? 14 : 8),
+                boxShadow: [BoxShadow(color: t.shadow.withValues(alpha: .19), blurRadius: 5, offset: const Offset(0, 1))],
+              ),
+              child: left
+                  ? Icon(Icons.open_in_full, color: t.selection, size: 16)
+                  : Center(child: Container(width: 11, height: 11, decoration: BoxDecoration(
+                      border: Border(right: BorderSide(color: t.selection, width: 2), bottom: BorderSide(color: t.selection, width: 2)),
+                      borderRadius: const BorderRadius.only(bottomRight: Radius.circular(4)),
+                    ))),
+            )),
           ),
         ),
       ),
@@ -84,57 +107,3 @@ Rect resizedWindow(Rect from, Offset by, {required double zoom, required Size le
   (from.width + by.dx).clamp(least.width * zoom, _mostWindowSide * zoom).toDouble(),
   (from.height + by.dy).clamp(least.height * zoom, _mostWindowSide * zoom).toDouble(),
 );
-
-class _ResizeMark extends CustomPainter {
-  const _ResizeMark();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final corner = Offset(size.width - 8, size.height - 8);
-    final path = Path()
-      ..moveTo(corner.dx, corner.dy - 14)
-      ..lineTo(corner.dx, corner.dy - 5)
-      ..arcToPoint(corner.translate(-5, 0), radius: const Radius.circular(5))
-      ..lineTo(corner.dx - 14, corner.dy);
-    _paintMark(canvas, path, 4);
-  }
-
-  @override
-  bool shouldRepaint(_ResizeMark old) => false;
-}
-
-class _ScaleMark extends CustomPainter {
-  const _ScaleMark();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const reach = 10.0;
-    const head = 5.5;
-    final low = Offset(9, size.height - 9);
-    final high = low.translate(reach, -reach);
-    _paintMark(canvas, Path()
-      ..moveTo(low.dx, low.dy)
-      ..lineTo(high.dx, high.dy)
-      ..moveTo(high.dx - head, high.dy)
-      ..lineTo(high.dx, high.dy)
-      ..lineTo(high.dx, high.dy + head)
-      ..moveTo(low.dx, low.dy - head)
-      ..lineTo(low.dx, low.dy)
-      ..lineTo(low.dx + head, low.dy), 2);
-  }
-
-  @override
-  bool shouldRepaint(_ScaleMark old) => false;
-}
-
-void _paintMark(Canvas canvas, Path path, double width) {
-  canvas.drawPath(path, Paint()
-    ..color = Colors.black.withValues(alpha: 0.7)
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = width + 3
-    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
-  canvas.drawPath(path, Paint()
-    ..color = Colors.white
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = width);
-}

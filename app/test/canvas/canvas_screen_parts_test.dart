@@ -4,14 +4,13 @@ import 'dart:ui';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/app/values.dart' show FloatingImageState;
 import 'package:canvelis/canvas_prefs.dart';
-import 'package:canvelis/embeds/floating_layer.dart' show FloatingBarPlace, FloatingFit;
+import 'package:canvelis/embeds/floating_layer.dart' show FloatingFit;
 import 'package:canvelis/embeds/image_actions.dart';
 import 'package:canvelis/input.dart';
 import 'package:canvelis/screens/canvas_controls.dart' show DockMoreOptionsPopover;
 import 'package:canvelis/screens/canvas_pulls.dart';
 import 'package:canvelis/screens/hold_to_paste.dart';
 import 'package:canvelis/screens/minimap.dart';
-import 'package:canvelis/screens/pages_panel.dart' show PullToAddPageIndicator;
 import 'package:canvelis/screens/tool_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart'
@@ -137,41 +136,46 @@ void main() {
   });
 
   group('PagePull', () {
-    PagePull pull() => PagePull()..lastBottomY = 900;
-
-    test('dragging the last page above the bottom grows the pull, and letting go far enough adds a page', () {
-      final p = pull();
-      p.step(0, -100, active: true, viewportHeight: 900, handPanning: false);
-      expect(p.overscrollPx, 76, reason: 'only the part past 876 px counts');
-      p.step(0, -200, active: true, viewportHeight: 900, handPanning: false);
-      expect(p.overscrollPx, PullToAddPageIndicator.triggerThresholdPx * 1.35, reason: 'capped');
-      expect(p.end(active: true), isTrue);
-      expect(p.overscrollPx, 0);
+    test('the ring counts a fifth of the viewport after the last edge enters view', () {
+      final p = PagePull()..lastBottomY = 1100;
+      void move(double dy) => p.step(0, dy, active: true, viewportHeight: 1000);
+      move(-100);
+      expect(p.progress, 0);
+      move(-100);
+      expect(p.progress, .5);
+      move(-99);
+      expect(p.progress, lessThan(1));
+      move(-1);
+      expect(p.progress, 1);
+      move(-100);
+      move(20);
+      expect(p.progress, closeTo(.9, 1e-9));
+      move(180);
+      expect(p.progress, 0);
     });
 
-    test('a short pull, a locked or infinite canvas and a hand pan add nothing', () {
-      final short = pull()..step(0, -100, active: true, viewportHeight: 900, handPanning: false);
-      expect(short.end(active: true), isFalse);
-      final locked = pull()..overscrollPx = 50;
-      locked.step(0, -300, active: false, viewportHeight: 900, handPanning: false);
-      expect((locked.overscrollPx, locked.lastBottomY), (0, 900));
-      final hand = pull()..lastCenterX = 100;
-      hand.step(5, -300, active: true, viewportHeight: 900, handPanning: true);
-      expect((hand.overscrollPx, hand.lastBottomY, hand.lastCenterX), (0, 600, 105));
-      final ready = pull()..overscrollPx = 120;
-      expect(ready.end(active: false), isFalse);
+    test('zooming out contributes no progress and still allows a full pull', () {
+      for (final bottom in [990.0, 750.0, 580.0]) {
+        final p = PagePull()..lastBottomY = bottom;
+        void move(double dy) => p.step(0, dy, active: true, viewportHeight: 1000);
+        move(-1);
+        expect(p.progress, closeTo(.005, 1e-9));
+        move(-198);
+        expect(p.progress, lessThan(1));
+        move(-1);
+        expect(p.progress, 1);
+        p.reset();
+        move(-10);
+        expect(p.progress, closeTo(.05, 1e-9));
+      }
     });
 
-    test('dragging back down shrinks the pull, and past the threshold clears it', () {
-      final p = PagePull()
-        ..lastBottomY = 700
-        ..overscrollPx = 120;
-      p.step(0, 20, active: true, viewportHeight: 900, handPanning: false);
-      expect(p.overscrollPx, 100);
-      p
-        ..lastBottomY = 878
-        ..step(0, 5, active: true, viewportHeight: 900, handPanning: false);
-      expect(p.overscrollPx, 0);
+    test('inactive gestures and horizontal motion cannot start a pull', () {
+      final p = PagePull()..lastBottomY = 700;
+      p.step(40, 0, active: true, viewportHeight: 900);
+      expect(p.progress, 0);
+      p.step(0, -300, active: false, viewportHeight: 900);
+      expect(p.progress, 0);
     });
   });
 
@@ -180,7 +184,7 @@ void main() {
 
     test('pinching out past the lowest zoom and lifting after enough travel leaves', () {
       final p = PinchExit()..track(300, 200, atMin: true);
-      expect(p.indicatorPx, closeTo(100 * PullToAddPageIndicator.triggerThresholdPx / PinchExit.travelPx, 1e-9));
+      expect(p.progress, 1);
       expect(p.finish(const [], touching: false), isFalse, reason: 'no finger lifted yet');
       expect(p.finish(const [lift], touching: true), isFalse, reason: 'another finger still down');
       expect(p.finish(const [lift], touching: false), isTrue);
@@ -311,7 +315,7 @@ void main() {
 
   test('a phone keeps the floating image opened last and closes the others', () {
     FloatingEmbedOut image(int id, FloatingState state) => FloatingEmbedOut(
-        id: id, assetId: id, name: 'image $id', rect: Float64List(4), state: state, kind: EmbedKind.image, pageWidth: 340, damaged: false);
+        id: id, assetId: id, name: 'image $id', textStamp: 0, rect: Float64List(4), state: state, kind: EmbedKind.image, pageWidth: 340, damaged: false);
     final actions = CanvasImageActions(
       layerRoom: (_) => const LayerRoom(above: false, below: false),
       controller: CanvasController(FakeEngine()),
@@ -393,6 +397,7 @@ void main() {
       id: 2,
       assetId: 2,
       name: 'float.png',
+      textStamp: 0,
       rect: Float64List.fromList([0, 0, 100, 80]),
       state: FloatingState.open,
       kind: EmbedKind.image,
@@ -421,7 +426,7 @@ void main() {
       actions
         ..focused = focused
         ..actionsFor = actionsFor
-        ..layerMenu = (id: menuId, anchor: anchor, room: actions.layerRoom(menuId));
+        ..layerMenu = (id: menuId, anchor: anchor, scale: 1.0, room: actions.layerRoom(menuId));
     }
 
     seed();
@@ -451,8 +456,6 @@ void main() {
     const FloatingFit fit = (
       rect: Rect.fromLTWH(0, 0, 100, 80),
       width: 100.0,
-      strip: null,
-      bar: FloatingBarPlace.above,
     );
     seed();
     actions.pin(2, fit);
@@ -504,6 +507,8 @@ void main() {
           onAddPdf: () => tapped.add('pdf'),
           onAddWebsite: () => tapped.add('website'),
           floatingPaletteVisible: true,
+          embedsOverTools: false,
+          onEmbedsOverToolsChanged: (_) {},
           onFloatingPaletteChanged: (_) {},
         ),
       ),

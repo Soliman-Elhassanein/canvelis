@@ -4,7 +4,7 @@ import 'dart:io';
 import 'canvas_folder.dart';
 import 'library_paths.dart';
 
-enum TrashItemKind { canvas, folder, pdf }
+enum TrashItemKind { canvas, folder, pdf, sound }
 
 class TrashItem {
   const TrashItem({
@@ -236,6 +236,8 @@ class TrashStore {
         if (!LibraryPaths.isSafeSegment(storedName)) continue;
         final kind = payload is Directory
             ? TrashItemKind.folder
+            : storedName.endsWith('.opus')
+            ? TrashItemKind.sound
             : storedName.toLowerCase().endsWith('.pdf')
             ? TrashItemKind.pdf
             : TrashItemKind.canvas;
@@ -253,7 +255,11 @@ class TrashStore {
           payloadPath: payload.path,
           containerPath: container.path,
           metaPath: ctx.join(trashDir, '$id.meta.json'),
-          originalParentRel: kind == TrashItemKind.pdf ? CanvasFolder.pdfFolderName : '',
+          originalParentRel: switch (kind) {
+            TrashItemKind.pdf => CanvasFolder.pdfFolderName,
+            TrashItemKind.sound => CanvasFolder.soundFolderName,
+            _ => '',
+          },
           deletedAtUtc: deletedAtUtc,
         );
         try {
@@ -269,11 +275,12 @@ class TrashStore {
   static String _displayName(TrashItemKind kind, String storedName) => switch (kind) {
     TrashItemKind.canvas => CanvasFolder.stripCanvasExtension(storedName),
     TrashItemKind.folder => storedName,
+    TrashItemKind.sound => storedName.replaceFirst(RegExp(r'\.opus$'), ''),
     TrashItemKind.pdf => storedName.replaceFirst(RegExp(r'( [0-9a-f]{8})?\.pdf$', caseSensitive: false), ''),
   };
 
-  Future<void> trashUnusedPdfs(String rootPath) async {
-    for (final path in await CanvasFolder.unusedPdfs(rootPath)) {
+  Future<void> trashUnusedMedia(String rootPath) async {
+    for (final path in await CanvasFolder.unusedMedia(rootPath)) {
       await moveToTrash(rootPath, path);
     }
   }
@@ -313,6 +320,8 @@ class TrashStore {
       moved = true;
       final kind = type == FileSystemEntityType.directory
           ? TrashItemKind.folder
+          : CanvasFolder.isSoundCopy(realRoot, cleanEntry)
+          ? TrashItemKind.sound
           : CanvasFolder.isPdfCopy(realRoot, cleanEntry)
           ? TrashItemKind.pdf
           : TrashItemKind.canvas;
@@ -447,7 +456,7 @@ class TrashStore {
       isCanvasFile: match.kind == TrashItemKind.canvas,
     );
 
-    if (match.kind == TrashItemKind.pdf) await File(moved.path).setLastModified(_now());
+    if (match.kind == TrashItemKind.pdf || match.kind == TrashItemKind.sound) await File(moved.path).setLastModified(_now());
 
     final metaFile = File(match.metaPath);
     if (metaFile.existsSync()) await metaFile.delete();

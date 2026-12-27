@@ -7,7 +7,6 @@ import 'package:canvelis/screens/canvas_toast.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvases.dart';
 import 'package:canvelis/screens/folder_picker.dart';
-import 'package:canvelis/screens/trash.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -36,7 +35,10 @@ Future<void> _settleAnimations(WidgetTester tester) async {
 
 Future<void> _tapMenu(WidgetTester tester, String tooltip, String item) async {
   await _settleAnimations(tester);
-  await tester.tap(find.byTooltip(tooltip));
+  final trigger = find.byTooltip(tooltip);
+  await tester.ensureVisible(trigger);
+  await tester.pump();
+  await tester.tap(trigger);
   await pumpUntilFound(tester, find.text(item));
   await _settleAnimations(tester);
   await tester.tap(find.text(item));
@@ -188,6 +190,8 @@ void main() {
     await _tapMenu(tester, 'More actions for Draft', 'Delete');
     await pumpUntilFound(tester, find.text('Undo'));
     expect(draft.existsSync(), isFalse);
+    await tester.ensureVisible(find.text('New canvas'));
+    await tester.pump();
     await tester.tap(find.text('New canvas'));
     await pumpUntilFound(tester, find.byType(CanvasScreen));
     await pumpUntilGone(tester, find.byType(CanvasesScreen));
@@ -240,7 +244,7 @@ void main() {
     await pumpUntilGone(tester, find.text('Physics'));
 
     await tester.tap(find.byTooltip('Trash'));
-    await pumpUntilFound(tester, find.byType(TrashScreen));
+    await pumpUntilFound(tester, find.byKey(const ValueKey('desk-trash')));
     await pumpUntilFound(tester, find.text('Draft'));
     expect(find.text('Physics'), findsOneWidget);
     expect(find.text('Canvas · From Canvases'), findsOneWidget);
@@ -270,7 +274,7 @@ void main() {
     await pumpUntilGone(tester, find.text('Physics'));
     expect(find.text('Trash is empty'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(find.text('All canvases'));
     await pumpUntilFound(tester, find.byType(CanvasesScreen));
     await pumpUntilFound(tester, find.text('Physics'));
     expect(File('${folder.path}/Physics/Waves.cnvl').existsSync(), isTrue);
@@ -278,7 +282,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
-  testWidgets('subfolder search defaults to current folder, Search all toggles scope, Esc restores view',
+  testWidgets('subfolder search defaults to whole library, Search all toggles scope, Esc restores view',
       (tester) => _onLinux(() async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1180, 820);
@@ -313,6 +317,8 @@ void main() {
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await pumpUntilFound(tester, find.text('Searching all canvases and folders'));
+    await tester.tap(find.byType(Switch));
     await pumpUntilFound(tester, find.text('Searching in Physics'));
 
     await tester.enterText(find.byType(TextField), 'lab');
@@ -337,7 +343,6 @@ void main() {
 
     await tester.tap(find.byTooltip('Search'));
     await pumpUntilFound(tester, find.text('Search all'));
-    await tester.tap(find.byType(Switch));
     await tester.enterText(find.byType(TextField), 'chem');
     await pumpUntilFound(tester, find.text('Chemistry'));
     await tester.tap(find.text('Chemistry'));
@@ -398,6 +403,11 @@ void main() {
         tester.view.physicalSize = size;
 
         await tester.pumpWidget(buildApp(store, settings, trashStore: trashStore));
+        await pumpUntilFound(tester, find.text('Folders'));
+        if (size.width == 375) {
+          await tester.drag(find.byKey(const ValueKey('desk')), const Offset(0, -280));
+          await tester.pump();
+        }
         await pumpUntilFound(tester, find.byKey(const ValueKey('tile-infinite-badge')));
         verifyButtonsAndSemantics(size, 'Canvases');
 
@@ -418,10 +428,10 @@ void main() {
         await pumpUntilGone(tester, find.text('Search all'));
 
         await tester.tap(find.byTooltip('Trash'));
-        await pumpUntilFound(tester, find.byType(TrashScreen));
+        await pumpUntilFound(tester, find.byKey(const ValueKey('desk-trash')));
         await pumpUntilFound(tester, find.text('Old'));
         await _settleAnimations(tester);
-        verifyButtonsAndSemantics(size, 'TrashScreen');
+        verifyButtonsAndSemantics(size, 'Trash tab');
 
         await tester.tap(find.byTooltip('Delete Old permanently'));
         await pumpUntilFound(tester, find.text('Delete permanently?'));
@@ -430,19 +440,22 @@ void main() {
         await tester.tap(find.text('Cancel'));
         await pumpUntilGone(tester, find.text('Delete permanently?'));
 
-        await tester.tap(find.byTooltip('Empty Trash'));
+        await tester.tap(find.text('Empty Trash'));
         await pumpUntilFound(tester, find.text('Empty Trash?'));
         await _settleAnimations(tester);
         verifyButtonsAndSemantics(size, 'EmptyTrashConfirmDialog');
         await tester.tap(find.text('Cancel'));
         await pumpUntilGone(tester, find.text('Empty Trash?'));
 
-        await tester.tap(find.byTooltip('Back'));
+        await tester.tap(find.text('All canvases'));
         await pumpUntilFound(tester, find.byType(CanvasesScreen));
 
         if (size.width == 375) {
           await _settleAnimations(tester);
           await tester.tap(find.byTooltip('Back'));
+          await pumpUntilFound(tester, find.text('Folders'));
+          await tester.drag(find.byKey(const ValueKey('desk')), const Offset(0, -420));
+          await tester.pump();
           await pumpUntilFound(tester, find.text('Draft'));
           await _tapMenu(tester, 'More actions for Draft', 'Delete');
           await pumpUntilFound(tester, find.text('Undo'));

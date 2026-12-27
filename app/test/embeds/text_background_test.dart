@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/floating_embeds.dart' show settings;
+import '../support/pills.dart';
 import '../support/pump.dart';
 import '../support/text_boxes.dart';
 
@@ -38,6 +39,7 @@ void main() {
         addTearDown(texts.dispose);
         final name = 'background-$width-${dark ? 'dark' : 'light'}';
         for (final (label, color) in choices) {
+          await openPill(tester, id);
           await tester.tap(find.byTooltip('Text background'));
           await frames(tester);
           if (label == 'White') await keep(tester, '$name-menu');

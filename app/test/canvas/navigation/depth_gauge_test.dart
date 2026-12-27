@@ -48,7 +48,6 @@ Future<List<Object>> _pump(
         onJumpBookmark: (i) => calls.add('flag $i'),
         onPage: (p) => calls.add(p),
         onPageMarker: () => calls.add('marker'),
-        onAddBookmark: () => calls.add('add'),
         onToggleMinimap: () => calls.add('minimap'),
         onZoomToLog10: onZoomToLog10,
         onAction: calls.add,
@@ -71,6 +70,36 @@ void main() {
     expect(DepthGauge.tickLabel(1.2041), '16×');
     expect(DepthGauge.tickLabel(6), '1×10⁶');
     expect(DepthGauge.tickLabel(100), '1×10¹⁰⁰');
+  });
+
+  testWidgets('zoom buttons have tinted compact faces and full touch targets', (tester) async {
+    for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
+      for (final size in const [Size(375, 740), Size(820, 1180), Size(1440, 900)]) {
+        final calls = await _pump(tester, size: size, theme: theme);
+        await tester.pumpAndSettle();
+        for (final label in ['Zoom in', 'Zoom out']) {
+          final button = find.widgetWithIcon(IconButton, label == 'Zoom in' ? Icons.add : Icons.remove);
+          final face = find.descendant(of: button, matching: find.byType(Material));
+          expect(tester.getSize(face), const Size.square(32));
+          expect(tester.widget<Material>(face).color, BrandTokens.of(tester.element(button)).hover);
+          await tester.tapAt(tester.getCenter(button) + const Offset(21, 0));
+        }
+        expect(calls, [GaugeAction.zoomIn, GaugeAction.zoomOut]);
+      }
+    }
+  });
+
+  testWidgets('the zoom buttons respect the lock and leave the page rail alone', (tester) async {
+    final calls = await _pump(tester);
+    await tester.tap(find.byTooltip('Zoom in'));
+    await tester.tap(find.byTooltip('Zoom out'));
+    expect(calls, [GaugeAction.zoomIn, GaugeAction.zoomOut]);
+    final locked = await _pump(tester, zoomLocked: true);
+    await tester.tap(find.byTooltip('Zoom in'));
+    expect(locked, isEmpty);
+    await _pump(tester, pages: 4);
+    expect(find.byTooltip('Zoom in'), findsNothing);
+    expect(find.byTooltip('Zoom out'), findsNothing);
   });
 
   test('the scale spans the real limits, or grows to cover depth and flags with Infinite zoom', () {
@@ -118,9 +147,9 @@ void main() {
     expect(find.byKey(const ValueKey('depth-gauge')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('gauge-flag-1')));
     expect(calls, ['flag 1']);
-    await tester.tap(find.byKey(const ValueKey('gauge-add-flag')));
+    expect(find.byIcon(Icons.bookmark_border), findsNothing);
     await tester.tap(find.byKey(const ValueKey('gauge-minimap-handle')));
-    expect(calls, ['flag 1', 'add', 'minimap']);
+    expect(calls, ['flag 1', 'minimap']);
   });
 
   testWidgets('zoom-out labels fit phone, tablet and desktop widths', (tester) async {
@@ -167,7 +196,6 @@ void main() {
           onJumpBookmark: (_) {},
           onPage: (_) {},
           onPageMarker: () {},
-          onAddBookmark: () {},
           onToggleMinimap: () {},
           onAction: (_) {},
         ),
@@ -184,7 +212,6 @@ void main() {
           onJumpBookmark: (_) {},
           onPage: (_) {},
           onPageMarker: () {},
-          onAddBookmark: () {},
           onToggleMinimap: () {},
           onAction: (_) {},
         ),

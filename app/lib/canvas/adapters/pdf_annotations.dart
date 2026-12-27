@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:pdfium_flutter/pdfium_flutter.dart' as pdf;
 
+import '../app/pdf_appendix.dart';
 import '../app/pdf_layout.dart';
 import '../app/pdf_marks.dart';
 import '../app/pdf_pages.dart';
@@ -117,7 +118,8 @@ void _add(pdf.FPDF_PAGE page, PdfMark mark) => using((arena) {
     need(pdfium.FPDFAnnot_SetFlags(annotation, pdf.FPDF_ANNOT_FLAG_PRINT));
     text('NM', mark.id);
     switch (mark) {
-      case PdfTextMark(:final lines, :final kind):
+      case PdfTextMark(:final lines, :final kind, :final comment):
+        if (comment.isNotEmpty) text('Contents', comment);
         for (final line in lines) {
           final [a, b, c, d] = [
             for (final (x, y) in [(line.left, line.top), (line.right, line.top), (line.left, line.bottom), (line.right, line.bottom)])
@@ -215,7 +217,21 @@ pdf.FPDF_PAGEOBJECT _highlighterPath(int color, double width, List<List<PdfPoint
   return path;
 }
 
-List<PdfMark> pdfMarksOn(pdf.FPDF_PAGE page, PdfPageText Function() readText) {
+List<PdfMark> pdfMarksOn(pdf.FPDF_PAGE page, PdfPageText Function() readText,
+    PdfReferences Function() snapshot, int pageIndex) {
+  List<PdfOrigin> readOrigins() {
+    for (var i = 0; i < pdfium.FPDFPage_GetAnnotCount(page); i++) {
+      final annotation = pdfium.FPDFPage_GetAnnot(page, i);
+      if (annotation != nullptr) pdfium.FPDFPage_CloseAnnot(annotation);
+    }
+    try {
+      return snapshot().origins(pageIndex);
+    } on PdfCannotAppend {
+      return const [];
+    }
+  }
+
+  late final origins = readOrigins();
   final marks = <PdfMark>[];
   final frame = PdfFrame.of(page);
   final size = _sizeOf(page);
@@ -224,10 +240,10 @@ List<PdfMark> pdfMarksOn(pdf.FPDF_PAGE page, PdfPageText Function() readText) {
     final annotation = pdfium.FPDFPage_GetAnnot(page, i);
     if (annotation == nullptr) continue;
     try {
-      final mark = _markOf(annotation, frame, size);
+      final mark = _markOf(annotation, frame, size, () => origins.elementAtOrNull(i));
       marks.addAll([
         if (mark is PdfTextMark)
-          PdfTextMark(id: mark.id, color: mark.color, kind: mark.kind, lines: mark.lines,
+          PdfTextMark(id: mark.id, origin: mark.origin, color: mark.color, kind: mark.kind, lines: mark.lines, comment: mark.comment,
               words: (text ??= readText()).textIn(mark.lines))
         else
           ?mark,
@@ -239,7 +255,7 @@ List<PdfMark> pdfMarksOn(pdf.FPDF_PAGE page, PdfPageText Function() readText) {
   return marks;
 }
 
-PdfMark? _markOf(pdf.FPDF_ANNOTATION annotation, PdfFrame frame, PdfPageSize size) => using((arena) {
+PdfMark? _markOf(pdf.FPDF_ANNOTATION annotation, PdfFrame frame, PdfPageSize size, PdfOrigin? Function() source) => using((arena) {
   final kind = switch (pdfium.FPDFAnnot_GetSubtype(annotation)) {
     pdf.FPDF_ANNOT_HIGHLIGHT => PdfTextMarkKind.highlight,
     pdf.FPDF_ANNOT_UNDERLINE || pdf.FPDF_ANNOT_SQUIGGLY => PdfTextMarkKind.underline,
@@ -248,19 +264,22 @@ PdfMark? _markOf(pdf.FPDF_ANNOTATION annotation, PdfFrame frame, PdfPageSize siz
     _ => (),
   };
   if (kind is! PdfTextMarkKind?) return null;
-  final id = _textAt(annotation, 'NM');
+  final name = _textAt(annotation, 'NM');
+  final origin = PdfMark.owns(name) ? null : source();
+  final id = name.isEmpty && origin != null ? 'pdf-${origin.page}-${origin.group.first}' : name;
   final color = _colorOf(annotation, arena);
   if (kind != null) {
     final lines = [
       for (var i = 0; i < pdfium.FPDFAnnot_CountAttachmentPoints(annotation); i++) ?_quadAt(annotation, i, frame, arena),
     ];
-    return lines.isEmpty ? null : PdfTextMark(id: id, color: color, kind: kind, lines: lines);
+    return lines.isEmpty ? null : PdfTextMark(id: id, origin: origin, color: color, kind: kind, lines: lines,
+        comment: _textAt(annotation, 'Contents'));
   }
   if (pdfium.FPDFAnnot_GetSubtype(annotation) == pdf.FPDF_ANNOT_TEXT) {
     final rect = arena<pdf.FS_RECTF>();
     if (pdfium.FPDFAnnot_GetRect(annotation, rect) == 0) return null;
     final part = frame.partOf(rect.ref.left, rect.ref.top, rect.ref.right, rect.ref.bottom);
-    return PdfNoteMark(id: id, color: color, at: (x: part.left, y: part.top), text: _textAt(annotation, 'Contents'));
+    return PdfNoteMark(id: id, origin: origin, color: color, at: (x: part.left, y: part.top), text: _textAt(annotation, 'Contents'));
   }
   final strokes = [
     for (var i = 0; i < pdfium.FPDFAnnot_GetInkListCount(annotation); i++)
@@ -270,7 +289,7 @@ PdfMark? _markOf(pdf.FPDF_ANNOTATION annotation, PdfFrame frame, PdfPageSize siz
   final border = arena<Float>(3);
   final known = pdfium.FPDFAnnot_GetBorder(annotation, border, border + 1, border + 2) != 0;
   return PdfInkMark(
-    id: id,
+    id: id, origin: origin,
     color: color,
     width: (known ? border[2] : 1) / size.width,
     strokes: strokes,

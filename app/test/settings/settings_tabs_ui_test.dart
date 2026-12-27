@@ -56,9 +56,14 @@ void main() {
             expect(label, findsNothing);
             continue;
           }
+          final control = find.byType(Switch).first;
+          final box = tester.renderObject<RenderBox>(control);
+          final bounds = Rect.fromPoints(box.localToGlobal(Offset.zero), box.localToGlobal(box.size.bottomRight(Offset.zero)));
+          expect(bounds.height, lessThanOrEqualTo(28.01));
+          expect(bounds.width, lessThanOrEqualTo(36.01));
           await tester.tap(label);
           await tester.pumpAndSettle();
-          expect(tester.widgetList<SwitchListTile>(find.byType(SwitchListTile)).where((tile) => tile.value), hasLength(1));
+          expect(tester.widgetList<Switch>(find.byType(Switch)).where((tile) => tile.value), hasLength(1));
           await tester.tap(label);
           await tester.pumpAndSettle();
         }

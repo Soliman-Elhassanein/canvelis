@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../../integration_test/heavy_scene.dart';
 import '../../support/pdf_windows.dart';
+import '../../support/pills.dart';
 import '../../support/pump.dart' show coreChanged;
 import '../../support/text_boxes.dart' show addText, press;
 
@@ -74,7 +75,7 @@ Future<int> addPhoto(WidgetTester tester) async {
 }
 
 Future<void> moveCard(WidgetTester tester, int image, double x) async {
-  expect(core.resizePinnedEmbed(id: image, rect: [x, 320, 160, 160], commit: true), isTrue);
+  expect(core.resizePinnedEmbed(id: image, rect: [x, 266, 160, 214], commit: true), isTrue);
   coreChanged(tester);
   await wait(tester, 5);
 }
@@ -217,6 +218,7 @@ void main() {
       await open(tester, settings: DeviceSettings(canvasFolder: folder.path, penWidth: 8,
           defaultPdfTool: PdfTool.canvas, penPopupShown: true, seenHints: const {'pinchExit'}));
       if (!column) {
+        await revealControl(tester, find.text('Use'));
         await tester.tap(find.text('Use'));
         await wait(tester, 4);
       }
@@ -449,12 +451,13 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('the top and side controls and contents take the press before the pen', (tester) async {
+  testWidgets('the pill controls before and after scrolling and contents take the press before the pen', (tester) async {
     final id = pin();
     await showBook(tester);
-    for (final bar in ['top', 'side']) {
-      if (bar == 'side') await wheel(tester, start, 400);
-      expect(find.byKey(ValueKey('pdf-$bar-$id')), findsOneWidget);
+    for (final scroll in [false, true]) {
+      if (scroll) await wheel(tester, start, 400);
+      await openPill(tester, id);
+      expect(gripOf(id), findsOneWidget);
       await press(tester, tester.getCenter(find.byTooltip('Contents and marks')));
       await press(tester, tester.getCenter(find.text('Marks')));
       await press(tester, tester.getCenter(find.text('Contents')));

@@ -12,6 +12,8 @@ mod intake;
 pub mod lock_hooks;
 mod pdf_copy;
 mod pdf_use;
+mod recorder;
+mod replay;
 pub mod preview;
 #[cfg(test)]
 mod preview_tests;

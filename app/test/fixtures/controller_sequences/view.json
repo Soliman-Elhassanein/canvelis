@@ -56,10 +56,6 @@
       ]
     },
     {
-      "action": "openViewMenu",
-      "calls": []
-    },
-    {
       "action": "zoomStep",
       "args": {
         "factor": 1.5
@@ -71,10 +67,6 @@
       ]
     },
     {
-      "action": "openViewMenu",
-      "calls": []
-    },
-    {
       "action": "zoomStep",
       "args": {
         "factor": 0.6666666666666666
@@ -84,10 +76,6 @@
         "zoomStep(0.6666666666666666) -> true",
         "autosave.edited"
       ]
-    },
-    {
-      "action": "openViewMenu",
-      "calls": []
     },
     {
       "action": "home",

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../canvas/app/values.dart';
-import '../theme/brand.dart';
 
 Future<UnsavedLeaveAction?> askLeaveUnsaved(BuildContext context) => showDialog<UnsavedLeaveAction>(
   context: context,
@@ -18,10 +17,7 @@ Future<UnsavedLeaveAction?> askLeaveUnsaved(BuildContext context) => showDialog<
       ),
       FilledButton(
         onPressed: () => Navigator.of(ctx).pop(UnsavedLeaveAction.retry),
-        style: FilledButton.styleFrom(
-          backgroundColor: BrandTokens.of(ctx).ink,
-          minimumSize: const Size(80, 48),
-        ),
+        style: FilledButton.styleFrom(minimumSize: const Size(80, 48)),
         child: const Text('Try again'),
       ),
     ],

@@ -13,6 +13,8 @@ import 'screens/cover_painter.dart';
 import 'screens/image_import.dart';
 import 'canvas/render/paper_painter.dart';
 import 'canvas/render/text_box.dart';
+import 'canvas/render/recorder_rest.dart';
+import 'canvas/render/typed_page_layout.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' show PaperPattern, SpaceKind;
 import 'src/rust/preview.dart' show PreviewOut;
@@ -251,8 +253,40 @@ class PreviewCache {
             embed.left * widthPx, embed.top * heightPx,
             embed.right * widthPx, embed.bottom * heightPx,
           );
+          if (embed.sound case final sound?) {
+            paintRecorderRest(canvas, sound, box);
+            continue;
+          }
           if (embed.text case final text?) {
             paintTextEmbed(canvas, text, box, embed.pageWidth);
+            continue;
+          }
+          if (embed.page case final page?) {
+            final pageImgs = <int, ui.Image>{};
+            try {
+              for (final (assetId, idx) in embed.pageImages) {
+                if (idx >= preview.embedImages.length) continue;
+                final decoded = await decodeUiImage(preview.embedImages[idx], targetWidth: 256);
+                if (decoded != null) pageImgs[assetId] = decoded;
+              }
+              final layout = TypedPageLayout.light(
+                page,
+                embed.pageWidth,
+                imageInfo: (id) => pageImgs[id] == null ? null : (pageImgs[id]!.width, pageImgs[id]!.height),
+              );
+              final scale = box.width / embed.pageWidth;
+              canvas
+                ..save()
+                ..translate(box.left, box.top)
+                ..scale(scale);
+              layout.paint(canvas, imageOf: (id, _) => pageImgs[id]);
+              canvas.restore();
+              layout.dispose();
+            } finally {
+              for (final img in pageImgs.values) {
+                img.dispose();
+              }
+            }
             continue;
           }
           final index = embed.image;

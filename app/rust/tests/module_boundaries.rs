@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 const ROOT: &str = "canvelis_core";
 
 const TABLE: &[(&str, &[&str], &[&str])] = &[
+    ("canvas_audio", &[], &[]),
     ("canvas_model", &[], &["num-bigint", "num-traits", "sha2"]),
     ("canvas_format", &["canvas_model"], &[]),
     ("canvas_editor", &["canvas_model"], &[]),

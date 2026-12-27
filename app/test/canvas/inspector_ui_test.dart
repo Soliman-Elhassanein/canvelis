@@ -11,7 +11,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() => RustLib.init());
+  setUpAll(() async {
+    await RustLib.init();
+    final font = FontLoader('InstrumentSans');
+    for (final weight in ['Regular', 'Medium', 'SemiBold']) {
+      font.addFont(rootBundle.load('assets/fonts/InstrumentSans-$weight.ttf'));
+    }
+    await font.load();
+  });
 
   Future<void> open(WidgetTester tester, Size size, {bool pages = false}) async {
     tester.view.devicePixelRatio = 1;
@@ -45,6 +52,62 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
   }
+
+  testWidgets('header actions, view and more open their own panels', (tester) async {
+    for (final width in [375.0, 800.0, 1440.0]) {
+      await open(tester, Size(width, 900), pages: true);
+      for (final name in ['bookmarks', 'pages', 'help']) {
+        await tester.tap(find.byKey(ValueKey('header-$name')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(ValueKey('inspector-body-$name')), findsOneWidget);
+        if (name == 'bookmarks') {
+          final size = tester.getSize(find.byKey(const ValueKey('inspector')));
+          expect(size.height, lessThanOrEqualTo(width == 375 ? 190 : 160));
+          if (width > 375) expect(size.width, lessThanOrEqualTo(300));
+        }
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+      }
+      await openInspector(tester);
+      expect(find.bySemanticsLabel('Lock zoom'), findsOneWidget);
+      final fields = [
+        for (final key in ['canvas-tool-position', 'Zoom gauge', 'Minimap', 'Layout'])
+          tester.getRect(find.byKey(ValueKey(key))),
+      ];
+      final panY = tester.getCenter(find.text('Lock pan')).dy;
+      final spacing = panY - tester.getCenter(find.text('Lock zoom')).dy;
+      expect(fields.first.center.dy - panY, closeTo(spacing, 1));
+      expect(spacing, 32);
+      expect(fields.first.size, const Size(112, 28));
+      for (final (index, field) in fields.skip(1).indexed) {
+        expect(field.center.dy - fields[index].center.dy, closeTo(spacing, 1));
+        expect(field.size, fields.first.size);
+        expect(field.left, fields.first.left);
+      }
+      await tester.tap(find.byKey(const ValueKey('Minimap')));
+      await tester.pumpAndSettle();
+      final options = find.byType(PopupMenuItem<int>);
+      expect(options, findsNWidgets(5));
+      for (final option in tester.elementList(options)) {
+        expect(option.size!.width, fields.first.width);
+        expect(option.size!.height, lessThanOrEqualTo(spacing));
+      }
+      await tester.tap(find.text('Top left'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Embeds'));
+      await tester.tap(find.text('Embeds'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('inspector-body-embeds')), findsOneWidget);
+      await tester.tap(find.byTooltip('Close embeds'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+      await tester.pumpAndSettle();
+      expect(find.text('More'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close more options'));
+      await tester.pumpAndSettle();
+      expect(find.text('More'), findsNothing);
+    }
+  });
 
   for (final (device, size, point, kind) in [
     ('desktop', const Size(1440, 900), const Offset(400, 450), PointerDeviceKind.mouse),
@@ -85,7 +148,8 @@ void main() {
     await openInspector(tester);
     final panel = tester.getRect(find.byKey(const ValueKey('inspector')));
     expect(panel.width, inInclusiveRange(360, 420));
-    expect(panel.right, 1440);
+    expect(panel.right, 1440 - 12);
+    expect(panel.top, greaterThan(tester.getRect(find.byKey(const ValueKey('inspector-button'))).bottom));
     expect(find.byType(ModalBarrier), findsNWidgets(1), reason: 'only the route’s own barrier, no dimming overlay');
     final before = core.navigationRevision();
     final drag = await tester.startGesture(const Offset(400, 450), kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
@@ -132,6 +196,29 @@ void main() {
     expect(find.byKey(const ValueKey('inspector-body-pages')), findsOneWidget);
   });
 
+  testWidgets('header tools open Screenshot, Search and Embeds on both canvas types', (tester) async {
+    for (final pages in [false, true]) {
+      for (final width in [820.0, 1440.0]) {
+        await open(tester, Size(width, 900), pages: pages);
+        expect(find.byKey(const ValueKey('header-pages')), pages ? findsOneWidget : findsNothing);
+        expect(find.descendant(of: find.byKey(const ValueKey('header-copy-area')), matching: find.byIcon(Icons.crop)), findsOneWidget);
+        await tester.tap(find.byTooltip('Screenshot'));
+        await tester.pumpAndSettle();
+        expect(find.text('Drag to screenshot'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Search this canvas'));
+        await tester.pumpAndSettle();
+        expect(find.text('Search this canvas'), findsOneWidget);
+        await tester.tapAt(const Offset(20, 800));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Embeds'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('inspector-body-embeds')), findsOneWidget);
+      }
+    }
+  });
+
   testWidgets('Infinite canvases have no Pages or Cover sections', (tester) async {
     await open(tester, const Size(1440, 900));
     await openInspector(tester);
@@ -145,8 +232,13 @@ void main() {
 
   testWidgets('typing a bookmark name edits the text, not the canvas', (tester) async {
     await open(tester, const Size(1440, 900));
-    await tester.tap(find.byKey(const ValueKey('gauge-add-flag')));
+    await tester.tap(find.byKey(const ValueKey('header-bookmarks')));
     await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byTooltip('Bookmark this view'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Rename Bookmark 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     final field = find.byKey(const ValueKey('bookmark-name-field'));
     await tester.pump();
     await tester.enterText(field, 'Intro');
@@ -154,10 +246,10 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.delete);
     await tester.pump();
-    expect(tester.widget<TextField>(field).controller!.text, 'Int');
+    expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, 'Int');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.byKey(const ValueKey('inspector')), findsNothing, reason: 'Escape still closes the panel');
+    expect(find.byKey(const ValueKey('inspector')), findsOneWidget, reason: 'Escape closes only the rename dialog');
   });
 
   testWidgets('the Pages list follows an Undo made from the dock while it is open', (tester) async {
@@ -175,9 +267,14 @@ void main() {
     expect(find.byKey(const ValueKey('page-item-1')), findsNothing);
   });
 
-  testWidgets("the gauge's Add bookmark opens Bookmarks with the cursor in the name field", (tester) async {
+  testWidgets("the header opens Bookmarks and renaming focuses the name field", (tester) async {
     await open(tester, const Size(1440, 900));
-    await tester.tap(find.byKey(const ValueKey('gauge-add-flag')));
+    await tester.tap(find.byKey(const ValueKey('header-bookmarks')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Bookmark this view'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Rename Bookmark 1'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     final field = find.byKey(const ValueKey('bookmark-name-field'));

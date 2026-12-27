@@ -9,6 +9,7 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvases.dart';
+import 'package:canvelis/screens/paper_cover_controls.dart';
 import 'package:canvelis/canvas/render/paper_painter.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -152,19 +153,21 @@ void main() {
       coverShowTitle: false,
       infiniteZoom: true,
     );
-    await store.save(initial.copyWith(setupDefaults: updatedDefaults));
+    await store.save(initial.copyWith(setupDefaults: updatedDefaults, paperColors: const [0xff112233]));
 
     final reloaded = await SettingsStore(directory: folders.settings.path).load();
     expect(reloaded.setupDefaults, updatedDefaults);
+    expect(reloaded.paperColors, [0xff112233]);
     expect(DrawingPresets.pen.colors.any((c) => c.$1 == 'White' && c.$2 == DrawingPresets.whiteInk), isTrue);
 
+    expect(CanvasSetupDefaults.fromJson({'paperColor': 0xFF112233}).paperColor, 0xFF112233);
     final parsedBad = CanvasSetupDefaults.fromJson({
       'spaceKind': 'unknown',
       'pagePreset': 'poster99',
       'customWidthMm': -20,
       'customHeightMm': 99999,
       'paperPattern': 'customImage',
-      'paperColor': 0xFF112233,
+      'paperColor': 0x00112233,
       'customBasePattern': 'music',
       'customSpacingMm': 100.0,
       'customMarginMm': 1.0,
@@ -464,14 +467,19 @@ void main() {
       expect(find.byKey(const ValueKey('setup-custom-error')), findsOneWidget, reason: 'rejects $bad');
     }
 
-    await tester.ensureVisible(find.byKey(const ValueKey('setup-size-chip-a3')));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('setup-size-chip-a3')));
+    expect(find.byKey(const ValueKey('setup-size-chip-a3')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('setup-size-dropdown')));
+    await _pumpFrames(tester);
+    expect(find.text('297 × 420 mm'), findsOneWidget);
+    await tester.tap(find.text('A3'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey('setup-orient-landscape')));
     await tester.pump();
 
+    await tester.ensureVisible(find.byTooltip('Paper color'));
+    await tester.tap(find.byTooltip('Paper color'));
+    await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Paper color Dark charcoal'));
     await tester.pump();
     await tester.tap(find.text('Grid'));
@@ -723,7 +731,12 @@ void main() {
       kind: PointerDeviceKind.mouse,
       buttons: kMiddleMouseButton,
     );
-    await fullPull.moveBy(const Offset(0, -140));
+    final startBottom = lastPageBottom()!;
+    await fullPull.moveBy(const Offset(0, -159));
+    await _pumpFrames(tester, 2);
+    expect(lastPageBottom(), closeTo(startBottom - 159, 1));
+    expect(find.text('Pull further to add page'), findsOneWidget);
+    await fullPull.moveBy(const Offset(0, -10));
     await _pumpFrames(tester, 2);
     expect(find.text('Release to add page'), findsOneWidget);
     await fullPull.up();
@@ -766,6 +779,8 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('pages-fit-width-button')));
     await _pumpFrames(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await pumpUntilGone(tester, find.byKey(const ValueKey('pages-add-end-button')));
 
     await tester.tap(find.byKey(const ValueKey('page-indicator-pill')));
     await pumpUntilFound(tester, find.byKey(const ValueKey('pages-add-end-button')));
@@ -819,6 +834,124 @@ void main() {
     await _closeCanvas(tester);
   }));
 
+  test('all 24 page templates have distinct labels and reopen with the same pattern', () async {
+    final patterns = core.PaperPattern.values.where((p) =>
+        p != core.PaperPattern.customPattern && p != core.PaperPattern.customImage);
+    expect(patterns.map(paperPatternLabel).toSet(), hasLength(24));
+    for (final pattern in patterns) {
+      core.newConfiguredCanvas(config: CanvasSetupDefaults(paperPattern: pattern).toNewCanvasConfig());
+      final bytes = await core.saveDocument(canvasId: LocalStore.newCanvasId());
+      core.newCanvas();
+      await core.openDocument(bytes: bytes);
+      expect(core.listPages().single.paper.pattern, pattern);
+    }
+  });
+
+  testWidgets('more templates selects a page design and stays out of infinite paper', (tester) async {
+    for (final pages in [true, false]) {
+      var spec = PaperPalette.defaultPaperSpec;
+      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Scaffold(
+        body: SingleChildScrollView(child: SizedBox(width: 308, child: StatefulBuilder(
+          builder: (context, update) => PaperPickerControls(
+            spec: spec, allowImageBackground: pages, allowMargin: pages,
+            onChanged: (value) => update(() => spec = value),
+          ),
+        ))),
+      )));
+      final expand = find.text('More templates');
+      if (!pages) {
+        expect(expand, findsNothing);
+        continue;
+      }
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      Size? first;
+      for (final pattern in pageTemplates) {
+        final tile = find.byKey(ValueKey('paper-card-${pattern.name}'));
+        first ??= tester.getSize(tile);
+        expect(tester.getSize(tile), first);
+        await tester.ensureVisible(tile);
+        await tester.pumpAndSettle();
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expect(spec.pattern, pattern);
+      }
+    }
+  });
+
+  testWidgets('custom paper color can be reused as a pattern without changing opacity', (tester) async {
+    final colors = <int>[];
+    var spec = copyPaper(PaperPalette.defaultPaperSpec, pattern: core.PaperPattern.customPattern,
+        basePattern: core.PaperPattern.dotted, lineColor: 0x40667788);
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Scaffold(
+      body: SingleChildScrollView(child: SizedBox(width: 308, child: StatefulBuilder(
+        builder: (context, update) => PaperPickerControls(
+          spec: spec, allowImageBackground: false, allowMargin: false, colors: colors,
+          onAddColor: colors.add, onChanged: (value) => update(() => spec = value),
+        ),
+      ))),
+    )));
+    await tester.tap(find.byTooltip('Paper color'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Add custom color'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('color-picker-hex')), '112233');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Swatches'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '255');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add color'));
+    await tester.pumpAndSettle();
+    expect(colors, [0xff1122ff]);
+    expect(spec.paperColor, colors.single);
+    await tester.tap(find.byTooltip('Pattern color'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Line color 1122FF'));
+    await tester.pumpAndSettle();
+    expect(spec.lineColor, 0x401122ff);
+    expect(colors, hasLength(1));
+  });
+
+  testWidgets('paper spacing and opacity edit the selected pattern directly', (tester) async {
+    for (final pages in [true, false]) {
+      var spec = PaperPalette.defaultPaperSpec;
+      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Scaffold(
+        body: SingleChildScrollView(child: SizedBox(width: 308, child: StatefulBuilder(
+          builder: (context, update) => PaperPickerControls(
+            spec: spec, allowImageBackground: pages, allowMargin: pages,
+            onChanged: (value) => update(() => spec = value),
+          ),
+        ))),
+      )));
+      for (final pattern in [core.PaperPattern.grid, core.PaperPattern.lined, core.PaperPattern.dotted]) {
+        await tester.tap(find.byKey(ValueKey('paper-card-${pattern.name}')));
+        await tester.pump();
+        expect(find.text('Spacing'), findsOneWidget);
+        final slider = find.byKey(const ValueKey('paper-spacing'));
+        tester.widget<Slider>(slider).onChanged!(12.5);
+        await tester.pump();
+        expect(spec.basePattern, pattern);
+        expect(spec.pattern, core.PaperPattern.customPattern);
+        expect(spec.spacingMm, 12.5);
+        tester.widget<Slider>(find.byKey(const ValueKey('paper-opacity'))).onChanged!(25);
+        await tester.pump();
+        expect(spec.lineColor >> 24, 64);
+        await tester.ensureVisible(find.byTooltip('Pattern color'));
+        await tester.tap(find.byTooltip('Pattern color'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.bySemanticsLabel('Line color Teal'));
+        await tester.pump();
+        expect(spec.lineColor, 0x4014B8A6);
+        await tester.tap(find.text('Reset'));
+        await tester.pump();
+        expect(spec.pattern, pattern);
+        expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Reset')).onPressed, isNull);
+        expect(tester.widget<Slider>(slider).value, pages && pattern != core.PaperPattern.lined ? 5 : 8);
+      }
+    }
+  });
+
   testWidgets('4-size layout verification across library, setup, paged canvas, options, and pages panel',
       (tester) => _onLinux(() async {
     final semantics = tester.ensureSemantics();
@@ -870,6 +1003,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('new-canvas-setup-button')));
       await pumpUntilFound(tester, find.byKey(const ValueKey('setup-create-button')));
       expect(tester.takeException(), isNull, reason: 'Setup at $size');
+      expect(tester.getSize(find.byKey(const ValueKey('setup-space-infinite'))),
+          tester.getSize(find.byKey(const ValueKey('setup-space-pages'))));
       final createBtnRect = tester.getRect(find.byKey(const ValueKey('setup-create-button')));
       expect(createBtnRect.width >= 48 && createBtnRect.height >= 48, isTrue);
 
@@ -990,6 +1125,12 @@ void main() {
           .single
           .frame;
 
+      final zoom = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      final center = size.center(Offset.zero);
+      await zoom.panZoomStart(center);
+      await zoom.panZoomUpdate(center, scale: .25);
+      await zoom.panZoomEnd();
+      await _pumpFrames(tester);
       final indicator = find.byKey(const ValueKey('pull-to-add-indicator'));
       final drag = await tester.startGesture(
         Offset(size.width * 0.5, size.height * 0.65),
@@ -997,11 +1138,16 @@ void main() {
         buttons: kMiddleMouseButton,
       );
 
-      await drag.moveBy(const Offset(0, -110));
+      final startBottom = currentFrame().lastPageBottomY!;
+      expect(startBottom, lessThan(size.height * .75));
+      expect(indicator, findsNothing);
+      await drag.moveBy(Offset(0, -size.height * .1));
       await _pumpFrames(tester, 2);
       expect(indicator, findsOneWidget, reason: 'Visible after first pull at $size');
       final f1 = currentFrame();
       final bottom1 = f1.lastPageBottomY!;
+      expect(bottom1, closeTo(startBottom - size.height * .1, 1));
+      expect(find.text('Pull further to add page'), findsOneWidget);
       final rect1 = f1.pages.last.rectScreen;
       final pageCenter1 = (rect1[0] + rect1[2]) / 2.0;
       final top1 = tester.getTopLeft(indicator).dy;
@@ -1010,11 +1156,16 @@ void main() {
       expect(center1, closeTo(pageCenter1, 2.0), reason: 'Horizontally centered at step 1 ($size)');
 
       final dx2 = size.width >= 600 ? 70.0 : 30.0;
-      await drag.moveBy(Offset(dx2, -130));
+      await drag.moveBy(Offset(dx2, 1 - size.height * .1));
+      await _pumpFrames(tester, 2);
+      expect(find.text('Pull further to add page'), findsOneWidget);
+      await drag.moveBy(const Offset(0, -1));
       await _pumpFrames(tester, 2);
       expect(indicator, findsOneWidget, reason: 'Visible after second pull at $size');
       final f2 = currentFrame();
       final bottom2 = f2.lastPageBottomY!;
+      expect(bottom2, closeTo(startBottom - size.height * .2, 1));
+      expect(find.text('Release to add page'), findsOneWidget);
       final rect2 = f2.pages.last.rectScreen;
       final pageCenter2 = (rect2[0] + rect2[2]) / 2.0;
       final top2 = tester.getTopLeft(indicator).dy;
@@ -1025,7 +1176,7 @@ void main() {
 
       await drag.moveBy(Offset(0, -size.height));
       await _pumpFrames(tester, 2);
-      expect(indicator, findsOneWidget, reason: 'Visible when page pulled above top ($size)');
+      expect(indicator, findsOneWidget, reason: 'Visible after pulling past the threshold ($size)');
       expect(
         tester.getTopLeft(indicator).dy,
         greaterThanOrEqualTo(8.0 + CanvasTopBar.actionSize),

@@ -57,8 +57,9 @@ void main() {
     }
   });
 
-  for (final request in [chat, const VisualRequest('red')]) {
-    final claude = request.service == AiService.claude;
+  for (final service in AiService.values) {
+    final request = VisualRequest('red', service: service, model: 'test');
+    final claude = service == AiService.claude;
     final thinking = claude
         ? frame({
             'type': 'content_block_delta',
@@ -66,7 +67,13 @@ void main() {
           })
         : [
                 {'reasoning': 'thinking', 'content': ''},
-                {'reasoning_content': 'thinking'},
+                {'reasoning': '', 'reasoning_content': 'thinking'},
+                {'thinking': 'thinking'},
+                {
+                  'reasoning_details': [
+                    {'type': 'reasoning.text', 'text': 'thinking'},
+                  ],
+                },
               ]
               .map(
                 (delta) => frame({
@@ -77,6 +84,20 @@ void main() {
               )
               .join();
 
+    test('$service counts thinking before text without keeping it', () {
+      final reader = AnswerReader(request);
+      var tokens = 0;
+      for (final line in const LineSplitter().convert(thinking).where((line) => line.startsWith('data: '))) {
+        final event = reader.accept(line.substring(6));
+        expect(event, isA<VisualProgress>());
+        expect((event as VisualProgress).estimated, isTrue);
+        tokens += 2;
+        expect(event.tokens, tokens);
+        expect(reader.reply, isEmpty);
+      }
+    });
+
+    if (!claude && service != AiService.openAI) continue;
     test('${request.service} accepts a long page after thinking', () async {
       final page = '<html>${' abc' * 25000}</html>';
       handle = (req) async {
@@ -119,7 +140,7 @@ void main() {
       final events = await send(request).toList();
       final answer = events.last as VisualAnswer;
       expect((answer.code, answer.outputTokens), (page, 30000));
-      expect((events.first as VisualProgress).tokens, greaterThan(0));
+      expect((events.first as VisualProgress).tokens, 2);
     });
 
     test('${request.service} cancels during thinking', () async {
@@ -134,7 +155,7 @@ void main() {
         socket.destroy();
         closed.complete();
       };
-      final subscription = send(request).listen((_) => fail('No page yet'));
+      final subscription = send(request).listen((event) => expect(event, isA<VisualProgress>()));
       await started.future;
       await Future<void>.delayed(const Duration(milliseconds: 60));
       await subscription.cancel();
@@ -192,7 +213,12 @@ void main() {
           req.response.add(utf8.encode(reply(html)));
         }
       };
-      final answer = await send(request).last as VisualAnswer;
+      final events = await send(request).toList();
+      final answer = events.last as VisualAnswer;
+      final progress = events.whereType<VisualProgress>().toList();
+      expect(progress.last.tokens, 40);
+      expect(progress.last.estimated, isFalse);
+      expect(progress[2].tokens, greaterThan(20));
       expect(hits, 2);
       expect(answer.code, html);
       expect(answer.dollars, closeTo(claude ? .0016 : .024, .000001));

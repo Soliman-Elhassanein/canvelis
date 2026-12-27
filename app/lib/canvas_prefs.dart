@@ -72,6 +72,7 @@ class CanvasPrefs {
       penSizes: settings.penSizes,
       highlighterSizes: settings.highlighterSizes,
       minimapVisible: settings.minimapVisible,
+      embedsOverTools: settings.embedsOverTools,
       floatingPaletteVisible: settings.floatingPaletteVisible,
       exportFormat: settings.exportFormat,
       exportRange: settings.exportRange,

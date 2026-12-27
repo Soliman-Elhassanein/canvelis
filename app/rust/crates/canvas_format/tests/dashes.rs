@@ -18,6 +18,7 @@ fn dashed_pieces_reopen_and_nonfinite_values_and_invalid_indices_fail() {
     let dash = Dash { phase: 1.5, solid_from: Some(2), fitted: true };
     let points = [0.0, 60.0, 120.0].map(|x| Point { x, y: 0.0, width: 2.0 });
     let stroke = DocumentStroke {
+        time: None,
         style: StrokeStyle { dash: Some(dash), ..StrokeStyle::DEFAULT_PEN },
         group: 51, offset: [0.0; 2], drawn_zoom: 1.0, points: points.into(),
     };
@@ -53,6 +54,7 @@ fn dashed_pieces_reopen_and_nonfinite_values_and_invalid_indices_fail() {
 fn line(width: f32, length: f32, phase: f64) -> DocumentStroke {
     let dash = Dash { phase, ..Dash::default() };
     DocumentStroke {
+        time: None,
         style: StrokeStyle { dash: Some(dash), ..StrokeStyle::DEFAULT_PEN },
         group: 0, offset: [0.; 2], drawn_zoom: 1.,
         points: [0., length].map(|x| Point { x, y: 0., width }).into(),
@@ -116,6 +118,7 @@ fn phase_round_trips_at_extreme_widths_after_erase_and_scale() {
         let piece = &scene.tiles()[0].strokes[1];
         assert!(piece.style.dash.unwrap().fitted);
         strokes.push(DocumentStroke {
+            time: piece.time,
             style: piece.style, group: piece.group, offset: piece.offset, drawn_zoom: piece.drawn_zoom,
             points: piece.points().clone(),
         });

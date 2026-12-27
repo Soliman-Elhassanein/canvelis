@@ -55,7 +55,7 @@ class CanvasViewOptions {
       _host.keep(_host.settings.copyWith(zoomGaugePosition: position));
 
   void remeasure() {
-    if (_host.settings.compact) return _host.ink.followCanvasTop(0);
+    if (_host.compact) return _host.ink.followCanvasTop(0);
     final box = _toolbar.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     _host.ink.followCanvasTop(box.localToGlobal(Offset(0, box.size.height)).dy);
@@ -78,14 +78,28 @@ class CanvasViewOptions {
     required VoidCallback? onBack,
     required VoidCallback? onRename,
     required VoidCallback onMore,
+    required VoidCallback onBookmarks,
+    required VoidCallback onCopyArea,
+    required VoidCallback onSearch,
+    required VoidCallback onEmbeds,
+    required VoidCallback? onPages,
+    required VoidCallback onHelp,
   }) {
     final hides = _host.settings.keepHeaderHidden;
     return Positioned(
-      top: layout.topSafe,
-      left: layout.leftSafe,
-      right: layout.rightSafe,
+      top: 0, left: 0, right: 0,
       child: _host.quiet(CanvasTopBar(
         cardKey: _toolbar,
+        insets: EdgeInsets.fromLTRB(layout.leftSafe, layout.topSafe, layout.rightSafe, 4),
+        shortcuts: layout.headerShortcuts,
+        topDock: layout.toolPosition == ToolPosition.top,
+        windowControls: layout.windowControls,
+        onBookmarks: onBookmarks,
+        onCopyArea: onCopyArea,
+        onSearch: onSearch,
+        onEmbeds: onEmbeds,
+        onPages: onPages,
+        onHelp: onHelp,
         title: title,
         onBack: onBack,
         onRename: onRename,

@@ -175,10 +175,7 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
         ),
         FilledButton(
           onPressed: confirmDisabled ? null : () => Navigator.of(context).pop(_browsingPath),
-          style: FilledButton.styleFrom(
-            backgroundColor: BrandTokens.of(context).ink,
-            minimumSize: const Size(96, 48),
-          ),
+          style: FilledButton.styleFrom(minimumSize: const Size(96, 48)),
           child: Text(widget.confirmLabel),
         ),
       ],

@@ -10,9 +10,10 @@ import '../settings.dart';
 import '../theme/brand.dart';
 
 class AiSettings extends StatefulWidget {
-  const AiSettings({super.key, required this.settings, required this.client, required this.onSave});
+  const AiSettings({super.key, required this.settings, this.words = '', required this.client, required this.onSave});
 
   final DeviceSettings settings;
+  final String words;
   final AiClient client;
   final Future<void> Function(DeviceSettings) onSave;
 
@@ -146,6 +147,13 @@ class _AiSettingsState extends State<AiSettings> {
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final who = service == AiService.claude ? 'Anthropic' : aiNames[service]!;
+    final destination = service.customAddress ? (endpoint!.isEmpty ? 'the address above' : endpoint!) : who;
+    final request = VisualRequest(widget.words, model: model.text.trim(), service: service);
+    final max = request.maximumDollars;
+    final cost = max != null
+        ? 'First request up to \$${max.toStringAsFixed(2)}, including 64,000 tokens for thinking and writing.'
+        : request.cost(0, 0) == null ? 'The price is not known.' : 'Cost depends on usage.';
+    final claude = service == AiService.claude && request.model == defaultModel;
     final note = TextStyle(fontSize: 13, height: 1.4, color: t.graphite);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -167,7 +175,15 @@ class _AiSettingsState extends State<AiSettings> {
           ],
         ),
         if (service.customAddress) _field(address, 'Service address', change: (_) => lookup()),
-        _field(model, 'Model name'),
+        _field(model, 'Model name', change: (_) => setState(() {})),
+        Text('${claude ? 'Claude Opus 5.6 · ' : ''}$cost A failed answer may cost a second request. '
+            'If you stop, $who may still charge for work so far.', style: note),
+        Text('What is sent', style: TextStyle(color: t.ink, fontWeight: FontWeight.w600)),
+        Text('Your words and Canvelis’s rules for a visual go to $destination. '
+            'When you change a visual, its code goes too. '
+            'If the answer fails, the answer and error go back once for a fix. '
+            'Your drawing, other boxes, canvas name and files stay here.'
+            '${service == AiService.claude ? ' Anthropic keeps requests for 30 days.' : ''}', style: note),
         if (saved)
           Row(
             children: [

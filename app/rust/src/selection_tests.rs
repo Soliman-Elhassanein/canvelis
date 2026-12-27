@@ -964,3 +964,37 @@ fn dashed_ink_keeps_its_runs_through_zoom_reload_and_clipboard_edits() {
     reopened.undo();
     verify(&reopened);
 }
+
+#[test]
+fn old_placed_bookmark_reopens_at_the_chosen_point() {
+    let mut core = Canvas::default();
+    core.frame(1440.0, 900.0, 0);
+    core.zoom_at(720.0, 450.0, 4.0);
+    let zoom = core.zoom_readout();
+    let target = core.view.camera.screen_to_canvas(400.0, 330.0, 1440.0, 900.0);
+    let mut reopened = Canvas::default();
+    reopened.open_document(include_bytes!("../../test/fixtures/placed_bookmark.cnvl")).unwrap();
+    reopened.frame(375.0, 740.0, 0);
+    assert!(reopened.jump_to_bookmark(0));
+    assert_eq!(reopened.view.camera.pos, target);
+    assert_eq!(reopened.zoom_readout(), zoom);
+    assert_eq!(reopened.bookmarks()[0].name, "A");
+}
+
+#[test]
+fn bookmark_keeps_deep_coordinates_and_legacy_jumps() {
+    let mut core = Canvas::default();
+    core.open_document(include_bytes!("../../test/fixtures/corpus/infinite_ink_bookmarks.cnvl")).unwrap();
+    core.frame(1000.0, 800.0, 0);
+    assert!(core.jump_to_bookmark(1));
+    let legacy = core.view.camera.clone();
+    assert!(core.set_infinite_zoom(true).is_none());
+    assert!(core.set_zoom_log10(40.0, false));
+    let target = core.view.camera.pos.clone();
+    assert!(core.save_bookmark("Deep".into()).is_none());
+    assert!(core.jump_to_bookmark(1));
+    assert_eq!(core.view.camera, legacy);
+    assert!(core.jump_to_bookmark(2));
+    assert_eq!(core.view.camera.pos, target);
+    assert!((core.magnification_log10() - 40.0).abs() < 1e-4);
+}

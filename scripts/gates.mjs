@@ -23,20 +23,25 @@ export function appTests(part) {
   return files.filter((file) => file !== longest).filter((_, i) => i % (count - 1) === index - 1);
 }
 
-export function flutterTestCommand(cpus, part) {
+const manifest = '--manifest-path app/rust/Cargo.toml';
+
+export function flutterTests(part, cpus = availableParallelism()) {
+  const files = appTests(part);
+  if (part && files.length === 0) throw new Error(`Empty test shard ${part} would run the entire suite`);
   const limit = Math.min(6, Math.max(1, Math.floor(cpus / 2)));
-  const selected = appTests(part);
-  if (part && selected.length === 0) throw new Error(`Empty test shard ${part} would run the entire suite`);
-  const files = selected.map((file) => ` "test/${file}"`).join('');
-  return `flutter test --dart-define=CANVELIS_VELLO_GPU=false --concurrency=${limit}${files}`;
+  const recorder = !part || files.some((file) => path.basename(file) === 'recorder_test.dart');
+  const build = `cargo build --release --lib ${manifest}`;
+  const silent = `cargo rustc --release --lib --crate-type cdylib ${manifest} --features silent-audio --target-dir app/rust/target/recorder --config "build.build-dir='app/rust/target'"`;
+  const tests = files.map((file) => ` "test/${file}"`).join('');
+  return `${build}${recorder ? ' && ' + silent : ''} && cd app && flutter test --dart-define=CANVELIS_VELLO_GPU=false --concurrency=${limit}${recorder ? ' --dart-define=RECORDER_TEST=true' : ''}${tests}`;
 }
 
 const STEPS = [
   { name: 'script tests', cmd: 'node --test "scripts/*.test.mjs" "packaging/**/*.test.mjs"' },
-  { name: 'rust core', cmd: 'cargo test --workspace --manifest-path app/rust/Cargo.toml', queue: 'gpu' },
+  { name: 'rust core', cmd: `cargo test --workspace ${manifest} && cargo test ${manifest} --lib --features silent-audio recorder::tests`, queue: 'gpu' },
   { name: 'rust lint', cmd: 'cargo clippy --workspace --manifest-path app/rust/Cargo.toml --all-targets -- -D warnings' },
   { name: 'flutter analyze', cmd: 'cd app && flutter analyze' },
-  { name: 'flutter test', cmd: `cargo build --release --lib --manifest-path app/rust/Cargo.toml && cd app && ${flutterTestCommand(availableParallelism(), process.env.TEST_PART)}`, queue: 'gpu' },
+  { name: 'flutter test', cmd: flutterTests(process.env.TEST_PART), queue: 'gpu' },
 ];
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));

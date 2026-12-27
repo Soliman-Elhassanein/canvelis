@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/pdf_windows.dart';
+import '../../support/pills.dart';
 
 void _linkPage() {
   final book = file();
@@ -61,6 +62,7 @@ void main() {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
     await open(tester);
+    await revealControl(tester, find.text('Use'));
     await tester.tap(find.text('Use'));
     await wait(tester);
     final view = find.byType(PdfPagesView);

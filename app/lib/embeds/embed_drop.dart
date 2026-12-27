@@ -147,6 +147,7 @@ class DropHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
+      final selection = BrandTokens.of(context).selection;
       final width = math.min(constraints.maxWidth, 208.0);
       final left = (point.dx - width / 2).clamp(
         0.0,
@@ -164,17 +165,18 @@ class DropHint extends StatelessWidget {
       }
       return Stack(
         children: [
-          const Positioned.fill(child: CustomPaint(painter: _DropOutline())),
+          Positioned.fill(child: CustomPaint(painter: _DropOutline(selection))),
           Positioned(
             left: point.dx - 7,
             top: point.dy - 7,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: selectionColor,
+                color: selection,
                 boxShadow: [
+                  const BoxShadow(color: Colors.white, spreadRadius: 1),
                   BoxShadow(
-                    color: selectionColor.withValues(alpha: .25),
+                    color: selection.withValues(alpha: .25),
                     spreadRadius: 6,
                   ),
                 ],
@@ -190,7 +192,7 @@ class DropHint extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(20),
-                color: selectionColor,
+                color: selection,
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -222,7 +224,9 @@ class DropHint extends StatelessWidget {
 }
 
 class _DropOutline extends CustomPainter {
-  const _DropOutline();
+  const _DropOutline(this.selection);
+
+  final Color selection;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -233,23 +237,26 @@ class _DropOutline extends CustomPainter {
     );
     canvas.drawRRect(
       outline,
-      Paint()..color = selectionColor.withValues(alpha: .07),
+      Paint()..color = selection.withValues(alpha: .07),
     );
+    final backing = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.5;
     final stroke = Paint()
-      ..color = selectionColor
+      ..color = selection
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.5;
     final path = Path()..addRRect(outline);
     for (final metric in path.computeMetrics()) {
       for (var start = 0.0; start < metric.length; start += 14) {
-        canvas.drawPath(
-          metric.extractPath(start, math.min(start + 8, metric.length)),
-          stroke,
-        );
+        final dash = metric.extractPath(start, math.min(start + 8, metric.length));
+        canvas.drawPath(dash, backing);
+        canvas.drawPath(dash, stroke);
       }
     }
   }
 
   @override
-  bool shouldRepaint(_DropOutline oldDelegate) => false;
+  bool shouldRepaint(_DropOutline oldDelegate) => oldDelegate.selection != selection;
 }

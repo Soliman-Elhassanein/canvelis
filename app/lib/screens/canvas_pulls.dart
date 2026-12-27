@@ -2,10 +2,11 @@ import 'dart:math' as math;
 
 import '../input.dart';
 import '../src/rust/api.dart' show FrameOut, PageFrameOut, SpaceKind;
-import 'pages_panel.dart' show PullToAddPageIndicator;
 
 class PagePull {
-  double overscrollPx = 0;
+  static const fraction = .20;
+  double _pulled = 0;
+  double progress = 0;
 
   double? lastBottomY;
   double? lastCenterX;
@@ -13,7 +14,10 @@ class PagePull {
 
   double? get centerX => _shownCenterX;
 
-  void reset() => overscrollPx = 0;
+  void reset() {
+    _pulled = 0;
+    progress = 0;
+  }
 
   void track(FrameOut frame) {
     lastBottomY = frame.lastPageBottomY;
@@ -38,31 +42,20 @@ class PagePull {
     }
   }
 
-  void step(double dx, double dy, {required bool active, required double? viewportHeight, required bool handPanning}) {
-    if (!active) {
-      overscrollPx = 0;
-      return;
-    }
+  double step(double dx, double dy, {required bool active, required double? viewportHeight}) {
     final previous = lastBottomY;
-    if (viewportHeight == null || previous == null || !previous.isFinite) return;
-    final thresholdY = viewportHeight - 24.0;
-    final next = previous + dy;
-    lastBottomY = next;
-    if (lastCenterX case final center? when center.isFinite) lastCenterX = center + dx;
-    if (handPanning) return;
-    if (dy < 0 && next <= thresholdY) {
-      final past = previous > thresholdY ? thresholdY - next : -dy;
-      overscrollPx = (overscrollPx + past).clamp(0.0, PullToAddPageIndicator.triggerThresholdPx * 1.35);
-    } else if (dy > 0 && overscrollPx > 0) {
-      overscrollPx = math.max(0.0, overscrollPx - dy);
-      if (next > thresholdY + 4.0) overscrollPx = 0;
+    if (!active || viewportHeight == null || viewportHeight <= 0 || previous == null || !previous.isFinite) {
+      reset();
+      return dy;
     }
-  }
-
-  bool end({required bool active}) {
-    final ready = active && overscrollPx >= PullToAddPageIndicator.triggerThresholdPx;
-    overscrollPx = 0;
-    return ready;
+    final distance = viewportHeight * fraction;
+    final offscreen = math.max(0.0, previous - viewportHeight);
+    final travel = math.max(dy, -(offscreen + distance - _pulled));
+    lastBottomY = previous + travel;
+    if (lastCenterX case final center? when center.isFinite) lastCenterX = center + dx;
+    _pulled = (_pulled - travel - offscreen).clamp(0.0, distance);
+    progress = _pulled / distance;
+    return travel;
   }
 }
 
@@ -71,7 +64,7 @@ class PinchExit {
 
   double overscrollPx = 0;
 
-  double get indicatorPx => overscrollPx * PullToAddPageIndicator.triggerThresholdPx / travelPx;
+  double get progress => (overscrollPx / travelPx).clamp(0.0, 1.0);
 
   void track(double oldDistance, double newDistance, {required bool atMin}) {
     final shrink = oldDistance - newDistance;

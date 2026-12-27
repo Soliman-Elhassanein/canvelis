@@ -17,6 +17,8 @@ class ExportEmbed {
   final int? pdf;
   final double? pdfWindowHeight;
   final TextEmbed? text;
+  final TypedPageOut? page;
+  final (String, BigInt)? sound;
   final double pageWidth;
   final double left;
   final double top;
@@ -32,6 +34,8 @@ class ExportEmbed {
     this.pdf,
     this.pdfWindowHeight,
     this.text,
+    this.page,
+    this.sound,
     required this.pageWidth,
     required this.left,
     required this.top,
@@ -49,6 +53,8 @@ class ExportEmbed {
       pdf.hashCode ^
       pdfWindowHeight.hashCode ^
       text.hashCode ^
+      page.hashCode ^
+      sound.hashCode ^
       pageWidth.hashCode ^
       left.hashCode ^
       top.hashCode ^
@@ -68,6 +74,8 @@ class ExportEmbed {
           pdf == other.pdf &&
           pdfWindowHeight == other.pdfWindowHeight &&
           text == other.text &&
+          page == other.page &&
+          sound == other.sound &&
           pageWidth == other.pageWidth &&
           left == other.left &&
           top == other.top &&

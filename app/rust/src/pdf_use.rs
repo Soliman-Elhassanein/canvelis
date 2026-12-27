@@ -24,6 +24,9 @@ pub(crate) fn unused(root: &Path, folder: &Path) -> io::Result<Vec<String>> {
 }
 
 fn copy_mark(name: &str) -> Option<&str> {
+    if let Some(key) = name.strip_prefix("Recording ").and_then(|s| s.strip_suffix(".opus")) {
+        return (key.len() == 16 && key.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(key);
+    }
     let (_, mark) = name.strip_suffix(".pdf")?.rsplit_once(' ')?;
     (mark.len() == 8 && mark.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(mark)
 }
@@ -41,7 +44,7 @@ fn collect_used(folder: &Path, used: &mut HashSet<String>) -> io::Result<()> {
             file.by_ref().take(6).read_to_end(&mut bytes)?;
             if !named && !canvas_format::is_canvas(&bytes) || canvas_format::is_before_pdfs(&bytes) { continue; }
             file.read_to_end(&mut bytes)?;
-            let links = canvas_format::copied_pdfs(&bytes).map_err(io::Error::other)?;
+            let links = canvas_format::copied_media(&bytes).map_err(io::Error::other)?;
             used.extend(links.iter().filter_map(|link| copy_mark(link)).map(String::from));
         }
     }
@@ -100,6 +103,21 @@ mod tests {
         fs::write(place.0.join(".canvelis-trash/items/1/b.cnvl"), canvas_with("Trashed 0000bbbb.pdf")).unwrap();
         fs::write(place.0.join("old.cnvl"), saved(&Session::default())).unwrap();
         assert_eq!(place.unused().unwrap(), ["Spare 0000cccc.pdf"]);
+    }
+
+    #[test]
+    fn sound_copies_follow_the_same_grace_and_trashed_canvas_rule() {
+        let place = Place::new("sounds");
+        let mut session = Session::default();
+        session.set_viewport(800.0, 600.0);
+        let id = session.add_recorder().unwrap();
+        assert!(session.set_sound(id, 11, 48000));
+        fs::create_dir_all(place.0.join(".canvelis-trash/items/1")).unwrap();
+        fs::write(place.0.join(".canvelis-trash/items/1/a.cnvl"), saved(&session)).unwrap();
+        for key in [11, 12] { place.pdf(&canvas_format::sound_name(key), 2); }
+        place.pdf(&canvas_format::sound_name(13), 0);
+        place.pdf("my.opus", 3);
+        assert_eq!(place.unused().unwrap(), [canvas_format::sound_name(12)]);
     }
 
     #[test]

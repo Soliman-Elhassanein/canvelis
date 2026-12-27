@@ -1,6 +1,7 @@
 mod clips;
 pub mod images;
 mod layers;
+mod page;
 mod pdf;
 mod placing;
 mod text;
@@ -10,6 +11,7 @@ mod web;
 use canvas_model::document::Space;
 use canvas_model::embed::{embed_name, valid_size, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed};
 use canvas_model::order::OrderKey;
+use canvas_model::scene::{Change, InkTime, Scene};
 
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
@@ -25,6 +27,7 @@ pub struct EmbedState {
     drag: Option<(u32, EmbedPlace)>,
     text_at: Option<(u64, EmbedPlace)>,
     typed: Option<(Option<u32>, TextEmbed, [f64; 2])>,
+    typed_page: Option<(u32, String, Vec<u32>, [f64; 2])>,
 }
 
 impl EmbedState {
@@ -123,6 +126,115 @@ impl Session {
         items
     }
 
+    pub fn add_recorder(&mut self) -> Option<u32> {
+        let [w, h] = self.view.viewport;
+        let rect = [(w - 260.0) / 2.0, (h - 44.0) / 2.0, 260.0, 44.0];
+        self.add_pinned("Recording", "", EmbedContent::Sound { key: 0, samples: 0 }, rect)
+    }
+
+    pub fn sound(&self, id: u32) -> Option<(u64, u64)> {
+        embed_lists(&self.document.space, &[]).flat_map(|(_, list)| list).find_map(|e| match e.content {
+            EmbedContent::Sound { key, samples } if e.id == id => Some((key, samples)),
+            _ => None,
+        })
+    }
+
+    pub fn finish_sound(&mut self, key: u64, samples: u64) -> bool {
+        if key == 0 { return false; }
+        let update = |content: &mut EmbedContent| {
+            if let EmbedContent::Sound { key: held, samples: length } = content {
+                if *held == key { *length = samples; }
+            }
+        };
+        let mut changed = false;
+        let mut refresh = |scene: &mut Scene| {
+            changed |= scene.clip_times(key, samples);
+            for embed in &mut scene.embeds {
+                if matches!(embed.content, EmbedContent::Sound { key: held, samples: old } if held == key && old != samples) {
+                    update(&mut embed.content);
+                    changed = true;
+                }
+            }
+        };
+        match &mut self.document.space {
+            Space::Infinite { scene, .. } => refresh(scene),
+            Space::Pages { pages, .. } => {
+                for page in pages { refresh(&mut page.scene); }
+            }
+        }
+        for action in self.history.undo.iter_mut().chain(&mut self.history.redo) {
+            if let UndoAction::Edit { strokes, .. } = action {
+                for (_, change) in strokes {
+                    if let Change::Splice { removed, inserted, .. } = change {
+                        for stroke in removed.iter_mut().chain(inserted) {
+                            InkTime::clip(&mut stroke.time, key, samples);
+                        }
+                    }
+                }
+            }
+            match action {
+                UndoAction::Edit { embeds, .. } => for change in embeds {
+                    match change {
+                        EmbedChange::Shown { before, after, .. } => { update(before); update(after); }
+                        EmbedChange::Added(_, _, e) | EmbedChange::Removed(_, _, e) => update(&mut e.content),
+                        _ => {}
+                    }
+                },
+                UndoAction::PageInserted { slot: Some(page), .. } | UndoAction::PageDeleted { slot: Some(page), .. } => {
+                    page.scene.clip_times(key, samples);
+                    for embed in &mut page.scene.embeds { update(&mut embed.content); }
+                }
+                _ => {}
+            }
+        }
+        for clip in &mut self.clipboard {
+            if let Clip::Ink(ink) = clip { InkTime::clip(&mut ink.time, key, samples); }
+            if let Clip::Embed { content: ClipContent::Sound { key: held, samples: count }, .. } = clip {
+                if *held == key { *count = samples; }
+            }
+        }
+        if changed { self.publish(); }
+        changed
+    }
+
+    pub fn set_sound(&mut self, id: u32, key: u64, samples: u64) -> bool {
+        if key == 0 || !self.embeds_idle() { return false; }
+        let Some((scene, index)) = self.find_embed(id) else { return false; };
+        let embed = &mut self.embed_list_mut(scene)[index];
+        let after = EmbedContent::Sound { key, samples };
+        if !matches!(embed.content, EmbedContent::Sound { .. }) || embed.content == after { return false; }
+        let before = std::mem::replace(&mut embed.content, after.clone());
+        self.record_edit(vec![], vec![EmbedChange::Shown { id, before, after }]);
+        true
+    }
+
+    fn add_pinned(&mut self, label: &str, name: &str, content: EmbedContent, [x, y, width, height]: [f64; 4]) -> Option<u32> {
+        if !self.embeds_idle() || !x.is_finite() || !y.is_finite() || !valid_size([width, height])
+            || !self.can_add_embeds([content.kind()])
+        {
+            return None;
+        }
+        let page_id = match &self.document.space {
+            Space::Infinite { .. } => 0,
+            Space::Pages { .. } if content.kind() == EmbedKind::Sound => self.nearest_page([x + width / 2.0, y + height / 2.0])?,
+            Space::Pages { .. } => self.hit_page_at(x, y)?.1,
+        };
+        let camera = self.page_camera_for_id(page_id)?;
+        let [vw, vh] = self.view.viewport;
+        let origin = camera.screen_to_canvas(x, y, vw, vh).at_level(camera.view_level);
+        let place = EmbedPlace::Pinned { origin, size: [width / camera.zoom, height / camera.zoom], window: width };
+        if !content.fits(&place) {
+            return None;
+        }
+        let id = self.next_embed_id as u32;
+        let order = self.scene_by_id(page_id)?.order_on_top()?;
+        let embed = Embed { id, name: embed_name(label, name, id), content, place, order, damaged: false };
+        self.next_embed_id += 1;
+        let index = self.scene_by_id_mut(page_id).unwrap().place_embed(embed.clone());
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Added(Some(page_id), index, embed)] });
+        Some(id)
+    }
+
     fn can_add_floating(&self, kind: EmbedKind, rect: [f64; 4]) -> bool {
         self.embeds_idle() && self.can_add_embeds([kind])
             && rect.iter().all(|v| v.is_finite()) && valid_size([rect[2], rect[3]])
@@ -190,6 +302,9 @@ impl Session {
             .find_map(|(scene, list)| list.iter().position(|e| e.id == id).map(|i| (scene, i)));
         let Some((scene, index)) = found else { return false; };
         self.interaction.embeds.typed = None;
+        if self.interaction.embeds.typed_page.as_ref().is_some_and(|(page_id, ..)| *page_id == id) {
+            self.interaction.embeds.typed_page = None;
+        }
         self.deselect_embed(id);
         let embed = self.embed_list_mut(scene).remove(index);
         self.record_action(UndoAction::Edit {
@@ -244,6 +359,70 @@ mod tests {
         session.add_page(true);
         session.jump_to_page(0, 1);
         session
+    }
+
+    #[test]
+    fn recorder_is_centered_at_every_view_size() {
+        for width in [375.0, 820.0, 1280.0] {
+            let mut s = session();
+            s.set_viewport(width, 800.0);
+            s.add_recorder().unwrap();
+            let (_, rect) = s.infinite_scene().embed_rects(&s.view.camera, s.view.viewport).next().unwrap();
+            assert_eq!(rect, [(width - 260.0) / 2.0, 378.0, 260.0, 44.0]);
+        }
+        let mut s = pages_session();
+        s.set_viewport(375.0, 800.0);
+        assert!(s.add_recorder().is_some());
+    }
+
+    #[test]
+    fn finishing_after_cut_updates_history_and_clipboard() {
+        for mut s in [session(), pages_session()] {
+            let id = s.add_recorder().unwrap();
+            assert!(s.set_sound(id, 11, 0));
+            s.select_embeds(&[id]);
+            s.cut_selection();
+            assert!(!s.finish_sound(11, 1234));
+            s.undo();
+            assert_eq!(s.sound(id), Some((11, 1234)));
+            s.undo();
+            assert_eq!(s.sound(id), Some((0, 0)));
+            s.redo();
+            s.paste(500.0, 400.0);
+            assert_eq!(s.list_embeds().len(), 2);
+            for item in s.list_embeds() { assert_eq!(s.sound(item.id), Some((11, 1234))); }
+        }
+    }
+
+    #[test]
+    fn sound_history_and_shared_copies() {
+        for mut s in [session(), pages_session()] {
+            let id = s.add_recorder().unwrap();
+            assert!(!s.float_embed(id));
+            assert_eq!(s.sound(id), Some((0, 0)));
+            assert!(s.set_sound(id, 11, 960));
+            assert!(s.set_sound(id, 22, 1920));
+            s.undo();
+            assert_eq!(s.sound(id), Some((11, 960)));
+            s.undo();
+            assert_eq!(s.sound(id), Some((0, 0)));
+            s.redo();
+            s.redo();
+            assert_eq!(s.sound(id), Some((22, 1920)));
+            s.select_embeds(&[id]);
+            assert!(s.copy_selection());
+            s.clone_selection();
+            s.paste(500.0, 400.0);
+            assert_eq!(s.list_embeds().len(), 3);
+            for item in s.list_embeds() { assert_eq!(s.sound(item.id), Some((22, 1920))); }
+            s.clear_selection();
+            assert!(s.delete_embed(id));
+            assert_eq!(s.sound(id), None);
+            s.undo();
+            assert_eq!(s.sound(id), Some((22, 1920)));
+            s.redo();
+            assert_eq!(s.sound(id), None);
+        }
     }
 
     fn image_item() -> IntakeItem {

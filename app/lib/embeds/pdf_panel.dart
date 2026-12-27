@@ -88,7 +88,7 @@ class _ContentsState extends State<_Contents> {
   Widget _row(PdfContentsRow row, bool current, BrandTokens t) => Semantics(
     selected: current,
     child: Material(
-      color: current ? t.desk : Colors.transparent,
+      color: current ? t.selected : Colors.transparent,
       child: InkWell(
         onTap: () {
           widget.reading.goTo(row.page);
@@ -106,12 +106,13 @@ class _ContentsState extends State<_Contents> {
                   row.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, fontWeight: row.depth == 0 ? FontWeight.w600 : FontWeight.w400, color: t.ink),
+                  style: TextStyle(fontSize: 14, fontWeight: current || row.depth == 0 ? FontWeight.w600 : FontWeight.w400, color: t.ink),
                 ),
               ),
             ),
             const SizedBox(width: 8),
-            Text('${row.page + 1}', style: TextStyle(fontSize: 13, color: t.graphite)),
+            Text('${row.page + 1}', style: TextStyle(fontSize: 13, color: current ? t.markerText : t.graphite,
+              fontWeight: current ? FontWeight.w700 : FontWeight.w400)),
           ]),
         ),
       ),

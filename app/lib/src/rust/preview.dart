@@ -14,6 +14,9 @@ class PreviewEmbed {
   final double bottom;
   final int? image;
   final TextEmbed? text;
+  final TypedPageOut? page;
+  final (String, BigInt)? sound;
+  final List<(int, int)> pageImages;
   final double pageWidth;
   final int inkFrom;
 
@@ -24,6 +27,9 @@ class PreviewEmbed {
     required this.bottom,
     this.image,
     this.text,
+    this.page,
+    this.sound,
+    required this.pageImages,
     required this.pageWidth,
     required this.inkFrom,
   });
@@ -36,6 +42,9 @@ class PreviewEmbed {
       bottom.hashCode ^
       image.hashCode ^
       text.hashCode ^
+      page.hashCode ^
+      sound.hashCode ^
+      pageImages.hashCode ^
       pageWidth.hashCode ^
       inkFrom.hashCode;
 
@@ -50,6 +59,9 @@ class PreviewEmbed {
           bottom == other.bottom &&
           image == other.image &&
           text == other.text &&
+          page == other.page &&
+          sound == other.sound &&
+          pageImages == other.pageImages &&
           pageWidth == other.pageWidth &&
           inkFrom == other.inkFrom;
 }

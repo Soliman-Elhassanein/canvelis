@@ -2,6 +2,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/theme/endless_sheet.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:canvelis/theme/palette.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -17,6 +19,22 @@ Future<Uint8List> _render(EndlessSheetPainter painter, int px) async {
 }
 
 void main() {
+  testWidgets('the application mark carries all four theme colours', (tester) async {
+    await tester.runAsync(() async {
+      for (final brightness in Brightness.values) {
+        final colors = BrandTokens.resolve(AppPalette.presets.firstWhere((p) => p.name == 'Arctic'), brightness);
+        final rgba = await _render(EndlessSheetPainter(colors: colors), 128);
+        final pixels = <int>{
+          for (var i = 0; i < rgba.length; i += 4)
+            rgba[i + 3] << 24 | rgba[i] << 16 | rgba[i + 1] << 8 | rgba[i + 2],
+        };
+        for (final color in [colors.ink, colors.surface, colors.desk, colors.penTip]) {
+          expect(pixels, contains(color.toARGB32()));
+        }
+      }
+    });
+  });
+
   testWidgets('the end of the zoom loop matches its start (no visible jump)', (tester) async {
     await tester.runAsync(() async {
       const px = 256;

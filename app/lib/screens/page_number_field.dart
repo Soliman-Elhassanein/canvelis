@@ -31,7 +31,7 @@ class PageNumberField extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
           color: t.desk,
-          border: Border.all(color: valid ? t.line : t.danger),
+          border: Border.all(color: valid ? t.edge : t.danger),
           borderRadius: BorderRadius.circular(7),
         ),
         child: Row(children: [

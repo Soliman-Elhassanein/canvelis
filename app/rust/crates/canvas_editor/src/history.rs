@@ -54,13 +54,22 @@ pub enum UndoAction {
 }
 
 
+pub(crate) fn resized_window(before: &EmbedPlace, after: &EmbedPlace) -> bool {
+    let layout = |place: &EmbedPlace| match *place {
+        EmbedPlace::Pinned { size: [w, h], window, .. } => (window, h * window / w),
+        EmbedPlace::Floating { rect: [_, _, w, h], window, .. } => (window, h * window / w),
+    };
+    let (w, h) = layout(before);
+    let (width, height) = layout(after);
+    w != width || (h - height).abs() > 1e-6
+}
+
 impl History {
     pub(crate) fn take_resizes(&mut self, id: u32) -> Vec<EmbedChange> {
-        let window = |place: &EmbedPlace| match place { EmbedPlace::Pinned { window, .. } => Some(*window), _ => None };
         let steps = self.undo.iter().rev().map_while(|step| match step {
             UndoAction::Edit { strokes, embeds } if strokes.is_empty() => match embeds.as_slice() {
                 [EmbedChange::Placed { id: placed, before, after, before_scene: Some(_), after_scene: Some(_), .. }] if *placed == id =>
-                    Some(window(before) != window(after)),
+                    Some(resized_window(before, after)),
                 _ => None,
             },
             _ => None,
@@ -73,7 +82,7 @@ impl History {
     }
 
     pub(crate) fn holds(&self, asset: u32) -> bool {
-        let shows = |content: &EmbedContent| content.asset_id() == Some(asset);
+        let shows = |content: &EmbedContent| content.has_asset(asset);
         self.undo.iter().chain(&self.redo).any(|step| match step {
             UndoAction::Edit { embeds, .. } => embeds.iter().any(|change| match change {
                 EmbedChange::Shown { before, after, .. } => shows(before) || shows(after),

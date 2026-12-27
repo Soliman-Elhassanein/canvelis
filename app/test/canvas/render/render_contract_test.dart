@@ -383,10 +383,6 @@ void expectTop(View view, Map<(num, num), Layer?> expected, [String step = '']) 
   }
 }
 
-Mesh box(double l, double t, double r, double b) => triangles([l, t, r, t, l, b, r, t, r, b, l, b]);
-
-BigInt pageTile(int page, int tile) => BigInt.from(page) << 32 | BigInt.from(tile);
-
 Future<void> settle(Probe p, FrameOut frame, Map<(num, num), Layer?> at, String step, {double ratio = 1}) async {
   p.update(frame);
   expectTop(await p.look(frame, pixelRatio: ratio), at, '$step, first screen paint');
@@ -414,9 +410,9 @@ final scenarios = <String, Future<void> Function(Probe)>{
       final view = await p.look(frame, pixelRatio: ratio);
       expectTop(view, {
         (62, 2): Layer.paper,
-        (6, 6): image(1),
-        (16, 6): image(2),
-        (30, 6): image(2),
+        (10, 10): image(1),
+        (18, 10): image(2),
+        (28, 10): image(2),
         (12, 16): ink(1),
         (20, 16): ink(1),
         (35, 25): ink(2),
@@ -504,18 +500,18 @@ final scenarios = <String, Future<void> Function(Probe)>{
             : image(1);
         expectTop(
           await p.lookOnce(frame, pixelRatio: 1),
-          {(3, 3): loadingImage, (7, 7): ink(1)},
+          {(8, 3): loadingImage, (7, 7): ink(1)},
           'an image while its decoded pixels are loading',
         );
     await p.decoded([_assets[0]]);
-    await check(frame, {(3, 3): image(1), (7, 7): ink(1)}, 'the decoded image under the pen ink');
+    await check(frame, {(8, 3): image(1), (7, 7): ink(1)}, 'the decoded image under the pen ink');
     await check(over([pinned(1, _assets[0], [16, 14, 12, 12])]),
-        {(3, 3): Layer.paper, (20, 18): image(1), (7, 7): ink(1)}, 'a moved image');
+        {(8, 3): Layer.paper, (20, 18): image(1), (7, 7): ink(1)}, 'a moved image');
     await p.decoded([_assets[1]]);
     await check(over([pinned(1, _assets[0], [16, 14, 12, 12]), pinned(2, _assets[1], [20, 18, 12, 12])]),
-        {(17, 15): image(1), (24, 22): image(2)}, 'two images');
+        {(19, 18): image(1), (24, 22): image(2)}, 'two images');
     await check(over([pinned(2, _assets[1], [20, 18, 12, 12]), pinned(1, _assets[0], [16, 14, 12, 12])]),
-        {(24, 22): image(1), (30, 28): image(2)}, 'two images reordered');
+        {(24, 22): image(1), (29, 24): image(2)}, 'two images reordered');
     await check(over([]), {(24, 22): Layer.paper, (7, 7): ink(1)}, 'every image deleted');
   },
 
@@ -679,7 +675,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     final settled = over([pinned(1, _assets[0], [2, 2, 12, 12])]);
     p.update(settled);
     for (var i = 0; i < 3; i++) {
-      expectTop(await p.look(settled, pixelRatio: 1), {(3, 3): image(1), (20, 5): ink(1), (26, 26): Layer.paper},
+      expectTop(await p.look(settled, pixelRatio: 1), {(8, 3): image(1), (20, 5): ink(1), (26, 26): Layer.paper},
           'screen paint $i');
     }
     const overlap = ui.Offset(6, 6);
@@ -691,7 +687,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     final moved = over([pinned(1, _assets[0], [16, 14, 12, 12])]);
     p.update(moved);
     for (final ratio in [1.0, null]) {
-      expectTop(await p.look(moved, pixelRatio: ratio), {(3, 3): Layer.paper, (6, 6): ink(1), (26, 24): image(1)},
+      expectTop(await p.look(moved, pixelRatio: ratio), {(8, 3): Layer.paper, (6, 6): ink(1), (22, 20): image(1)},
           'the image moved, pixel ratio $ratio');
     }
     final plain = await p.colorAt(moved, overlap, pixelRatio: 1);
@@ -1097,7 +1093,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     ]);
     p.update(frame);
     for (final ratio in [null, 1.0]) {
-      final color = await p.colorAt(frame, const ui.Offset(6, 6), pixelRatio: ratio);
+      final color = await p.colorAt(frame, const ui.Offset(6, 20), pixelRatio: ratio);
       if (color != null) expect(color, BrandTokens.light.sheetPlain.toARGB32() & 0xFFFFFF, reason: 'at $ratio');
       if (ratio != null) p.expectVello('a damaged image', composed: false);
     }

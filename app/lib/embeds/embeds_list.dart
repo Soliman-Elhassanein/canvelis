@@ -16,6 +16,8 @@ String embedCount(Iterable<EmbedKind> kinds) {
     ?count(EmbedKind.web, 'website'),
     ?count(EmbedKind.visual, 'visual'),
     ?count(EmbedKind.text, 'text box'),
+    ?count(EmbedKind.page, 'page'),
+    ?count(EmbedKind.sound, 'audio recorder'),
   ];
   if (counts.length < 2) return counts.join();
   return '${counts.take(counts.length - 1).join(', ')} and ${counts.last}';
@@ -132,7 +134,7 @@ class EmbedsList extends StatelessWidget {
                             images: images,
                             id: item.picture,
                             damaged: item.damaged,
-                            icon: item.kind == EmbedKind.text ? item.kind.icon : null,
+                            icon: item.kind == EmbedKind.text || item.kind == EmbedKind.page || item.kind == EmbedKind.sound ? item.kind.icon : null,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -174,11 +176,12 @@ class EmbedsList extends StatelessWidget {
                 closed ? FloatingState.open : FloatingState.closed,
               ),
             ),
-          action(
-            item.floating ? Icons.push_pin : Icons.open_in_new,
-            item.floating ? 'Pin to canvas' : 'Float on screen',
-            () => onSwitch(item),
-          ),
+          if (item.kind != EmbedKind.sound)
+            action(
+              item.floating ? Icons.push_pin : Icons.open_in_new,
+              item.floating ? 'Pin to canvas' : 'Float on screen',
+              () => onSwitch(item),
+            ),
           Builder(
             builder: (anchor) => action(
               Icons.layers,

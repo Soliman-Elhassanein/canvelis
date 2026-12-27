@@ -1,12 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
+import '../embeds/embed_bar.dart' show EmbedControls;
 import '../src/rust/api.dart' show ZoomGaugeOut;
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
 
-enum GaugeAction { zoomIn, zoomOut, home, fitAll, viewBack, fitPage, fitWidth, bookmarks }
+enum GaugeAction { zoomIn, zoomOut, fitAll, viewBack, fitPage, fitWidth }
 
 class DepthGauge extends StatelessWidget {
   const DepthGauge({
@@ -23,11 +25,11 @@ class DepthGauge extends StatelessWidget {
     required this.onJumpBookmark,
     required this.onPage,
     required this.onPageMarker,
-    required this.onAddBookmark,
     required this.onToggleMinimap,
     required this.onAction,
     this.onZoomToLog10,
     this.labelsOnLeft = true,
+    this.avoid,
   });
 
   final double height;
@@ -43,12 +45,12 @@ class DepthGauge extends StatelessWidget {
   final ValueChanged<int> onJumpBookmark;
   final ValueChanged<int> onPage;
   final VoidCallback onPageMarker;
-  final VoidCallback onAddBookmark;
   final VoidCallback onToggleMinimap;
   final ValueChanged<GaugeAction> onAction;
   final void Function(double log10, {required bool recordHistory})? onZoomToLog10;
 
   final bool labelsOnLeft;
+  final EmbedControls? avoid;
 
   static const width = 48.0;
   static const _button = 48.0;
@@ -161,8 +163,10 @@ class DepthGauge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final scaleHeight = math.max(60.0, height - 3 * _button);
     final pages = pageCount;
+    final zoomButtons = pages == null && height >= 7 * _button;
+    final inset = zoomButtons ? _button + 12 : 0.0;
+    final scaleHeight = math.max(60.0, height - 2 * _button - 2 * inset);
     return RepaintBoundary(
       child: SizedBox(
       key: const ValueKey('depth-gauge'),
@@ -172,10 +176,10 @@ class DepthGauge extends StatelessWidget {
         Positioned.fill(
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: t.surface.withValues(alpha: 0.95),
+              color: t.surface,
               borderRadius: BorderRadius.circular(width / 2),
               border: Border.all(color: t.line),
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 12, offset: const Offset(0, 3))],
+              boxShadow: t.pillShadows,
             ),
           ),
         ),
@@ -192,23 +196,38 @@ class DepthGauge extends StatelessWidget {
           ),
         ),
         Positioned(
-          top: _button,
+          top: _button + inset,
           left: 0,
           right: 0,
           height: scaleHeight,
           child: pages == null ? _zoomScale(context, scaleHeight) : _pageScale(context, scaleHeight, pages),
         ),
-        Positioned(
-          bottom: _button,
-          left: 0,
-          right: 0,
-          child: IconButton(
-            key: const ValueKey('gauge-add-flag'),
-            tooltip: 'Add bookmark',
-            icon: Icon(Icons.bookmark_add_outlined, color: t.ink, size: 20, semanticLabel: 'Add bookmark'),
-            onPressed: onAddBookmark,
-          ),
-        ),
+        if (zoomButtons)
+          for (final zoomIn in [true, false])
+            Positioned(
+              top: zoomIn ? _button : null,
+              bottom: zoomIn ? null : _button,
+              width: width,
+              height: _button,
+              child: Center(child: IconButton(
+                tooltip: zoomIn ? 'Zoom in' : 'Zoom out',
+                icon: Icon(zoomIn ? Icons.add : Icons.remove, size: 24, semanticLabel: zoomIn ? 'Zoom in' : 'Zoom out'),
+                style: IconButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size.square(32),
+                  fixedSize: const Size.square(32),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                  visualDensity: VisualDensity.standard,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  backgroundColor: t.hover,
+                  foregroundColor: t.actionFill,
+                  disabledBackgroundColor: t.hover.withValues(alpha: .5),
+                  disabledForegroundColor: t.grip,
+                  hoverColor: t.selected,
+                ),
+                onPressed: zoomLocked ? null : () => onAction(zoomIn ? GaugeAction.zoomIn : GaugeAction.zoomOut),
+              )),
+            ),
         Positioned(
           bottom: 0,
           left: 0,
@@ -217,20 +236,15 @@ class DepthGauge extends StatelessWidget {
             key: const ValueKey('gauge-menu'),
             tooltip: 'View',
             popUpAnimationStyle: AnimationStyle.noAnimation,
-            icon: Icon(Icons.more_horiz, color: t.ink, size: 20, semanticLabel: 'View'),
+            icon: Icon(Icons.menu, color: t.ink, size: 20, semanticLabel: 'View'),
             onSelected: onAction,
             itemBuilder: (_) => [
-              PopupMenuItem(value: GaugeAction.zoomIn, height: 48, enabled: !zoomLocked, child: const Text('Zoom in')),
-              PopupMenuItem(value: GaugeAction.zoomOut, height: 48, enabled: !zoomLocked, child: const Text('Zoom out')),
-              const PopupMenuDivider(),
-              const PopupMenuItem(value: GaugeAction.home, height: 48, child: Text('Home')),
-              const PopupMenuItem(value: GaugeAction.fitAll, height: 48, child: Text('Fit everything')),
-              PopupMenuItem(value: GaugeAction.viewBack, height: 48, enabled: canViewBack, child: const Text('Previous view')),
+              const PopupMenuItem(height: 32, value: GaugeAction.fitAll, child: Text('Fit everything')),
+              PopupMenuItem(height: 32, value: GaugeAction.viewBack, enabled: canViewBack, child: const Text('Previous view')),
               if (pages != null) ...const [
-                PopupMenuItem(value: GaugeAction.fitPage, height: 48, child: Text('Fit page')),
-                PopupMenuItem(value: GaugeAction.fitWidth, height: 48, child: Text('Fit width')),
+                PopupMenuItem(height: 32, value: GaugeAction.fitPage, child: Text('Fit page')),
+                PopupMenuItem(height: 32, value: GaugeAction.fitWidth, child: Text('Fit width')),
               ],
-              const PopupMenuItem(value: GaugeAction.bookmarks, height: 48, child: Text('Bookmarks…')),
             ],
           ),
         ),
@@ -247,12 +261,12 @@ class DepthGauge extends StatelessWidget {
       left: labelsOnLeft ? null : width + 6,
       right: labelsOnLeft ? width + 6 : null,
       child: IgnorePointer(
-        child: Container(
+        child: _TickLabel(avoid: avoid, child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           alignment: Alignment.center,
-          decoration: BoxDecoration(color: t.surface.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(6)),
+          decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(6)),
           child: DefaultTextStyle(style: TextStyle(fontSize: 11, color: t.graphite), child: child),
-        ),
+        )),
       ),
     );
   }
@@ -287,13 +301,13 @@ class DepthGauge extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 8),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: outlined ? t.surface : t.penTip,
+              color: outlined ? t.surface : t.actionFill,
               borderRadius: BorderRadius.circular(15),
-              border: outlined ? Border.all(color: t.penTip, width: 2) : null,
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.2), blurRadius: 6, offset: const Offset(0, 2))],
+              border: outlined ? Border.all(color: t.markerText, width: 2) : null,
+              boxShadow: [BoxShadow(color: t.shadow.withValues(alpha: 0.2), blurRadius: 6, offset: const Offset(0, 2))],
             ),
             child: DefaultTextStyle(
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: outlined ? t.penTip : t.onPenTip),
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: outlined ? t.markerText : t.onAction),
               child: child,
             ),
           ),
@@ -366,6 +380,54 @@ class DepthGauge extends StatelessWidget {
         ),
       ]),
     );
+  }
+}
+
+class _TickLabel extends SingleChildRenderObjectWidget {
+  const _TickLabel({required this.avoid, required super.child});
+
+  final EmbedControls? avoid;
+
+  @override
+  _TickBox createRenderObject(BuildContext context) => _TickBox(avoid);
+
+  @override
+  void updateRenderObject(BuildContext context, _TickBox renderObject) {
+    renderObject.avoid = avoid;
+  }
+}
+
+class _TickBox extends RenderProxyBox {
+  _TickBox(this._avoid);
+
+  EmbedControls? _avoid;
+
+  set avoid(EmbedControls? value) {
+    if (value == _avoid) return;
+    if (attached) _avoid?.removeListener(markNeedsPaint);
+    _avoid = value;
+    if (attached) _avoid?.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _avoid?.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _avoid?.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  bool paintsChild(RenderObject child) => !(_avoid?.overlaps(this) ?? false);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child != null && paintsChild(child!)) super.paint(context, offset);
   }
 }
 
@@ -457,16 +519,26 @@ class _ZoomScaleTrackState extends State<_ZoomScaleTrack> {
             ? 'Zoom ${widget.readout}, below gauge range'
             : 'Zoom ${widget.readout}';
 
+    final ticks = DepthGauge.displayTicks(lo, hi, maxTicks: maxTicks);
     final content = Stack(
       clipBehavior: Clip.none,
       children: [
-        for (final v in DepthGauge.displayTicks(lo, hi, maxTicks: maxTicks)) ...[
+        for (var i = 1; i < ticks.length; i++)
+          for (var dy = 21.0; dy < y(ticks[i - 1]) - y(ticks[i]) - 10; dy += 21)
+            Positioned(
+              top: y(ticks[i]) + dy,
+              left: (DepthGauge.width - 8) / 2,
+              width: 8,
+              height: 1,
+              child: ColoredBox(color: t.line),
+            ),
+        for (final v in ticks) ...[
           Positioned(
             top: y(v) - 0.5,
-            right: 12,
+            left: (DepthGauge.width - 12) / 2,
             width: 12,
             height: 1,
-            child: ColoredBox(color: t.graphite.withValues(alpha: 0.6)),
+            child: ColoredBox(color: t.edge),
           ),
           widget.buildLabel(y(v), ZoomLabel(DepthGauge.tickLabel(v))),
         ],

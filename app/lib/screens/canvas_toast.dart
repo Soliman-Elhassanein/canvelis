@@ -109,7 +109,7 @@ class _CanvasToastState extends State<CanvasToast> {
         child: Material(
           color: t.ink,
           elevation: 4,
-          shadowColor: Colors.black.withValues(alpha: 0.3),
+          shadowColor: t.shadow.withValues(alpha: 0.3),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
             side: BorderSide(color: t.line.withValues(alpha: 0.2)),
@@ -149,6 +149,7 @@ class _CanvasToastState extends State<CanvasToast> {
                     key: const ValueKey('canvas-toast-action'),
                     style: TextButton.styleFrom(
                       foregroundColor: t.onInk,
+                      overlayColor: t.onInk,
                       minimumSize: const Size(48, 48),
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
@@ -162,6 +163,7 @@ class _CanvasToastState extends State<CanvasToast> {
                 if (!widget.progress)
                   IconButton(
                     key: const ValueKey('canvas-toast-dismiss'),
+                    style: IconButton.styleFrom(overlayColor: t.onInk),
                     tooltip: 'Dismiss',
                     icon: Icon(
                       Icons.close,
@@ -193,7 +195,7 @@ class _ProgressBar extends StatelessWidget {
       value: still ? 1 : null,
       minHeight: 4,
       borderRadius: BorderRadius.circular(2),
-      color: still ? color.withValues(alpha: 0.6) : color,
+      color: color,
       backgroundColor: color.withValues(alpha: 0.25),
     );
   }

@@ -9,6 +9,11 @@ metadata = json.loads(subprocess.check_output(
 project = (app.parent / "LICENSE").read_text()
 apache = (app / "vendor/wgpu-hal/LICENSE.APACHE").read_text()
 entries = {project.strip(): ["Canvelis"]}
+miniaudio = (app / "vendor/miniaudio/miniaudio.h").read_text()
+notice = miniaudio[miniaudio.rindex("Copyright 2026 David Reid"):miniaudio.rindex("*/")]
+entries[notice.strip()] = ["miniaudio 0.11.26"]
+for library, version in [("opus", "1.6.1"), ("ogg", "1.3.6")]:
+    entries[(app / "vendor" / library / "COPYING").read_text().strip()] = [f"lib{library} {version}"]
 for package in metadata["packages"]:
     root = Path(package["manifest_path"]).parent
     name = f"{package['name']} {package['version']}"

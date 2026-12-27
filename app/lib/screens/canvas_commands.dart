@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart' show VoidCallback;
 
-import '../canvas_folder.dart';
+import '../settings.dart' show pageTemplates, paperPatternLabel;
 import '../src/rust/api.dart' show BookmarkOut, PaperPattern;
 import 'command_bar.dart';
 
@@ -48,13 +48,14 @@ List<CommandItem> canvasCommands({
 }) => [
   for (final (i, b) in bookmarks.indexed)
     CommandItem(kind: CommandKind.bookmark, label: b.name, detail: b.zoomLabel, run: () => on.jumpBookmark(i)),
-  for (final (pattern, label) in const [
+  for (final (pattern, label) in [
     (PaperPattern.blank, 'Blank'),
     (PaperPattern.lined, 'Lined'),
     (PaperPattern.grid, 'Grid'),
     (PaperPattern.dotted, 'Dotted'),
     (PaperPattern.cornell, 'Cornell'),
     (PaperPattern.music, 'Music'),
+    if (pages) for (final template in pageTemplates) (template, paperPatternLabel(template)),
   ])
     CommandItem(kind: CommandKind.command, label: 'Paper: $label', keywords: [label, 'paper', 'style'],
       run: () => on.paper(pattern)),
@@ -70,7 +71,7 @@ List<CommandItem> canvasCommands({
   ],
   CommandItem(kind: CommandKind.command, label: 'Previous view', keywords: const ['back'], run: on.previousView),
   CommandItem(kind: CommandKind.command, label: 'Home', keywords: const ['reset'], run: on.home),
-  CommandItem(kind: CommandKind.command, label: 'Add bookmark', keywords: const ['flag', 'bookmark'], run: on.addBookmark),
+  CommandItem(kind: CommandKind.command, label: 'Bookmark this view', keywords: const ['flag', 'add bookmark'], run: on.addBookmark),
   CommandItem(kind: CommandKind.command, label: 'Toggle minimap', keywords: const ['minimap', 'map'],
     run: on.toggleMinimap),
   CommandItem(kind: CommandKind.command, label: 'Lock zoom', keywords: const ['lock'], run: on.toggleLockZoom),
@@ -78,17 +79,3 @@ List<CommandItem> canvasCommands({
   CommandItem(kind: CommandKind.command, label: 'Canvas settings', keywords: const ['inspector', 'options'],
     run: on.settings),
 ];
-
-Future<List<CommandItem>> Function(String query) canvasSearch(String folder, void Function(String path) open) =>
-    (query) async {
-      final matches = await CanvasFolder.search(folder, folder, query, searchAll: true);
-      return [
-        for (final m in matches.where((m) => !m.isFolder))
-          CommandItem(
-            kind: CommandKind.canvas,
-            label: CanvasFolder.stripCanvasExtension(m.name),
-            detail: m.relativeParent.isEmpty ? null : m.relativeParent,
-            run: () => open(m.path),
-          ),
-      ];
-    };

@@ -14,6 +14,7 @@ import '../keyboard_shortcuts.dart';
 import '../settings.dart';
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
+import 'compact_switch.dart';
 import '../theme/wordmark.dart';
 import '../updates/app_updates.dart';
 import '../updates/install_kind.dart';
@@ -23,6 +24,7 @@ import '../updates/update_source.dart' show isTestUpdateSource;
 import 'ai_settings.dart';
 import 'first_run.dart';
 import 'instant_dropdown.dart';
+import 'themes.dart';
 
 Future<void> showSettingsSheet({
   required BuildContext context,
@@ -34,11 +36,13 @@ Future<void> showSettingsSheet({
   AppUpdates? updates,
   SettingsSection? initialSection,
   AiClient aiClient = const AiClient(),
+  String visualWords = '',
 }) {
   Widget buildBody(BuildContext context) => SettingsSheetContent(
     initialSettings: initialSettings,
     initialSection: initialSection,
     aiClient: aiClient,
+    visualWords: visualWords,
     updates: updates,
     openWebsite: openWebsite,
     viewportWidth: viewportWidth,
@@ -71,7 +75,8 @@ Future<void> showSettingsSheet({
 }
 
 enum SettingsSection {
-  general('General', 'Canvas folder, theme, app size', Icons.settings_outlined),
+  general('General', 'Canvas folder, app size', Icons.settings_outlined),
+  themes('Themes', 'Light, dark and colours', Icons.palette_outlined),
   drawing('Drawing', 'Tool position, palm rejection, one finger', Icons.edit_outlined),
   keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
   websites('Websites', 'Sign in', Icons.language),
@@ -91,6 +96,7 @@ class SettingsSheetContent extends StatefulWidget {
     this.updates,
     this.initialSection,
     this.aiClient = const AiClient(),
+    this.visualWords = '',
     this.openWebsite = openWebPage,
     required this.viewportWidth,
     required this.onSettingsChanged,
@@ -103,6 +109,7 @@ class SettingsSheetContent extends StatefulWidget {
   final AppUpdates? updates;
   final SettingsSection? initialSection;
   final AiClient aiClient;
+  final String visualWords;
   final double viewportWidth;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
   final Future<String?> Function() onPickFolder;
@@ -210,6 +217,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ],
           ...switch (section) {
             SettingsSection.general => _general(t),
+            SettingsSection.themes => [Themes(settings: _settings, save: _save, onError: (message) => setState(() => _error = message))],
             SettingsSection.drawing => _drawing(t),
             SettingsSection.keyboard => [
               Focus(
@@ -223,56 +231,63 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
             SettingsSection.ai => [
               Text('Who writes the visual?', style: _heading(t)),
               const SizedBox(height: 12),
-              AiSettings(settings: _settings, client: widget.aiClient, onSave: _save),
+              AiSettings(settings: _settings, words: widget.visualWords, client: widget.aiClient, onSave: _save),
             ],
             SettingsSection.about => _about(t),
           },
         ],
       ),
     );
-    return PopScope(
-      canPop: !phone || section == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) setState(() => _section = null);
-      },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(phone && section != null ? 4 : 20, 12, 8, 8),
-            child: Row(
-              children: [
-                if (phone && section != null)
-                  IconButton(
-                    tooltip: 'Back',
-                    onPressed: () => setState(() => _section = null),
-                    icon: Icon(Icons.arrow_back, color: t.ink, semanticLabel: 'Back to Settings'),
-                  ),
-                Expanded(
-                  child: Text(phone && section != null ? section.label : 'Settings',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink)),
+    return CallbackShortcuts(
+      bindings: CanvelisTheme.recovery(() => _save(_settings.restoreTheme())),
+      child: Focus(
+        autofocus: true,
+        skipTraversal: true,
+        child: PopScope(
+          canPop: !phone || section == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) setState(() => _section = null);
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(phone && section != null ? 4 : 20, 12, 8, 8),
+                child: Row(
+                  children: [
+                    if (phone && section != null)
+                      IconButton(
+                        tooltip: 'Back',
+                        onPressed: () => setState(() => _section = null),
+                        icon: Icon(Icons.arrow_back, color: t.ink, semanticLabel: 'Back to Settings'),
+                      ),
+                    Expanded(
+                      child: Text(phone && section != null ? section.label : 'Settings',
+                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink)),
+                    ),
+                    if (!phone || section == null)
+                      IconButton(
+                        tooltip: 'Close',
+                        onPressed: widget.onClose,
+                        icon: Icon(Icons.close, color: t.ink, semanticLabel: 'Close settings'),
+                      ),
+                  ],
                 ),
-                if (!phone || section == null)
-                  IconButton(
-                    tooltip: 'Close',
-                    onPressed: widget.onClose,
-                    icon: Icon(Icons.close, color: t.ink, semanticLabel: 'Close settings'),
-                  ),
-              ],
-            ),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: phone
+                    ? page ?? _sectionList(t)
+                    : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        SizedBox(width: 180, child: _sectionRail(t)),
+                        VerticalDivider(width: 1, color: t.line),
+                        Expanded(child: page!),
+                      ]),
+              ),
+            ],
           ),
-          const Divider(height: 1),
-          Flexible(
-            child: phone
-                ? page ?? _sectionList(t)
-                : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    SizedBox(width: 180, child: _sectionRail(t)),
-                    VerticalDivider(width: 1, color: t.line),
-                    Expanded(child: page!),
-                  ]),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -287,8 +302,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           listenable: webBlocking,
           builder: (context, _) => Column(children: [
             for (final (bit, title) in const [(1, 'Block ads'), (2, 'Block known third-party trackers'), (4, 'Hide YouTube Shorts')])
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
+              CompactSwitchTile(
                 title: Text(title, style: TextStyle(fontSize: 15, color: t.ink)),
                 value: webBlocking.selected(bit),
                 onChanged: (_) => webBlocking.toggle(bit),
@@ -369,21 +383,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         ),
       ),
       const SizedBox(height: 24),
-      Text('Theme', style: heading),
-      const SizedBox(height: 8),
-      OptionRow<ThemeChoice>(
-        values: ThemeChoice.values,
-        selected: _settings.themeChoice,
-        label: (choice) => switch (choice) {
-          ThemeChoice.system => 'System',
-          ThemeChoice.light => 'Light',
-          ThemeChoice.dark => 'Dark',
-        },
-        semanticsPrefix: 'Theme',
-        tooltipPrefix: 'Use theme',
-        onSelected: (choice) => _save(_settings.copyWith(themeChoice: choice)),
-      ),
-      const SizedBox(height: 24),
       ..._appSizeControl(t, heading),
     ];
   }
@@ -430,8 +429,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                     data: SliderTheme.of(context).copyWith(
                       activeTrackColor: t.ink,
                       thumbColor: t.ink,
-                      inactiveTrackColor: t.line,
-                      overlayColor: t.ink.withValues(alpha: 0.12),
+                      overlayColor: t.selected,
                     ),
                     child: Slider(
                       key: const ValueKey('settings-ui-scale-slider'),
@@ -507,7 +505,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         },
         onSelected: (position) => _save(_settings.copyWith(defaultToolPosition: position)),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 4),
       ChoiceDropdown<PdfTool>(
         title: 'Default PDF tool',
         note: 'Used in every PDF without a tool of its own',
@@ -524,8 +522,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         label: 'Palm rejection',
         child: Tooltip(
           message: 'Ignore touch while your pen is active',
-          child: SwitchListTile(
-            contentPadding: EdgeInsets.zero,
+          child: CompactSwitchTile(
             title: const Text(
               'Palm rejection',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
@@ -548,8 +545,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         label: 'Hold to straighten',
         child: Tooltip(
           message: 'Hold the pen still at the end of a stroke to straighten it',
-          child: SwitchListTile(
-            contentPadding: EdgeInsets.zero,
+          child: CompactSwitchTile(
             title: const Text(
               'Hold to straighten',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
@@ -568,8 +564,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         label: 'Hold still to erase',
         child: Tooltip(
           message: 'Hold the pen still before drawing to switch to the eraser',
-          child: SwitchListTile(
-            contentPadding: EdgeInsets.zero,
+          child: CompactSwitchTile(
             title: const Text(
               'Hold still to erase',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
@@ -825,7 +820,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ),
           const SizedBox(height: 6),
         ],
-        Divider(height: 1, color: t.line),
+        Divider(height: 1, color: t.divider),
       ]);
     }
     return [
@@ -893,8 +888,8 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
               minTileHeight: 48,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               selected: section == _section,
-              selectedTileColor: t.desk,
-              selectedColor: t.ink,
+              selectedTileColor: t.selected,
+              selectedColor: t.markerText,
               iconColor: t.graphite,
               textColor: t.ink,
               leading: Icon(section.icon, size: 20),
@@ -1050,9 +1045,8 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ),
         if (kind.selfUpdating) ...[
           const SizedBox(height: 12),
-          SwitchListTile(
+          CompactSwitchTile(
             key: const Key('settings-auto-update'),
-            contentPadding: EdgeInsets.zero,
             title: const Text('Install updates automatically'),
             subtitle: const Text('Updates download in the background and install when Canvelis closes.'),
             value: _settings.autoUpdate,
@@ -1111,22 +1105,24 @@ class ChoiceDropdown<T> extends StatelessWidget {
         if (note case final note?) Text(note, style: TextStyle(fontSize: 13, color: t.graphite)),
       ],
     );
-    Widget choice({bool isExpanded = false}) => Semantics(
+    final choice = Semantics(
       label: title,
       child: InstantDropdown<T>(
-        isExpanded: isExpanded,
+        isExpanded: true,
         value: selected,
         items: [for (final value in values) DropdownMenuItem(value: value, child: Text(label(value)))],
         onChanged: (value) => onSelected(value as T),
       ),
     );
+    final scale = MediaQuery.textScalerOf(context);
+    final field = SizedBox(width: scale.scale(140).clamp(140, 220), child: choice);
     return LayoutBuilder(
-      builder: (context, constraints) => constraints.maxWidth < MediaQuery.textScalerOf(context).scale(300)
+      builder: (context, constraints) => constraints.maxWidth < scale.scale(300)
           ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [heading, const SizedBox(height: 8), choice(isExpanded: true)],
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [heading, const SizedBox(height: 4), field],
             )
-          : Row(children: [Expanded(child: heading), const SizedBox(width: 12), choice()]),
+          : Row(children: [Expanded(child: heading), const SizedBox(width: 8), field]),
     );
   }
 }
@@ -1166,21 +1162,24 @@ class OptionRow<T> extends StatelessWidget {
               child: InkWell(
                 onTap: () => onSelected(value),
                 borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  constraints: const BoxConstraints(minWidth: 72, minHeight: 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: value == selected ? t.ink : t.surface,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: value == selected ? t.ink : t.line),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    label(value),
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: value == selected ? FontWeight.w600 : FontWeight.w500,
-                      color: value == selected ? t.onInk : t.ink,
+                child: FocusRing(
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 72, minHeight: 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: value == selected ? t.selected : t.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: value == selected ? t.accent : t.edge),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      label(value),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: value == selected ? FontWeight.w600 : FontWeight.w500,
+                        color: t.ink,
+                      ),
                     ),
                   ),
                 ),

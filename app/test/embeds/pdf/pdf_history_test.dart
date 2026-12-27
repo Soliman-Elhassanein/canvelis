@@ -10,6 +10,7 @@ import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pdf_windows.dart';
+import 'package:canvelis/theme/brand.dart';
 import 'package:canvelis/settings.dart' show PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
@@ -19,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/frames.dart';
 import '../../support/pdf_windows.dart';
+import '../../support/pills.dart';
 
 const _left = [40.0, 150.0, 400.0, 400.0];
 const _right = [620.0, 150.0, 400.0, 400.0];
@@ -103,6 +105,42 @@ PdfWindows _windows(RustEngine engine, EmbedImages images) => PdfWindows(
 
 void main() {
   setUpPdfWindows();
+
+  testWidgets('PDF gutters and damaged cards recolour without replacing page pictures', (tester) async {
+    final id = _pin(_left);
+    final column = _pin(_right);
+    expect(core.setPdfLength(id: column, height: 4200), isTrue);
+    await open(tester);
+    final pictures = _Pictures(tester, [id]);
+    final images = pictures.images;
+    final preview = pictures.of(id)!;
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.dark(), themeAnimationDuration: Duration.zero, builder: app.builder, home: app.home,
+    ));
+    await pictures.settle();
+    expect(pictures.of(id), same(preview));
+    expect(pictures.drawn, isEmpty);
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    images.paint(canvas, const Rect.fromLTWH(0, 0, 400, 400), ~id, damaged: false, pixelRatio: 1);
+    images.paintColumn!(canvas, column, const Rect.fromLTWH(400, 0, 400, 4200), const Size(800, 400), 1);
+    images.paint(canvas, const Rect.fromLTWH(800, 0, 400, 400), 1, damaged: true, pixelRatio: 1);
+    final picture = recorder.endRecording();
+    final pixels = (await tester.runAsync(() async {
+      final image = await picture.toImage(1200, 400);
+      final data = await image.toByteData();
+      image.dispose();
+      return data;
+    }))!;
+    picture.dispose();
+    int rgb(int x) => pixels.getUint32((1200 * 100 + x) * 4) >> 8;
+    expect(rgb(1), BrandTokens.dark.desk.toARGB32() & 0xffffff);
+    expect(rgb(401), BrandTokens.dark.desk.toARGB32() & 0xffffff);
+    expect(rgb(801), BrandTokens.dark.surface.toARGB32() & 0xffffff);
+    await close(tester);
+  });
 
   testWidgets('a column keeps the old page until zoom settles then replaces it', (tester) async {
     final id = _pin(_left);
@@ -396,6 +434,7 @@ void main() {
     await open(tester, pdfTool: PdfTool.canvas);
     final pictures = _Pictures(tester, [id]);
     final plain = await pictures.pixels(id);
+    await revealControl(tester, find.text('Use'));
     await tester.tap(find.text('Use'));
     await wait(tester);
     await tester.dragFrom(tester.getRect(find.byType(PdfPagesView)).center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
@@ -407,11 +446,32 @@ void main() {
     _ink();
     await pictures.undo();
     expect(core.pdfMarks(id: id), hasLength(1));
+    await revealControl(tester, find.text('Done'));
     await tester.tap(find.text('Done'));
     await pictures.settle();
     expect(find.text('Use'), findsOneWidget);
     expect(await pictures.pixels(id), isNot(plain));
     expect(pictures.empty, isEmpty);
+    await close(tester);
+  });
+
+  testWidgets('deleting and restoring a foreign note refreshes a pinned picture', (tester) async {
+    File('test/fixtures/pdf/thread.pdf').copySync('${folder.path}/PDFs/thread.pdf');
+    add(link: 'thread.pdf', pages: [(0, 1)]);
+    final same = _pin(const [860, 100, 300, 300], link: 'thread.pdf', pages: [(0, 1)]);
+    await open(tester);
+    final pictures = _Pictures(tester, [same]);
+    final before = await pictures.pixels(same);
+    final reading = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading;
+    final sheet = reading.spotOf(0)!;
+    final note = Offset(sheet.left + sheet.width * 140 / 300, sheet.top + sheet.height * 140 / 300);
+    reading.marking.erase(note, note);
+    reading.marking.endErasing();
+    await pictures.settle();
+    expect(await pictures.pixels(same), isNot(before));
+    await pictures.undo();
+    await pictures.settle();
+    expect(await pictures.pixels(same), before);
     await close(tester);
   });
 

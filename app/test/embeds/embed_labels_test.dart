@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/pdfium.dart';
+import '../support/pills.dart';
 import '../support/web_pages.dart' show FakePage, webPicturePng;
 
 void main() {
@@ -59,6 +60,12 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 4));
     semantics.dispose();
+  }
+
+  Future<void> closeSettings(WidgetTester tester, int id) async {
+    await tester.tap(find.descendant(of: pillOf(id), matching: find.byIcon(Icons.more_horiz)));
+    await settlePill(tester);
+    expect(find.byType(MenuItemButton), findsNothing);
   }
 
   Future<void> openCommandBar(WidgetTester tester) async {
@@ -121,7 +128,9 @@ void main() {
     final semantics = await openCanvas(tester);
     final id = await addImage(tester);
     await select(tester, [id]);
+    await openSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 image'), findsOneWidget);
+    await closeSettings(tester, id);
     await openCommandBar(tester);
     expect(find.text('Float on screen'), findsOneWidget);
     expect(find.text('selected image'), findsOneWidget);
@@ -134,7 +143,9 @@ void main() {
     final semantics = await openCanvas(tester);
     final id = addPdf();
     await select(tester, [id]);
+    await openSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 PDF'), findsOneWidget);
+    await closeSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 image'), findsNothing);
     await openCommandBar(tester);
     expect(find.text('Float on screen'), findsOneWidget);
@@ -148,7 +159,9 @@ void main() {
     final semantics = await openCanvas(tester);
     final id = await addWebsite(tester);
     await select(tester, [id]);
+    await openSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 website'), findsOneWidget);
+    await closeSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 image'), findsNothing);
     await openCommandBar(tester);
     expect(find.text('Float on screen'), findsOneWidget);
@@ -162,7 +175,9 @@ void main() {
     final semantics = await openCanvas(tester);
     final id = addTextBox();
     await select(tester, [id]);
+    await openSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 text box'), findsOneWidget);
+    await closeSettings(tester, id);
     expect(find.bySemanticsLabel('Delete 1 image'), findsNothing);
     await openCommandBar(tester);
     expect(find.text('Float on screen'), findsOneWidget);

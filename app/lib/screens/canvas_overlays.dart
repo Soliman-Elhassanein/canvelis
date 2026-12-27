@@ -91,20 +91,20 @@ class PagePullSlot extends StatelessWidget {
   const PagePullSlot({
     super.key,
     required this.layout,
-    required this.overscrollPx,
+    required this.progress,
     required this.lastPageBottomY,
     required this.lastPageCenterX,
   });
 
   final CanvasChromeLayout layout;
-  final double overscrollPx;
+  final double progress;
   final double? lastPageBottomY;
   final double? lastPageCenterX;
 
   @override
   Widget build(BuildContext context) {
     final indicator = PullToAddPageIndicator(
-      overscrollPx: overscrollPx,
+      progress: progress,
       reducedMotion: MediaQuery.disableAnimationsOf(context),
     );
     final bottomY = lastPageBottomY;
@@ -159,8 +159,9 @@ class CanvasToastSlot extends StatelessWidget {
 }
 
 class LayerMenuSlot extends StatelessWidget {
-  const LayerMenuSlot({super.key, required this.anchor, required this.focus, required this.onDismiss, required this.child});
+  const LayerMenuSlot({super.key, required this.scale, required this.anchor, required this.focus, required this.onDismiss, required this.child});
 
+  final double scale;
   final Rect anchor;
   final FocusScopeNode focus;
   final VoidCallback onDismiss;
@@ -169,11 +170,11 @@ class LayerMenuSlot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Positioned.fill(
     child: CustomSingleChildLayout(
-      delegate: _AnchoredMenuLayout(anchor),
+      delegate: _AnchoredMenuLayout(anchor, scale),
       child: TapRegion(
         groupId: floatingActionsGroup,
         onTapOutside: (_) => onDismiss(),
-        child: FocusScope(node: focus, child: child),
+        child: Transform.scale(scale: scale, alignment: Alignment.topLeft, child: FocusScope(node: focus, child: child)),
       ),
     ),
   );
@@ -245,7 +246,9 @@ class _DockMoreMenuLayout extends SingleChildLayoutDelegate {
 }
 
 class _AnchoredMenuLayout extends SingleChildLayoutDelegate {
-  const _AnchoredMenuLayout(this.anchor);
+  const _AnchoredMenuLayout(this.anchor, this.scale);
+
+  final double scale;
 
   final Rect anchor;
 
@@ -254,8 +257,9 @@ class _AnchoredMenuLayout extends SingleChildLayoutDelegate {
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
-    var y = anchor.bottom + 6;
-    if (y + childSize.height > size.height - 8) y = anchor.top - childSize.height - 6;
+    childSize *= scale;
+    var y = anchor.bottom + 6 * scale;
+    if (y + childSize.height > size.height - 8) y = anchor.top - childSize.height - 6 * scale;
     return Offset(
       (anchor.center.dx - childSize.width / 2).clamp(8, math.max(8, size.width - childSize.width - 8)),
       y.clamp(8, math.max(8, size.height - childSize.height - 8)),
@@ -263,7 +267,7 @@ class _AnchoredMenuLayout extends SingleChildLayoutDelegate {
   }
 
   @override
-  bool shouldRelayout(_AnchoredMenuLayout old) => old.anchor != anchor;
+  bool shouldRelayout(_AnchoredMenuLayout old) => old.anchor != anchor || old.scale != scale;
 }
 
 class ViewLockSlot extends StatelessWidget {

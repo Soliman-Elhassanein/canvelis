@@ -20,6 +20,16 @@ void main() {
     addTearDown(() => root.delete(recursive: true));
   });
 
+  test('saved themes reopen with the selected mode and leave drawing colours alone', () async {
+    const initial = DeviceSettings(themeChoice: ThemeChoice.dark, penColor: 0xff012345);
+    final library = initial.themes.select('Arctic').customize(initial.themes.select('Arctic').current);
+    await SettingsStore(directory: root.path).save(initial.copyWith(themes: library));
+    final loaded = await SettingsStore(directory: root.path).load();
+    expect(loaded.themes.toJson(), library.toJson());
+    expect(loaded.themeChoice, ThemeChoice.dark);
+    expect(loaded.penColor, initial.penColor);
+  });
+
   test('compact restores the legacy header choice across restarts', () async {
     expect(DeviceSettings.fromJson({}).layout, CanvasLayout.full);
     for (final hidden in [true, false]) {
@@ -427,6 +437,12 @@ void main() {
     });
     expect(nanFallback.penSmoothing, 0.5);
     expect(nanFallback.highlighterSmoothing, 0.5);
+  });
+
+  test('floating embeds stay clear of tools until overlap is enabled', () {
+    expect(DeviceSettings.fromJson(const {}).embedsOverTools, isFalse);
+    final settings = const DeviceSettings().copyWith(embedsOverTools: true);
+    expect(DeviceSettings.fromJson(settings.toJson()).embedsOverTools, isTrue);
   });
 
   test('floatingPaletteVisible defaults to true and persists across saves', () async {

@@ -44,10 +44,12 @@ final _pageStart = RegExp(r'(?:<!doctype\s+html\s*>\s*)?<html(?:\s[^>]*)?>', cas
 final _pageEnd = RegExp(r'</html\s*>', caseSensitive: false);
 
 class AnswerReader {
-  AnswerReader(this.request);
+  AnswerReader(this.request, {this.previous});
+  final VisualProgress? previous;
   final VisualRequest request;
   final _code = StringBuffer();
   int _bytes = 0;
+  int _thinkingBytes = 0;
   int? _input;
   int _cached = 0;
   int? _output;
@@ -82,12 +84,13 @@ class AnswerReader {
           return null;
         case 'content_block_delta':
           final delta = event['delta'];
+          if (delta['type'] == 'thinking_delta') return _append('', thinking: delta['thinking'] as String);
           if (delta['type'] == 'text_delta') return _append(delta['text'] as String);
           return null;
         case 'message_delta':
           _finish(event['delta']['stop_reason']);
           _output = event['usage']['output_tokens'] as int;
-          return VisualProgress(_output!, estimated: false);
+          return progress;
         case 'message_stop':
           return _answer();
         default:
@@ -102,14 +105,22 @@ class AnswerReader {
       if (request.service == AiService.openRouter) _cost = (usage['cost'] as num?)?.toDouble();
     }
     final choices = event['choices'] as List;
-    if (choices.isEmpty) return _output == null ? null : VisualProgress(_output!, estimated: false);
+    if (choices.isEmpty) return progress;
     final choice = choices.single as Map;
     final delta = choice['delta'] as Map?;
     if (delta?['refusal'] != null) throw AiFault.refused;
     if (choice['finish_reason'] != null) _finish(choice['finish_reason']);
-    if (delta?['content'] case final String text) return _append(text);
-    if (delta?['content'] != null || delta == null && !_finished) throw AiFault.malformed;
-    return null;
+    final content = delta?['content'];
+    if (content != null && content is! String || delta == null && !_finished) throw AiFault.malformed;
+    for (final field in const ['reasoning', 'reasoning_content', 'thinking']) {
+      if (delta?[field] case final String text when text.isNotEmpty) return _append(content ?? '', thinking: text);
+    }
+    if (delta?['reasoning_details'] case final List details) {
+      for (final part in details.whereType<Map>()) {
+        if ((part['text'] ?? part['summary']) case final String text) _thinkingBytes += utf8.encode(text).length;
+      }
+    }
+    return _append(content ?? '');
   }
 
   void _finish(String? reason) {
@@ -129,11 +140,18 @@ class AnswerReader {
     }
   }
 
-  VisualProgress? _append(String text) {
-    if (text.isEmpty) return null;
+  VisualProgress? get progress {
+    final reported = (_output ?? 0) > 0;
+    final tokens = reported ? _output! : ((_bytes + _thinkingBytes) / 4).ceil();
+    if (tokens == 0) return null;
+    return VisualProgress(tokens + (previous?.tokens ?? 0), estimated: !reported || previous?.estimated == true);
+  }
+
+  VisualProgress? _append(String text, {String thinking = ''}) {
+    _thinkingBytes += utf8.encode(thinking).length;
     _bytes += utf8.encode(text).length;
     _code.write(text);
-    return VisualProgress(_output ?? (_bytes / 4).ceil(), estimated: _output == null);
+    return progress;
   }
 
   VisualAnswer _answer() {

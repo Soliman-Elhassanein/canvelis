@@ -124,6 +124,66 @@ void main() {
     });
   }
 
+  for (final drawn in [false, true]) {
+    testWidgets('Linux close waits for an answer only if the canvas dialog renders, drawn $drawn', (tester) async {
+      final (root, folder, _, _) = await createWorkspace(tester);
+      await pumpDeskApp(tester, root: root, folder: folder);
+      await tester.tap(find.text('Notes').first);
+      await pumpUntilFound(tester, find.byType(CanvasScreen));
+      var flushes = 0;
+      tester.widget<CanvasScreen>(find.byType(CanvasScreen)).onRegisterQuitFlush!(() async {
+        flushes++;
+      });
+      ui.AppExitResponse? response;
+      unawaited(tester.binding.handleRequestAppExit().then((value) => response = value));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('exit-confirm-dialog')), findsOneWidget);
+      final frame = tester.platformDispatcher.frameData.frameNumber;
+      tester.platformDispatcher.onReportTimings!([
+        ui.FrameTiming(vsyncStart: 1, buildStart: 2, buildFinish: 3, rasterStart: 4,
+            rasterFinish: 5, rasterFinishWallTime: 6, frameNumber: drawn ? frame : frame - 1),
+      ]);
+      await tester.pump(const Duration(seconds: 4));
+      if (drawn) {
+        expect(response, isNull);
+        await tester.tap(find.byKey(const ValueKey('exit-cancel-button')));
+        await tester.pumpAndSettle();
+        expect(response, ui.AppExitResponse.cancel);
+        expect(flushes, 0);
+      } else {
+        expect(response, ui.AppExitResponse.exit);
+        expect(flushes, 1);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux}), skip: !Platform.isLinux);
+  }
+
+  testWidgets('a stalled canvas flush cannot keep a confirmed exit waiting forever', (tester) async {
+    final (root, folder, _, _) = await createWorkspace(tester);
+    await pumpDeskApp(tester, root: root, folder: folder);
+    await tester.tap(find.text('Notes').first);
+    await pumpUntilFound(tester, find.byType(CanvasScreen));
+    final canvas = tester.widget<CanvasScreen>(find.byType(CanvasScreen));
+    var flushing = false;
+    canvas.onRegisterQuitFlush!(() {
+      flushing = true;
+      return Completer<void>().future;
+    });
+    ui.AppExitResponse? response;
+    unawaited(tester.binding.handleRequestAppExit().then((value) => response = value));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byKey(const ValueKey('exit-confirm-button')));
+    await tester.pump();
+    expect(flushing, isTrue);
+    await tester.pump(const Duration(milliseconds: 6500));
+    expect(response, isNull);
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(response, ui.AppExitResponse.exit);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux}));
+
   testWidgets('a stalled settings write cannot prevent Linux quit', (tester) async {
     final (root, folder, _, _) = await createWorkspace(tester);
     await pumpDeskApp(tester, root: root, folder: folder, store: _StuckSettings());

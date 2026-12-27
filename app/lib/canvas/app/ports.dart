@@ -13,7 +13,7 @@ abstract interface class CanvasEngine {
   void finishStroke();
   void cancelStroke();
   bool straightenStroke();
-  void pan(double dx, double dy);
+  void pan(double dx, double dy, {double? pullFraction});
   void zoomAt(double x, double y, double factor);
 
   BigInt navigationRevision();
@@ -84,6 +84,11 @@ abstract interface class CanvasEngine {
 
   bool? changeText(int id, TextContent content, {required double width, required double height});
   void keepTyped(int? id, TextContent content, {required double width, required double height});
+  int? addTypedPage(String name, String text, List<int> images, {double? paperWidthMm, double? paperHeightMm,
+      required double x, required double y, required double width, required double height});
+  bool? changeTypedPage(int id, String text, List<int> images, {required double width, required double height});
+  void keepTypedPage(int id, String text, List<int> images, {required double width, required double height});
+  bool? convertTextToPage(int id, {required double width, required double height});
   bool deleteEmbed(int id);
   bool renameEmbed(int id, String name);
   bool copyFloatingEmbed(int id, {required bool cut});

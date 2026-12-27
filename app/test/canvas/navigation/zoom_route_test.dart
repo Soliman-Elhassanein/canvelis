@@ -31,6 +31,25 @@ class _TickingState extends State<_Ticking> with SingleTickerProviderStateMixin 
 }
 
 void main() {
+  testWidgets('new and existing canvases accept input within 120 ms of switching', (tester) async {
+    for (final origin in [null, const Rect.fromLTWH(20, 100, 220, 160)]) {
+      var tapped = false;
+      Widget app(Widget screen) => MaterialApp(
+        home: ZoomSwitcher(origin: origin, zooms: (widget) => widget is GestureDetector, child: screen),
+      );
+      await tester.pumpWidget(app(const SizedBox.expand()));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(app(GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => tapped = true,
+        child: const SizedBox.expand(),
+      )));
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tapAt(const Offset(400, 300));
+      expect(tapped, isTrue);
+    }
+  });
+
   testWidgets('a leaving screen stops ticking while the new one keeps going', (tester) async {
     final ticks = <String>[];
     Widget app(String screen) => MaterialApp(

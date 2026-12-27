@@ -101,10 +101,6 @@
       ]
     },
     {
-      "action": "openViewMenu",
-      "calls": []
-    },
-    {
       "action": "home",
       "calls": [
         "finishStroke()",

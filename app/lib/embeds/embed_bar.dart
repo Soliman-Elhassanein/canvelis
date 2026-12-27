@@ -1,10 +1,113 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
-import '../canvas/render/pinned_card.dart' show embedBarHeight, pageZoomOf, pinnedUseWidth;
-import '../theme/brand.dart';
-import 'embed_title.dart';
+import '../canvas/render/pinned_card.dart' show pageZoomOf;
 
 const pinnedEmbedGroup = #pinnedEmbed;
+
+class EmbedMenus extends ChangeNotifier {
+  final controls = EmbedControls();
+
+  @override
+  void dispose() {
+    controls.dispose();
+    super.dispose();
+  }
+
+  void close() => notifyListeners();
+}
+
+class EmbedControls extends ChangeNotifier {
+  final _boxes = <RenderBox>{};
+
+  bool overlaps(RenderBox label) {
+    if (_boxes.isEmpty) return false;
+    Rect bounds(RenderBox box) => MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+    final rect = bounds(label);
+    return _boxes.any((box) => box.hasSize && rect.overlaps(bounds(box)));
+  }
+
+  void _update(RenderBox box, bool visible) {
+    if (visible) {
+      _boxes.add(box);
+    } else {
+      _boxes.remove(box);
+    }
+    notifyListeners();
+  }
+}
+
+class EmbedControl extends SingleChildRenderObjectWidget {
+  const EmbedControl({required super.child, super.key});
+
+  @override
+  RenderEmbedControl createRenderObject(BuildContext context) => RenderEmbedControl(EmbedMenuScope.of(context)?.controls);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderEmbedControl renderObject) =>
+      renderObject.update(EmbedMenuScope.of(context)?.controls);
+}
+
+class RenderEmbedControl extends RenderProxyBox {
+  RenderEmbedControl(this._controls);
+
+  EmbedControls? _controls;
+
+  void update(EmbedControls? controls) {
+    if (attached && _controls != controls) _controls?._update(this, false);
+    _controls = controls;
+    if (attached) _controls?._update(this, true);
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _controls?._update(this, true);
+  }
+
+  @override
+  void detach() {
+    _controls?._update(this, false);
+    super.detach();
+  }
+}
+
+class EmbedMenuScope extends InheritedWidget {
+  const EmbedMenuScope({super.key, required this.menus, required super.child});
+
+  final EmbedMenus menus;
+
+  static EmbedMenus? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<EmbedMenuScope>()?.menus;
+
+  @override
+  bool updateShouldNotify(EmbedMenuScope old) => menus != old.menus;
+}
+
+mixin EmbedMenu<T extends StatefulWidget> on State<T> {
+  final menu = MenuController();
+  Listenable? _menus;
+
+  void _closeMenu() {
+    if (menu.isOpen) menu.close();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = EmbedMenuScope.of(context);
+    if (next == _menus) return;
+    _menus?.removeListener(_closeMenu);
+    _menus = next;
+    _menus?.addListener(_closeMenu);
+  }
+
+  @override
+  void dispose() {
+    _menus?.removeListener(_closeMenu);
+    super.dispose();
+  }
+}
 
 class PinnedUse {
   const PinnedUse({required this.on, required this.start, required this.leave, this.grow});
@@ -15,10 +118,8 @@ class PinnedUse {
   final VoidCallback? grow;
 }
 
-Widget scaledEmbedBar(Rect bar, Widget child) => FittedBox(
-  fit: BoxFit.fill,
-  child: SizedBox(width: bar.width * embedBarHeight / bar.height, height: embedBarHeight, child: child),
-);
+Widget embedMenu(BuildContext context, RawMenuOverlayInfo info, SingleChildLayoutDelegate Function(Rect) place, Widget child) =>
+    CustomSingleChildLayout(delegate: place(info.anchorRect), child: child);
 
 Widget scaledWindow(BuildContext context, {
   required Size shown,
@@ -37,48 +138,6 @@ Widget scaledWindow(BuildContext context, {
       child: pdf
           ? MediaQuery(data: MediaQuery.of(context).copyWith(devicePixelRatio: pixelRatio * zoom), child: child)
           : child,
-    ),
-  );
-}
-
-class EmbedBar extends StatelessWidget {
-  const EmbedBar({super.key, required this.title, this.leading, this.named = true, this.pinned, this.children = const []});
-
-  final EmbedTitle title;
-  final Widget? leading;
-  final bool named;
-  final PinnedUse? pinned;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
-    return Container(
-      height: embedBarHeight,
-      color: t.surface,
-      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        ?leading,
-        if (named) Expanded(child: title),
-        ...children,
-        if (pinned case final pinned?) SizedBox(width: pinnedUseWidth, child: _useButton(t, pinned)),
-      ]),
-    );
-  }
-
-  Widget _useButton(BrandTokens t, PinnedUse pinned) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 6),
-    child: FilledButton(
-      style: FilledButton.styleFrom(
-        backgroundColor: pinned.on ? selectionColor : t.ink,
-        foregroundColor: pinned.on ? Colors.white : t.onInk,
-        minimumSize: const Size(64, 40),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-      onPressed: pinned.on ? pinned.leave : pinned.start,
-      child: Text(pinned.on ? 'Done' : 'Use', semanticsLabel: pinned.on ? 'Done using ${title.name}' : 'Use ${title.name}'),
     ),
   );
 }

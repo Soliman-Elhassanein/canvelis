@@ -74,16 +74,15 @@ class _FirstRunScreenState extends State<FirstRunScreen> {
             child: FilledButton.icon(
               onPressed: _busy ? null : _pick,
               style: FilledButton.styleFrom(
-                backgroundColor: t.onNight,
-                foregroundColor: t.night,
                 minimumSize: const Size(double.infinity, 52),
+                side: BorderSide(color: t.onNight),
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               ),
               icon: _busy
                   ? SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: t.night),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: t.onAction),
                     )
                   : const Icon(Icons.folder_open),
               label: const Text('Choose a folder'),

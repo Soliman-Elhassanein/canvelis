@@ -2,13 +2,17 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../src/rust/api.dart' show EmbedFrame, TextEmbed;
-import '../../theme/brand.dart' show darkTextColor, lightTextColor, highlightColor, selectionColor;
+import '../../src/rust/api.dart' show EmbedFrame, TextEmbed, TypedPageOut;
+import '../../theme/brand.dart' show darkTextColor, lightTextColor, highlightColor, quoteColor;
 import 'text_marks.dart';
 
 const textBoxPadding = EdgeInsets.symmetric(horizontal: 6, vertical: 4);
 const textBoxSize = 20.0;
 const leastTextBoxWidth = 24.0;
+const typedPagePadding = EdgeInsets.symmetric(horizontal: 26, vertical: 20);
+const typedPageSize = textBoxSize;
+const typedPageDefaultWidth = 540.0;
+const typedPageMinHeight = 200.0;
 
 TextStyle textBoxStyle(Color color, double size, {int marks = 0, int heading = 0}) {
   final code = marks & codeText != 0;
@@ -74,11 +78,16 @@ class TextBoxLayout {
   TextBoxLayout.fromEmbed(TextEmbed text, double width, {Color? paper}) : this(text.text, color: Color(text.color), size: text.size,
       width: width, background: text.background == null ? paper : Color(text.background!));
 
-  TextBoxLayout(String text, {required Color color, required this.size, required double width, bool hug = false, this.background})
+  TextBoxLayout.fromPage(TypedPageOut page, double width, {required Color ink, required Color paper})
+      : this(page.text, color: ink, size: typedPageSize, width: width, background: paper,
+          padding: typedPagePadding, minHeight: typedPageMinHeight);
+
+  TextBoxLayout(String text, {required Color color, required this.size, required double width, bool hug = false, this.background,
+      this.padding = textBoxPadding, this.minHeight = 0})
       : color = readableTextColor(color, background) {
     var sections = [for (final line in textLines(text)) ?_section(text, line)];
-    if (sections.isEmpty) sections = [for (final line in textLines(text)) ?_section(text, asWritten(line))];
-    final inner = math.max(1.0, width - textBoxPadding.horizontal);
+    if (sections.isEmpty && minHeight <= 0) sections = [for (final line in textLines(text)) ?_section(text, asWritten(line))];
+    final inner = math.max(1.0, width - padding.horizontal);
     void across(double room) {
       for (final (:block, line: _) in sections) {
         final own = math.max(1.0, room - block.left - block.right);
@@ -91,7 +100,7 @@ class TextBoxLayout {
     if (hug) {
       final widest = sections.fold(0.0, (most, section) => math.max(most,
           section.block.painter.maxIntrinsicWidth + section.block.left + section.block.right));
-      room = math.min(inner, math.max(leastTextBoxWidth - textBoxPadding.horizontal, (widest + 0.01).ceilToDouble()));
+      room = math.min(inner, math.max(leastTextBoxWidth - padding.horizontal, (widest + 0.01).ceilToDouble()));
       if (room < inner) across(room);
     }
     _stack(sections, room);
@@ -103,6 +112,8 @@ class TextBoxLayout {
   final Color color;
   final Color? background;
   final double size;
+  final EdgeInsets padding;
+  final double minHeight;
   final shapes = <TextShape>[];
   final blocks = <TextBlock>[];
   late final Size box;
@@ -145,8 +156,8 @@ class TextBoxLayout {
   }
 
   void _stack(List<({TextBlock block, TextLine line})> sections, double room) {
-    var y = textBoxPadding.top;
-    final left = textBoxPadding.left;
+    var y = padding.top;
+    final left = padding.left;
     for (final (index, (:block, :line)) in sections.indexed) {
       final next = index + 1 < sections.length ? sections[index + 1].line.kind : null;
       final previous = index > 0 ? sections[index - 1].line.kind : null;
@@ -177,7 +188,7 @@ class TextBoxLayout {
       }
       if (line.kind == TextLineKind.quote) {
         final thick = size * 0.15;
-        _fill(Rect.fromLTWH(block.fromRight ? left + room - thick : left, y, thick, height), selectionColor);
+        _fill(Rect.fromLTWH(block.fromRight ? left + room - thick : left, y, thick, height), quoteColor);
       }
       blocks.add(block);
       if (line.kind == TextLineKind.item) _mark(block, line, room);
@@ -188,7 +199,7 @@ class TextBoxLayout {
           code && next == TextLineKind.code;
       if (!together) y += size * 0.3;
     }
-    box = Size(room + textBoxPadding.horizontal, y + textBoxPadding.bottom);
+    box = Size(room + padding.horizontal, math.max(minHeight, y + padding.bottom));
   }
 
   void _fill(Rect rect, Color color, [double radius = 0]) =>
@@ -198,7 +209,7 @@ class TextBoxLayout {
     final baseline = block.at.dy + block.painter.computeDistanceToActualBaseline(TextBaseline.alphabetic);
     final gap = size * 0.4;
     double start(double width) => block.fromRight
-        ? textBoxPadding.left + room - block.right + gap
+        ? padding.left + room - block.right + gap
         : block.at.dx - gap - width;
     final todo = line.mark.startsWith('[');
     if (!todo && line.mark.length == 1) {

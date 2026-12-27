@@ -81,7 +81,6 @@ void main() {
             onJumpBookmark: (_) {},
             onPage: (_) {},
             onPageMarker: () {},
-            onAddBookmark: () {},
             onToggleMinimap: () {},
             onAction: (action) => chosen = action,
           ),
@@ -92,8 +91,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('gauge-menu')));
     await tester.pump();
 
-    for (final label in ['Zoom in', 'Zoom out', 'Home', 'Fit everything', 'Bookmarks…']) {
+    expect(find.byType(PopupMenuItem<GaugeAction>), findsNWidgets(2));
+    for (final label in ['Fit everything', 'Previous view']) {
       _expectImmediateFrame(tester, find.text(label));
+      final row = find.widgetWithText(PopupMenuItem<GaugeAction>, label);
+      expect(tester.getSize(row).height, 32);
     }
 
     await tester.tap(find.text('Fit everything'));
@@ -143,6 +145,8 @@ void main() {
       ),
     ));
 
+    expect(find.byIcon(Icons.check), findsNothing);
+    expect(tester.getTopLeft(find.text('Page 1')).dx, tester.getTopLeft(find.text('Page 2')).dx);
     await tester.tap(find.byKey(const ValueKey('page-menu-0')));
     await tester.pump();
 
@@ -253,7 +257,7 @@ void main() {
       expect(material.color, tokens.desk);
       final closedShape = material.shape! as RoundedRectangleBorder;
       expect(closedShape.borderRadius, InstantDropdown.shapeRadius);
-      expect(closedShape.side.color, tokens.line);
+      expect(closedShape.side.color, tokens.edge);
 
       await tester.tap(find.byKey(const ValueKey('styled-dropdown')));
       await tester.pump();
@@ -265,8 +269,11 @@ void main() {
             ),
           )
           .shape! as RoundedRectangleBorder;
-      expect(openShape.side.color, tokens.ink);
-      expect(find.byIcon(Icons.check), findsOneWidget);
+      expect(openShape.side.color, tokens.accent);
+      expect(find.byIcon(Icons.check), findsNothing);
+      expect(find.ancestor(of: find.text('Top'), matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.selected == true,
+      )), findsWidgets);
 
       await tester.tapAt(const Offset(5, 5));
       await tester.pump();
@@ -289,15 +296,14 @@ void main() {
                 canvasViewSection(
                   toolPosition: ToolPosition.bottom,
                   toolPositionOverride: null,
-                  showInkToggle: false,
-                  inkWanted: false,
                   minimapPosition: MinimapPosition.bottomRight,
                   zoomGaugePosition: ZoomGaugePosition.right,
                   layout: CanvasLayout.full,
                   lockZoom: false,
                   lockPan: false,
+                  embedsOverTools: false,
+                  onEmbedsOverToolsChanged: (_) {},
                   onSelectToolPosition: (_) {},
-                  onInkChanged: (_) {},
                   onMinimapPositionChanged: (_) {},
                   onZoomGaugePositionChanged: (_) {},
                   onLayoutChanged: (_) {},
@@ -328,7 +334,10 @@ void main() {
       expect(find.byType(InstantDropdown<ZoomGaugePosition>), findsOneWidget);
       expect(find.byType(InstantDropdown<MinimapPosition>), findsOneWidget);
       expect(find.byType(InstantDropdown<ExportFormat>), findsOneWidget);
-      expect(find.byType(InstantDropdown<ExportRange>), findsOneWidget);
+      for (final field in [find.byType(InstantDropdown<ExportFormat>), find.byType(InstantDropdown<ExportRange>)]) {
+        expect(tester.getSize(field).height, 28);
+        expect(tester.getSize(field).width, lessThanOrEqualTo(156));
+      }
       expect(tester.takeException(), isNull, reason: 'Dropdown layout at $size');
     }
 
@@ -393,7 +402,7 @@ void main() {
     expect(ran, isTrue);
   });
 
-  testWidgets('library phone overflow and entry menus open immediately on the first frame', (tester) async {
+  testWidgets('library sort dropdown and entry menus open immediately on the first frame', (tester) async {
     final root = (await tester.runAsync(() => Directory.systemTemp.createTemp('canvelis-menus-')))!;
     addTearDown(() => root.delete(recursive: true));
     final folder = Directory('${root.path}/Canvases')..createSync();
@@ -427,15 +436,34 @@ void main() {
     addTearDown(tester.view.reset);
 
     await pumpLibrary(const Size(375, 740));
-    await tester.tap(find.byTooltip('More options'));
+    expect(find.byTooltip('More options'), findsNothing);
+    expect(find.text('New folder'), findsOneWidget);
+    expect(find.byTooltip('Open file'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
+    await tester.tap(find.text('Last edited'));
     await tester.pump();
-    for (final label in ['New folder', 'Open file', 'Settings']) {
+    _expectImmediateFrame(tester, find.text('Name A–Z'));
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+
+    final phoneEntryMenu = find.byTooltip('More actions for Notes').first;
+    await tester.ensureVisible(phoneEntryMenu);
+    await tester.pump();
+    await tester.tap(phoneEntryMenu);
+    await tester.pump();
+    for (final label in ['Open', 'Rename canvas', 'Move', 'Copy', 'Delete']) {
       _expectImmediateFrame(tester, find.text(label));
     }
     await tester.tapAt(const Offset(5, 5));
     await tester.pump();
 
     await pumpLibrary(const Size(1280, 800));
+    await tester.tap(find.text('Last edited'));
+    await tester.pump();
+    _expectImmediateFrame(tester, find.text('Name A–Z'));
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+
     final entryMenu = find.byTooltip('More actions for Notes').first;
     await tester.tap(entryMenu);
     await tester.pump();

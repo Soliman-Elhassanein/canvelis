@@ -386,12 +386,12 @@ class _ExportSheetState extends State<ExportSheet> {
         DecoratedBox(
           decoration: BoxDecoration(border: Border(bottom: BorderSide(color: t.line))),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9),
+            padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(children: [
-              Expanded(flex: 10, child: Text(label, style: text.bodyLarge?.copyWith(color: t.ink))),
+              Expanded(child: Text(label, style: text.bodyMedium?.copyWith(color: t.ink))),
               const SizedBox(width: 10),
-              Expanded(
-                flex: 17,
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: MediaQuery.textScalerOf(context).scale(148).clamp(148, 220)),
                 child: Semantics(
                   label: label,
                   child: InstantDropdown<T>(

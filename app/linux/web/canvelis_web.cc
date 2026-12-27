@@ -205,14 +205,24 @@ class Page : public CefClient,
   CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
   CefRefPtr<CefDialogHandler> GetDialogHandler() override { return this; }
 
-  bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefProcessId, CefRefPtr<CefProcessMessage> message) override {
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefProcessId, CefRefPtr<CefProcessMessage> message) override {
     if (visual) {
       if (message->GetName() == "alive") {
         auto values = CefDictionaryValue::Create();
         auto args = message->GetArgumentList();
-        if (args->GetSize() == 2) {
+        const bool checking_height = args->GetSize() == 3;
+        if (auto parent = frame->GetParent(); parent && parent->IsMain()) Stretch(checking_height);
+        if (checking_height) {
+          CefPostDelayedTask(TID_UI, base::BindOnce(&Page::AskSize, frame, args->GetDouble(2)), 16);
+          return true;
+        }
+        if (args->GetSize() >= 2) {
           values->SetDouble("top", args->GetDouble(0));
           values->SetDouble("end", args->GetDouble(1));
+        }
+        if (args->GetSize() == 4) {
+          values->SetDouble("naturalWidth", args->GetDouble(2));
+          values->SetDouble("naturalHeight", args->GetDouble(3));
         }
         Say("alive", id_, values);
       }
@@ -246,6 +256,7 @@ class Page : public CefClient,
         if (!frame || frame->IsMain()) continue;
         auto ping = CefProcessMessage::Create("ping");
         if (with->HasKey("top")) ping->GetArgumentList()->SetDouble(0, Number(with, "top"));
+        if (with->HasKey("fit")) ping->GetArgumentList()->SetDouble(1, Number(with, "fit"));
         frame->SendProcessMessage(PID_RENDERER, ping);
       }
       return;
@@ -337,7 +348,7 @@ class Page : public CefClient,
   void OnPopupSize(CefRefPtr<CefBrowser>, const CefRect& rect) override { popup_place_ = rect; }
 
   void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void* buffer, int width, int height) override {
-    if (styling_) return;
+    if (styling_ || stretched_) return;
     const auto* pixels = static_cast<const uint8_t*>(buffer);
     const size_t bytes = static_cast<size_t>(width) * height * 4;
     if (type == PET_POPUP) {
@@ -552,6 +563,22 @@ class Page : public CefClient,
   }
 
  private:
+  static void AskSize(CefRefPtr<CefFrame> frame, double limit) {
+    if (!frame->IsValid()) return;
+    auto ping = CefProcessMessage::Create("ping");
+    ping->GetArgumentList()->SetDouble(1, limit);
+    frame->SendProcessMessage(PID_RENDERER, ping);
+  }
+
+  void Stretch(bool on) {
+    if (!browser_ || std::exchange(stretched_, on) == on) return;
+    browser_->GetMainFrame()->ExecuteJavaScript(
+        on ? "document.body.style.overflow = 'hidden'; document.querySelector('iframe').style.height = 'calc(100vh + 64px)';"
+           : "document.querySelector('iframe').style.height = ''; document.body.style.overflow = '';",
+        CefString(), 0);
+    if (!on) browser_->GetHost()->Invalidate(PET_VIEW);
+  }
+
   void FinishStyling(int document) {
     if (!styling_ || document != document_) return;
     styling_ = false;
@@ -600,6 +627,7 @@ class Page : public CefClient,
   Frame frame_;
   int document_ = 0;
   bool styling_ = false;
+  bool stretched_ = false;
   std::vector<uint8_t> view_;
   std::vector<uint8_t> popup_;
   CefRect popup_place_;
@@ -698,19 +726,88 @@ class App : public CefApp, public CefRenderProcessHandler, public CefBrowserProc
       if (context && context->Enter()) {
         CefRefPtr<CefV8Value> read;
         CefRefPtr<CefV8Exception> error;
-        const char* measure = R"((top => {
+        const char* measure = R"(((top, limit) => {
           const page = document.scrollingElement;
           if (!page || document.readyState === 'loading') return;
           if (top !== undefined) page.scrollTo({top, behavior: 'instant'});
-          return [page.scrollTop, page.scrollHeight - page.clientHeight];
+          const scroll = [page.scrollTop, page.scrollHeight - page.clientHeight];
+          if (!limit || !document.body) return scroll;
+          const key = Symbol.for('canvelis.firstLayout');
+          if (!window[key]) {
+            const state = window[key] = {until: performance.now() + 1000};
+            const body = document.body;
+            const px = value => parseFloat(value) || 0;
+            const bounds = () => {
+              const box = body.getBoundingClientRect();
+              const css = getComputedStyle(body);
+              const bottom = Math.max(box.bottom, box.top + body.scrollHeight) + px(css.marginBottom);
+              return [Math.ceil(box.right + px(css.marginRight)), Math.ceil(bottom)];
+            };
+            let last;
+            const measure = () => {
+              const next = bounds();
+              if (!last || next[0] !== last[0] || next[1] !== last[1]) {
+                last = next;
+                tick();
+                return;
+              }
+              if (Math.abs(next[0] - innerWidth) > 1 || Math.abs(next[1] - innerHeight) > 1) {
+                fit();
+                return;
+              }
+              const near = (element, name, side) => Math.abs(parseFloat(element.getAttribute(name)) - side) <= 1;
+              const sizedToView = [...document.querySelectorAll('canvas, svg')].some(element =>
+                near(element, 'width', innerWidth) && near(element, 'height', innerHeight));
+              if (sizedToView || parent !== parent.parent) {
+                state.size = [0, 0];
+                return;
+              }
+              const height = innerHeight;
+              const resized = () => {
+                if (innerHeight === height) return;
+                removeEventListener('resize', resized);
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                  if (state.size) return;
+                  if (Math.abs(bounds()[1] - next[1]) > 1) state.size = [0, 0];
+                  else fit();
+                }));
+              };
+              addEventListener('resize', resized);
+              state.checkingHeight = true;
+            };
+            const fit = () => {
+              const root = document.documentElement;
+              const original = root.getAttribute('style');
+              try {
+                root.style.setProperty('width', 'max-content', 'important');
+                const width = Math.min(limit, Math.max(340, bounds()[0]));
+                root.style.setProperty('width', width + 'px', 'important');
+                state.size = [width, bounds()[1]];
+              } finally {
+                if (original === null) root.removeAttribute('style');
+                else root.setAttribute('style', original);
+              }
+            };
+            const tick = () => {
+              if (performance.now() <= state.until) requestAnimationFrame(measure);
+            };
+            document.fonts.ready.then(tick);
+          }
+          const state = window[key];
+          if (state.checkingHeight && !state.size && performance.now() > state.until) state.size = [0, 0];
+          return state.size ? scroll.concat(state.size) : state.checkingHeight ? scroll.concat(limit) : scroll;
         }))";
         if (context->Eval(measure, CefString(), 0, read, error) && read->IsFunction()) {
           CefV8ValueList args;
           auto request = message->GetArgumentList();
-          if (request->GetSize()) args.push_back(CefV8Value::CreateDouble(request->GetDouble(0)));
+          if (request->GetSize() == 1) args.push_back(CefV8Value::CreateDouble(request->GetDouble(0)));
+          if (request->GetSize() == 2) {
+            args.push_back(CefV8Value::CreateUndefined());
+            args.push_back(CefV8Value::CreateDouble(request->GetDouble(1)));
+          }
           auto result = read->ExecuteFunction(nullptr, args);
           if (result && result->IsArray()) {
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < std::min(4, result->GetArrayLength()); ++i) {
               auto value = result->GetValue(i);
               if (!value || !(value->IsInt() || value->IsDouble()) || !std::isfinite(value->GetDoubleValue())) break;
               reply->GetArgumentList()->SetDouble(i, std::clamp(value->GetDoubleValue(), 0.0, 33554432.0));

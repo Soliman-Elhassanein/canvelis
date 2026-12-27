@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/floating_embeds.dart' show addImage, settings;
+import '../support/pills.dart';
 import '../support/pump.dart';
 import '../support/text_boxes.dart' show loadTextFonts;
 import '../support/web_pages.dart';
@@ -25,15 +26,17 @@ void main() {
   setUpAll(loadTextFonts);
 
   for (final width in [375.0, 820.0, 1280.0]) {
-    testWidgets('ink crosses a pinned title above the image and disappears below it at $width', (tester) async {
+    testWidgets('ink crosses a pinned image and disappears below it at $width', (tester) async {
       final canvas = WebCanvas(tester, size: Size(width, 800));
       await canvas.show(settings: settings, theme: width == 820 ? CanvelisTheme.dark() : CanvelisTheme.light());
       await tester.tap(find.byTooltip('Select'));
       await tester.pump();
       final id = await addImage(tester, zoom: 5);
       await tester.pump();
-      final bar = canvas.frame.pinned.single.bar(canvas.size)!;
+      final bar = canvas.frame.pinned.single.pictureRect;
       final point = bar.center;
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await settlePill(tester);
       final surface = await pixel(tester, point);
       core.setTool(tool: core.Tool.draw);
       const red = Color(0xffef3344);
@@ -59,33 +62,36 @@ void main() {
       core.pan(dx: 16, dy: 20);
       coreChanged(tester);
       await tester.pump();
-      final shifted = canvas.frame.pinned.single.bar(canvas.size)!.center;
+      final shifted = canvas.frame.pinned.single.pictureRect.center;
       expect(shifted, isNot(point));
       expect(await pixel(tester, shifted), red);
       await canvas.close();
     }, variant: onLinux);
   }
 
-  testWidgets('a title under ink keeps its rename action and takes the pen drag', (tester) async {
+  testWidgets('a pill over ink keeps its rename action and passes pen strokes through', (tester) async {
     final canvas = WebCanvas(tester);
     await canvas.show(settings: settings);
     await addImage(tester, zoom: 5);
     final card = canvas.frame.pinned.single;
-    final bar = card.bar(canvas.size)!;
+    final bar = card.pictureRect;
     await canvas.stroke([bar.topCenter - const Offset(0, 50), bar.bottomCenter + const Offset(0, 50)]);
+    await openPill(tester, card.id);
     final name = find.bySemanticsLabel(card.name);
     expect(tester.getSemantics(name).getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
     final before = core.debugSessionStats().strokeCount;
     const by = Offset(50, 40);
-    await tester.dragFrom(bar.center, by, kind: PointerDeviceKind.stylus);
+    await tester.tap(gripOf(card.id));
+    await settlePill(tester);
+    await tester.drag(pillOf(card.id), by, kind: PointerDeviceKind.stylus);
     await tester.pump();
     await tester.pump();
-    expect(core.debugSessionStats().strokeCount, before);
-    expect(canvas.frame.pinned.single.bar(canvas.size)!.center, bar.center + by);
+    expect(core.debugSessionStats().strokeCount, before + BigInt.one);
+    expect(canvas.frame.pinned.single.pictureRect.center, bar.center);
     await canvas.close();
   }, variant: onLinux);
 
-  testWidgets('a new image covers older ink touching only its title', (tester) async {
+  testWidgets('a new image leaves older ink above its top edge visible', (tester) async {
     final canvas = WebCanvas(tester);
     await canvas.show(settings: settings);
     core.setTool(tool: core.Tool.draw);
@@ -99,14 +105,14 @@ void main() {
     await tester.pump();
     final card = canvas.frame.pinned.single;
     expect(card.inkFrom, isNull);
-    final bar = card.bar(canvas.size)!;
+    final bar = card.pictureRect;
     const onLine = Offset(600, 255);
-    expect(bar.contains(onLine), isTrue);
-    expect(await pixel(tester, onLine), await pixel(tester, onLine + const Offset(0, 14)));
+    expect(bar.contains(onLine), isFalse);
+    expect(await pixel(tester, onLine), isNot(await pixel(tester, onLine + const Offset(0, 14))));
     await canvas.close();
   }, variant: onLinux);
 
-  testWidgets('a live website title shows highlighter only outside the card above it', (tester) async {
+  testWidgets('a live website shows highlighter only outside the card above it', (tester) async {
     final canvas = WebCanvas(tester);
     await canvas.show(settings: settings);
     await canvas.pin('low.example', const Rect.fromLTWH(300, 350, 600, 300));
@@ -114,7 +120,7 @@ void main() {
     canvas.pages.single.loaded();
     await canvas.pages.single.draw(tester, webPicture);
     await tester.pump();
-    final bar = canvas.frame.pinned.single.bar(canvas.size)!;
+    final bar = canvas.frame.pinned.single.pictureRect;
     final left = bar.centerLeft + const Offset(180, 8);
     final right = bar.centerRight - const Offset(150, 8);
     final surface = await pixel(tester, left);

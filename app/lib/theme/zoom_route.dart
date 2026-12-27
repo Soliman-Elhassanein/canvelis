@@ -10,13 +10,14 @@ class ZoomSwitcher extends StatelessWidget {
   final Rect? origin;
 
   static const duration = Duration(milliseconds: 220);
-  static const reducedDuration = Duration(milliseconds: 120);
+  static const _openDuration = Duration(milliseconds: 100);
 
   @override
   Widget build(BuildContext context) {
     final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     return AnimatedSwitcher(
-      duration: reduced ? reducedDuration : duration,
+      duration: reduced ? Duration.zero : zooms(child) ? _openDuration : duration,
+      reverseDuration: reduced ? Duration.zero : zooms(child) ? duration : _openDuration,
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       layoutBuilder: (current, previous) => Stack(

@@ -22,6 +22,8 @@ Mesh triangles(List<double> positions) => Mesh(
   outlineCounts: Uint32List(0),
 );
 
+Mesh box(double l, double t, double r, double b) => triangles([l, t, r, t, l, b, r, t, r, b, l, b]);
+
 Mesh square(double l, double t, double r, double b, {int copies = 1}) => Mesh(
   vertices: Float32List(0),
   indices: Uint32List(0),
@@ -164,3 +166,5 @@ FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection, InkMark? mark
   activePageIndex: 0,
   pageCount: pages.length,
 );
+
+BigInt pageTile(int page, int tile) => BigInt.from(page) << 32 | BigInt.from(tile);

@@ -34,6 +34,24 @@ pub enum PaperPattern {
     Music,
     CustomPattern,
     CustomImage,
+    CalligraphyGuide,
+    Checklist,
+    DailyPlanner,
+    DotGrid,
+    EngineeringPaper,
+    GuitarTablature,
+    HandwritingPractice,
+    HexagonGrid,
+    IsometricDots,
+    IsometricGrid,
+    PleadingPaper,
+    PolarGrid,
+    RuledWithMargin,
+    SemiLogPaper,
+    Seyes,
+    Storyboard,
+    TwoPointPerspective,
+    WeeklyPlanner,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,21 +136,22 @@ pub fn infinite_pattern(camera: &Camera, viewport: [f64; 2], spacing_mm: f32) ->
         8.0
     };
     let mm_centi = (f64::from(clamped_mm) * 100.0).round() as u64;
-    let base_px = (mm_centi as f64) * 96.0 / 2540.0;
+    let reference_mm = 8.0;
     let zoom = if camera.zoom.is_finite() && camera.zoom >= 1.0 { camera.zoom } else { 1.0 };
 
-    let mut s_fine = base_px * zoom;
+    let mut reference_px = reference_mm * PX_PER_MM * zoom;
     let mut k_rel: i32 = 0;
-    while s_fine >= 72.0 {
-        s_fine *= 0.25;
+    while reference_px >= 72.0 {
+        reference_px *= 0.25;
         k_rel -= 1;
     }
-    while s_fine < 18.0 {
-        s_fine *= 4.0;
+    while reference_px < 18.0 {
+        reference_px *= 4.0;
         k_rel += 1;
     }
+    let s_fine = reference_px * mm_centi as f64 / (reference_mm * 100.0);
     let s_coarse = s_fine * 4.0;
-    let t = ((s_fine - 18.0) / (58.0 - 18.0)).clamp(0.0, 1.0);
+    let t = ((reference_px - 18.0) / (reference_mm * PX_PER_MM - 18.0)).clamp(0.0, 1.0);
     let fine_alpha = (t * t * (3.0 - 2.0 * t)) as f32;
 
     let shift = 2 * (k_rel + 1);
@@ -196,6 +215,13 @@ pub fn validate_paper(
             "Margin line must be between {MIN_CUSTOM_MARGIN_MM} and {MAX_CUSTOM_MARGIN_MM} mm"
         ));
     }
+    if space_kind == SpaceKind::Infinite && !matches!(
+        spec.pattern,
+        PaperPattern::Blank | PaperPattern::Lined | PaperPattern::Grid | PaperPattern::Dotted
+            | PaperPattern::Cornell | PaperPattern::Music | PaperPattern::CustomPattern | PaperPattern::CustomImage
+    ) {
+        return Err("Page templates require a Pages canvas".to_string());
+    }
     if spec.pattern == PaperPattern::CustomPattern
         && !matches!(spec.base_pattern, PaperPattern::Lined | PaperPattern::Grid | PaperPattern::Dotted)
     {
@@ -240,6 +266,21 @@ pub fn validate_cover(cover: CoverKind, asset_ids: &HashSet<u32>) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn infinite_spacing_scales_both_grids_at_each_zoom() {
+        for factor in [1e-100, 0.1, 1.0, 2.3, 65535.9, 65536.0, 1e100] {
+            let mut camera = Camera::default();
+            camera.zoom_at(500.0, 400.0, factor, 1000.0, 800.0);
+            let reference = infinite_pattern(&camera, [1000.0, 800.0], 8.0);
+            for mm in [3.0, 4.0, 5.0, 12.0, 16.0, 25.0] {
+                let frame = infinite_pattern(&camera, [1000.0, 800.0], mm);
+                assert!((frame.fine_spacing_px / reference.fine_spacing_px - mm / 8.0).abs() < 1e-5);
+                assert!((frame.coarse_spacing_px / reference.coarse_spacing_px - mm / 8.0).abs() < 1e-5);
+                assert_eq!(frame.fine_alpha, reference.fine_alpha);
+            }
+        }
+    }
 
     #[test]
     fn adaptive_infinite_pattern_spans_all_depths_continuously() {

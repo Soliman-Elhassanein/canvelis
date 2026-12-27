@@ -30,7 +30,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('inspector-button')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(tester.getRect(find.byKey(const ValueKey('inspector'))).left, 0);
+    expect(tester.getRect(find.byKey(const ValueKey('inspector'))).left, 12);
     expect(tester.takeException(), isNull);
   });
 }

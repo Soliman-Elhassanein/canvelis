@@ -12,8 +12,10 @@ pub const MAX_VISUAL_VERSIONS: usize = 5;
 pub const MAX_TEXTS: usize = 10_000;
 pub const MAX_TEXT_BYTES: usize = 200_000;
 pub const MAX_TEXT_SIZE: f64 = 1000.0;
+pub const MAX_PAGE_IMAGES: usize = MAX_EMBEDS;
 const MAX_PDF_HEIGHT: f64 = 1e8;
 const MAX_TEXT_HEIGHT: f64 = 1e8;
+const MAX_TYPED_PAGE_HEIGHT: f64 = 1e8;
 pub const MAX_EMBED_BYTES: usize = 100 * 1024 * 1024;
 pub const MAX_NAME_BYTES: usize = 255;
 pub const MAX_INPUT_BYTES: usize = 50 * 1024 * 1024;
@@ -35,6 +37,15 @@ pub struct Embed {
     pub damaged: bool,
 }
 
+impl Embed {
+    pub fn sound_label(&self) -> Option<(String, u64)> {
+        match self.content {
+            EmbedContent::Sound { samples, .. } => Some((self.name.clone(), samples)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum EmbedContent {
     Image { asset_id: u32 },
@@ -42,6 +53,32 @@ pub enum EmbedContent {
     Web { address: Arc<str>, picture: Option<u32> },
     Text(Arc<TextEmbed>),
     Visual { versions: Arc<[Arc<str>]>, shown: u8, picture: Option<u32> },
+    Sound { key: u64, samples: u64 },
+    Page(Arc<TypedPageEmbed>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypedPageEmbed {
+    pub text: String,
+    pub images: Vec<u32>,
+    pub paper_mm: Option<[f64; 2]>,
+    pub stamp: u32,
+}
+
+impl TypedPageEmbed {
+    pub fn new(text: String, images: Vec<u32>, paper_mm: Option<[f64; 2]>) -> Self {
+        let mut hasher = DefaultHasher::new();
+        (&text, &images, paper_mm.map(|[w, h]| [w.to_bits(), h.to_bits()])).hash(&mut hasher);
+        let stamp = hasher.finish() as u32;
+        Self { text, images, paper_mm, stamp }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.text.len() <= MAX_TEXT_BYTES
+            && self.images.len() <= MAX_PAGE_IMAGES
+            && self.images.iter().enumerate().all(|(i, &id)| id != 0 && !self.images[..i].contains(&id))
+            && self.paper_mm.is_none_or(|[w, h]| crate::paper::validate_page_dims(w, h).is_ok())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +117,8 @@ pub enum EmbedKind {
     Web,
     Text,
     Visual,
+    Page,
+    Sound,
 }
 
 impl EmbedContent {
@@ -90,10 +129,12 @@ impl EmbedContent {
             Self::Web { .. } => EmbedKind::Web,
             Self::Text(_) => EmbedKind::Text,
             Self::Visual { .. } => EmbedKind::Visual,
+            Self::Page(_) => EmbedKind::Page,
+            Self::Sound { .. } => EmbedKind::Sound,
         }
     }
 
-    pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. } | Self::Text(_)) }
+    pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. } | Self::Text(_) | Self::Sound { .. }) }
 
     pub fn pdf_window(&self, width: f64) -> Option<[f64; 2]> {
         match self {
@@ -110,8 +151,11 @@ impl EmbedContent {
         valid_size(size) && match (self, place) {
             (Self::Pdf(pdf), EmbedPlace::Pinned { .. }) if pdf.window_size.is_some() =>
                 pdf.window_at(size[0]).is_some_and(|saved| valid_pdf_length(window, saved, size[1])),
+            (Self::Sound { .. }, EmbedPlace::Floating { .. }) => false,
             (Self::Image { .. }, _) => valid_size([window, 1.0]),
             (Self::Text(_), _) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
+            (Self::Page(_), EmbedPlace::Pinned { .. }) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TYPED_PAGE_HEIGHT,
+            (Self::Page(_), EmbedPlace::Floating { .. }) => window == size[0] || (1.0..=MAX_WINDOW_SIDE).contains(&window),
             (_, EmbedPlace::Pinned { .. }) => valid_window(window, size),
             (_, EmbedPlace::Floating { .. }) => window == size[0] || (1.0..=MAX_WINDOW_SIDE).contains(&window),
         }
@@ -124,12 +168,32 @@ impl EmbedContent {
         }
     }
 
+    pub fn page(&self) -> Option<&TypedPageEmbed> {
+        match self {
+            Self::Page(page) => Some(page),
+            _ => None,
+        }
+    }
+
     pub fn asset_id(&self) -> Option<u32> {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
-            Self::Pdf(_) | Self::Text(_) => None,
+            Self::Sound { .. } | Self::Pdf(_) | Self::Text(_) | Self::Page(_) => None,
             Self::Web { picture, .. } | Self::Visual { picture, .. } => *picture,
         }
+    }
+
+    pub fn asset_ids(&self) -> &[u32] {
+        match self {
+            Self::Image { asset_id } => std::slice::from_ref(asset_id),
+            Self::Web { picture: Some(id), .. } | Self::Visual { picture: Some(id), .. } => std::slice::from_ref(id),
+            Self::Page(page) => &page.images,
+            Self::Sound { .. } | Self::Pdf(_) | Self::Text(_) | Self::Web { picture: None, .. } | Self::Visual { picture: None, .. } => &[],
+        }
+    }
+
+    pub fn has_asset(&self, id: u32) -> bool {
+        self.asset_ids().contains(&id)
     }
 }
 

@@ -25,6 +25,8 @@ extension EmbedKindName on EmbedKind {
     EmbedKind.web => 'website',
     EmbedKind.visual => 'visual',
     EmbedKind.text => 'text box',
+    EmbedKind.page => 'page',
+    EmbedKind.sound => 'audio recorder',
   };
 
   IconData get icon => switch (this) {
@@ -33,9 +35,11 @@ extension EmbedKindName on EmbedKind {
     EmbedKind.web => Icons.language,
     EmbedKind.visual => Icons.code,
     EmbedKind.text => Icons.title,
+    EmbedKind.page => Icons.article_outlined,
+    EmbedKind.sound => Icons.mic_none,
   };
 
-  bool get windowed => this == EmbedKind.pdf || this == EmbedKind.web || this == EmbedKind.visual;
+  bool get windowed => this == EmbedKind.pdf || this == EmbedKind.web || this == EmbedKind.visual || this == EmbedKind.page;
 
   String get title => '${noun[0].toUpperCase()}${noun.substring(1)}';
 }
@@ -58,6 +62,10 @@ class EmbedImages implements PictureHolder {
   static const _largest = 4096;
   static const _smallest = 256;
   static const _still = Duration(milliseconds: 300);
+
+  BrandTokens theme = BrandTokens.light;
+
+  ui.Color get damagedSurface => theme == BrandTokens.light ? theme.sheetPlain : theme.surface;
 
   final FrameOwner? frames;
   final PictureMemory memory;
@@ -256,11 +264,14 @@ class EmbedImages implements PictureHolder {
     return image;
   }
 
+  final _pageWidths = Expando<double>();
+
   void paint(
     ui.Canvas canvas,
     ui.Rect rect,
     int id, {
     required bool damaged,
+    double? pageWidth,
     required double pixelRatio,
   }) {
     if (id == 0 && !damaged) {
@@ -270,11 +281,11 @@ class EmbedImages implements PictureHolder {
     if (damaged || failed(id)) {
       canvas.save();
       canvas.clipRect(rect);
-      canvas.drawRect(rect, ui.Paint()..color = BrandTokens.light.sheetPlain);
+      canvas.drawRect(rect, ui.Paint()..color = damagedSurface);
       final label = TextPainter(
         text: TextSpan(
           text: id < 0 ? "This PDF can't be shown" : "This image can't be shown",
-          style: TextStyle(fontSize: 14, color: BrandTokens.light.onSheet),
+          style: TextStyle(fontSize: 14, color: theme.ink),
         ),
         textDirection: TextDirection.ltr,
         textAlign: TextAlign.center,
@@ -287,6 +298,7 @@ class EmbedImages implements PictureHolder {
       canvas.restore();
       return;
     }
+    if (id < 0) canvas.drawRect(rect, ui.Paint()..color = theme.desk);
     final image = lookup(id, rect.longestSide, pixelRatio);
     if (image == null) return;
     final source = ui.Rect.fromLTWH(
@@ -295,12 +307,21 @@ class EmbedImages implements PictureHolder {
       image.width.toDouble(),
       image.height.toDouble(),
     );
-    canvas.drawImageRect(
-      image,
-      source,
-      rect,
-      ui.Paint()..filterQuality = ui.FilterQuality.low,
-    );
+    final ink = ui.Paint()..filterQuality = ui.FilterQuality.low;
+    if (pageWidth == null || ((_pageWidths[image] ?? pageWidth) - pageWidth).abs() < 1e-6 &&
+        (source.height * rect.width - source.width * rect.height).abs() <= rect.longestSide) {
+      if (pageWidth != null) _pageWidths[image] = pageWidth;
+      canvas.drawImageRect(image, source, rect, ink);
+      return;
+    }
+    final original = _pageWidths[image] ?? (id < 0 ? source.width : source.width * _stored[id]! / source.longestSide);
+    final scale = original / source.width * rect.width / pageWidth;
+    canvas
+      ..save()
+      ..clipRect(rect)
+      ..drawImageRect(image, const ui.Rect.fromLTWH(0, 0, 1, 1), rect, ui.Paint())
+      ..drawImageRect(image, source, rect.topLeft & (source.size * scale), ink)
+      ..restore();
   }
 
   Future<void> _fill(int id) async {

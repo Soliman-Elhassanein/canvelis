@@ -571,14 +571,14 @@ fn api_drawing_and_pan_land_at_all_depths() {
 #[test]
 fn free_functions_expose_the_same_synchronous_contract() {
     load_scene(42, 0);
-    frame(1000.0, 800.0, 16_667, None);
+    frame(1000.0, 800.0, 16_667, None, None);
     set_prediction(false);
     pointer_down(1, 500.0, 400.0, None, 0);
     pointer_move(1, 520.0, 400.0, None, 10_000);
     pointer_up(1, 20_000);
-    pan(1.0, 2.0);
+    pan(1.0, 2.0, None);
     zoom_at(500.0, 400.0, 2.0);
-    assert_eq!(frame(1000.0, 800.0, 16_667, None).tiles.len(), 1);
+    assert_eq!(frame(1000.0, 800.0, 16_667, None, None).tiles.len(), 1);
     finish_stroke();
 }
 
@@ -1213,4 +1213,40 @@ fn solid_pens_preserve_loaded_ink_and_commit_the_live_points() {
     let mut reopened = Canvas::default();
     reopened.open_document(&core.save_document(&[4; 16]).unwrap()).unwrap();
     assert_eq!(committed(&reopened), committed(&core));
+}
+
+#[test]
+fn typed_page_bridge_round_trips_and_converts_text() {
+    let mut core = Canvas::default();
+    core.frame(1280.0, 800.0, 0);
+    let id = core.add_typed_page("Notes", "# Hello".into(), vec![], None, [100.0, 80.0, 400.0, 220.0]).unwrap();
+    assert_eq!(core.typed_page(id).unwrap().text, "# Hello");
+    assert_eq!(core.typed_page_place(id), Some([100.0, 80.0, 1.0]));
+    let frame = core.frame(1280.0, 800.0, 0);
+    assert_eq!(frame.pinned_embeds[0].kind, EmbedKind::Page);
+    assert_eq!(frame.pinned_embeds[0].text_stamp, core.typed_page(id).unwrap().stamp);
+    let saved = core.save_document(&[20; 16]).unwrap();
+    assert_eq!(u16::from_le_bytes([saved[4], saved[5]]), 20);
+    let mut reopened = Canvas::default();
+    reopened.open_document(&saved).unwrap();
+    assert_eq!(reopened.typed_page(id).unwrap().text, "# Hello");
+
+    assert!(core.start_text(200.0, 400.0));
+    let tid = core.add_text(TextEmbed::new("Convert me".into(), 0xFF1B_2340, 20.0, 400.0), 140.0, 40.0).unwrap();
+    assert_eq!(core.convert_text_to_page(tid, 340.0, 200.0), Some(true));
+    assert_eq!(core.typed_page(tid).unwrap().text, "Convert me");
+}
+
+#[test]
+fn sound_length_after_reopening_uses_the_file() {
+    let (key, name) = new_sound_name();
+    assert_eq!(name, canvas_format::sound_name(key));
+    let path = std::env::temp_dir().join(name);
+    let mut recording = canvas_audio::Writer::create(&path).unwrap();
+    recording.push(&[0; 48001]).unwrap();
+    recording.finish().unwrap();
+    let file = path.to_str().unwrap().to_owned();
+    assert_eq!(sound_samples(file.clone()).unwrap(), 48001);
+    std::fs::remove_file(path).unwrap();
+    assert!(sound_samples(file).is_err());
 }

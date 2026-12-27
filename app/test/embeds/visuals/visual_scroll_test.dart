@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/adapters/sealed_page.dart';
 import 'package:canvelis/embeds/visual_box.dart';
@@ -13,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/pills.dart';
 import '../../support/pump.dart';
 import '../../support/text_boxes.dart';
 
@@ -87,6 +89,71 @@ void main() {
     page.onVisualEvent({'event': 'alive', 'top': 100, 'end': 20});
     expect(readings, [(0.0, 33554432.0), (20.0, 20.0)]);
   });
+
+  for (final pinned in [true, false]) {
+    testWidgets('a resized approved visual refreshes only on release, pinned $pinned', (tester) async {
+      core.newCanvas();
+      core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+      const rect = [200.0, 120.0, 480.0, 350.0];
+      final id = core.addVisual(name: 'Demo', code: 'trusted', rect: rect);
+      if (pinned) expect(core.pinEmbed(id: id, shown: rect), isTrue);
+      final pages = await _open(tester, 0);
+      if (pinned) {
+        await tester.tap(find.byTooltip('Select'));
+        core.selectEmbeds(ids: [id]);
+        coreChanged(tester);
+        await tester.pump();
+      }
+      await openPill(tester, id);
+      final corner = find.byKey(ValueKey(pinned ? 'pinned-resize-$id' : 'floating-resize'));
+      final drag = await tester.startGesture(tester.getCenter(corner), kind: PointerDeviceKind.mouse);
+      await drag.moveBy(const Offset(70, 20));
+      await frames(tester);
+      expect(pages, isEmpty);
+      await drag.up();
+      await frames(tester);
+      final page = pages.single;
+      expect(page.opened, isTrue);
+      const size = Size(550, 321);
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(Colors.blue, BlendMode.src);
+      final picture = recorder.endRecording();
+      page.picture.value = picture.toImageSync(size.width.round(), size.height.round());
+      picture.dispose();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 50 && core.listEmbeds().single.assetId == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+      await frames(tester);
+      expect(core.listEmbeds().single.assetId, isNot(0));
+      expect(page.disposed, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+  }
+
+  testWidgets('resizing skips unapproved code and undo cancels a pending picture', (tester) async {
+    core.newCanvas();
+    core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+    final id = core.addVisual(name: 'Demo', code: 'trusted', rect: [120, 120, 480, 350]);
+    final other = core.addVisual(name: 'Unknown', code: 'other', rect: [700, 120, 480, 350]);
+    final pages = await _open(tester, 0);
+    final windows = tester.widget<VisualBox>(find.byType(VisualBox).first).windows;
+    windows.resized(other, const Size(540, 320));
+    await frames(tester);
+    expect(pages, isEmpty);
+    await openPill(tester, id);
+    await tester.drag(find.descendant(of: find.byKey(ValueKey('floating-controls-$id')),
+        matching: find.byKey(const ValueKey('floating-resize'))), const Offset(60, 20), kind: PointerDeviceKind.mouse);
+    await frames(tester);
+    expect(pages.single.disposed, isFalse);
+    core.undo();
+    coreChanged(tester);
+    await frames(tester);
+    expect(pages.single.disposed, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
 
   testWidgets('reopening never measures unapproved code or edits the saved picture', (tester) async {
     core.newCanvas();

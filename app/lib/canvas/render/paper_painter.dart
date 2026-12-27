@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'page_templates.dart';
 import '../../settings.dart' show PaperPalette;
 import '../../src/rust/api.dart' as core;
 import '../../src/rust/scene.dart' show InfinitePatternFrame;
@@ -11,6 +12,17 @@ ui.Color pageEdgeColor({required bool darkPaper}) =>
     darkPaper ? const ui.Color(0xFF3A4150) : const ui.Color(0xFFD5DAE2);
 
 bool isDarkPaper(int argb) => ui.Color(argb).computeLuminance() < 0.35;
+
+ui.Color paperRuleColor(core.PaperSpecOut spec, {required bool infinite}) {
+  if (spec.pattern == core.PaperPattern.customPattern) return ui.Color(spec.lineColor);
+  final dark = isDarkPaper(spec.paperColor);
+  if (spec.pattern == core.PaperPattern.dotted) {
+    if (infinite) return dark ? const ui.Color(0xFF5D677B) : const ui.Color(0xFF9AA6B8);
+    return dark ? const ui.Color(0xFF535D70) : const ui.Color(0xFFB6C0CF);
+  }
+  if (infinite) return dark ? const ui.Color(0xFF424A5C) : const ui.Color(0xFFD5DCE6);
+  return dark ? const ui.Color(0xFF394050) : const ui.Color(0xFFE1E6EF);
+}
 
 ui.Color _fadeColor(ui.Color color, double scaleAlpha) {
   final a = (color.a * scaleAlpha).clamp(0.0, 1.0);
@@ -76,7 +88,7 @@ void paintPagePaper(
   final pxPerMm = pageWidthMm > 0 ? pageRect.width / pageWidthMm : pageRect.width / 210.0;
   final dark = isDarkPaper(spec.paperColor);
   final primaryRule = dark ? const ui.Color(0xFF424959) : const ui.Color(0xFFD6DCE6);
-  final subtleRule = dark ? const ui.Color(0xFF394050) : const ui.Color(0xFFE1E6EF);
+  final subtleRule = paperRuleColor(spec, infinite: false);
   final accentRule = dark ? const ui.Color(0xFFCF6679) : const ui.Color(0xFFE08B93);
 
   switch (spec.pattern) {
@@ -103,8 +115,8 @@ void paintPagePaper(
         pageRect,
         visible,
         stepPx: stepPx,
-        radiusPx: (0.65 * pxPerMm).clamp(0.6, 1.8),
-        color: dark ? const ui.Color(0xFF535D70) : const ui.Color(0xFFB6C0CF),
+        pxPerMm: pxPerMm,
+        color: subtleRule,
       );
     case core.PaperPattern.cornell:
       final headerPx = math.min(22.0 * pxPerMm, pageRect.height * 0.12);
@@ -185,15 +197,11 @@ void paintPagePaper(
             pageRect,
             visible,
             stepPx: stepPx,
-            radiusPx: (0.65 * pxPerMm).clamp(0.7, 2.0),
+            pxPerMm: pxPerMm,
+            minDiameter: 1.4,
             color: ruleColor,
           );
-        case core.PaperPattern.grid:
-        case core.PaperPattern.blank:
-        case core.PaperPattern.cornell:
-        case core.PaperPattern.music:
-        case core.PaperPattern.customPattern:
-        case core.PaperPattern.customImage:
+        default:
           _drawGridRules(canvas, pageRect, visible, stepPx: stepPx, color: ruleColor);
       }
       if (spec.marginEnabled) {
@@ -212,6 +220,8 @@ void paintPagePaper(
           }
         }
       }
+    default:
+      paintPageTemplate(canvas, pageRect, visible, spec.pattern, pxPerMm, dark);
   }
 
   canvas.restore();
@@ -276,7 +286,8 @@ void _drawDotGrid(
   ui.Rect pageRect,
   ui.Rect visible, {
   required double stepPx,
-  required double radiusPx,
+  required double pxPerMm,
+  double minDiameter = 1.2,
   required ui.Color color,
 }) {
   final vis = _stepVisibility(stepPx);
@@ -296,12 +307,13 @@ void _drawDotGrid(
     }
   }
   if (points.isEmpty) return;
-  final paint = ui.Paint()
-    ..color = _fadeColor(color, vis)
-    ..strokeCap = ui.StrokeCap.round
-    ..strokeWidth = (radiusPx * 2.0).clamp(1.2, 3.6);
-  canvas.drawPoints(ui.PointMode.points, points, paint);
+  canvas.drawPoints(ui.PointMode.points, points, _dotPaint(_fadeColor(color, vis), pxPerMm, minDiameter: minDiameter));
 }
+
+ui.Paint _dotPaint(ui.Color color, double pxPerMm, {double minDiameter = 1.2}) => ui.Paint()
+  ..color = color
+  ..strokeCap = ui.StrokeCap.round
+  ..strokeWidth = (1.3 * pxPerMm).clamp(minDiameter, 3.6);
 
 void paintInfinitePaper(
   ui.Canvas canvas,
@@ -322,13 +334,7 @@ void paintInfinitePaper(
   final phaseY = patternFrame.phaseYPx.toDouble();
   if (coarse <= 1.0 || fine <= 0.5) return;
 
-  final dark = isDarkPaper(spec.paperColor);
-  final baseColor = spec.pattern == core.PaperPattern.customPattern
-      ? ui.Color(spec.lineColor)
-      : (spec.pattern == core.PaperPattern.dotted
-            ? (dark ? const ui.Color(0xFF5D677B) : const ui.Color(0xFF9AA6B8))
-            : (dark ? const ui.Color(0xFF424A5C) : const ui.Color(0xFFD5DCE6)));
-
+  final baseColor = paperRuleColor(spec, infinite: true);
   final effectiveKind = spec.pattern == core.PaperPattern.customPattern
       ? spec.basePattern
       : spec.pattern;
@@ -343,7 +349,7 @@ void paintInfinitePaper(
       _paintInfiniteDots(
         canvas,
         viewport,
-        coarse,
+        spec.pattern == core.PaperPattern.customPattern ? spec.spacingMm : 8.0,
         fine,
         phaseX,
         phaseY,
@@ -356,6 +362,8 @@ void paintInfinitePaper(
     case core.PaperPattern.customImage:
       _paintInfiniteHorizontal(canvas, viewport, coarse, fine, phaseY, fineAlpha, baseColor);
       _paintInfiniteVertical(canvas, viewport, coarse, fine, phaseX, fineAlpha, baseColor);
+    default:
+      return;
   }
 }
 
@@ -373,7 +381,7 @@ void _paintInfiniteHorizontal(
     ..strokeWidth = 1.0;
   final finePaint = fineAlpha > 0.02
       ? (ui.Paint()
-          ..color = _fadeColor(baseColor, fineAlpha * 0.72)
+          ..color = _fadeColor(baseColor, fineAlpha)
           ..strokeWidth = 1.0)
       : null;
 
@@ -404,7 +412,7 @@ void _paintInfiniteVertical(
     ..strokeWidth = 1.0;
   final finePaint = fineAlpha > 0.02
       ? (ui.Paint()
-          ..color = _fadeColor(baseColor, fineAlpha * 0.72)
+          ..color = _fadeColor(baseColor, fineAlpha)
           ..strokeWidth = 1.0)
       : null;
 
@@ -424,7 +432,7 @@ void _paintInfiniteVertical(
 void _paintInfiniteDots(
   ui.Canvas canvas,
   ui.Size viewport,
-  double coarse,
+  double spacingMm,
   double fine,
   double phaseX,
   double phaseY,
@@ -433,8 +441,8 @@ void _paintInfiniteDots(
 ) {
   final coarsePts = <ui.Offset>[];
   final finePts = <ui.Offset>[];
-  final startX = -(phaseX / fine).floor();
-  final startY = -(phaseY / fine).floor();
+  final startX = -((phaseX + 2) / fine).floor();
+  final startY = -((phaseY + 2) / fine).floor();
 
   for (var iy = startY;; iy++) {
     final y = phaseY + iy * fine;
@@ -453,25 +461,12 @@ void _paintInfiniteDots(
     }
   }
 
+  final pxPerMm = fine / spacingMm;
   if (coarsePts.isNotEmpty) {
-    canvas.drawPoints(
-      ui.PointMode.points,
-      coarsePts,
-      ui.Paint()
-        ..color = baseColor
-        ..strokeCap = ui.StrokeCap.round
-        ..strokeWidth = 2.2,
-    );
+    canvas.drawPoints(ui.PointMode.points, coarsePts, _dotPaint(baseColor, pxPerMm * 4));
   }
   if (finePts.isNotEmpty) {
-    canvas.drawPoints(
-      ui.PointMode.points,
-      finePts,
-      ui.Paint()
-        ..color = _fadeColor(baseColor, fineAlpha)
-        ..strokeCap = ui.StrokeCap.round
-        ..strokeWidth = 1.6,
-    );
+    canvas.drawPoints(ui.PointMode.points, finePts, _dotPaint(_fadeColor(baseColor, fineAlpha), pxPerMm));
   }
 }
 
@@ -550,13 +545,14 @@ class _PaperPreviewPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     if (infinite) {
+      final spacing = spec.pattern == core.PaperPattern.customPattern ? spec.spacingMm : 8.0;
       paintInfinitePaper(
         canvas,
         size,
         spec,
-        const InfinitePatternFrame(
-          coarseSpacingPx: 32,
-          fineSpacingPx: 8,
+        InfinitePatternFrame(
+          coarseSpacingPx: spacing * 4,
+          fineSpacingPx: spacing,
           fineAlpha: 0.35,
           phaseXPx: 8,
           phaseYPx: 8,
@@ -564,14 +560,18 @@ class _PaperPreviewPainter extends CustomPainter {
       );
       return;
     }
+    final scale = (pageWidthMm * (spec.pattern == core.PaperPattern.music ? 2.3 : 1.0) / size.width).clamp(1.0, 4.0);
+    canvas.save();
+    canvas.scale(1 / scale);
     paintPagePaper(
       canvas,
-      Offset.zero & size,
+      Offset.zero & (size * scale),
       spec,
       pageWidthMm: pageWidthMm,
       pageHeightMm: pageHeightMm,
       backgroundImage: backgroundImage,
     );
+    canvas.restore();
   }
 
   @override

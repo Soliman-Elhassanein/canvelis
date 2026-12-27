@@ -4,11 +4,13 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/tool_controls.dart';
+import 'package:canvelis/screens/desktop_window.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
+import 'package:canvelis/theme/endless_sheet.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -80,19 +82,77 @@ void main() {
 
   const compact = DeviceSettings(compact: true, penPopupShown: true, seenHints: quietHints);
 
+  testWidgets('the canvas header uses the app logo and keeps Back on the mark', (tester) async {
+    var backs = 0;
+    await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints), onBack: () => backs++);
+    final logo = find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(EndlessSheet));
+    expect(logo, findsOneWidget);
+    await tester.tap(logo);
+    await tester.pump();
+    expect(backs, 1);
+  });
+
+  testWidgets('Desktop window actions share the header and return the native bar on exit', (tester) async {
+    const channel = MethodChannel('canvelis/window');
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = desktop;
+    addTearDown(tester.view.reset);
+    core.newCanvas();
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: DesktopWindow.wrap(
+      const CanvasScreen(inkLayer: false, settings: DeviceSettings(
+        defaultToolPosition: ToolPosition.top, penPopupShown: true, seenHints: quietHints)),
+    )));
+    await tester.pump();
+    expect(calls.where((call) => call.method == 'integrate').single.arguments, isTrue);
+    final buttons = find.byType(DesktopWindowButtons);
+    expect(tester.getRect(buttons).overlaps(tester.getRect(find.byType(CanvasDock))), isFalse);
+    await tester.tap(find.byTooltip('Minimize'));
+    await tester.tap(find.byTooltip('Maximize'));
+    await messenger.handlePlatformMessage(channel.name,
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('maximized', true)), (_) {});
+    await tester.pump();
+    await tester.tap(find.byTooltip('Restore'));
+    await tester.dragFrom(const Offset(340, 30), const Offset(60, 0));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.byTooltip('Close window'));
+    expect(calls.map((call) => call.method), containsAllInOrder(['minimize', 'maximize', 'maximize', 'move', 'close']));
+    tester.view.physicalSize = const Size(375, 812);
+    await tester.pump();
+    expect(find.byTooltip('Close window').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: DesktopWindow.wrap(
+      Scaffold(appBar: AppBar(actions: const [DesktopWindowButtons()])),
+    )));
+    await tester.pump();
+    expect(calls.where((call) => call.method == 'integrate'), hasLength(1));
+    expect(find.byTooltip('Restore'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(calls.last.method, 'integrate');
+    expect(calls.last.arguments, isFalse);
+  }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.windows}));
+
   testWidgets('compact targets stay reachable along every edge at both scale limits', (tester) async {
     for (final side in ToolPosition.values) {
-      for (final scale in [minUiScale, 1.0, maxUiScale]) {
-        await open(tester, const Size(375, 812), compact.copyWith(defaultToolPosition: side),
+      for (final (width, scale) in [
+        for (final width in [375.0, 820.0, 1280.0]) (width, minUiScale),
+        for (final scale in [.75, 1.0, maxUiScale]) (375.0, scale),
+      ]) {
+        await open(tester, Size(width, 812), compact.copyWith(defaultToolPosition: side),
             direction: TextDirection.rtl, uiScale: scale);
-        for (final label in ['Tools, Pen', 'Eraser', 'Undo', 'Redo', 'Full layout']) {
+        for (final label in ['Tools, Pen', 'Eraser', 'Undo', 'Redo', 'Expand toolbar']) {
           final target = find.byTooltip(label);
           final box = tester.renderObject<RenderBox>(target);
           final rect = Rect.fromPoints(box.localToGlobal(Offset.zero), box.localToGlobal(box.size.bottomRight(Offset.zero)));
           expect(rect.shortestSide, greaterThanOrEqualTo(43.999));
-          expect(rect.intersect(const Rect.fromLTWH(0, 0, 375, 812)), rect);
+          expect(rect.intersect(Rect.fromLTWH(0, 0, width, 812)), rect);
         }
-        await tester.tap(find.byTooltip('Full layout'));
+        await tester.tap(find.byTooltip('Expand toolbar'));
         await tester.pump();
         expect(find.byType(CanvasDock), findsOneWidget);
       }
@@ -135,7 +195,7 @@ void main() {
         zoomGaugePosition: ZoomGaugePosition.off), pages: true);
     for (final (name, target) in [
       ('Map', find.byKey(const ValueKey('minimap-expand'))),
-      ('Zoom gauge', find.byKey(const ValueKey('gauge-add-flag'))),
+      ('Zoom gauge', find.byKey(const ValueKey('gauge-menu'))),
       ('Pages', find.text('Pages')),
       ('Bookmarks', find.text('Bookmarks')),
       ('Settings', find.text('Layout')),
@@ -157,7 +217,7 @@ void main() {
   });
 
   testWidgets('compact style and tool choices fit beside a side dock', (tester) async {
-    for (final scale in [maxUiScale, minUiScale]) {
+    for (final scale in [maxUiScale, .75, minUiScale]) {
       await open(tester, const Size(375, 812), compact.copyWith(defaultToolPosition: ToolPosition.right), uiScale: scale);
       await tester.tap(find.byTooltip(RegExp('^Color and width')));
       await tester.pump();
@@ -181,7 +241,7 @@ void main() {
       await tester.pump();
       final vertical = side == ToolPosition.left || side == ToolPosition.right;
       final first = tester.getCenter(find.byTooltip('Tools, Pen'));
-      final last = tester.getCenter(find.byTooltip('Full layout'));
+      final last = tester.getCenter(find.byTooltip('Expand toolbar'));
       final axis = vertical ? const Offset(0, 40) : const Offset(40, 0);
       final gesture = await tester.startGesture(first - axis, kind: PointerDeviceKind.stylus);
       await tester.pump();
@@ -246,14 +306,14 @@ void main() {
     }
     await press(find.byKey(const ValueKey('add-color')));
     expect(find.byTooltip('Pick from canvas'), findsOneWidget);
-    await press(find.byTooltip('Full layout'));
+    await press(find.byTooltip('Expand toolbar'));
     expect(saved.layout, CanvasLayout.hideHeader);
     expect(find.byTooltip('Back'), findsOneWidget);
     expect(find.byTooltip('More'), findsOneWidget);
   });
 
   testWidgets('compact map, gauge and tool menu share the active panel slot', (tester) async {
-    await open(tester, const Size(375, 812), compact.copyWith(defaultToolPosition: ToolPosition.left),
+    await open(tester, const Size(375, 812), compact.copyWith(defaultToolPosition: ToolPosition.left, embedsOverTools: true),
         uiScale: maxUiScale, direction: TextDirection.rtl);
     Future<void> tap(Finder target) async {
       await tester.ensureVisible(target);
@@ -271,7 +331,7 @@ void main() {
     await tap(find.byKey(const ValueKey('minimap-expand')));
     await tap(tools);
     await tap(find.text('Settings'));
-    await tap(find.byTooltip('Full layout'));
+    await tap(find.byTooltip('Expand toolbar'));
     expect(find.byType(CanvasDock), findsOneWidget);
     expect(find.byKey(const ValueKey('minimap-expanded-card')), findsNothing);
   });
@@ -286,18 +346,18 @@ void main() {
       final bounds = fixed.map(tester.getRect).toList();
       for (final rect in bounds) {
         expect(rect.intersect(dock), rect);
-        expect(rect.size, const Size.square(48));
+        expect(rect.size, const Size.square(44));
       }
       final first = tester.getCenter(find.byTooltip('Pen')).dx;
       for (final (i, name) in order.indexed) {
-        expect(tester.getCenter(find.byTooltip(name)).dx, first + 52 * i);
+        expect(tester.getCenter(find.byTooltip(name)).dx, first + 44 * i);
       }
       for (final name in order) {
         final tip = find.byTooltip(name);
         await tester.ensureVisible(tip);
         await tester.pumpAndSettle();
         final r = tester.getRect(tip);
-        expect(r.size, const Size.square(52), reason: '$name at $size');
+        expect(r.size, const Size.square(44), reason: '$name at $size');
         expect(r.intersect(dock), r);
         expect(r.right, lessThanOrEqualTo(bounds.first.left - 10));
         expect(tip.hitTestable(), findsOneWidget);
@@ -305,7 +365,7 @@ void main() {
       }
       expect(find.descendant(of: find.byType(CanvasDock), matching: find.byWidgetPredicate(
           (w) => w is DecoratedBox && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).gradient != null)),
-          size.width >= 550 ? findsNothing : findsOneWidget);
+          size.width >= CanvasDock.length + 16 ? findsNothing : findsOneWidget);
     }
   });
 
@@ -332,9 +392,9 @@ void main() {
         seenHints: quietHints,
       ));
 
-      final header = tester.getRect(find.byType(CanvasTopBar));
+      final header = tester.getRect(find.byKey(const ValueKey('inspector-button')));
       final dock = tester.getRect(find.byType(CanvasDock));
-      expect(dock.top, size == phone ? header.bottom + 8 : header.top, reason: '$size');
+      expect(dock.top, size == desktop ? header.top : header.bottom + 8, reason: '$size');
       expect(find.byTooltip('Pen').hitTestable(), findsOneWidget, reason: '$size');
 
       await tester.tap(find.byTooltip('More'));
@@ -431,7 +491,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('shortcuts and tapping a clipped tip reveal the full tool', (tester) async {
-    await open(tester, phone, docked(ToolPosition.bottom));
+    await open(tester, const Size(335, 740), docked(ToolPosition.bottom));
     final right = tester.getTopLeft(find.byTooltip('Undo')).dx - 10;
     final eraser = find.byTooltip('Eraser');
     expect(tester.getRect(eraser).right, greaterThan(right));
@@ -443,7 +503,7 @@ void main() {
     expect(tester.getRect(find.byTooltip('Text')).right, right);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
     await tester.pumpAndSettle();
-    expect(tester.getRect(find.byTooltip('Pen')).left, dockRect(tester).left + 8);
+    expect(tester.getRect(find.byTooltip('Pen')).left, dockRect(tester).left + 6);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   ({Rect title, Rect options}) header(WidgetTester tester) {
@@ -481,8 +541,8 @@ void main() {
     for (final (size, title, fits) in const [
       (Size(1280, 800), 'Untitled canvas 3', true),
       (Size(1280, 800), 'A much longer canvas title that needs far more room than most', false),
-      (Size(1012, 500), 'Untitled canvas 3', true),
-      (Size(952, 1180), 'Notes', true),
+      (Size(1012, 500), 'Untitled canvas 3', false),
+      (Size(952, 1180), 'Notes', false),
       (Size(820, 1180), 'Untitled canvas 3', false),
       (Size(375, 812), 'Notes', false),
     ]) {
@@ -515,7 +575,7 @@ void main() {
       final dock = dockRect(tester);
       expect(dock.longestSide, CanvasDock.length * 1.25, reason: '$position');
       if (position == ToolPosition.top) {
-        expect(dock.topCenter, Offset(size.width / 2, header(tester).title.top));
+        expect(dock.topCenter, Offset(size.width / 2, header(tester).title.bottom + 8 * 1.25));
       } else {
         expect(dock.center.dy, size.height / 2, reason: '$position');
       }
@@ -539,6 +599,32 @@ void main() {
     }
   });
 
+  testWidgets('toggling the minimap keeps the zoom gauge in place', (tester) async {
+    final gauge = find.byKey(const ValueKey('depth-gauge'));
+    final toggle = find.byKey(const ValueKey('gauge-minimap-handle'));
+    final map = find.byKey(const ValueKey('minimap-card'));
+    for (final size in placeSizes) {
+      for (final left in [true, false]) {
+        final side = left ? ZoomGaugePosition.left : ZoomGaugePosition.right;
+        for (final corner in left ? [MinimapPosition.topLeft, MinimapPosition.bottomLeft]
+            : [MinimapPosition.topRight, MinimapPosition.bottomRight]) {
+          final settings = docked(ToolPosition.bottom, gauge: side, minimap: corner);
+          await open(tester, size, settings.copyWith(floatingPaletteVisible: false));
+          final initial = tester.getRect(gauge);
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          expect(map, findsNothing);
+          expect(tester.getRect(gauge), initial, reason: '$size $corner');
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          expect(tester.getRect(gauge), initial);
+          expect(tester.getRect(map).overlaps(initial), isFalse, reason: '$size $corner');
+          expect(tester.getRect(map).overlaps(dockRect(tester)), isFalse);
+        }
+      }
+    }
+  });
+
   testWidgets('the chrome keeps clear of the toolbar on every side and uses the room a shared title row frees',
       (tester) async {
     for (final size in placeSizes) {
@@ -550,13 +636,23 @@ void main() {
           final row = header(tester);
           final map = tester.getRect(find.byKey(const ValueKey('minimap-card')));
           expect(map.overlaps(dock), isFalse, reason: why);
+          if (position == ToolPosition.bottom && corner == MinimapPosition.bottomRight) {
+            expect(dock.height, 48, reason: why);
+            if (size == const Size(900, 500)) {
+              final rail = tester.getRect(find.byKey(const ValueKey('depth-gauge')));
+              expect(map.right, lessThan(rail.left), reason: why);
+              expect(map.bottom, lessThan(dock.top), reason: why);
+            } else {
+              expect(size.height - map.bottom, size.width >= 900 ? size.width - map.right : greaterThan(48), reason: why);
+            }
+          }
           expect(map.overlaps(row.title) || map.overlaps(row.options), isFalse, reason: why);
           final gauge = find.byKey(const ValueKey('depth-gauge'));
           if (gauge.evaluate().isNotEmpty) {
             expect(tester.getRect(gauge).overlaps(dock), isFalse, reason: why);
           }
           if (position == ToolPosition.top && corner == MinimapPosition.topLeft) {
-            expect(map.top, dock.top + 70, reason: why);
+            expect(map.top, dock.bottom + 10, reason: why);
           }
         }
       }
@@ -587,10 +683,11 @@ void main() {
     }
   });
 
-  Color? circle(WidgetTester tester, String key) {
+  Color? toolFill(WidgetTester tester, String key) {
     final box = tester
         .widget<AnimatedContainer>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(AnimatedContainer)))
         .decoration! as BoxDecoration;
+    expect(box.borderRadius, BorderRadius.circular(11));
     return box.color!.a == 0 ? null : box.color;
   }
 
@@ -601,8 +698,8 @@ void main() {
     await tester.tap(find.byTooltip('Hand'));
     await tester.pump();
     expect(core.canUndo(), isTrue);
-    expect(circle(tester, 'dock-tip-draw'), isNull);
-    expect(circle(tester, 'dock-tip-hand'), isNotNull);
+    expect(toolFill(tester, 'dock-tip-draw'), isNull);
+    expect(toolFill(tester, 'dock-tip-hand'), isNotNull);
     await pen.up();
     await tester.pump();
 
@@ -621,25 +718,26 @@ void main() {
     await tester.pump();
     expect(core.navigationRevision(), camera);
     expect(core.canUndo(), isFalse);
-    expect(circle(tester, 'dock-tip-hand'), isNull);
+    expect(toolFill(tester, 'dock-tip-hand'), isNull);
   });
 
-  testWidgets('only the tool in use sits on a circle, and the pen circle shows the current pen color', (tester) async {
+  testWidgets('only the active tool gets a rounded highlight and changing ink preserves it', (tester) async {
     await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
-    expect(circle(tester, 'dock-tip-draw'), Color(DrawingPresets.darkInk));
+    expect(toolFill(tester, 'dock-tip-draw'), BrandTokens.light.selected);
     for (final other in ['dock-tip-highlight', 'dock-tip-erase', 'dock-tip-select', 'dock-tip-hand']) {
-      expect(circle(tester, other), isNull, reason: '$other is not in use');
+      expect(toolFill(tester, other), isNull, reason: '$other is not in use');
     }
     await tester.tap(find.byTooltip('Pen'));
     await tester.pump();
     await tester.tap(find.byTooltip('Blue'));
     await tester.pump();
-    expect(circle(tester, 'dock-tip-draw'), const Color(0xFF1E64E8));
+    expect(toolFill(tester, 'dock-tip-draw'), BrandTokens.light.selected);
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).pen.$1, 0xFF1E64E8);
 
     await tester.tap(find.byTooltip('Highlighter'));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(circle(tester, 'dock-tip-draw'), isNull, reason: 'the pen circle goes when the pen is not in use');
-    expect(circle(tester, 'dock-tip-highlight'), Color(DrawingPresets.yellow));
+    expect(toolFill(tester, 'dock-tip-draw'), isNull, reason: 'the pen highlight goes when the pen is not in use');
+    expect(toolFill(tester, 'dock-tip-highlight'), BrandTokens.light.selected);
   });
 
   testWidgets('one Eraser holds both modes; tapping it again picks one and it is remembered', (tester) async {
@@ -657,7 +755,8 @@ void main() {
     expect(find.text('Erase whole stroke'), findsNothing);
     expect(find.bySemanticsLabel('Erase part'), findsOneWidget);
     final whole = find.bySemanticsLabel('Erase stroke');
-    expect(tester.getSize(whole).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(whole), const Size(103, 32));
+    expect(whole.hitTestable(), findsOneWidget);
     await tester.tap(whole);
     await tester.pump();
     expect(find.byType(EraserModePopover), findsNothing);

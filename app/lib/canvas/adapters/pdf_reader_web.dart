@@ -20,3 +20,4 @@ Future<List<List<PdfMark>>> readPdfMarks(String path, List<int> pages, {bool pat
     _missing();
 Future<void> changePdf(String path, List<PdfChange> changes) async => _missing();
 Future<void> savePdf(String path, List<PdfChange> changes) async => _missing();
+Stream<String> libraryPdfPages(String path) => _missing();

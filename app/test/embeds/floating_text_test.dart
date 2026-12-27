@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/embed_access.dart' show command;
 import '../support/floating_embeds.dart' show settings;
+import '../support/pills.dart';
 import '../support/pump.dart';
 import '../support/text_boxes.dart';
 
@@ -51,7 +52,7 @@ void main() {
     expect(tester.getRect(body).left, closeTo(start.left + 1, .01));
     expect(tester.getRect(body).width, closeTo(start.width + 1, .01));
     await key(tester, LogicalKeyboardKey.enter);
-    await tester.tap(find.byTooltip('Minimize'));
+    await pillAction(tester, id, 'Minimize to Embeds');
     await frames(tester);
     expect(body, findsNothing);
     await tester.tap(find.byTooltip('Restore ${listedText!.name}'));
@@ -85,14 +86,13 @@ void main() {
     await frames(tester);
     expect(listedText!.floating, isTrue);
     await key(tester, LogicalKeyboardKey.escape);
-    final title = find.byKey(ValueKey('embed-title-$id'));
+    final title = pillOf(id);
     final start = tester.getCenter(title);
     const by = Offset(32, 45);
     await press(tester, start, to: start + by);
     expect(tester.getCenter(title), start + by);
-    await tester.tapAt(start + by);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tapAt(start + by);
+    await openPill(tester, id);
+    await tester.tap(find.byKey(ValueKey('embed-title-$id')));
     await tester.pump();
     await tester.enterText(find.byKey(const ValueKey('embed-name-field')), 'Plan');
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -114,14 +114,14 @@ void main() {
       core.selectEmbeds(ids: [id]);
       coreChanged(tester);
       await frames(tester);
-      await tester.tap(find.byTooltip('Float on screen'));
+      await pillAction(tester, id, 'Float on screen');
       await frames(tester);
       final body = find.byKey(ValueKey('floating-picture-$id'));
       expect(body, findsOneWidget);
       expect(listedText!.floating, isTrue);
       expect(core.textEmbed(id: id)!.background, isNull);
       await keep(tester, 'floating-$width');
-      await tester.tap(find.byTooltip('Text background'));
+      await pillAction(tester, id, 'Text background');
       await frames(tester);
       await keep(tester, 'dark-dots-$width');
       await tester.tap(find.byTooltip('Dark'));
@@ -135,10 +135,8 @@ void main() {
       expect(listedText!.floating, isTrue);
       expect(core.textEmbed(id: id)!.text, 'After the rain');
       expect(core.textEmbed(id: id)!.background, fill);
-      final grip = find.byKey(ValueKey('floating-grip-$id'));
-      await press(tester, tester.getCenter(grip), times: 2);
       final shown = tester.getRect(body);
-      await tester.tap(find.byTooltip('Pin to canvas'));
+      await pillAction(tester, id, 'Pin to canvas');
       await frames(tester);
       expect(onlyText(tester).pictureRect, rectMoreOrLessEquals(shown, epsilon: .01));
       expect(core.textEmbed(id: id)!.background, fill);

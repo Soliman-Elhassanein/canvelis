@@ -21,6 +21,7 @@ use crate::stroke::Mesh;
 
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct FrameRead {
+    pub(crate) replay: Option<u64>,
     events: Vec<SceneEvent>,
     presentation_history_epoch: u64,
     document: Arc<DocumentSnapshot>,
@@ -33,6 +34,7 @@ impl FrameRead {
         #[cfg(test)]
         assert_published(session);
         Self {
+            replay: None,
             events: session.take_scene_events(),
             presentation_history_epoch: crate::api::presentation_history_epoch(),
             document: session.live_snapshot(),
@@ -243,7 +245,11 @@ fn pinned_frames(
             _ => false,
         };
         EmbedFrame {
-            id: embed.id, name: embed.name.clone(), asset_id: embed.content.asset_id().unwrap_or(0), text_stamp: embed.content.text().map_or(0, |text| text.stamp), kind: embed.content.kind(), damaged: embed.damaged, selected,
+            sound: match embed.content {
+                canvas_model::embed::EmbedContent::Sound { key, samples } => Some((key, samples)),
+                _ => None,
+            },
+            id: embed.id, name: embed.name.clone(), asset_id: embed.content.asset_id().unwrap_or(0), text_stamp: embed.content.text().map_or_else(|| embed.content.page().map_or(0, |page| page.stamp), |text| text.stamp), kind: embed.content.kind(), damaged: embed.damaged, selected,
             page_width: match embed.place { EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. } => window },
             rect: rect.map(|v| v.clamp(-1e30, 1e30)).to_vec(),
             full_length: matches!(&embed.content, canvas_model::embed::EmbedContent::Pdf(pdf) if pdf.window_size.is_some()),
@@ -257,7 +263,12 @@ fn pinned_frames(
 fn floating_frames(document: &DocumentSnapshot) -> Vec<FloatingEmbedOut> {
     document.floating_embeds.iter().filter_map(|e| {
         let EmbedPlace::Floating { rect, window, state } = e.place else { return None; };
-        Some(FloatingEmbedOut { id: e.id, asset_id: e.content.asset_id().unwrap_or(0), kind: e.content.kind(), name: e.name.clone(), page_width: window, rect: rect.to_vec(), state, damaged: e.damaged })
+        let text_stamp = match &e.content {
+            canvas_model::embed::EmbedContent::Text(text) => text.stamp,
+            canvas_model::embed::EmbedContent::Page(page) => page.stamp,
+            _ => 0,
+        };
+        Some(FloatingEmbedOut { id: e.id, asset_id: e.content.asset_id().unwrap_or(0), kind: e.content.kind(), name: e.name.clone(), text_stamp, page_width: window, rect: rect.to_vec(), state, damaged: e.damaged })
     }).collect()
 }
 
@@ -302,6 +313,7 @@ type Producer = crate::lock_hooks::Paused<MeshProducer>;
 
 #[derive(Default)]
 pub(crate) struct Frames {
+    pub(crate) replay: crate::replay::Replay,
     #[cfg(test)]
     planned_tiles: usize,
     scheduler: Scheduler<Producer>,
@@ -334,6 +346,12 @@ impl Frames {
         #[cfg(feature = "lock-hooks")]
         let producer = crate::lock_hooks::Paused::new(producer);
         Self { scheduler: Scheduler::new(producer), ..Self::default() }
+    }
+
+    pub(crate) fn clear_replay(&mut self) {
+        self.replay = Default::default();
+        self.scheduler.hide_replay(Default::default());
+        self.planned = Default::default();
     }
 
     pub(crate) fn cached_mesh_bytes(&self) -> (usize, usize) {
@@ -454,6 +472,10 @@ impl Frames {
             self.planned = Default::default();
             self.scheduler.history_stepped();
         }
+        if let Some(hidden) = self.replay.update(read.replay, &read.document, &read.interaction) {
+            self.scheduler.hide_replay(hidden);
+            self.planned = Default::default();
+        }
         let lift = read.interaction.drag.as_ref().map(|drag| (drag.id, drag.stretch));
         let reuse = self.planned.as_ptr() == Arc::as_ptr(&read.document) && self.lift == lift
             && self.shown_view.as_ref().is_some_and(|(camera, size)| camera == &read.view.camera && *size == read.view.viewport);
@@ -466,6 +488,7 @@ impl Frames {
         #[cfg(test)]
         { self.planned_tiles += plan.scenes.iter().map(|s| s.tiles.len()).sum::<usize>(); }
         let mut frame = self.compose(&read, frame_interval_us, &mut plan, reuse);
+        frame.replay = self.replay.visible(&plan.scenes, read.view.viewport);
         self.layout = plan.scenes;
         let partial = held.is_some() && held == self.list;
         self.list = Some(NEXT.fetch_add(1, Ordering::Relaxed));
@@ -543,6 +566,7 @@ impl Frames {
                 self.active_stroke_frame(live, &view.camera, width, height, frame_interval_us);
             let selection = self.selection_out(read);
             return FrameOut {
+                replay: None,
                 tile_list: None,
                 tiles_changed_only: false,
                 changed,
@@ -670,6 +694,7 @@ impl Frames {
 
         let selection = self.selection_out(read);
         FrameOut {
+            replay: None,
             tile_list: None,
             tiles_changed_only: false,
             changed,
@@ -894,6 +919,50 @@ mod tests {
     fn next(canvas: &mut Canvas, held: Option<u64>) -> FrameOut {
         let read = FrameRead::for_frame(&mut canvas.session, W, H);
         canvas.frames.frame(read, 8_333, held)
+    }
+
+    #[test]
+    fn replay_hides_only_linked_ink_and_keeps_tiles_across_ticks() {
+        let mut canvas = endless();
+        draw_line(&mut canvas, 1, 100., 100., 200., 100.);
+        let clock = Arc::new(canvas_editor::Recording::new(17));
+        canvas.recording = Some(clock.clone());
+        for i in 0..65 {
+            clock.update(i * 100);
+            draw_line(&mut canvas, i + 2, 100., 100., 200., 100.);
+        }
+        clock.stop(6500);
+        let initial = next(&mut canvas, None);
+        let mut read = FrameRead::for_frame(&mut canvas.session, W, H);
+        read.replay = Some(17);
+        let shown = canvas.frames.frame(read.clone(), 8333, None);
+        assert_eq!(shown.replay.as_ref().unwrap().len(), 2);
+        let paths = canvas.frames.replay.paths(0, None);
+        assert_eq!(paths.len(), 63);
+        assert_eq!(paths[1].start, 100);
+        assert!(paths[0].points.len() > 2);
+        let contours = |f: &FrameOut| f.tiles[0].changed_mesh.as_ref().unwrap().outline_counts.len();
+        assert!(contours(&shown) < contours(&initial));
+        let tick = canvas.frames.frame(read.clone(), 8333, shown.tile_list);
+        assert!(tick.tiles_changed_only && tick.tiles.is_empty());
+        read.interaction.hidden = vec![(0, 1)].into();
+        read.interaction.selection_box = Some([100., 100., 200., 105.]);
+        read.interaction.selection = read.interaction.hidden.clone();
+        read.interaction.drag = Some(canvas_model::interaction::DragState {
+            id: 1, pivot: [100., 200.], scale: 1., angle: 0., moved: [15., 5.], stretch: None,
+        });
+        let drag = canvas.frames.frame(read, 8333, None);
+        assert!(drag.selection.unwrap().mesh.is_some());
+        assert_eq!(canvas.frames.replay.paths(0, None)[0].start, 100);
+        let restored = next(&mut canvas, None);
+        assert!(restored.replay.is_none());
+        assert_eq!(contours(&initial), contours(&restored));
+        let mut read = FrameRead::for_frame(&mut canvas.session, W, H);
+        read.replay = Some(17);
+        canvas.frames.frame(read, 8333, None);
+        canvas.frames.clear_replay();
+        assert!(canvas.frames.replay.paths(0, None).is_empty());
+        assert_eq!(contours(&initial), contours(&next(&mut canvas, None)));
     }
 
     #[test]

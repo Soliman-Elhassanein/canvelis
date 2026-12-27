@@ -21,15 +21,12 @@ void main() {
         await tester.tapAt(shown.center);
         await tester.tapAt(shown.center);
         await tester.pump();
-        await tester.tap(find.byTooltip('Close (stays in Embeds)'));
-        await tester.pump();
+        await tester.tap(find.byTooltip('Embeds'));
+        await tester.pumpAndSettle();
+        final name = core.listEmbeds().first.name;
+        await tester.tap(find.byTooltip('Close $name'));
+        await tester.pumpAndSettle();
         expect(find.byKey(ValueKey('floating-picture-$second')), findsNothing);
-        await tester.tap(find.byTooltip('More options'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 250));
-        await tester.tap(find.text('Embeds').last);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 250));
 
         final firstRow = find.byKey(ValueKey('embed-list-row-$first'));
         final secondRow = find.byKey(ValueKey('embed-list-row-$second'));
@@ -44,7 +41,6 @@ void main() {
           ),
           findsOneWidget,
         );
-        final name = core.listEmbeds().first.name;
         await tester.tap(
           find.descendant(
             of: secondRow,

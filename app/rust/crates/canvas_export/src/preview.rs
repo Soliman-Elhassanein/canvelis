@@ -1,7 +1,7 @@
 use canvas_format::{DocumentClass, DocumentStroke, DocumentTile, ParsedDocument};
 use canvas_model::asset::ImageAsset;
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
-use canvas_model::embed::{pinned_rects, Embed, EmbedPlace, TextEmbed};
+use canvas_model::embed::{pinned_rects, Embed, EmbedPlace, TextEmbed, TypedPageEmbed};
 use canvas_model::order::OrderKey;
 use canvas_model::paper::{CoverKind, PaperSpec, SpaceKind, PX_PER_MM};
 use canvas_model::stroke::BrushKind;
@@ -47,6 +47,9 @@ pub struct PreviewEmbed {
     pub bottom: f64,
     pub image: Option<u32>,
     pub text: Option<TextEmbed>,
+    pub page: Option<TypedPageEmbed>,
+    pub sound: Option<(String, u64)>,
+    pub page_images: Vec<(u32, u32)>,
     pub page_width: f64,
     pub ink_from: u32,
 }
@@ -110,7 +113,11 @@ fn preview_embeds(
             (x < w && y < h && right > 0.0 && bottom > 0.0
                 && right.is_finite() && bottom.is_finite()).then_some((embed, PreviewEmbed {
                 left: x / w, top: y / h, right: right / w, bottom: bottom / h, image: None,
-                text: embed.content.text().cloned(), page_width: window,
+                text: embed.content.text().cloned(),
+                page: embed.content.page().cloned(),
+                sound: embed.sound_label(),
+                page_images: Vec::new(),
+                page_width: window,
                 ink_from: stroke_orders.partition_point(|&order| order < &embed.order) as u32,
             }))
         }).collect();
@@ -120,19 +127,32 @@ fn preview_embeds(
     let mut accept_new_assets = true;
     for (embed, preview) in visible.iter_mut().rev() {
         if embed.damaged { continue; }
-        let Some(asset_id) = embed.content.asset_id() else { continue; };
-        if let Some(i) = image_ids.iter().position(|id| *id == asset_id) {
-            preview.image = Some(i as u32);
-        } else if accept_new_assets && images.len() < MAX_IMAGES {
-            let Some(asset) = assets.iter().find(|a| a.id == asset_id) else { continue; };
-            if asset.bytes.len() > MAX_BYTES - used_bytes {
-                accept_new_assets = false;
-                continue;
+        let mut take_asset = |asset_id: u32| -> Option<u32> {
+            if let Some(i) = image_ids.iter().position(|id| *id == asset_id) {
+                return Some(i as u32);
             }
-            preview.image = Some(images.len() as u32);
-            used_bytes += asset.bytes.len();
-            image_ids.push(asset_id);
-            images.push(asset.bytes.to_vec());
+            if accept_new_assets && images.len() < MAX_IMAGES {
+                let asset = assets.iter().find(|a| a.id == asset_id)?;
+                if asset.bytes.len() > MAX_BYTES - used_bytes {
+                    accept_new_assets = false;
+                    return None;
+                }
+                let idx = images.len() as u32;
+                used_bytes += asset.bytes.len();
+                image_ids.push(asset_id);
+                images.push(asset.bytes.to_vec());
+                return Some(idx);
+            }
+            None
+        };
+        if let Some(asset_id) = embed.content.asset_id() {
+            preview.image = take_asset(asset_id);
+        } else if let Some(page) = embed.content.page() {
+            for &asset_id in &page.images {
+                if let Some(idx) = take_asset(asset_id) {
+                    preview.page_images.push((asset_id, idx));
+                }
+            }
         }
     }
     (visible.into_iter().map(|(_, preview)| preview).collect(), images)
@@ -347,6 +367,7 @@ mod tests {
         let style = StrokeStyle { dash: Some(Default::default()), ..StrokeStyle::DEFAULT_PEN };
         let points = |group| [0., if group == 0 { 60. } else { 196_608. }].map(|x| Point { x, y: 0., width: 1. });
         let strokes = (0..8).map(|group| DocumentStroke {
+            time: None,
             style, group, offset: [0.; 2], drawn_zoom: 1., points: points(group).into(),
         }).collect();
         let tiles = [DocumentTile { origin: Default::default(), order: Default::default(), strokes }];
@@ -415,5 +436,29 @@ mod tests {
         let (rects, images) = preview_embeds(&embeds[..3], &assets, &Camera::default(), [REF_WIDTH, REF_HEIGHT], &[]);
         assert_eq!(images.iter().map(Vec::len).sum::<usize>(), 32 * 1024 * 1024);
         assert_eq!(rects.iter().map(|r| r.image).collect::<Vec<_>>(), [None, Some(1), Some(0)]);
+    }
+
+    #[test]
+    fn preview_collects_inline_typed_page_images() {
+        let png = include_bytes!("../../../../test/fixtures/embeds/clean/opaque.png");
+        let page = Embed {
+            id: 4,
+            name: "Notes".into(),
+            content: canvas_model::embed::EmbedContent::Page(std::sync::Arc::new(TypedPageEmbed::new(
+                "![p](asset:9)".into(), vec![9], Some([210.0, 297.0]),
+            ))),
+            place: EmbedPlace::Pinned {
+                origin: CanvasPos::default(),
+                size: [400.0, 500.0],
+                window: 400.0,
+            },
+            order: OrderKey::default(),
+            damaged: false,
+        };
+        let (rects, images) = preview_embeds(&[page], &[preview_asset(9, png.as_slice().into())], &Camera::default(), [REF_WIDTH, REF_HEIGHT], &[]);
+        assert_eq!(rects.len(), 1);
+        assert_eq!(rects[0].page_images, vec![(9, 0)]);
+        assert_eq!(rects[0].page.as_ref().unwrap().paper_mm, Some([210.0, 297.0]));
+        assert_eq!(images, vec![png.to_vec()]);
     }
 }

@@ -5,37 +5,36 @@ import 'package:canvelis/embeds/pdf_search_bar.dart';
 import 'package:canvelis/embeds/pinned_embeds.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/theme/app_scale.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/pdf_windows.dart';
+import '../../support/pills.dart';
 import '../../support/pump.dart';
 
 void main() {
   setUpPdfWindows();
 
-  testWidgets('a pinned panel keeps its width and Done stays available on a tiny page', (tester) async {
+  testWidgets('a pinned panel keeps its width and zooming out releases the PDF', (tester) async {
     final id = add();
     expect(core.pinEmbed(id: id, shown: [280, 100, 540, 500]), isTrue);
     await open(tester);
+    core.zoomAt(x: 280, y: 149, factor: 2);
+    coreChanged(tester);
+    await wait(tester, 5);
+    await revealControl(tester, find.byTooltip('Contents and marks'));
     await tester.tap(find.byTooltip('Contents and marks'));
     await wait(tester);
     final panel = find.byType(PdfPanel);
     expect(tester.getRect(panel).width, closeTo(250, .1));
-    core.zoomAt(x: 280, y: 149, factor: 2);
-    coreChanged(tester);
-    await wait(tester, 5);
-    expect(tester.getRect(panel).width, closeTo(250, .1));
-    await tester.tap(find.byTooltip('Hide contents and marks'));
-    await wait(tester, 2);
     core.zoomAt(x: 280, y: 149, factor: .05);
     coreChanged(tester);
     await wait(tester, 4);
-    expect(find.text('Done'), findsOneWidget);
-    await tester.tap(find.text('Done'));
-    await wait(tester);
-    expect(find.byKey(ValueKey('pinned-bar-$id')), findsNothing);
+    expect(find.text('Done'), findsNothing);
+    expect(panel, findsNothing);
+    expect(gripOf(id), findsNothing);
     await close(tester);
   });
 
@@ -43,6 +42,7 @@ void main() {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     expect(core.pinEmbed(id: id, shown: [300, 100, 540, 500]), isTrue);
     await open(tester);
+    await revealControl(tester, find.byTooltip('Search'));
     await tester.tap(find.byTooltip('Search'));
     await wait(tester);
     final bar = find.byType(PdfSearchBar);
@@ -63,30 +63,37 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('search survives a keyboard, page change and zoom on a narrow phone', (tester) async {
+  testWidgets('search survives a keyboard and pan, closes on zoom and fits when reopened on a narrow phone', (tester) async {
     const size = Size(375, 812);
     core.frame(width: 300, height: 649.6, frameIntervalUs: BigInt.zero);
     final id = add();
     expect(core.pinEmbed(id: id, shown: [8, 110, 284, 420]), isTrue);
     expect(core.setPdfLength(id: id, height: 2400), isTrue);
     await open(tester, size: size, uiScale: 1.5);
+    await revealControl(tester, find.byTooltip('Search'));
     await tester.tap(find.byTooltip('Search'));
     await wait(tester, 5);
     final search = find.byType(PdfSearchBar);
-    final focus = tester.widget<PdfSearchBar>(search).focus;
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    var zoom = 1.0;
     for (final factor in [1.0, .4, 7.5]) {
+      zoom *= factor;
       core.zoomAt(x: 150, y: 180, factor: factor);
-      core.pan(dx: -100, dy: -160);
+      core.pan(dx: -10, dy: -160);
       coreChanged(tester);
       await wait(tester, 4);
+      if (factor != 1.0) {
+        expect(search, findsNothing);
+        tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs.readingOf(id)!.find();
+        await wait(tester, 4);
+      }
+      final focus = tester.widget<PdfSearchBar>(search).focus;
       final rect = tester.getRect(search);
-      expect(rect.height, closeTo(60, .01));
+      expect(rect.height, closeTo(48 * 1.25 * (284 * zoom / 346).clamp(0, 1), .01));
       expect(rect.left, greaterThanOrEqualTo(0));
       expect(rect.right, lessThanOrEqualTo(size.width));
       expect(rect.top, greaterThanOrEqualTo(70));
       expect(rect.bottom, lessThanOrEqualTo(512));
-      expect(tester.widget<PdfSearchBar>(search).focus, same(focus));
       expect(focus.hasFocus, isTrue);
     }
     await close(tester);
@@ -102,7 +109,6 @@ void main() {
         final id = add();
         expect(core.pinEmbed(id: id, shown: [12, 100, 540, 500]), isTrue);
         await open(tester, size: size, uiScale: requested);
-        Finder bar(String name) => find.byKey(ValueKey('$name-$id'));
         Future<void> update() async {
           coreChanged(tester);
           await wait(tester, 3);
@@ -119,25 +125,24 @@ void main() {
             core.zoomAt(x: 12, y: 149, factor: next / zoom);
             zoom = next;
             await update();
-            final rect = tester.getRect(bar(column ? 'pdf-top' : 'pinned-bar'));
-            final expected = (embedBarHeight * next / limit).clamp(0.0, embedBarHeight) * scale;
-            expect(rect.height, closeTo(expected, .01));
+            await settlePill(tester);
+            final rect = tester.getRect(faceOf(id));
+            expect(rect.height, lessThanOrEqualTo(5 * scale + .01));
             expect(rect.height, lessThanOrEqualTo(previous + .001));
             previous = rect.height;
-            if (!column) {
-              final use = tester.getRect(find.widgetWithText(FilledButton, 'Use'));
-              expect(use.width, closeTo(68 * expected / embedBarHeight, .01));
-              expect(use.height, closeTo(40 * expected / embedBarHeight, .01));
-            }
-            expect(rect.width, closeTo(540 * next * scale, .1));
+            expect(rect.width, closeTo(rect.height * 8, .1));
           }
           core.zoomAt(x: 12, y: 149, factor: 1 / zoom);
           await update();
         }
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(Offset(160, 220) * scale);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await wait(tester, 6);
+        await mouse.removePointer();
         final search = find.byType(PdfSearchBar);
         final before = tester.getRect(search);
         expect(before.height, closeTo(48 * scale, .01));
@@ -149,23 +154,23 @@ void main() {
         }
         core.pan(dx: 0, dy: -830);
         await update();
-        expect(tester.getRect(bar('pdf-side')).width, closeTo(48 * scale, .01));
+        expect(pillOf(id), findsOneWidget);
         final after = tester.getRect(search);
         expect(after.top, greaterThanOrEqualTo(56 * scale));
         expect(after.bottom, lessThan(size.height - tester.view.viewInsets.bottom));
         expect(after.left, greaterThanOrEqualTo(0));
         expect(after.right, lessThanOrEqualTo(width));
         expect(tester.widget<PdfSearchBar>(search).focus.hasFocus, isTrue);
-        const limit = 3 * 194 / 688;
+        const limit = 3 * 242 / 688;
         var zoom = 1.0;
         for (final next in [limit + .0001, limit - .0001, .4, .16]) {
           core.zoomAt(x: 12, y: 0, factor: next / zoom);
           zoom = next;
           await update();
-          final side = tester.getRect(bar('pdf-side'));
-          final expected = (next / limit).clamp(0.0, 1.0) * scale;
-          expect(side.width, closeTo(48 * expected, .01));
-          expect(side.height, closeTo(194 * expected, .01));
+          expect(search, findsNothing);
+          await pillAction(tester, id, 'Search');
+          expect(tester.getRect(search).height, closeTo(48 * scale * (540 * next / 346).clamp(0, 1), .01));
+          expect(tester.getRect(pillOf(id)).top, greaterThanOrEqualTo(0));
         }
         await close(tester);
       });

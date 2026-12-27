@@ -7,6 +7,7 @@ import 'export/export_choice.dart';
 import 'canvas/adapters/failure_log.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'keyboard_shortcuts.dart';
+import 'theme/palette.dart';
 import 'src/rust/api.dart' as core;
 import 'src/rust/canvas_file.dart';
 
@@ -330,6 +331,27 @@ abstract final class PaperPalette {
   );
 }
 
+const pageTemplates = [
+  core.PaperPattern.calligraphyGuide,
+  core.PaperPattern.checklist,
+  core.PaperPattern.dailyPlanner,
+  core.PaperPattern.dotGrid,
+  core.PaperPattern.engineeringPaper,
+  core.PaperPattern.guitarTablature,
+  core.PaperPattern.handwritingPractice,
+  core.PaperPattern.hexagonGrid,
+  core.PaperPattern.isometricDots,
+  core.PaperPattern.isometricGrid,
+  core.PaperPattern.pleadingPaper,
+  core.PaperPattern.polarGrid,
+  core.PaperPattern.ruledWithMargin,
+  core.PaperPattern.semiLogPaper,
+  core.PaperPattern.seyes,
+  core.PaperPattern.storyboard,
+  core.PaperPattern.twoPointPerspective,
+  core.PaperPattern.weeklyPlanner,
+];
+
 String paperPatternLabel(core.PaperPattern pattern) => switch (pattern) {
   core.PaperPattern.blank => 'Blank',
   core.PaperPattern.lined => 'Lined',
@@ -337,6 +359,24 @@ String paperPatternLabel(core.PaperPattern pattern) => switch (pattern) {
   core.PaperPattern.dotted => 'Dotted',
   core.PaperPattern.cornell => 'Cornell',
   core.PaperPattern.music => 'Music',
+  core.PaperPattern.calligraphyGuide => 'Calligraphy guide',
+  core.PaperPattern.checklist => 'Checklist',
+  core.PaperPattern.dailyPlanner => 'Daily planner',
+  core.PaperPattern.dotGrid => 'Dot grid',
+  core.PaperPattern.engineeringPaper => 'Engineering paper',
+  core.PaperPattern.guitarTablature => 'Guitar tablature',
+  core.PaperPattern.handwritingPractice => 'Handwriting practice',
+  core.PaperPattern.hexagonGrid => 'Hexagon grid',
+  core.PaperPattern.isometricDots => 'Isometric dots',
+  core.PaperPattern.isometricGrid => 'Isometric grid',
+  core.PaperPattern.pleadingPaper => 'Pleading paper',
+  core.PaperPattern.polarGrid => 'Polar grid',
+  core.PaperPattern.ruledWithMargin => 'Ruled with margin',
+  core.PaperPattern.semiLogPaper => 'Semi-log paper',
+  core.PaperPattern.seyes => 'Seyès',
+  core.PaperPattern.storyboard => 'Storyboard',
+  core.PaperPattern.twoPointPerspective => 'Two-point perspective',
+  core.PaperPattern.weeklyPlanner => 'Weekly planner',
   core.PaperPattern.customPattern => 'Custom',
   core.PaperPattern.customImage => 'Image',
 };
@@ -412,7 +452,9 @@ class CanvasSetupDefaults {
   );
 
   core.PaperSpecOut toPaperSpec() => core.PaperSpecOut(
-    pattern: paperPattern == core.PaperPattern.customImage ? core.PaperPattern.blank : paperPattern,
+    pattern: paperPattern == core.PaperPattern.customImage ||
+        (spaceKind == core.SpaceKind.infinite && pageTemplates.contains(paperPattern))
+        ? core.PaperPattern.blank : paperPattern,
     paperColor: paperColor,
     basePattern: customBasePattern,
     spacingMm: customSpacingMm.clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm),
@@ -500,7 +542,7 @@ class CanvasSetupDefaults {
       paperPattern = core.PaperPattern.blank;
     }
     final rawColor = raw['paperColor'];
-    final paperColor = rawColor is int && PaperPalette.colors.any((c) => c.$2 == rawColor)
+    final paperColor = rawColor is int && rawColor >> 24 == 0xFF
         ? rawColor
         : 0xFFFFFFFF;
     var basePattern =
@@ -598,6 +640,7 @@ class DeviceSettings {
   const DeviceSettings({
     this.canvasFolder,
     this.defaultToolPosition,
+    this.microphoneAllowed = false,
     this.palmRejection = true,
     this.fingerToPan = false,
     this.holdToStraighten = true,
@@ -631,13 +674,17 @@ class DeviceSettings {
     this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
     this.floatingPaletteVisible = true,
+    this.embedsOverTools = false,
     this.minimapCorner = MinimapPosition.bottomRight,
     this.zoomGaugePosition,
     this.compact = false,
     this.keepHeaderHidden = false,
+    this.excludedSearchKinds = const {},
     this.autoUpdate = true,
+    this.paperColors = const [],
     this.setupDefaults = const CanvasSetupDefaults(),
     this.themeChoice = ThemeChoice.system,
+    this.themes = const ThemeLibrary(),
     this.uiScale = defaultUiScale,
     this.recent = const [],
     this.seenHints = const {},
@@ -659,6 +706,7 @@ class DeviceSettings {
 
   final String? canvasFolder;
   final ToolPosition? defaultToolPosition;
+  final bool microphoneAllowed;
   final bool palmRejection;
   final bool fingerToPan;
   final bool holdToStraighten;
@@ -711,6 +759,7 @@ class DeviceSettings {
   final EraserMode eraserMode;
   final bool minimapVisible;
   final bool floatingPaletteVisible;
+  final bool embedsOverTools;
   final MinimapPosition minimapCorner;
   final ZoomGaugePosition? zoomGaugePosition;
   final bool compact;
@@ -724,9 +773,14 @@ class DeviceSettings {
     keepHeaderHidden: value == CanvasLayout.compact ? keepHeaderHidden : value == CanvasLayout.hideHeader,
   );
 
+  final Set<String> excludedSearchKinds;
   final bool autoUpdate;
+  final List<int> paperColors;
   final CanvasSetupDefaults setupDefaults;
   final ThemeChoice themeChoice;
+  final ThemeLibrary themes;
+
+  DeviceSettings restoreTheme() => copyWith(themeChoice: ThemeChoice.system, themes: themes.select(AppPalette.canvelis.name));
   final double uiScale;
 
   final List<RecentCanvas> recent;
@@ -766,6 +820,7 @@ class DeviceSettings {
     bool clearCanvasFolder = false,
     ToolPosition? defaultToolPosition,
     bool clearDefaultToolPosition = false,
+    bool? microphoneAllowed,
     bool? palmRejection,
     bool? fingerToPan,
     bool? holdToStraighten,
@@ -799,13 +854,17 @@ class DeviceSettings {
     EraserMode? eraserMode,
     bool? minimapVisible,
     bool? floatingPaletteVisible,
+    bool? embedsOverTools,
     MinimapPosition? minimapCorner,
     ZoomGaugePosition? zoomGaugePosition,
     bool? compact,
     bool? keepHeaderHidden,
+    Set<String>? excludedSearchKinds,
     bool? autoUpdate,
+    List<int>? paperColors,
     CanvasSetupDefaults? setupDefaults,
     ThemeChoice? themeChoice,
+    ThemeLibrary? themes,
     double? uiScale,
     List<RecentCanvas>? recent,
     Set<String>? seenHints,
@@ -823,6 +882,7 @@ class DeviceSettings {
     defaultToolPosition: clearDefaultToolPosition
         ? null
         : (defaultToolPosition ?? this.defaultToolPosition),
+    microphoneAllowed: microphoneAllowed ?? this.microphoneAllowed,
     palmRejection: palmRejection ?? this.palmRejection,
     fingerToPan: fingerToPan ?? this.fingerToPan,
     holdToStraighten: holdToStraighten ?? this.holdToStraighten,
@@ -856,13 +916,17 @@ class DeviceSettings {
     eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
     floatingPaletteVisible: floatingPaletteVisible ?? this.floatingPaletteVisible,
+    embedsOverTools: embedsOverTools ?? this.embedsOverTools,
     minimapCorner: minimapCorner ?? this.minimapCorner,
     zoomGaugePosition: zoomGaugePosition ?? this.zoomGaugePosition,
     compact: compact ?? this.compact,
     keepHeaderHidden: keepHeaderHidden ?? this.keepHeaderHidden,
+    excludedSearchKinds: excludedSearchKinds ?? this.excludedSearchKinds,
     autoUpdate: autoUpdate ?? this.autoUpdate,
+    paperColors: paperColors ?? this.paperColors,
     setupDefaults: setupDefaults ?? this.setupDefaults,
     themeChoice: themeChoice ?? this.themeChoice,
+    themes: themes ?? this.themes,
     uiScale: uiScale != null ? normalizeUiScale(uiScale) : this.uiScale,
     recent: recent ??
         (clearCanvasFolder || (canvasFolder != null && canvasFolder != this.canvasFolder) ? const [] : this.recent),
@@ -881,6 +945,7 @@ class DeviceSettings {
   Map<String, Object?> toJson() => {
     'canvasFolder': canvasFolder,
     'defaultToolPosition': defaultToolPosition?.name,
+    'microphoneAllowed': microphoneAllowed,
     'palmRejection': palmRejection,
     'fingerToPan': fingerToPan,
     'oneFingerChoice': true,
@@ -921,13 +986,17 @@ class DeviceSettings {
     'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
     'floatingPaletteVisible': floatingPaletteVisible,
+    'embedsOverTools': embedsOverTools,
     'minimapCorner': minimapCorner.name,
     'zoomGaugePosition': zoomGaugePosition?.name,
     'compact': compact,
     'keepHeaderHidden': keepHeaderHidden,
+    'excludedSearchKinds': excludedSearchKinds.toList(),
     'autoUpdate': autoUpdate,
+    if (paperColors.isNotEmpty) 'paperColors': paperColors,
     'setupDefaults': setupDefaults.toJson(),
     'themeMode': themeChoice.name,
+    'themes': themes.toJson(),
     'uiScale': uiScale,
     'recent': [for (final entry in recent) entry.toJson()],
     'seenHints': [...seenHints],
@@ -992,6 +1061,7 @@ class DeviceSettings {
     return DeviceSettings(
       canvasFolder: json['canvasFolder'] is String ? json['canvasFolder'] as String : null,
       defaultToolPosition: _parsePosition(json['defaultToolPosition']),
+      microphoneAllowed: json['microphoneAllowed'] == true,
       palmRejection: json['palmRejection'] is bool ? json['palmRejection'] as bool : true,
       fingerToPan: json['fingerToPan'] == true && (json['oneFingerChoice'] == true || json['penPopupShown'] == true),
       holdToStraighten: json['holdToStraighten'] is bool ? json['holdToStraighten'] as bool : true,
@@ -1032,6 +1102,7 @@ class DeviceSettings {
       eraserMode: EraserMode.values.asNameMap()[json['eraserMode']] ?? EraserMode.part,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,
       floatingPaletteVisible: json['floatingPaletteVisible'] is bool ? json['floatingPaletteVisible'] as bool : true,
+      embedsOverTools: json['embedsOverTools'] is bool ? json['embedsOverTools'] as bool : false,
       minimapCorner: MinimapPosition.values.where((value) =>
         value != MinimapPosition.off && value.name == json['minimapCorner']).firstOrNull
           ?? MinimapPosition.bottomRight,
@@ -1039,9 +1110,17 @@ class DeviceSettings {
         value.name == json['zoomGaugePosition']).firstOrNull,
       compact: json['compact'] == true,
       keepHeaderHidden: json['keepHeaderHidden'] == true,
+      excludedSearchKinds: json['excludedSearchKinds'] is List
+          ? (json['excludedSearchKinds'] as List).whereType<String>().toSet()
+          : const {},
       autoUpdate: json['autoUpdate'] is bool ? json['autoUpdate'] as bool : true,
+      paperColors: switch (json['paperColors']) {
+        final List values => values.whereType<int>().where((v) => v >> 24 == 0xFF).toSet().toList(),
+        _ => const [],
+      },
       setupDefaults: CanvasSetupDefaults.fromJson(json['setupDefaults']),
       themeChoice: ThemeChoice.values.asNameMap()[json['themeMode']] ?? ThemeChoice.system,
+      themes: ThemeLibrary.read(json['themes']),
       uiScale: parseUiScale(json['uiScale']),
       recent: _parseRecent(json['recent']),
       seenHints: json['seenHints'] is List

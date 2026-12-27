@@ -5,7 +5,7 @@ import '../app/pdf_marks.dart';
 
 PdfMarkData pdfMarkData(AddPdfMark change) {
   final (kind, places, width, text) = switch (change.mark) {
-    PdfTextMark(:final kind, :final lines, :final words) => (
+    PdfTextMark(:final kind, :final lines, :final words, :final comment) => (
         switch (kind) {
           PdfTextMarkKind.highlight => PdfMarkKind.highlight,
           PdfTextMarkKind.underline => PdfMarkKind.underline,
@@ -13,7 +13,7 @@ PdfMarkData pdfMarkData(AddPdfMark change) {
         },
         [for (final line in lines) ...[line.left, line.top, line.right, line.bottom]],
         0.0,
-        words,
+        comment.isEmpty ? words : '$words\u0000$comment',
       ),
     PdfInkMark(:final highlighter, :final strokes, :final width) => (
         highlighter ? PdfMarkKind.highlighter : PdfMarkKind.pen,
@@ -31,9 +31,16 @@ AddPdfMark pdfMarkOf(int index, PdfMarkData data) {
   final id = '$index';
   final color = data.color;
   final at = data.places;
-  PdfTextMark text(PdfTextMarkKind kind) => PdfTextMark(id: id, color: color, kind: kind, words: data.text, lines: [
-    for (var i = 0; i < at.length; i += 4) (left: at[i], top: at[i + 1], right: at[i + 2], bottom: at[i + 3]),
-  ]);
+  PdfTextMark text(PdfTextMarkKind kind) {
+    final split = data.text.indexOf('\u0000');
+    return PdfTextMark(id: id, color: color, kind: kind,
+      words: split < 0 ? data.text : data.text.substring(0, split),
+      comment: split < 0 ? '' : data.text.substring(split + 1),
+      lines: [
+        for (var i = 0; i < at.length; i += 4) (left: at[i], top: at[i + 1], right: at[i + 2], bottom: at[i + 3]),
+      ],
+    );
+  }
   PdfInkMark ink({required bool highlighter}) => PdfInkMark(id: id, color: color, width: data.width, highlighter: highlighter,
       strokes: [[for (var i = 0; i < at.length; i += 2) (x: at[i], y: at[i + 1])]]);
   return AddPdfMark(data.page, switch (data.kind) {

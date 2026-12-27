@@ -5,6 +5,7 @@ import '../canvas/render/embed_images.dart' show EmbedKindName, PinnedPicture;
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
+import '../theme/brand.dart';
 import 'embed_bar.dart';
 import 'page_presses.dart';
 import 'pinned_in_use.dart';
@@ -23,14 +24,17 @@ class LivePages extends StatelessWidget {
   final double pixelRatio;
 
   Widget _page(BuildContext context, EmbedFrame embed, {Offset? parked}) {
-    final rect = pinnedOnPixels(embed.pictureRect, pixelRatio);
-    final used = embed.pdf && inUse.pdfs.inUse(embed.id);
-    final radius = Radius.circular(embed.card(viewport, inUse: used).tlRadiusX);
+    final rect = pinnedOnPixels(inUse.shownRect(embed), pixelRatio);
+    final radius = embed.card.tlRadius;
     return Positioned.fromRect(
       key: ValueKey('page-${embed.id}'),
       rect: parked == null ? rect : parked & rect.size,
-      child: ClipRRect(
-        borderRadius: BorderRadius.vertical(top: embed.bar(viewport, inUse: used) == null ? radius : Radius.zero, bottom: radius),
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.all(radius),
+          boxShadow: rect.height > embed.pictureRect.height ? BrandTokens.of(context).pillShadows : null,
+        ),
         child: MetaData(behavior: HitTestBehavior.opaque, child: scaledWindow(
           context,
           shown: rect.size,
@@ -61,7 +65,7 @@ class LivePages extends StatelessWidget {
   }
 
   bool _covered(int index) => embeds.skip(index + 1)
-      .any((other) => other.card(viewport).outerRect.overlaps(embeds[index].card(viewport).outerRect));
+      .any((other) => other.card.outerRect.overlaps(embeds[index].card.outerRect));
 
   @override
   Widget build(BuildContext context) => PageGate(
@@ -71,7 +75,7 @@ class LivePages extends StatelessWidget {
       onTapOutside: (_) => inUse.release(),
       child: Stack(children: [
         for (final (index, embed) in embeds.indexed)
-          if (embed.kind.windowed && !embed.fullLength) ...[
+          if (embed.kind.windowed && embed.kind != EmbedKind.page && !embed.fullLength) ...[
             _page(context, embed),
             if (presenter case final presenter? when inUse.shown(embed.id) && _covered(index))
               Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _OverPage(presenter, embeds, embed.id)))),

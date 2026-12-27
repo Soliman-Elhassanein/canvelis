@@ -195,10 +195,11 @@ void main() {
       matching: find.byType(CustomPaint),
     ).first;
 
+    final accent = CanvelisTheme.dark().extension<BrandTokens>()!.accent;
     for (final (size, paper, outline) in [
-      (const Size(375, 740), 0xFFFDF6E3, Colors.black87),
+      (const Size(375, 740), 0xFFFDF6E3, accent),
       (const Size(820, 1180), 0xFF23262E, Colors.white),
-      (const Size(1440, 900), 0xFFFDF6E3, Colors.black87),
+      (const Size(1440, 900), 0xFFFDF6E3, accent),
     ]) {
       tester.view.physicalSize = size;
       await tester.pumpWidget(MaterialApp(
@@ -219,11 +220,13 @@ void main() {
         allPages: true,
       ), isNull);
       await tester.pump();
+      expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
       expect(mapSurface('minimap-surface'), paints
         ..rect(color: Color(paper))
         ..rect(color: outline, style: PaintingStyle.stroke));
       await tester.tap(find.byTooltip('Expand canvas map'));
       await tester.pump();
+      expect(find.byIcon(Icons.fullscreen_exit_rounded), findsOneWidget);
       expect(mapSurface('minimap-expanded-surface'), paints
         ..rect(color: Color(paper))
         ..rect(color: outline, style: PaintingStyle.stroke));
@@ -485,13 +488,24 @@ void main() {
     core.zoomAt(x: 720, y: 450, factor: 2.5);
     core.pan(dx: -180, dy: 90);
 
-    await tester.tap(find.byTooltip('Add bookmark'));
+    await tester.tap(find.byKey(const ValueKey('header-bookmarks')));
     await tester.pump();
     await tester.pump();
-    expect(find.text('No bookmarks yet.'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.byTooltip('Delete Home'), findsNothing);
+    expect(core.bookmarks(), isEmpty);
     expect(find.byKey(const ValueKey('inspector-body-bookmarks')), findsOneWidget);
     expect(find.byKey(const ValueKey('inspector-section-view')), findsNothing);
 
+    Future<void> addAndRename() async {
+      await tester.tap(find.byTooltip('Bookmark this view'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Rename Bookmark 1'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await addAndRename();
+    await tester.enterText(find.byKey(const ValueKey('bookmark-name-field')), '');
     await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
     await tester.pump();
     expect(find.text('Enter a bookmark name'), findsOneWidget);
@@ -499,13 +513,20 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('bookmark-name-field')), 'Formulas');
     await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Formulas'), findsOneWidget);
+    await addAndRename();
 
     await tester.enterText(find.byKey(const ValueKey('bookmark-name-field')), 'formulas');
     await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
     await tester.pump();
     expect(find.text('A bookmark with that name already exists'), findsOneWidget);
 
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Delete Bookmark 1'));
+    await tester.pump();
     await tester.tap(find.byTooltip('Rename Formulas'));
     await tester.pump();
     await tester.enterText(find.byType(TextField).last, 'Key Equation');
@@ -514,9 +535,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Key Equation'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Close'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
+    final savedZoom = core.zoomReadout();
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('inspector-body-bookmarks')), findsNothing);
+    expect(core.zoomReadout(), isNot(savedZoom));
+    expect(core.bookmarks().single.name, 'Key Equation');
 
     final canvasId = LocalStore.newCanvasId();
     final canvasPath = '${temp.path}/Lecture.cnvl';
@@ -574,6 +598,7 @@ void main() {
     await tester.tap(find.text('Off').last);
     await tester.pump(const Duration(milliseconds: 250));
     await pumpUntil(tester, () => saveDone);
+    final panelRight = tester.getRect(find.byKey(const ValueKey('inspector'))).right;
     final gaugeSetting = find.byKey(const ValueKey('Zoom gauge'));
     await tester.ensureVisible(gaugeSetting);
     await tester.tap(gaugeSetting);
@@ -581,7 +606,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Left').last);
     await tester.pump(const Duration(milliseconds: 250));
-    expect(tester.getRect(find.byKey(const ValueKey('inspector'))).right, 1440,
+    expect(tester.getRect(find.byKey(const ValueKey('inspector'))).right, panelRight,
         reason: 'the open panel stays put when the gauge moves');
     await pumpUntil(tester, () => saveDone);
     await tester.pump();
@@ -603,21 +628,15 @@ void main() {
     await tester.pump();
     expect(core.zoomReadout(), beforeWheel);
 
-    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    final zoomIn = find.widgetWithText(PopupMenuItem<GaugeAction>, 'Zoom in');
-    expect(tester.widget<PopupMenuItem<GaugeAction>>(zoomIn).enabled, isFalse);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-
+    expect(tester.widgetList<IconButton>(find.descendant(
+      of: find.byType(DepthGauge), matching: find.byType(IconButton),
+    )).singleWhere((button) => button.tooltip == 'Zoom in').onPressed, isNull);
     await tester.tap(find.text('Unlock'));
     await tester.pump();
     expect(find.byKey(const ValueKey('view-lock-pill')), findsNothing);
   }));
 
-  testWidgets('all new overlays and sheets have >= 48px targets, semantics, and 0 overflow across 4 sizes',
+  testWidgets('44px dock buttons and 48px overlay targets have semantics and no overflow across 4 sizes',
       (tester) => _onLinux(() async {
     final semantics = tester.ensureSemantics();
     try {
@@ -665,7 +684,12 @@ void main() {
 
           for (final element in find.byType(IconButton).evaluate()) {
             final rect = tester.getRect(find.byWidget(element.widget));
-            expect(rect.width >= 48 && rect.height >= 48, isTrue, reason: '$size IconButton $rect');
+            if (element.findAncestorWidgetOfExactType<CanvasDock>() != null) {
+              expect(rect.size, const Size.square(44), reason: '$size $pos dock button $rect');
+              expect(dockRect.contains(rect.center), isTrue);
+            } else {
+              expect(rect.width >= 48 && rect.height >= 48, isTrue, reason: '$size IconButton $rect');
+            }
             final btn = element.widget as IconButton;
             expect(btn.tooltip?.isNotEmpty, isTrue);
             expect(tester.getSemantics(find.byWidget(btn)).label, isNotEmpty);
@@ -679,7 +703,7 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('minimap-collapse')));
           await tester.pump();
 
-          await tester.tap(find.byTooltip('Add bookmark'));
+          await tester.tap(find.byKey(const ValueKey('header-bookmarks')));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 350));
           expect(tester.takeException(), isNull, reason: '$size Bookmarks sheet');

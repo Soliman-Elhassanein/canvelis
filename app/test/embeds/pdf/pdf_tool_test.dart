@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pdf_panel.dart';
-import 'package:canvelis/embeds/pdf_window.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
@@ -11,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/pdf_windows.dart';
+import '../../support/pills.dart';
 
 const _green = 0xFF34C759;
 
@@ -20,14 +20,15 @@ final _tool = find.byKey(const ValueKey('pdf-tool'));
 
 Finder _in(Finder where, String tooltip) => find.descendant(of: where, matching: find.byTooltip(tooltip));
 
-Finder _windowBar(int id) => find.descendant(of: window(id), matching: find.byType(PdfBar));
+Finder _windowBar(int id) => pillOf(id);
 
-Finder _pinnedBar(int id) => find.byKey(ValueKey('pinned-bar-$id'));
+Finder _pinnedBar(int id) => pillOf(id);
 
 Rect _pages(WidgetTester tester, [Finder? where]) =>
     tester.getRect(where == null ? find.byType(PdfPagesView) : find.descendant(of: where, matching: find.byType(PdfPagesView)));
 
 Future<void> _choose(WidgetTester tester, String tool, {Finder? bar}) async {
+  await revealControl(tester, _tool);
   await tester.tap(bar == null ? _tool : find.descendant(of: bar, matching: _tool));
   await wait(tester, 2);
   await tester.tap(_in(_row, tool));
@@ -59,6 +60,41 @@ void main() {
 
   DeviceSettings device({PdfTool tool = PdfTool.select}) => DeviceSettings(canvasFolder: folder.path, defaultPdfTool: tool,
       seenHints: const {'pen-menu', 'highlighter-menu'}, penPopupShown: true);
+
+  testWidgets('full length tools select text, add notes and share undo with the canvas', (tester) async {
+    final id = _addKept();
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    expect(core.setPdfLength(id: id, height: 5100), isTrue);
+    await open(tester, settings: device());
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await _choose(tester, 'Select text');
+    await _drag(tester, const Offset(360, 240));
+    expect(_in(_popup, 'Highlight'), findsOneWidget);
+    expect(_in(_popup, 'Underline'), findsOneWidget);
+    expect(find.descendant(of: _popup, matching: find.byIcon(Icons.content_copy)), findsOneWidget);
+    await tester.tap(_in(_popup, 'Add note'));
+    await wait(tester, 4);
+    await tester.enterText(find.byKey(const ValueKey('pdf-note')), 'Review');
+    await revealControl(tester, find.text('Done'));
+    await tester.tap(find.text('Done'));
+    await wait(tester, 5);
+    expect(core.pdfMarks(id: id).single.text, 'Review');
+    await _choose(tester, 'Pen');
+    await _drag(tester, const Offset(450, 500), kind: PointerDeviceKind.stylus);
+    expect(core.pdfMarks(id: id).last.kind, core.PdfMarkKind.pen);
+    await _drag(tester, const Offset(100, 400));
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    await _choose(tester, 'Eraser');
+    await _drag(tester, const Offset(450, 500));
+    expect(core.pdfMarks(id: id).single.text, 'Review');
+    await undo(tester);
+    expect(core.pdfMarks(id: id), hasLength(2));
+    await undo(tester);
+    expect(core.debugSessionStats().strokeCount, BigInt.zero);
+    await undo(tester);
+    expect(core.pdfMarks(id: id).single.text, 'Review');
+    await close(tester);
+  });
 
   for (final scale in [1.0, .75]) {
     testWidgets('with the pen on the canvas a PDF still selects its text, until its own tool is changed, at a UI scale of $scale',
@@ -116,19 +152,28 @@ void main() {
     final pen = _addKept(rect: [60, 150, 440, 500]);
     final free = _addKept(rect: [640, 150, 440, 500]);
     await show();
+    await openPill(tester, pen);
     await _choose(tester, 'Pen', bar: _windowBar(pen));
-    String toolOf(Finder bar) => tester.widget<IconButton>(find.descendant(of: bar, matching: find.byType(IconButton)).last).tooltip!;
+    String toolOf(Finder bar) {
+      final tool = find.descendant(of: bar, matching: _tool);
+      return tester.widget<IconButton>(find.descendant(of: tool, matching: find.byType(IconButton))).tooltip!;
+    }
+    await openPill(tester, pen);
     expect(toolOf(_windowBar(pen)), endsWith('Pen'));
+    await openPill(tester, free);
     expect(toolOf(_windowBar(free)), endsWith('Select text'));
 
     settings = settings.copyWith(defaultPdfTool: PdfTool.eraser);
     await show();
+    await openPill(tester, pen);
     expect(toolOf(_windowBar(pen)), endsWith('Pen'));
+    await openPill(tester, free);
     expect(toolOf(_windowBar(free)), endsWith('Eraser'));
     expect(_cursorAt(tester, _pages(tester, window(free)).center), SystemMouseCursors.precise);
 
     expect(core.pinEmbed(id: pen, shown: [60, 150, 440, 500]), isTrue);
     await wait(tester, 3);
+    await revealControl(tester, find.text('Use'));
     await tester.tap(find.text('Use'));
     await wait(tester, 5);
     expect(_in(_pinnedBar(pen), 'Tool for this PDF: Pen'), findsOneWidget);
@@ -136,6 +181,7 @@ void main() {
 
     settings = DeviceSettings.fromJson(jsonDecode(jsonEncode(settings.toJson())) as Map<String, Object?>);
     await show();
+    await revealControl(tester, find.text('Use'));
     await tester.tap(find.text('Use'));
     await wait(tester, 5);
     expect(_in(_pinnedBar(pen), 'Tool for this PDF: Pen'), findsOneWidget);
@@ -143,6 +189,7 @@ void main() {
     expect(_marks(pen).map((mark) => mark.$1), [core.PdfMarkKind.pen]);
     expect(core.floatEmbed(id: pen), isTrue);
     await wait(tester, 5);
+    await openPill(tester, pen);
     expect(toolOf(_windowBar(pen)), endsWith('Pen'));
     await close(tester);
   });
@@ -199,10 +246,12 @@ void main() {
     final id = _addKept();
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
     await open(tester);
+    await revealControl(tester, find.text('Use'));
     await tester.tap(find.text('Use'));
     await wait(tester, 5);
     await _drag(tester, _pages(tester).topLeft + const Offset(60, 40));
     expect(_popup, findsOneWidget);
+    await revealControl(tester, _tool);
     await tester.tap(_tool);
     await wait(tester, 2);
     expect(_row, findsOneWidget);
@@ -212,11 +261,13 @@ void main() {
     expect(_popup, findsOneWidget);
     expect(find.text('Done'), findsOneWidget);
 
+    await revealControl(tester, _tool);
     await tester.tap(_tool);
     await wait(tester, 2);
     await tester.tapAt(const Offset(120, 420), kind: PointerDeviceKind.mouse);
     await wait(tester, 2);
     expect(_row, findsNothing);
+    await openPill(tester, id);
     expect(_in(_pinnedBar(id), 'Tool for this PDF: Select text'), findsOneWidget);
     await close(tester);
   });
@@ -264,29 +315,32 @@ void main() {
 
   testWidgets("the colors are the user's own, and with no room above they open under the text", (tester) async {
     final id = _addKept();
-    expect(core.pinEmbed(id: id, shown: [300, -5, 540, 500]), isTrue);
+    expect(core.pinEmbed(id: id, shown: [300, -15, 540, 500]), isTrue);
     await open(tester, settings: device().copyWith(highlighterPalette: [0xFF123456, _green]));
+    await revealControl(tester, find.text('Use'));
     await tester.tap(find.text('Use'));
     await wait(tester, 5);
-    await _drag(tester, _pages(tester).topLeft + const Offset(60, 20));
+    await _drag(tester, _pages(tester).topLeft + const Offset(60, 30));
     final popup = tester.getRect(_popup);
     await tester.tap(find.byTooltip('Highlight color'));
     await wait(tester, 2);
     expect(find.descendant(of: _row, matching: find.byType(IconButton)), findsNWidgets(2));
     expect(_in(_row, 'Custom #123456'), findsOneWidget);
+    expect(popup.top - 4 - tester.getSize(_row).height, lessThan(8), reason: 'no room above');
     expect(tester.getRect(_row).top, greaterThan(popup.bottom));
     await close(tester);
   });
 
-  testWidgets('Contents stays left of the name in every bar, and neither moves when the PDF comes into use', (tester) async {
+  testWidgets('Contents stays right of the name in every bar, and neither moves when the PDF comes into use', (tester) async {
     final id = _addKept();
     await open(tester);
     void contentsFirst(Finder bar) {
       final contents = tester.getRect(_in(bar, 'Contents and marks'));
-      expect(contents.left, moreOrLessEquals(tester.getRect(bar).left, epsilon: 1));
-      expect(tester.getRect(find.descendant(of: bar, matching: find.text('Reading'))).left, greaterThan(contents.right - 1));
+      expect(contents.left, greaterThanOrEqualTo(tester.getRect(bar).left));
+      expect(tester.getRect(find.descendant(of: bar, matching: find.text('Reading'))).right, lessThanOrEqualTo(contents.left + 1));
     }
 
+    await openPill(tester, id);
     contentsFirst(_windowBar(id));
     final at = tester.getTopLeft(window(id));
     await tester.dragFrom(tester.getCenter(_in(_windowBar(id), 'Contents and marks')), const Offset(80, 60), kind: PointerDeviceKind.mouse);
@@ -295,6 +349,7 @@ void main() {
 
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
     await wait(tester, 5);
+    await openPill(tester, id);
     contentsFirst(_pinnedBar(id));
     Rect name() => tester.getRect(find.descendant(of: _pinnedBar(id), matching: find.text('Reading')));
     final resting = name();
@@ -317,12 +372,18 @@ void main() {
       await open(tester, size: Size(width, 760), settings: device());
       final screen = Offset.zero & Size(width, 760);
       bool inside(Finder finder) => screen.contains(tester.getRect(finder).topLeft) && screen.contains(tester.getRect(finder).bottomRight);
+      await openPill(tester, id);
       expect(tester.getRect(find.descendant(of: _windowBar(id), matching: find.text('Reading'))).width, greaterThan(20));
+      await revealControl(tester, _tool);
       await tester.tap(_tool);
       await wait(tester, 2);
       expect(inside(_row), isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await wait(tester, 2);
+      if (find.byType(MenuItemButton).evaluate().isNotEmpty) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settlePill(tester);
+      }
       await _drag(tester, _pages(tester).topLeft + const Offset(40, 160));
       expect(_in(_popup, 'Read from here'), findsOneWidget);
       expect(inside(_popup), isTrue);

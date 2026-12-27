@@ -1,8 +1,8 @@
-pub use canvas_export::preview::{PreviewEmbed, PreviewStroke};
+pub use canvas_export::preview::PreviewStroke;
 use canvas_model::embed::TextEmbed;
 use canvas_model::paper::SpaceKind;
 
-use crate::api::{CoverSpecOut, PaperSpecOut};
+use crate::api::{CoverSpecOut, PaperSpecOut, TypedPageOut};
 
 #[flutter_rust_bridge::frb(mirror(PreviewStroke))]
 pub struct _PreviewStroke {
@@ -13,16 +13,40 @@ pub struct _PreviewStroke {
     pub group: u32,
 }
 
-#[flutter_rust_bridge::frb(mirror(PreviewEmbed))]
-pub struct _PreviewEmbed {
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewEmbed {
     pub left: f64,
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
     pub image: Option<u32>,
     pub text: Option<TextEmbed>,
+    pub page: Option<TypedPageOut>,
+    pub sound: Option<(String, u64)>,
+    pub page_images: Vec<(u32, u32)>,
     pub page_width: f64,
     pub ink_from: u32,
+}
+
+impl From<canvas_export::preview::PreviewEmbed> for PreviewEmbed {
+    fn from(embed: canvas_export::preview::PreviewEmbed) -> Self {
+        let canvas_export::preview::PreviewEmbed {
+            left, top, right, bottom, image, text, page, sound, page_images, page_width, ink_from,
+        } = embed;
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+            image,
+            text,
+            page: page.map(Into::into),
+            sound,
+            page_images,
+            page_width,
+            ink_from,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -53,7 +77,7 @@ impl From<canvas_export::preview::PreviewOut> for PreviewOut {
             ok,
             newer_version,
             strokes,
-            embeds,
+            embeds: embeds.into_iter().map(Into::into).collect(),
             embed_images,
             message,
             space_kind,

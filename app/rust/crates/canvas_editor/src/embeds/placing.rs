@@ -152,6 +152,12 @@ impl Session {
         let EmbedPlace::Floating { window, .. } = embed.place else { return false; };
         let window = width.unwrap_or(window);
         let [x, y, w, h] = pinned_part([x, y, w, h], embed.content.has_window().then_some(window));
+        let Some((pid, place)) = self.pinned_place([x, y, w, h], window) else { return false; };
+        if !self.document.floating_embeds[found.1].content.fits(&place) { return false; }
+        self.move_embed(id, found, Some(pid), place, picture)
+    }
+
+    pub(super) fn pinned_place(&self, [x, y, w, h]: [f64; 4], window: f64) -> Option<(u64, EmbedPlace)> {
         let center = [x + w / 2.0, y + h / 2.0];
         let [vw, vh] = self.view.viewport;
         let (pid, shift) = match &self.document.space {
@@ -159,20 +165,19 @@ impl Session {
             Space::Pages { .. } => match self.hit_page_at(center[0], center[1]) {
                 Some((_, pid, _)) => (pid, [0.0; 2]),
                 None => {
-                    let Some(pid) = self.nearest_page(center) else { return false; };
-                    let Some((_, [l, t, r, b])) = self.page_rect_by_id(pid) else { return false; };
+                    let pid = self.nearest_page(center)?;
+                    let (_, [l, t, r, b]) = self.page_rect_by_id(pid)?;
                     let c = self.view.camera.screen_to_canvas(center[0], center[1], vw, vh)
                         .relative_to(&CanvasPos::default(), 0, 1.0);
                     (pid, [c[0].clamp(l, r) - c[0], c[1].clamp(t, b) - c[1]])
                 }
             },
         };
-        let Some(cam) = self.page_camera_for_id(pid) else { return false; };
-        if !shift.iter().all(|v| v.is_finite()) { return false; }
+        let cam = self.page_camera_for_id(pid)?;
+        if !shift.iter().all(|v| v.is_finite()) { return None; }
         let origin = cam.screen_to_canvas(x, y, vw, vh).shifted_from_level(shift, 0).at_level(cam.view_level);
         let place = EmbedPlace::Pinned { origin, size: [w / cam.zoom, h / cam.zoom], window };
-        if !self.document.floating_embeds[found.1].content.fits(&place) { return false; }
-        self.move_embed(id, found, Some(pid), place, picture)
+        Some((pid, place))
     }
 
     pub(crate) fn move_pinned(

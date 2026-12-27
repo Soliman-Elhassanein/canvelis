@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use canvas_model::asset::{
@@ -7,13 +7,13 @@ use canvas_model::asset::{
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
-use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_TEXTS, MAX_TEXT_BYTES, MAX_VISUAL_BYTES, MAX_VISUAL_VERSIONS};
+use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, TypedPageEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_PAGE_IMAGES, MAX_TEXTS, MAX_TEXT_BYTES, MAX_VISUAL_BYTES, MAX_VISUAL_VERSIONS};
 use canvas_model::order::{OrderKey, MAX_ORDER_KEY_BYTES};
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
 };
 use canvas_model::pdf::{PageRange, PdfEmbed, PdfLink, PdfMark, PdfShape, PdfTextMark, PdfView, MAX_PDF_LINK_BYTES, MAX_PDF_MARKS, MAX_PDF_NOTE_BYTES, MAX_PDF_RANGES};
-use canvas_model::scene::{Scene, TileData, TileStroke};
+use canvas_model::scene::{InkTime, Scene, TileData, TileStroke};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 
 #[derive(Clone, Debug)]
@@ -25,6 +25,7 @@ pub struct DocumentTile {
 
 #[derive(Clone, Debug)]
 pub struct DocumentStroke {
+    pub time: Option<InkTime>,
     pub style: StrokeStyle,
     pub group: u32,
     pub offset: [f32; 2],
@@ -33,7 +34,9 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 18;
+pub const FORMAT_VERSION: u16 = 20;
+const FORMAT_SOUND: u16 = 19;
+const FORMAT_WITHOUT_SOUND: u16 = 18;
 const FORMAT_WITHOUT_DASH: u16 = 17;
 const FORMAT_WITHOUT_VISUAL: u16 = 16;
 const FORMAT_WITHOUT_TEXT_BACKGROUND: u16 = 15;
@@ -145,6 +148,8 @@ fn validate_embeds(
                     && usize::from(*shown) < versions.len() && versions.iter().all(|code| code.len() <= MAX_VISUAL_BYTES)
                     && *picture != Some(0),
                 EmbedContent::Text(text) => text.is_valid(),
+                EmbedContent::Sound { key, samples } => !floating && (*key != 0 || *samples == 0),
+                EmbedContent::Page(page) => page.is_valid(),
             };
             let valid = match &e.place {
                 EmbedPlace::Pinned { origin, .. } => !floating
@@ -157,7 +162,7 @@ fn validate_embeds(
             {
                 return Err("Invalid embed".into());
             }
-            images.extend(e.content.asset_id());
+            images.extend(e.content.asset_ids().iter().copied());
         }
     }
     if !EmbedCount::of(top.iter().chain(pages.iter().flat_map(|(_, embeds)| *embeds)).chain(floating_embeds)).fits() {
@@ -218,8 +223,11 @@ pub fn is_before_pdfs(start: &[u8]) -> bool {
     is_canvas(start) && start.len() >= 6 && u16::from_le_bytes([start[4], start[5]]) <= FORMAT_WITHOUT_PDF
 }
 
-pub fn copied_pdfs(bytes: &[u8]) -> Result<Vec<String>, String> {
+pub fn sound_name(key: u64) -> String { format!("Recording {key:016x}.opus") }
+
+pub fn copied_media(bytes: &[u8]) -> Result<Vec<String>, String> {
     Ok(parse(bytes)?.meta.all_embeds().filter_map(|embed| match &embed.content {
+        EmbedContent::Sound { key, .. } if *key != 0 => Some(sound_name(*key)),
         EmbedContent::Pdf(pdf) => match &pdf.link {
             PdfLink::Copy { file_name } => Some(file_name.to_string()),
             PdfLink::Original { .. } => None,
@@ -247,6 +255,24 @@ fn paper_pattern_tag(pattern: PaperPattern) -> u8 {
         PaperPattern::Music => 5,
         PaperPattern::CustomPattern => 6,
         PaperPattern::CustomImage => 7,
+        PaperPattern::CalligraphyGuide => 8,
+        PaperPattern::Checklist => 9,
+        PaperPattern::DailyPlanner => 10,
+        PaperPattern::DotGrid => 11,
+        PaperPattern::EngineeringPaper => 12,
+        PaperPattern::GuitarTablature => 13,
+        PaperPattern::HandwritingPractice => 14,
+        PaperPattern::HexagonGrid => 15,
+        PaperPattern::IsometricDots => 16,
+        PaperPattern::IsometricGrid => 17,
+        PaperPattern::PleadingPaper => 18,
+        PaperPattern::PolarGrid => 19,
+        PaperPattern::RuledWithMargin => 20,
+        PaperPattern::SemiLogPaper => 21,
+        PaperPattern::Seyes => 22,
+        PaperPattern::Storyboard => 23,
+        PaperPattern::TwoPointPerspective => 24,
+        PaperPattern::WeeklyPlanner => 25,
     }
 }
 
@@ -260,6 +286,24 @@ fn paper_pattern_from_tag(tag: u8) -> Result<PaperPattern, String> {
         5 => Ok(PaperPattern::Music),
         6 => Ok(PaperPattern::CustomPattern),
         7 => Ok(PaperPattern::CustomImage),
+        8 => Ok(PaperPattern::CalligraphyGuide),
+        9 => Ok(PaperPattern::Checklist),
+        10 => Ok(PaperPattern::DailyPlanner),
+        11 => Ok(PaperPattern::DotGrid),
+        12 => Ok(PaperPattern::EngineeringPaper),
+        13 => Ok(PaperPattern::GuitarTablature),
+        14 => Ok(PaperPattern::HandwritingPractice),
+        15 => Ok(PaperPattern::HexagonGrid),
+        16 => Ok(PaperPattern::IsometricDots),
+        17 => Ok(PaperPattern::IsometricGrid),
+        18 => Ok(PaperPattern::PleadingPaper),
+        19 => Ok(PaperPattern::PolarGrid),
+        20 => Ok(PaperPattern::RuledWithMargin),
+        21 => Ok(PaperPattern::SemiLogPaper),
+        22 => Ok(PaperPattern::Seyes),
+        23 => Ok(PaperPattern::Storyboard),
+        24 => Ok(PaperPattern::TwoPointPerspective),
+        25 => Ok(PaperPattern::WeeklyPlanner),
         other => Err(format!("paper pattern {other} is unknown")),
     }
 }
@@ -293,6 +337,8 @@ impl Writer {
             EmbedContent::Web { .. } => 2,
             EmbedContent::Text(_) => 3,
             EmbedContent::Visual { .. } => 5,
+            EmbedContent::Sound { .. } => 6,
+            EmbedContent::Page(_) => 7,
         });
         self.u16(e.name.len() as u16);
         self.bytes.extend_from_slice(e.name.as_bytes());
@@ -325,6 +371,19 @@ impl Writer {
                 self.f64(text.size);
                 self.f64(text.wrap);
                 if version > FORMAT_WITHOUT_TEXT_BACKGROUND { self.u32(text.background.unwrap_or(0)); }
+            }
+            EmbedContent::Sound { key, samples } => { self.u64(*key); self.u64(*samples); }
+            EmbedContent::Page(page) => {
+                self.text(&page.text);
+                self.u32(page.images.len() as u32);
+                for &asset_id in &page.images {
+                    self.u32(asset_id);
+                }
+                self.bool(page.paper_mm.is_some());
+                if let Some([w, h]) = page.paper_mm {
+                    self.f64(w);
+                    self.f64(h);
+                }
             }
         }
         match &e.place {
@@ -555,6 +614,8 @@ fn saves_window(kind: EmbedKind, floating: bool, version: u16) -> bool {
         (EmbedKind::Pdf, false) => FORMAT_WITHOUT_PDF_WINDOW,
         (EmbedKind::Web | EmbedKind::Visual, false) => FORMAT_WITHOUT_WEB_WINDOW,
         (EmbedKind::Text, false) => FORMAT_WITHOUT_TEXT,
+        (EmbedKind::Sound, false) => FORMAT_WITHOUT_SOUND,
+        (EmbedKind::Page, false) => FORMAT_SOUND,
     }
 }
 
@@ -606,6 +667,8 @@ impl Reader<'_> {
                     (EmbedContent::Visual { versions: versions.into(), shown, picture }, picture.is_some_and(|id| !assets.contains(&id)))
                 }
                 3 if version > FORMAT_WITHOUT_TEXT => (EmbedContent::Text(Arc::new(self.text_embed(version)?)), false),
+                6 if version >= FORMAT_SOUND => (EmbedContent::Sound { key: self.u64()?, samples: self.u64()? }, false),
+                7 if version > FORMAT_SOUND => (EmbedContent::Page(Arc::new(self.typed_page()?)), false),
                 _ => return Err("Unknown embed type".into()),
             };
             let window = if saves_window(content.kind(), floating, version) { Some(self.f64()?) } else { None };
@@ -621,14 +684,22 @@ impl Reader<'_> {
                 EmbedPlace::Floating { rect, window, state }
             } else {
                 let (origin, size) = (self.pos()?, [self.f64()?, self.f64()?]);
-                let window = window.unwrap_or_else(|| {
-                    let width = match content.kind() {
-                        EmbedKind::Image => return image_page_width(size[0]),
-                        EmbedKind::Web | EmbedKind::Visual => size[0],
-                        EmbedKind::Pdf | EmbedKind::Text => OLD_PDF_WINDOW,
-                    };
-                    if valid_window(width, size) { width } else { UNKNOWN_PAGE_SIDE * (size[0] / size[1]).min(1.0) }
-                });
+                let window = match window {
+                    Some(window) => window,
+                    None => {
+                        let width = match content.kind() {
+                            EmbedKind::Image => image_page_width(size[0]),
+                            EmbedKind::Web | EmbedKind::Visual => size[0],
+                            EmbedKind::Pdf | EmbedKind::Text => OLD_PDF_WINDOW,
+                            EmbedKind::Sound | EmbedKind::Page => return Err("Missing window width".into()),
+                        };
+                        if content.kind() == EmbedKind::Image || valid_window(width, size) {
+                            width
+                        } else {
+                            UNKNOWN_PAGE_SIDE * (size[0] / size[1]).min(1.0)
+                        }
+                    }
+                };
                 EmbedPlace::Pinned { origin, size, window }
             };
             let order = if version > FORMAT_WITHOUT_ORDER { self.order()? } else { OrderKey::default() };
@@ -644,6 +715,29 @@ impl Reader<'_> {
             return Err("Order key too long".into());
         }
         OrderKey::from_saved(self.take(len)?)
+    }
+
+    fn typed_page(&mut self) -> Result<TypedPageEmbed, String> {
+        let len = self.u32()? as usize;
+        if len > MAX_TEXT_BYTES { return Err("Page text too long".into()); }
+        let text = std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid page text")?.to_owned();
+        let image_count = self.u32()? as usize;
+        if image_count > MAX_PAGE_IMAGES { return Err("Too many page images".into()); }
+        let mut images = Vec::with_capacity(image_count);
+        let mut seen = HashSet::with_capacity(image_count);
+        for _ in 0..image_count {
+            let asset_id = self.u32()?;
+            if asset_id == 0 || !seen.insert(asset_id) { return Err("Invalid page image reference".into()); }
+            images.push(asset_id);
+        }
+        let paper_mm = if self.bool()? {
+            let dims = [self.f64()?, self.f64()?];
+            validate_page_dims(dims[0], dims[1])?;
+            Some(dims)
+        } else {
+            None
+        };
+        Ok(TypedPageEmbed::new(text, images, paper_mm))
     }
 
     fn text_embed(&mut self, version: u16) -> Result<TextEmbed, String> {
@@ -849,7 +943,7 @@ impl Reader<'_> {
                 if !drawn_zoom.is_finite() || drawn_zoom < 0.0 {
                     return Err("a stroke zoom is not usable".to_string());
                 }
-                strokes.push(DocumentStroke { style, group, offset, drawn_zoom, points });
+                strokes.push(DocumentStroke { time: None, style, group, offset, drawn_zoom, points });
             }
             tiles.push(DocumentTile { origin, order, strokes });
         }
@@ -959,6 +1053,8 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let estimated_bytes = total_asset_bytes + 256 + strokes * 64;
     let mut writer = Writer { bytes: Vec::with_capacity(estimated_bytes) };
     let embed_version = document.all_embeds().map(|e| match (&e.content, &e.place) {
+        (EmbedContent::Sound { .. }, _) => FORMAT_SOUND,
+        (EmbedContent::Page(_), _) => FORMAT_VERSION,
         (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
             if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_WITHOUT_TEXT },
         (EmbedContent::Visual { .. }, _) => FORMAT_WITHOUT_DASH,
@@ -974,7 +1070,7 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_FULL_LENGTH) } else { embed_version };
     let has_dashes = tiles.iter().chain(pages.iter().flat_map(|p| p.scene.tiles()))
         .any(|tile| tile.strokes.iter().any(|stroke| stroke.style.dash.is_some()));
-    let version = if has_dashes { FORMAT_VERSION } else { version };
+    let version = if has_dashes { version.max(FORMAT_WITHOUT_SOUND) } else { version };
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
     writer.bytes.extend_from_slice(canvas_id);
@@ -1032,7 +1128,56 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
         writer.embeds(&page.scene.embeds, version, true);
     }
     writer.embeds(&document.floating_embeds, version, false);
+    if version >= FORMAT_SOUND {
+        let sounds = sound_lengths(document.all_embeds());
+        let start = writer.bytes.len();
+        if !sounds.is_empty() {
+            let strokes = tiles.iter().chain(pages.iter().flat_map(|p| p.scene.tiles())).flat_map(|tile| &tile.strokes);
+            for (index, stroke) in strokes.enumerate() {
+                if let Some(time) = stroke.time.filter(|t| sounds.contains_key(&t.key) && t.start <= t.end) {
+                    writer.u32(index as u32);
+                    writer.u64(time.key);
+                    writer.u64(time.start);
+                    writer.u64(time.end);
+                }
+            }
+        }
+        if writer.bytes.len() > start {
+            let digest = canvas_model::asset::sha256(&writer.bytes[start..]);
+            writer.bytes.extend_from_slice(&digest);
+        }
+    }
     Ok(writer.bytes)
+}
+
+fn sound_lengths<'a>(embeds: impl Iterator<Item = &'a Embed>) -> HashMap<u64, u64> {
+    embeds.filter_map(|e| match e.content {
+        EmbedContent::Sound { key, samples } if key != 0 => Some((key, samples)),
+        _ => None,
+    }).collect()
+}
+
+fn read_times(bytes: &[u8], sounds: &HashMap<u64, u64>, tiles: &mut [DocumentTile], pages: &mut [DocumentPage]) {
+    let Some((data, digest)) = bytes.split_last_chunk::<32>() else { return; };
+    if !data.len().is_multiple_of(28) || canvas_model::asset::sha256(data) != *digest { return; }
+    let mut strokes = tiles.iter_mut().chain(pages.iter_mut().flat_map(|p| &mut p.tiles)).flat_map(|t| &mut t.strokes);
+    let mut next = 0;
+    for chunk in data.as_chunks::<28>().0 {
+        let mut entry = Reader { bytes: chunk };
+        let index = entry.u32().unwrap() as usize;
+        let key = entry.u64().unwrap();
+        let start = entry.u64().unwrap();
+        let end = entry.u64().unwrap();
+        if index < next { continue; }
+        let Some(stroke) = strokes.nth(index - next) else { break; };
+        next = index + 1;
+        if let Some(&length) = sounds.get(&key) {
+            if start <= end && end <= i64::MAX as u64 {
+                let end = if length == 0 { end } else { end.min(length) };
+                stroke.time = Some(InkTime { key, start: start.min(end), end });
+            }
+        }
+    }
 }
 
 pub fn snapshot_of(tiles: Vec<DocumentTile>, bookmarks: Vec<DocumentBookmark>, meta: DocumentMeta) -> DocumentSnapshot {
@@ -1061,7 +1206,7 @@ pub fn snapshot_of(tiles: Vec<DocumentTile>, bookmarks: Vec<DocumentBookmark>, m
 fn scene_of(tiles: Vec<DocumentTile>, embeds: Vec<Embed>) -> Scene {
     Scene::from_tiles(tiles.into_iter().map(|tile| {
         let strokes = tile.strokes.into_iter()
-            .map(|s| TileStroke::new(s.style, s.group, s.points, s.offset, s.drawn_zoom))
+            .map(|s| TileStroke::new(s.style, s.group, s.points, s.offset, s.drawn_zoom).timed(s.time))
             .collect();
         (tile.origin, tile.order, strokes)
     }), embeds)
@@ -1088,7 +1233,7 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
     }
     let camera = Camera { pos, view_level, zoom };
     let mut next_group = 0_u32;
-    let tiles = reader.tiles(version, &mut next_group)?;
+    let mut tiles = reader.tiles(version, &mut next_group)?;
     let mut bookmarks = Vec::new();
     if version >= 3 {
         let bookmark_count = reader.u32()? as usize;
@@ -1256,6 +1401,13 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
         let max = reader.f64()?;
         if !(0.1..=16.0).contains(&min) || !(0.1..=16.0).contains(&max) || min >= max - 1e-6 {
             return Err("invalid legacy zoom limits".to_string());
+        }
+    }
+    if version >= FORMAT_SOUND && !reader.bytes.is_empty() {
+        let sounds = sound_lengths(meta.all_embeds());
+        if !sounds.is_empty() {
+            read_times(reader.bytes, &sounds, &mut tiles, &mut meta.pages);
+            reader.bytes = &[];
         }
     }
     if !reader.bytes.is_empty() {

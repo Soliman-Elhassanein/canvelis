@@ -96,7 +96,7 @@ extension _PagesCases on _TextureCases {
         for (final id in live) {
           canvas
             ..save()
-            ..clipRRect(frame.pinned.firstWhere((embed) => embed.id == id).card(size))
+            ..clipRRect(frame.pinned.firstWhere((embed) => embed.id == id).card)
             ..drawColor(const ui.Color(0xff8040a0), ui.BlendMode.src);
           from.paintOnPage(canvas, frame.pinned, id);
           canvas.restore();

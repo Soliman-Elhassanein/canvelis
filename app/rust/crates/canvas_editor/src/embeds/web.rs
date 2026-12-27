@@ -24,7 +24,7 @@ pub(super) fn valid_picture(picture: &IntakeItem) -> bool {
 impl Session {
     pub(crate) fn show_content(&mut self, id: u32, content: &EmbedContent) {
         let Some((scene, index)) = self.find_embed(id) else { return; };
-        let damaged = content.asset_id().is_some_and(|asset| self.missing_asset_ids.contains(&asset));
+        let damaged = !matches!(content, EmbedContent::Page(_)) && content.asset_id().is_some_and(|asset| self.missing_asset_ids.contains(&asset));
         let embed = &mut self.embed_list_mut(scene)[index];
         embed.content = content.clone();
         embed.damaged = damaged;
@@ -130,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn a_website_floats_follows_its_page_and_never_reaches_the_canvas_or_clipboard() {
+    fn a_website_follows_its_page_and_requires_a_picture_to_pin() {
         let mut session = Session::default();
         assert_eq!(session.add_web("x", "file:///etc/passwd", RECT), None);
         let id = session.add_web("chatgpt.com", "https://chatgpt.com/", RECT).unwrap();
@@ -139,7 +139,6 @@ mod tests {
         assert!(!session.set_web_address(id, "javascript:alert(1)"));
         assert_eq!(session.web_address(id), Some("https://chatgpt.com/c/1"));
         assert!(!session.pin_embed(id, RECT, None));
-        assert!(!session.copy_floating_embed(id, true));
         let copy = session.clone_embed(id).unwrap();
         assert_eq!(session.web_address(copy), Some("https://chatgpt.com/c/1"));
         assert_eq!(session.list_embeds().len(), 2);
@@ -148,6 +147,27 @@ mod tests {
         assert_eq!(session.web_address(id), None);
         session.redo();
         assert!(session.web_address(id).is_some());
+    }
+
+    #[test]
+    fn floating_web_clipboard_keeps_the_address_without_a_preview() {
+        let mut session = Session::default();
+        let url = "https://a.example/notes";
+        let id = session.add_web("Notes", url, RECT).unwrap();
+        assert!(session.copy_floating_embed(id, false));
+        session.paste(20.0, 40.0);
+        assert_eq!(session.list_embeds().len(), 2);
+        assert!(session.copy_floating_embed(id, true));
+        assert_eq!(session.web_address(id), None);
+        session.paste(30.0, 60.0);
+        assert_eq!(session.list_embeds().len(), 2);
+        for item in session.list_embeds() {
+            assert!(item.floating);
+            assert_eq!(session.web_address(item.id), Some(url));
+        }
+        session.undo();
+        session.undo();
+        assert_eq!(session.web_address(id), Some(url));
     }
 
     fn picture(shade: u8) -> IntakeItem {
@@ -186,6 +206,32 @@ mod tests {
         for expected in [(true, None), (false, Some(1)), (true, None), (false, Some(2))] {
             session.redo();
             assert_eq!(shown(&session), expected);
+        }
+    }
+
+    #[test]
+    fn resizing_a_visual_keeps_size_and_picture_in_one_step() {
+        for pinned in [true, false] {
+            let mut session = Session::default();
+            session.view.viewport = [1000.0, 800.0];
+            let id = session.add_visual("Test", "a", RECT).unwrap();
+            assert!(session.set_visual_picture(id, &picture(1)));
+            if pinned { assert!(session.pin_embed(id, RECT, None)); }
+            let shown = |session: &Session| session.list_embeds()[0].asset_id;
+            let before = shown(&session);
+            let changed = [10.0, 69.0, 400.0, 410.0];
+            if pinned {
+                assert!(session.resize_pinned_embed(id, changed, Some(400.0), true));
+            } else {
+                assert!(session.move_floating_embed(id, changed, Some(400.0), true));
+            }
+            assert!(session.set_visual_picture(id, &picture(2)));
+            let after = shown(&session);
+            assert_ne!(after, before);
+            session.undo();
+            assert_eq!(shown(&session), before);
+            session.redo();
+            assert_eq!(shown(&session), after);
         }
     }
 

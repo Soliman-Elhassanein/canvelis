@@ -18,6 +18,24 @@ class SealedPage extends HelperPage {
   SealedPage(String code, {String? program}) : super(_document(code), helper: WebHelper.visual(program: program));
 
   Timer? _poll;
+  Timer? _fitDeadline;
+  int? _fitWidth;
+  void Function(double width, double height)? _sizeReady;
+
+  void fit(int maxWidth, void Function(double width, double height) ready) {
+    _fitWidth = maxWidth;
+    _sizeReady = ready;
+    _fitDeadline = Timer(const Duration(seconds: 1), () => _finishFit(0, 0));
+  }
+
+  void _finishFit(double width, double height) {
+    _fitDeadline?.cancel();
+    _fitWidth = null;
+    final ready = _sizeReady;
+    _sizeReady = null;
+    ready?.call(width, height);
+  }
+
   Timer? _deadline;
   String? error;
   void Function(double top, double end)? measured;
@@ -25,12 +43,16 @@ class SealedPage extends HelperPage {
   void scrollTo(double top) => tell('ping', {'top': top});
 
   @override
-  Future<bool> paste() async => true;
+  Future<bool> paste() async => false;
 
   @override
   void onVisualEvent(WebEvent event) {
     switch (event) {
       case {'event': 'alive'}:
+        if (event case {'naturalWidth': final num width, 'naturalHeight': final num height}
+            when _sizeReady != null && width.isFinite && height.isFinite && width >= 0 && height >= 0) {
+          _finishFit(width.toDouble(), height.toDouble());
+        }
         if (event case {'top': final num top, 'end': final num end} when top.isFinite && end.isFinite) {
           final limit = end.clamp(0, 33554432).toDouble();
           measured?.call(top.clamp(0, limit).toDouble(), limit);
@@ -58,10 +80,11 @@ class SealedPage extends HelperPage {
     super.resize(width, height, scale);
     if (_poll != null || trouble != null) return;
     _watch();
-    _poll = Timer.periodic(const Duration(milliseconds: 200), (_) => tell('ping'));
+    _poll = Timer.periodic(const Duration(milliseconds: 200), (_) => tell('ping', {'fit': ?_fitWidth}));
   }
 
   void _stop() {
+    _fitDeadline?.cancel();
     _poll?.cancel();
     _deadline?.cancel();
   }

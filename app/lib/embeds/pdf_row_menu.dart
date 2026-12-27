@@ -5,11 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/brand.dart';
-import 'embed_bar.dart' show pinnedEmbedGroup;
+import 'embed_bar.dart' show EmbedMenu, embedMenu, pinnedEmbedGroup;
 
 class PdfRowMenu extends StatefulWidget {
-  const PdfRowMenu({super.key, this.beside, required this.button, required this.choices});
+  const PdfRowMenu({super.key, this.beside, this.owner, required this.button, required this.choices});
 
+  final Object? owner;
   final Rect Function(RenderBox overlay)? beside;
   final Widget Function(VoidCallback toggle, {required bool open}) button;
   final List<Widget> Function(VoidCallback close) choices;
@@ -18,8 +19,7 @@ class PdfRowMenu extends StatefulWidget {
   State<PdfRowMenu> createState() => _PdfRowMenuState();
 }
 
-class _PdfRowMenuState extends State<PdfRowMenu> {
-  final _menu = MenuController();
+class _PdfRowMenuState extends State<PdfRowMenu> with EmbedMenu {
   final _focus = FocusNode(debugLabel: 'PDF row menu', skipTraversal: true);
   FocusNode? _focusBefore;
   Rect? _beside;
@@ -31,11 +31,11 @@ class _PdfRowMenuState extends State<PdfRowMenu> {
   }
 
   void _toggle() {
-    if (_menu.isOpen) return _menu.close();
+    if (menu.isOpen) return menu.close();
     _beside = widget.beside?.call(Overlay.of(context).context.findRenderObject()! as RenderBox);
     _focusBefore = FocusManager.instance.primaryFocus;
     _focus.requestFocus();
-    _menu.open();
+    menu.open();
   }
 
   void _closed() => scheduleMicrotask(() {
@@ -43,8 +43,8 @@ class _PdfRowMenuState extends State<PdfRowMenu> {
   });
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (!_menu.isOpen || event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
-    _menu.close();
+    if (!menu.isOpen || event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+    menu.close();
     return KeyEventResult.handled;
   }
 
@@ -53,24 +53,28 @@ class _PdfRowMenuState extends State<PdfRowMenu> {
     focusNode: _focus,
     onKeyEvent: _key,
     child: RawMenuAnchor(
-      controller: _menu,
+      controller: menu,
       onClose: _closed,
       builder: (context, menu, _) => widget.button(_toggle, open: menu.isOpen),
       overlayBuilder: (context, info) {
-        return CustomSingleChildLayout(
-          delegate: _RowPlace(info.anchorRect, _beside),
-          child: TapRegion(
+        final beside = widget.beside?.call(Overlay.of(context).context.findRenderObject()! as RenderBox) ?? _beside;
+        return embedMenu(
+          context, info, (anchor) => _RowPlace(anchor, beside),
+          TapRegion(
             groupId: info.tapRegionGroupId,
-            onTapOutside: (_) => _menu.close(),
+            onTapOutside: (_) => menu.close(),
             child: TapRegion(
               groupId: pinnedEmbedGroup,
-              child: PopoverCard(
+              child: MetaData(metaData: widget.owner, child: PopoverCard(
                 key: const ValueKey('pdf-row-menu'),
                 child: Padding(
                   padding: const EdgeInsets.all(4),
-                  child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: widget.choices(_menu.close)),
+                  child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, runSpacing: 4, children: [
+                    for (final choice in widget.choices(menu.close))
+                      ConstrainedBox(constraints: const BoxConstraints(maxWidth: 32, maxHeight: 32), child: choice),
+                  ]),
                 ),
-              ),
+              )),
             ),
           ),
         );

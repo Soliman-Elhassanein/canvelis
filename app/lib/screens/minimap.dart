@@ -40,7 +40,7 @@ class CanvasMinimapOverlay extends StatefulWidget {
 
   static const Size desktopCardSize = Size(168, 120);
   static const Size phoneCardSize = Size(140, 100);
-  static const double _semiHeaderHeight = 56;
+  static const double _semiHeaderHeight = 50;
 
   static Size compactSizeForWidth(double viewportWidth) =>
       viewportWidth < 600 ? phoneCardSize : desktopCardSize;
@@ -303,16 +303,10 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
             width: cardSize.width,
             height: cardSize.height,
             decoration: BoxDecoration(
-              color: BrandTokens.of(context).surface.withValues(alpha: 0.92),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: BrandTokens.of(context).line, width: 1.0),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.12),
-                  blurRadius: 10,
-                  offset: Offset(0, 3),
-                ),
-              ],
+              color: BrandTokens.of(context).surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: BrandTokens.of(context).line),
+              boxShadow: BrandTokens.of(context).pillShadows,
             ),
             clipBehavior: Clip.antiAlias,
             child: Stack(
@@ -343,8 +337,8 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                         border: Border.all(color: BrandTokens.of(context).line),
                       ),
                       child: Icon(
-                        Icons.open_in_full,
-                        size: 15,
+                        Icons.fullscreen_rounded,
+                        size: 20,
                         color: BrandTokens.of(context).ink,
                         semanticLabel: 'Expand canvas map',
                       ),
@@ -369,6 +363,22 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
       math.max(120.0, panel.height - CanvasMinimapOverlay._semiHeaderHeight),
     );
 
+    final brand = BrandTokens.of(context);
+    final wide = panel.width >= 400;
+    Widget action(String label, IconData icon, VoidCallback onPressed) {
+      return TextButton.icon(
+        onPressed: onPressed,
+        style: TextButton.styleFrom(
+          foregroundColor: brand.ink,
+          minimumSize: const Size(56, 32),
+          padding: EdgeInsets.symmetric(horizontal: wide ? 12 : 8),
+          textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        icon: wide ? Icon(icon, size: 17) : null,
+        label: Text(label),
+      );
+    }
+
     return Positioned.fill(
       child: Stack(
         alignment: Alignment.center,
@@ -378,7 +388,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
               key: const ValueKey('minimap-scrim'),
               behavior: HitTestBehavior.opaque,
               onTap: widget.onCollapse,
-              child: ColoredBox(color: Colors.black.withValues(alpha: 0.28)),
+              child: ColoredBox(color: BrandTokens.of(context).shadow.withValues(alpha: 0.28)),
             ),
           ),
           Listener(key: widget.compactPanelKey, onPointerSignal: widget.onSignal, child: Material(
@@ -402,40 +412,46 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                       padding: const EdgeInsets.only(left: 16, right: 6),
                       child: Row(
                         children: [
+                          if (wide) ...[
+                            Icon(Icons.map_outlined, size: 19, color: brand.ink),
+                            const SizedBox(width: 8),
+                          ],
                           Expanded(
                             child: Text(
                               'Canvas map',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: BrandTokens.of(context).ink,
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: brand.ink),
+                            ),
+                          ),
+                          Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Positioned.fill(
+                                top: 7,
+                                bottom: 7,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: brand.desk,
+                                    borderRadius: BorderRadius.circular(11),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: widget.onFitAll,
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(56, 48),
-                              foregroundColor: BrandTokens.of(context).ink,
-                            ),
-                            child: const Text('Fit all'),
-                          ),
-                          TextButton(
-                            onPressed: widget.onHome,
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(56, 48),
-                              foregroundColor: BrandTokens.of(context).ink,
-                            ),
-                            child: const Text('Home'),
+                              Row(
+                                children: [
+                                  action('Fit all', Icons.fit_screen_outlined, widget.onFitAll),
+                                  SizedBox(height: 16, child: VerticalDivider(width: 1, color: brand.line)),
+                                  action('Home', Icons.home_outlined, widget.onHome),
+                                ],
+                              ),
+                            ],
                           ),
                           IconButton(
                             key: const ValueKey('minimap-collapse'),
                             tooltip: 'Collapse canvas map',
                             onPressed: widget.onCollapse,
                             icon: Icon(
-                              Icons.close_fullscreen,
+                              Icons.fullscreen_exit_rounded,
                               color: BrandTokens.of(context).ink,
                               semanticLabel: 'Collapse canvas map',
                             ),
@@ -444,7 +460,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                       ),
                     ),
                   ),
-                  Divider(height: 1, color: BrandTokens.of(context).line),
+                  Divider(height: 1, color: BrandTokens.of(context).divider),
                   Expanded(
                     child: ColoredBox(
                       color: BrandTokens.of(context).surface,
@@ -674,7 +690,7 @@ class _MinimapPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5
-        ..color = overlayInk,
+        ..color = paperColor == null || !isDarkPaper(paperColor) ? tokens.accent : overlayInk,
     );
   }
 

@@ -66,7 +66,7 @@ class CompactDock extends StatelessWidget {
           autofocus: autofocus,
           onTap: press,
           borderRadius: BorderRadius.circular(22),
-          child: SizedBox(
+          child: FocusRing(child: SizedBox(
             width: menu ? 76 : size,
             height: menu ? 62 : size,
             child: Center(
@@ -90,12 +90,13 @@ class CompactDock extends StatelessWidget {
                     )
                   : child,
             ),
-          ),
+          )),
         ),
       ),
     );
     Widget tip(DockToolKind kind, Color color, bool selected) => DecoratedBox(
-      decoration: BoxDecoration(shape: BoxShape.circle, color: selected ? color : Colors.transparent),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: selected ? color : Colors.transparent,
+          border: selected ? Border.all(color: tokens.accent, width: 2) : null),
       child: SizedBox.square(
         dimension: 36,
         child: Center(
@@ -158,7 +159,7 @@ class CompactDock extends StatelessWidget {
       ])
         cell(
           name,
-          Icon(icon, color: enabled ? tokens.ink : tokens.ink.withValues(alpha: 0.35)),
+          Icon(icon, color: enabled ? tokens.ink : tokens.grip),
           enabled
               ? () {
                   controls.close();
@@ -166,7 +167,7 @@ class CompactDock extends StatelessWidget {
                 }
               : null,
         ),
-      cell('Full layout', Text('Full', style: TextStyle(fontSize: 13, color: tokens.ink)), onFull),
+      cell('Expand toolbar', Icon(Icons.open_in_full, color: tokens.ink, size: 19), onFull),
     ];
     return Stack(
       children: [
@@ -174,7 +175,7 @@ class CompactDock extends StatelessWidget {
           rect: layout.compactRect,
           child: Material(
             key: dock.dockKey,
-            color: tokens.dock,
+            color: tokens.surface,
             elevation: 3,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(22),
@@ -232,7 +233,7 @@ class CompactDock extends StatelessWidget {
                                   ),
                               ],
                             ),
-                            Divider(color: tokens.line),
+                            Divider(color: tokens.divider),
                             for (final (name, icon, action) in actions)
                               ListTile(
                                 minTileHeight: 44,

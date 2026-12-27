@@ -140,7 +140,7 @@ void main() {
         expect(find.text('Diagram.png · 2,360 × 1,640 px'), findsOneWidget);
         expect(tester.getSize(find.byKey(const ValueKey('export-button'))).height, greaterThanOrEqualTo(48));
         for (final key in ['export-format', 'export-range']) {
-          expect(tester.getSize(find.byKey(ValueKey(key))).height, greaterThanOrEqualTo(48));
+          expect(tester.getSize(find.byKey(ValueKey(key))).height, 28);
         }
         expect(find.bySemanticsLabel('Format'), findsOneWidget);
         expect(find.bySemanticsLabel('Range'), findsOneWidget);

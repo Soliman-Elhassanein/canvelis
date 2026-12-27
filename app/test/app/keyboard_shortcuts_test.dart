@@ -31,7 +31,7 @@ Set<String> _listed(List<String> groups, [Map<String, List<StoredKey>> overrides
 };
 
 Set<String> _bound(WidgetTester tester, Finder screen) => {
-  for (final shortcuts in tester.widgetList<CallbackShortcuts>(find.descendant(of: screen, matching: find.byType(CallbackShortcuts))))
+  for (final shortcuts in tester.widgetList<CallbackShortcuts>(find.descendant(of: screen, matching: find.bySubtype<CallbackShortcuts>())))
     for (final activator in shortcuts.bindings.keys) _activatorId(activator as SingleActivator),
 };
 
@@ -240,6 +240,48 @@ void main() {
       reason: 'the default Ctrl+Z is gone once Undo is remapped');
   });
 
+  testWidgets('More keeps header actions only when they do not fit and follows shortcut changes', (tester) async {
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    Future<void> show(List<StoredKey> keys) async {
+      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: CanvasScreen(
+        inkLayer: false,
+        settings: DeviceSettings(penPopupShown: true, shortcutOverrides: {'copyArea': keys}),
+        onUpdateSettings: (next) async => next,
+      )));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    for (final width in [375.0, 820.0, 1280.0]) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 800);
+      final alt = StoredKey(keyId: LogicalKeyboardKey.keyG.keyId, alt: true);
+      await show([alt]);
+      await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      for (final action in ['copy-area', 'search-canvas', 'embeds']) {
+        expect(find.byKey(ValueKey('dock-$action')), width == 375 ? findsOneWidget : findsNothing);
+      }
+      if (width != 375) {
+        expect(find.byTooltip('Screenshot'), findsOneWidget);
+        expect(find.byTooltip('Search this canvas'), findsOneWidget);
+        expect(find.byTooltip('Embeds'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        continue;
+      }
+      final row = find.byKey(const ValueKey('dock-copy-area'));
+      expect(tester.getRect(row).right - tester.getRect(find.text('Alt G')).right, closeTo(10, 1));
+      await show([alt, StoredKey(keyId: LogicalKeyboardKey.f4.keyId)]);
+      expect(find.text('Alt G / F4'), findsOneWidget);
+      await show([]);
+      expect(find.text('Ctrl Shift C'), findsOneWidget);
+      await tester.tap(find.text('Screenshot'));
+      await tester.pumpAndSettle();
+      expect(find.text('Drag to screenshot'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }
+    tester.view.reset();
+  });
+
   testWidgets('the Desk binds the user\'s own keys once remapped', (tester) async {
     final overrides = <String, List<StoredKey>>{
       'search': [StoredKey(keyId: LogicalKeyboardKey.keyG.keyId, control: true)],
@@ -403,6 +445,13 @@ void main() {
     await tester.pump();
     expect(FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>(), isNotNull,
       reason: 'the hex field has focus');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(find.text('Drag to screenshot'), findsNothing);
     expect(find.byKey(const ValueKey('color-picker')), findsOneWidget);
 
     for (final key in const [LogicalKeyboardKey.keyE, LogicalKeyboardKey.keyP, LogicalKeyboardKey.keyS, LogicalKeyboardKey.bracketLeft]) {

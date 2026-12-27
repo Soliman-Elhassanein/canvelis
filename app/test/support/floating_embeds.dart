@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'pills.dart';
 import 'pump.dart';
 
 const settings = DeviceSettings(
@@ -59,8 +60,8 @@ Future<int> floatImage(WidgetTester tester, {double zoom = 3, Offset? at}) async
   final id = await addImage(tester, zoom: zoom, at: at);
   core.selectEmbeds(ids: [id]);
   coreChanged(tester);
-  await tester.pump();
-  await tester.tap(find.byTooltip('Float on screen'));
+  await settlePill(tester);
+  await pillAction(tester, id, 'Float on screen');
   await tester.pump();
   return id;
 }

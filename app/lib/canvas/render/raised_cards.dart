@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import '../../settings.dart' show HighlighterOverlap;
 import '../../src/rust/api.dart' show ChangedInk, EmbedFrame, FrameOut, InkMark;
 import '../../src/rust/scene.dart' show Transform, VisibleTile;
+import '../../theme/brand.dart' show BrandTokens;
 import 'pinned_card.dart';
 import 'vello_tiles.dart' show VelloInk;
 
@@ -139,6 +140,7 @@ class RaisedCards {
 
   void paintSheet(
     ui.Canvas canvas, {
+    required BrandTokens theme,
     required int pageId,
     required List<EmbedFrame> embeds,
     required List<VisibleTile> tiles,
@@ -172,7 +174,7 @@ class RaisedCards {
       canvas.save();
       clipOutCards(canvas, [
         for (final later in items.skip(i + 1))
-          if (later case _SolidItem(live: true, :final embed)) embed.card(viewport),
+          if (later case _SolidItem(live: true, :final embed)) embed.card,
       ], viewport);
       switch (item) {
         case _SolidItem():
@@ -194,7 +196,7 @@ class RaisedCards {
           if (recording.hasInk) {
             canvas.save();
             if (roundEmbeds) {
-              canvas.clipRRect(item.embed.card(viewport));
+              canvas.clipRRect(item.embed.card);
             } else {
               canvas.clipRect(item.box);
             }
@@ -224,7 +226,7 @@ class RaisedCards {
           if (countGroups) _lastGroups++;
           if (roundEmbeds && shadows) {
             for (final card in item.cards) {
-              if (!card.text) paintCardShadow(canvas, card.card(viewport), viewport);
+              if (!card.text) paintCardShadow(canvas, card.card, viewport, theme);
             }
           }
           var layerBounds = item.bounds.inflate(1);
@@ -273,7 +275,7 @@ class RaisedCards {
         ..clipRect(part, doAntiAlias: false);
       clipOutCards(canvas, [
         for (final embed in embeds)
-          if (livePages.contains(embed.id)) embed.card(viewport),
+          if (livePages.contains(embed.id)) embed.card,
       ], viewport);
       paintPaper(canvas);
       var next = 0;
@@ -299,7 +301,7 @@ class RaisedCards {
 
       final reach = part.inflate(cardShadowReach);
       for (final embed in embeds) {
-        if (livePages.contains(embed.id) || !embed.card(viewport).outerRect.overlaps(reach)) continue;
+        if (livePages.contains(embed.id) || !embed.card.outerRect.overlaps(reach)) continue;
         if (embed.inkFrom case final from?) inkUpTo(math.min(from, tiles.length));
         if (embed.text) {
           paintTexts(canvas, [embed]);
@@ -327,7 +329,7 @@ class RaisedCards {
     for (final embed in embeds) {
       final from = embed.inkFrom;
       if (from == null || !embed.seeThrough || embed.text || livePages.contains(embed.id)) continue;
-      final card = embed.card(viewport).outerRect.intersect(shown);
+      final card = embed.card.outerRect.intersect(shown);
       if (card.isEmpty || !card.isFinite) continue;
       ui.Rect? marked;
       for (var i = from; i < tiles.length; i++) {
@@ -420,7 +422,7 @@ class RaisedCards {
       final rawFrom = embed.inkFrom;
       if (rawFrom == null) continue;
       final from = rawFrom.clamp(0, tiles.length);
-      final box = embed.card(viewport).outerRect;
+      final box = embed.card.outerRect;
       final live = livePages.contains(embed.id);
       if (live || !embed.seeThrough) {
         items.add(_SolidItem(embed, from, box, live: live));

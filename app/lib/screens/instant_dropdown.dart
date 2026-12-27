@@ -2,6 +2,24 @@ import 'package:flutter/material.dart';
 
 import '../theme/brand.dart';
 
+class _DropdownTheme extends InheritedTheme {
+  const _DropdownTheme({required super.child});
+
+  @override
+  Widget wrap(BuildContext context, Widget child) => PopupMenuTheme(
+    data: PopupMenuTheme.of(context).copyWith(
+      shape: RoundedRectangleBorder(
+        borderRadius: InstantDropdown.shapeRadius,
+        side: BorderSide(color: BrandTokens.of(context).line),
+      ),
+    ),
+    child: child,
+  );
+
+  @override
+  bool updateShouldNotify(_DropdownTheme oldWidget) => false;
+}
+
 class InstantDropdown<T> extends StatefulWidget {
   const InstantDropdown({
     super.key,
@@ -25,6 +43,7 @@ class InstantDropdown<T> extends StatefulWidget {
 
 class _InstantDropdownState<T> extends State<InstantDropdown<T>> {
   bool _hovered = false;
+  bool _focused = false;
   bool _open = false;
 
   int? get _selectedIndex {
@@ -47,7 +66,6 @@ class _InstantDropdownState<T> extends State<InstantDropdown<T>> {
       ),
       Offset.zero & overlay.size,
     );
-    final t = BrandTokens.of(context);
     final selected = _selectedIndex;
     setState(() => _open = true);
     int? picked;
@@ -56,37 +74,20 @@ class _InstantDropdownState<T> extends State<InstantDropdown<T>> {
         context: context,
         position: position,
         initialValue: selected,
-        color: t.surface,
         elevation: 4,
-        shape: RoundedRectangleBorder(
-          borderRadius: InstantDropdown.shapeRadius,
-          side: BorderSide(color: t.line),
-        ),
         popUpAnimationStyle: AnimationStyle.noAnimation,
-        constraints: BoxConstraints(minWidth: box.size.width),
+        constraints: widget.isExpanded ? BoxConstraints.tightFor(width: box.size.width) : BoxConstraints(minWidth: box.size.width),
         items: [
           for (var i = 0; i < widget.items.length; i++)
             PopupMenuItem<int>(
               value: i,
               enabled: widget.items[i].enabled,
-              height: 48,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: DefaultTextStyle.merge(
-                      style: TextStyle(
-                        fontWeight: i == selected ? FontWeight.w600 : FontWeight.w400,
-                        color: widget.items[i].enabled ? t.ink : t.graphite,
-                      ),
-                      child: widget.items[i].child,
-                    ),
-                  ),
-                  if (i == selected) ...[
-                    const SizedBox(width: 8),
-                    Icon(Icons.check, size: 18, color: t.ink),
-                  ],
-                ],
+              height: 32,
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: MenuChoice(
+                selected: i == selected,
+                enabled: widget.items[i].enabled,
+                child: widget.items[i].child,
               ),
             ),
         ],
@@ -98,7 +99,9 @@ class _InstantDropdownState<T> extends State<InstantDropdown<T>> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _DropdownTheme(child: Builder(builder: _button));
+
+  Widget _button(BuildContext context) {
     final t = BrandTokens.of(context);
     final enabled = widget.onChanged != null;
     final selected = _selectedIndex;
@@ -106,19 +109,23 @@ class _InstantDropdownState<T> extends State<InstantDropdown<T>> {
     final content = Row(
       mainAxisSize: widget.isExpanded ? MainAxisSize.max : MainAxisSize.min,
       children: [
-        widget.isExpanded ? Expanded(child: labelChild) : Flexible(child: labelChild),
-        const SizedBox(width: 6),
+        if (widget.isExpanded)
+          Expanded(child: DefaultTextStyle.merge(maxLines: 1, overflow: TextOverflow.ellipsis, child: labelChild))
+        else
+          Flexible(child: labelChild),
+        const SizedBox(width: 2),
         Icon(
           Icons.arrow_drop_down,
+          size: 16,
           color: enabled ? t.ink : t.graphite,
         ),
       ],
     );
     return Material(
-      color: t.desk,
+      color: _open ? t.selected : _hovered ? t.hover : t.desk,
       shape: RoundedRectangleBorder(
         borderRadius: InstantDropdown.shapeRadius,
-        side: BorderSide(color: (enabled && (_hovered || _open)) ? t.ink : t.line),
+        side: BorderSide(color: (enabled && (_hovered || _open || _focused)) ? t.accent : t.edge, width: _focused ? 2 : 1),
       ),
       clipBehavior: Clip.antiAlias,
       child: Semantics(
@@ -126,19 +133,20 @@ class _InstantDropdownState<T> extends State<InstantDropdown<T>> {
         enabled: enabled,
         child: InkWell(
           borderRadius: InstantDropdown.shapeRadius,
+          onFocusChange: (value) => setState(() => _focused = value),
           onHover: enabled ? (hovered) => setState(() => _hovered = hovered) : null,
           onTap: enabled ? () => _openMenu(context) : null,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
+            constraints: const BoxConstraints(minHeight: 28),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
               widthFactor: widget.isExpanded ? null : 1.0,
               heightFactor: 1.0,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 child: DefaultTextStyle.merge(
                   style: TextStyle(
-                    fontSize: 14.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.w500,
                     color: enabled ? t.ink : t.graphite,
                   ),

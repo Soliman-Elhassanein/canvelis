@@ -1,4 +1,3 @@
-import 'dart:ui' show PointerDeviceKind;
 
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/embed_title.dart';
@@ -9,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/embed_access.dart' show command;
+import '../support/pills.dart';
 import '../support/pump.dart';
 import '../support/text_boxes.dart';
 
@@ -29,18 +29,18 @@ void main() {
         await key(tester, LogicalKeyboardKey.escape);
         final box = onlyText(tester);
         final title = find.byType(EmbedTitle);
+        await openPill(tester, box.id);
         expect(find.text('Text ${box.id}'), findsOneWidget);
-        expect(tester.getRect(title).bottom, closeTo(box.pictureRect.top, .01));
+        expect(tester.getRect(title).bottom, lessThanOrEqualTo(box.pictureRect.top));
         await keep(tester, 'text-$width-${dark ? 'dark' : 'light'}');
-        final start = tester.getCenter(title);
+        final start = tester.getCenter(gripOf(box.id));
         const by = Offset(24, 60);
         await press(tester, start, to: start + by);
         expect(onlyText(tester).pictureRect.topLeft, box.pictureRect.topLeft + by);
         await key(tester, LogicalKeyboardKey.keyZ, control: true);
         expect(onlyText(tester).pictureRect, box.pictureRect);
-        await tester.tapAt(start, kind: PointerDeviceKind.mouse);
-        await tester.pump(const Duration(milliseconds: 100));
-        await tester.tapAt(start, kind: PointerDeviceKind.mouse);
+        await openPill(tester, box.id);
+        await tester.tap(title);
         await tester.pump();
         await tester.enterText(find.byKey(const ValueKey('embed-name-field')), 'Plan');
         await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -62,8 +62,12 @@ void main() {
       zoom = next;
       coreChanged(tester);
       await frames(tester);
-      final title = tester.getRect(find.byKey(ValueKey('pinned-bar-$id')));
-      expect(title.height, closeTo((2 * 27 * next).clamp(0.0, 49.0), .01));
+      await settlePill(tester);
+      if (next < .5) {
+        expect(faceOf(id), findsNothing);
+      } else {
+        expect(tester.getRect(faceOf(id)).height, lessThanOrEqualTo(5));
+      }
     }
   });
 
@@ -72,12 +76,12 @@ void main() {
     await key(tester, LogicalKeyboardKey.keyT);
     const at = Offset(420, 400);
     await press(tester, at);
-    await type(tester, 'Hi');
+    await type(tester, 'Hello');
     await key(tester, LogicalKeyboardKey.escape);
     await key(tester, LogicalKeyboardKey.escape);
-    final title = find.byKey(ValueKey('pinned-bar-${onlyText(tester).id}'));
+    final title = pillOf(onlyText(tester).id);
     final before = tester.getRect(title);
-    expect(before.width, closeTo(onlyText(tester).pictureRect.width, .01));
+    expect(before.width, 64);
     await key(tester, LogicalKeyboardKey.keyT);
     await press(tester, at);
     await type(tester, 'A longer line of text');
@@ -108,7 +112,7 @@ void main() {
       expect((room.above, room.below), (!top, top));
     }
     check(true);
-    await tester.tap(find.byTooltip('Layer: move up or down'));
+    await pillAction(tester, id, 'Layer');
     await frames(tester);
     await tester.tap(find.byKey(const ValueKey('layer-down')));
     await frames(tester);

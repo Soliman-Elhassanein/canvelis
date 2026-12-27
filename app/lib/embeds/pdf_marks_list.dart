@@ -92,6 +92,8 @@ class _PdfMarksListState extends State<PdfMarksList> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(title, maxLines: 3, overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13.5, height: 1.4, color: t.ink)),
+                if (row.mark case PdfTextMark(:final comment) when comment.isNotEmpty)
+                  Text(comment, style: TextStyle(fontSize: 14, height: 1.4, color: t.ink)),
                 Text('$kind · page ${row.page + 1}${row.inCanvas ? ' · Canvelis' : ''}',
                     style: TextStyle(fontSize: 12, color: t.graphite)),
               ]),

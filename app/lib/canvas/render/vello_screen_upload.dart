@@ -17,16 +17,97 @@ class ScreenUpload implements PictureHolder {
   final PictureMemory memory;
   final _uploaded = <int>{};
   int _keptBytes = 0;
+  int _making = 0;
+  final _pageImages = <String, ({ui.Image image, ui.Rect target})>{};
+  final _drawing = <String>{};
+  final _pageRefs = <int, int>{};
+  int _pageBytes = 0;
 
   @override
-  int get bytes => _keptBytes;
+  int get bytes => _keptBytes + _making + _pageBytes + imageBytes;
 
   @override
   void letGo(Kept rank, int bytes) {
+    final target = this.bytes - bytes;
+    if (rank == Kept.shown) invalidate();
     if (_keptBytes > 0) _dropImages();
+    if (_pageImages.isEmpty || this.bytes <= target) return;
+    for (final key in _pageImages.keys.toList()) {
+      if (this.bytes <= target) break;
+      if (!_drawing.contains(key)) _dropPage(key);
+    }
+  }
+
+  void drawPageImage(String key, VelloCanvas canvas, ui.Size viewport, ui.Image Function(ui.Rect) make,
+      {ui.Rect Function()? bounds}) {
+    if (canvas.refused != null) return;
+    var cached = _pageImages.remove(key);
+    if (cached == null) {
+      final screen = ui.Rect.fromLTWH(0, 0, canvas.width.toDouble(), canvas.height.toDouble());
+      final sx = viewport.width / canvas.width, sy = viewport.height / canvas.height;
+      var area = screen;
+      if (bounds != null) {
+        final visible = bounds().intersect(ui.Offset.zero & viewport);
+        if (visible.isEmpty) return;
+        final pixels = viewport * canvas.pixelRatio;
+        area = ui.Rect.fromLTRB(
+          pixels.width == canvas.width ? (visible.left / sx).floorToDouble() : 0,
+          pixels.height == canvas.height ? (visible.top / sy).floorToDouble() : 0,
+          (visible.right / sx).ceilToDouble(),
+          (visible.bottom / sy).ceilToDouble(),
+        ).intersect(screen);
+      }
+      final size = area.width.toInt() * area.height.toInt() * 4;
+      if (!memory.room(size, Kept.spare)) {
+        letGo(Kept.spare, memory.used + size - memory.limit);
+        if (!memory.room(size, Kept.spare)) {
+          canvas.refused = 'page image budget';
+          return;
+        }
+      }
+      _pageBytes += size;
+      final ui.Image image;
+      try {
+        image = make(area);
+      } catch (_) {
+        _pageBytes -= size;
+        rethrow;
+      }
+      _pageRefs[ids.idOf(image)] = 1;
+      cached = (image: image, target: ui.Rect.fromLTWH(area.left * sx, area.top * sy, area.width * sx, area.height * sy));
+    }
+    _drawing.add(key);
+    _pageImages[key] = cached;
+    final image = cached.image;
+    canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()), cached.target, ui.Paint());
+  }
+
+  void trimPageImages({int keep = 4}) {
+    _drawing.clear();
+    while (_pageImages.length > keep) {
+      _dropPage(_pageImages.keys.first);
+    }
+  }
+
+  void _dropPage(String key) {
+    final image = _pageImages.remove(key)!.image;
+    _releasePage(ids.idOf(image), image);
+    image.dispose();
+  }
+
+  void _releasePage(int id, ui.Image image) {
+    final refs = _pageRefs[id];
+    if (refs == null) return;
+    if (refs > 1) {
+      _pageRefs[id] = refs - 1;
+    } else {
+      _pageRefs.remove(id);
+      _pageBytes -= image.width * image.height * 4;
+    }
   }
 
   void _dropImages() {
+    _making = 0;
     _uploaded.forEach(compositor.drop);
     _uploaded.clear();
     _keptBytes = 0;
@@ -38,7 +119,10 @@ class ScreenUpload implements PictureHolder {
   late final _queue = VelloFrameQueue<ScreenUploadRequest, Composed>(
     _render,
     publish: _publish,
-    releaseRequest: (request) => request.dispose(),
+    releaseRequest: (request) {
+      request.images.forEach(_releasePage);
+      request.dispose();
+    },
     releaseResult: (result) {
       _dropImages();
       result.image.dispose();
@@ -85,7 +169,7 @@ class ScreenUpload implements PictureHolder {
     }
     if (request.same(_failed)) {
       if (_failedAttempts < 4) {
-        _queue.submit(request);
+        _enqueue(request);
         return false;
       }
       _queue.invalidate();
@@ -94,8 +178,15 @@ class ScreenUpload implements PictureHolder {
     }
     _failed = null;
     _failedAttempts = 0;
-    _queue.submit(request);
+    _enqueue(request);
     return false;
+  }
+
+  void _enqueue(ScreenUploadRequest request) {
+    for (final id in request.images.keys) {
+      if (_pageRefs[id] case final refs?) _pageRefs[id] = refs + 1;
+    }
+    _queue.submit(request);
   }
 
   void _markFailed(ScreenUploadRequest request) {
@@ -115,6 +206,13 @@ class ScreenUpload implements PictureHolder {
       compositor.drop(id);
       return true;
     });
+    final need = request.images.values.fold(request.scene.outputBytes, (sum, image) => sum + image.width * image.height * 4);
+    if (!memory.room(need, Kept.near)) {
+      _dropImages();
+      _queue.invalidate();
+      return null;
+    }
+    _making = need;
     Composed? result;
     try {
       for (final entry in request.images.entries) {
@@ -129,21 +227,22 @@ class ScreenUpload implements PictureHolder {
   }
 
   void _publish(ScreenUploadRequest request, Composed result) {
+    _making = 0;
+    _pixels?.image.dispose();
+    _pixels = result;
     _uploaded.removeWhere((id) {
       final image = request.images[id]!;
       final size = image.width * image.height * 4;
-      if (!request.pageText.contains(id) && memory.room(size, Kept.spare)) {
+      if (!_pageRefs.containsKey(id) && memory.room(size, Kept.spare)) {
         _keptBytes += size;
         return false;
       }
       compositor.drop(id);
       return true;
     });
-    _pixels?.image.dispose();
     _shown = request;
     _failed = null;
     _failedAttempts = 0;
-    _pixels = result;
     frames?.changed(FrameReason.texture);
   }
 
@@ -185,12 +284,17 @@ class ScreenUpload implements PictureHolder {
   void dispose() {
     invalidate();
     _queue.dispose();
-    memory.leave(this);
+    trimPageImages(keep: 0);
+    if (_queue.pending) {
+      _queue.whenIdle.then((_) => memory.leave(this));
+    } else {
+      memory.leave(this);
+    }
   }
 }
 
 class ScreenUploadRequest {
-  ScreenUploadRequest(this.scene, this.frame, this.ratio, this.chromeKey, this.floatingKey, {this.pageText = const {}})
+  ScreenUploadRequest(this.scene, this.frame, this.ratio, this.chromeKey, this.floatingKey)
     : images = {for (final entry in scene.images.entries) entry.key: entry.value.clone()};
 
   final VelloScene scene;
@@ -199,7 +303,6 @@ class ScreenUploadRequest {
   final Object chromeKey;
   final List<Object> floatingKey;
   final Map<int, ui.Image> images;
-  final Set<int> pageText;
 
   bool same(ScreenUploadRequest? other) =>
       other != null &&

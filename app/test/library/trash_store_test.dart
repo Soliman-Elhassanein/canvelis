@@ -36,6 +36,30 @@ void main() {
     return core.saveDocument(canvasId: LocalStore.newCanvasId());
   }
 
+  test('an unused recording moves to Trash and restores to Sounds', () async {
+    final store = makeStore();
+    clock = DateTime.now();
+    core.frame(width: 800, height: 600, frameIntervalUs: BigInt.from(16_667));
+    final id = core.addRecorder()!;
+    final (key, name) = core.newSoundName();
+    final sound = File('${CanvasFolder.soundFolder(canvasRoot.path)}/$name')..createSync(recursive: true);
+    sound.setLastModifiedSync(clock.subtract(const Duration(days: 2)));
+    expect(core.setRecorderSound(id: id, key: key, samples: BigInt.from(48000)), isTrue);
+    expect(core.recorderSound(id: id), (name, BigInt.from(48000)));
+    final canvas = File('${canvasRoot.path}/Notes.cnvl')..writeAsBytesSync(await core.saveDocument(canvasId: LocalStore.newCanvasId()));
+    final trashed = await store.moveToTrash(canvasRoot.path, canvas.path);
+    await store.trashUnusedMedia(canvasRoot.path);
+    expect(sound.existsSync(), isTrue);
+    await store.deletePermanently(canvasRoot.path, trashed.id);
+    await store.trashUnusedMedia(canvasRoot.path);
+    expect(sound.existsSync(), isFalse);
+    final item = (await store.list(canvasRoot.path)).single;
+    expect((item.kind, item.originalParentRel), (TrashItemKind.sound, 'Sounds'));
+    await store.restore(canvasRoot.path, item.id);
+    await store.trashUnusedMedia(canvasRoot.path);
+    expect(sound.existsSync(), isTrue);
+  });
+
   test('a copied PDF stays while a canvas in the library or the Trash uses it, then goes to the Trash', () async {
     final store = makeStore();
     final pdf = File('${canvasRoot.path}/PDFs/Physics 0123abcd.pdf')..createSync(recursive: true);
@@ -49,23 +73,23 @@ void main() {
     final copy = await CanvasFolder.copyEntry(canvasRoot.path, canvas.path, '${canvasRoot.path}/Lessons');
 
     await store.deletePermanently(canvasRoot.path, (await store.moveToTrash(canvasRoot.path, canvas.path)).id);
-    await store.trashUnusedPdfs(canvasRoot.path);
+    await store.trashUnusedMedia(canvasRoot.path);
     expect(pdf.existsSync(), isTrue);
     final trashed = await store.moveToTrash(canvasRoot.path, copy.path);
-    await store.trashUnusedPdfs(canvasRoot.path);
+    await store.trashUnusedMedia(canvasRoot.path);
     expect(pdf.existsSync(), isTrue);
     await store.deletePermanently(canvasRoot.path, trashed.id);
-    await store.trashUnusedPdfs(canvasRoot.path);
+    await store.trashUnusedMedia(canvasRoot.path);
     expect(pdf.existsSync(), isFalse);
 
     final item = (await store.list(canvasRoot.path)).single;
     expect((item.kind, item.displayName, item.originalParentRel), (TrashItemKind.pdf, 'Physics', 'PDFs'));
     clock = DateTime.now();
     await store.restore(canvasRoot.path, item.id);
-    await store.trashUnusedPdfs(canvasRoot.path);
+    await store.trashUnusedMedia(canvasRoot.path);
     expect(pdf.existsSync(), isTrue);
     age();
-    await store.trashUnusedPdfs(canvasRoot.path);
+    await store.trashUnusedMedia(canvasRoot.path);
     expect(pdf.existsSync(), isFalse);
   });
 

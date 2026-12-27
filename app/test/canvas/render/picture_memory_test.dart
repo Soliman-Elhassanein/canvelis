@@ -119,7 +119,7 @@ void main() {
     await RustLib.init();
     const bytes = 256 * 256 * 4;
     final photo = await _photo(256, 256);
-    final memory = PictureMemory(limit: 6 * bytes);
+    final memory = PictureMemory(limit: 7 * bytes);
     final images = EmbedImages((_) => photo, memory: memory);
     final composer = VelloComposer(Frames(), compositor: _Compositor(), memory: memory);
     final ink = VelloTiles(Frames(), preferGpu: false, memory: memory);
@@ -139,7 +139,7 @@ void main() {
     expect(composer.heldBytes, bytes);
     final books = List.generate(3, (_) => pdf(memory));
     await Future.wait(books.map(draw));
-    expect(memory.used, 5 * bytes + ink.bytes);
+    expect(memory.used, 6 * bytes + ink.bytes);
     expect(memory.room(bytes, Kept.shown), isTrue);
     expect(composer.heldBytes, 0);
     expect(memory.used + bytes, lessThanOrEqualTo(memory.limit));
@@ -471,7 +471,7 @@ void main() {
 
   test('copies for the composer: unused ones go first, those of a view drawn now never', () async {
     final compositor = _Compositor();
-    final memory = PictureMemory(limit: 3 * mb);
+    final memory = PictureMemory(limit: 6 * mb);
     final composer = VelloComposer(Frames(), compositor: compositor, memory: memory);
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder);
@@ -490,14 +490,14 @@ void main() {
     await show([0], VelloComposer.screen);
     await show([1], 'window');
     await show([2], 'window');
-    expect(memory.used, 3 * mb);
-    expect(memory.room(mb, Kept.near), isTrue);
+    expect(memory.used, 5 * mb);
+    expect(memory.room(2 * mb, Kept.near), isTrue);
     expect(compositor.dropped, [composer.idOf(photos[1])]);
     compositor.reading = Completer<bool>();
     await show([2, 3], 'window');
-    expect((composer.pending, composer.heldBytes, memory.used), (true, 2 * mb, 3 * mb));
+    expect((composer.pending, composer.heldBytes, memory.used), (true, 2 * mb, 6 * mb));
     expect(memory.room(3 * mb, Kept.shown), isFalse);
-    expect((composer.heldBytes, memory.used), (mb, 2 * mb), reason: 'the copy under way still counts');
+    expect((composer.heldBytes, memory.used), (mb, 5 * mb), reason: 'the copy under way still counts');
     compositor.reading!.complete(true);
     await pumpEventQueue();
     expect((composer.pending, composer.heldBytes), (false, 2 * mb));
@@ -524,7 +524,7 @@ void main() {
         id: id, assetId: id, name: '', rect: Float64List.fromList(rect), kind: kind, textStamp: 0, pageWidth: 340,
         damaged: damaged, selected: false, fullLength: false, seeThrough: kind == EmbedKind.text);
     FloatingEmbedOut floating(int id, List<double> rect, {FloatingState state = FloatingState.open, EmbedKind kind = EmbedKind.image}) =>
-        FloatingEmbedOut(id: id, assetId: id, name: '', rect: Float64List.fromList(rect), state: state, kind: kind,
+        FloatingEmbedOut(id: id, assetId: id, name: '', textStamp: 0, rect: Float64List.fromList(rect), state: state, kind: kind,
             pageWidth: 340, damaged: false);
     expect(picturesIn([
       pinned(1, [5, 6, 100, 50]),
@@ -609,7 +609,7 @@ void main() {
   test('photos and their copies for the composer share one total, and the copies go first', () async {
     final photo = await _photo(512, 512);
     const bytes = 512 * 512 * 4;
-    final memory = PictureMemory(limit: 4 * bytes);
+    final memory = PictureMemory(limit: 5 * bytes);
     final images = EmbedImages((_) => photo, memory: memory);
     final composer = VelloComposer(Frames(), compositor: _Compositor(), memory: memory);
     addTearDown(images.dispose);
@@ -639,7 +639,7 @@ void main() {
 
     await load([1, 2]);
     expect(await compose([1, 2]), isTrue);
-    expect((composer.heldBytes, memory.used), (2 * bytes, 4 * bytes));
+    expect((composer.heldBytes, memory.used), (2 * bytes, 5 * bytes));
     await load([1, 2, 3]);
     expect(composer.heldBytes, lessThanOrEqualTo(bytes));
     expect(await compose([1, 2, 3]), isFalse, reason: 'the photo is drawn without the composer');

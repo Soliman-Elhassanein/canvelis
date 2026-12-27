@@ -1,12 +1,12 @@
 import 'dart:math' as math;
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/values.dart';
 import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
-import '../theme/brand.dart' show selectionColor;
+import '../theme/brand.dart' show BrandTokens;
 import 'pdf_mark_painter.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_reading.dart';
@@ -86,15 +86,17 @@ class PdfColumnInk {
   Widget overlay(RRect card, List<RRect> above) {
     final view = reading.columnView!;
     final area = view.inflate(6);
-    return Positioned.fromRect(rect: area, child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(
+    return Positioned.fromRect(rect: area, child: IgnorePointer(child: RepaintBoundary(child: Builder(builder: (context) => CustomPaint(
       key: const ValueKey('pdf-ink-ring'),
-      painter: _LiveInk(this, area, view, card, above),
-    ))));
+      painter: _LiveInk(this, area, view, card, above, BrandTokens.of(context).selection),
+    )))));
   }
 }
 
 class _LiveInk extends CustomPainter {
-  _LiveInk(this.ink, this.area, this.view, this.card, this.above);
+  _LiveInk(this.ink, this.area, this.view, this.card, this.above, this.selection);
+
+  final Color selection;
 
   final PdfColumnInk ink;
   final Rect area;
@@ -111,8 +113,12 @@ class _LiveInk extends CustomPainter {
     }
     canvas.drawRRect(card.inflate(3.5), Paint()
       ..style = PaintingStyle.stroke
+      ..strokeWidth = 5
+      ..color = Colors.white);
+    canvas.drawRRect(card.inflate(3.5), Paint()
+      ..style = PaintingStyle.stroke
       ..strokeWidth = 3
-      ..color = selectionColor);
+      ..color = selection);
     canvas.clipRRect(card);
     canvas.clipRect(view);
     canvas.translate(view.left, view.top);

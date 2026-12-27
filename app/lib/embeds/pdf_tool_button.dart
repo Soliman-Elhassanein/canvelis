@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 
+import '../screens/canvas_dock.dart' show DockToolPainter;
 import '../settings.dart' show PdfTool;
 import '../theme/brand.dart';
+import 'pdf_reading.dart';
 import 'pdf_row_menu.dart';
 import 'pdf_search_bar.dart';
 
 typedef PdfToolChoice = ({PdfTool tool, ValueChanged<PdfTool> choose});
 
 class PdfToolButton extends StatelessWidget {
-  const PdfToolButton({super.key, required this.choice});
+  const PdfToolButton({super.key, required this.choice, required this.reading});
 
+  final PdfReading? reading;
   final PdfToolChoice choice;
 
   static String _nameOf(PdfTool tool) => switch (tool) {
@@ -22,14 +25,18 @@ class PdfToolButton extends StatelessWidget {
     PdfTool.select => const _IBeamIcon(),
     PdfTool.pen => const Icon(Icons.edit),
     PdfTool.highlighter => const Icon(Icons.border_color),
-    PdfTool.eraser => const Icon(Icons.auto_fix_normal),
+    PdfTool.eraser => const _EraserIcon(),
     PdfTool.canvas => const Icon(Icons.link),
   };
 
   @override
   Widget build(BuildContext context) => PdfRowMenu(
+    owner: reading,
     button: (toggle, {required open}) => PdfHeaderButton.picture(
-      Row(mainAxisSize: MainAxisSize.min, children: [_pictureOf(choice.tool), const Icon(Icons.arrow_drop_down, size: 20)]),
+      IconTheme.merge(
+        data: IconThemeData(color: BrandTokens.of(context).ink),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [_pictureOf(choice.tool), const Icon(Icons.arrow_drop_down, size: 20)]),
+      ),
       'Tool for this PDF: ${_nameOf(choice.tool)}',
       toggle,
       key: const ValueKey('pdf-tool'),
@@ -39,7 +46,7 @@ class PdfToolButton extends StatelessWidget {
     choices: (close) => [
       for (final tool in PdfTool.values) ...[
         if (tool == PdfTool.canvas)
-          Container(width: 1, height: 26, margin: const EdgeInsets.symmetric(horizontal: 4), color: BrandTokens.of(context).line),
+          Container(width: 1, height: 26, margin: const EdgeInsets.symmetric(horizontal: 4), color: BrandTokens.of(context).divider),
         PdfHeaderButton.picture(
           _pictureOf(tool),
           _nameOf(tool),
@@ -48,7 +55,6 @@ class PdfToolButton extends StatelessWidget {
             choice.choose(tool);
           },
           selected: tool == choice.tool,
-          lit: tool == choice.tool,
         ),
       ],
     ],
@@ -92,4 +98,36 @@ class _IBeamPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_IBeamPainter old) => old.color != color;
+}
+
+class _EraserIcon extends StatelessWidget {
+  const _EraserIcon();
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: const Size.square(24),
+    painter: _EraserPainter(IconTheme.of(context).color!),
+  );
+}
+
+class _EraserPainter extends CustomPainter {
+  const _EraserPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = DockToolPainter.strokeEraser;
+    final bounds = path.getBounds();
+    final scale = 19.5 / bounds.height;
+    canvas
+      ..save()
+      ..translate(size.width / 2 - bounds.center.dx * scale, size.height / 2 - bounds.center.dy * scale)
+      ..scale(scale)
+      ..drawPath(path, Paint()..color = color)
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_EraserPainter old) => old.color != color;
 }

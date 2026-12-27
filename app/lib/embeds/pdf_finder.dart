@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:developer' show log;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/app/pdf_pages.dart';
@@ -10,9 +10,32 @@ import '../canvas/app/pdf_text.dart';
 class PdfFinder extends ChangeNotifier {
   PdfFinder({required this.path, required this.pages, required this.startPage, required this.show});
 
+  static Stream<String> libraryPages(String path) => libraryPdfPages(path);
+
+  Future<void> locate(String query, int page) async {
+    if (!pages.contains(page)) return;
+    final run = ++_run;
+    _pause?.cancel();
+    _typed = query;
+    field.text = query;
+    current = null;
+    matches.clear();
+    searching = false;
+    notifyListeners();
+    try {
+      final found = await searchPdf(path, query, [page], wanted: () => !_disposed && run == _run);
+      if (_disposed || run != _run || found.isEmpty) return;
+      matches.addAll(found);
+      _go(0);
+    } on PdfJobDropped {
+      return;
+    }
+  }
+
   static const typingPause = Duration(milliseconds: 250);
   static const _pagesAtOnce = 20;
 
+  final field = TextEditingController();
   final String path;
   final List<int> pages;
   final int Function() startPage;
@@ -80,6 +103,7 @@ class PdfFinder extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    field.dispose();
     _pause?.cancel();
     super.dispose();
   }

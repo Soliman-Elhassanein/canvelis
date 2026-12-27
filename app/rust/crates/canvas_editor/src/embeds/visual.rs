@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use canvas_model::embed::{EmbedContent, EmbedKind, MAX_VISUAL_BYTES, MAX_VISUAL_VERSIONS};
+use canvas_model::embed::{embed_name, Embed, EmbedContent, EmbedKind, MAX_VISUAL_BYTES, MAX_VISUAL_VERSIONS};
 
 use super::{embed_lists, images::IntakeItem, web::valid_picture};
-use crate::history::{EmbedChange, UndoAction};
+use crate::history::{resized_window, EmbedChange, UndoAction};
 use crate::session::Session;
 
 fn checked_code(code: &str) -> Result<Arc<str>, String> {
@@ -16,6 +16,20 @@ impl Session {
         let versions = Arc::from([checked_code(code)?]);
         if !self.can_add_floating(EmbedKind::Visual, rect) { return Err("Cannot add visual".into()); }
         Ok(self.add_floating("Visual", name, EmbedContent::Visual { versions, shown: 0, picture: None }, rect))
+    }
+
+    pub fn add_visual_draft(&mut self, rect: [f64; 4]) -> Option<u32> {
+        if !self.can_add_floating(EmbedKind::Visual, rect) { return None; }
+        let (page, place) = self.pinned_place(rect, rect[2])?;
+        let order = self.scene_by_id(page)?.order_on_top()?;
+        let content = EmbedContent::Visual { versions: Arc::from([Arc::from("")]), shown: 0, picture: None };
+        if !content.fits(&place) { return None; }
+        let id = self.next_embed_id as u32;
+        let embed = Embed { id, name: embed_name("Visual", "", id), content, place, order, damaged: false };
+        let index = self.scene_by_id_mut(page)?.place_embed(embed.clone());
+        self.next_embed_id += 1;
+        self.record_edit(vec![], vec![EmbedChange::Added(Some(page), index, embed)]);
+        Some(id)
     }
 
     pub fn visual(&self, id: u32) -> Option<(&str, u8, u8)> {
@@ -32,7 +46,22 @@ impl Session {
         let EmbedContent::Visual { versions, shown, .. } = &mut embed.content else { return false; };
         edit(versions, shown);
         if before == embed.content { return false; }
-        let change = EmbedChange::Shown { id, before, after: embed.content.clone() };
+        if matches!(&before, EmbedContent::Visual { versions, .. } if versions.len() == 1 && versions[0].is_empty()) {
+            let content = embed.content.clone();
+            for step in self.history.undo.iter_mut().rev() {
+                let UndoAction::Edit { embeds, .. } = step else { continue; };
+                if let Some(added) = embeds.iter_mut().find_map(|change| match change {
+                    EmbedChange::Added(Some(_), _, added) if added.id == id => Some(added),
+                    _ => None,
+                }) {
+                    added.content = content;
+                    self.history.redo.clear();
+                    self.publish();
+                    return true;
+                }
+            }
+        }
+        let change = EmbedChange::Shown { id, before, after: self.embed_list_mut(scene)[index].content.clone() };
         self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![change] });
         true
     }
@@ -64,6 +93,7 @@ impl Session {
         let Ok(asset) = self.register_asset_internal(picture, false) else { return false; };
         if old == Some(asset) { return false; }
         let embed = &mut self.embed_list_mut(scene)[index];
+        let previous = embed.content.clone();
         let EmbedContent::Visual { picture, .. } = &mut embed.content else { unreachable!() };
         *picture = Some(asset);
         embed.damaged = false;
@@ -80,6 +110,15 @@ impl Session {
                     _ => None,
                 }) {
                     *content = current.content.clone();
+                    break;
+                }
+                if embeds.iter().any(|change| matches!(change,
+                    EmbedChange::Placed { id: changed, before, after, before_scene, after_scene, .. }
+                        if *changed == id && before_scene.is_some() == after_scene.is_some() && resized_window(before, after)
+                )) {
+                    if undo {
+                        embeds.push(EmbedChange::Shown { id, before: previous.clone(), after: current.content.clone() });
+                    }
                     break;
                 }
             }

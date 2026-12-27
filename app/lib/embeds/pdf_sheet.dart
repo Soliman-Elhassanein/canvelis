@@ -258,7 +258,7 @@ class _PdfSheetState extends State<PdfSheet> {
         borderRadius: BorderRadius.circular(10),
       ),
       foregroundDecoration: BoxDecoration(
-        border: Border.all(color: t.line),
+        border: Border.all(color: t.edge),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Material(
@@ -307,22 +307,10 @@ class _PdfSheetState extends State<PdfSheet> {
               child: Padding(
                 padding: const EdgeInsetsDirectional.only(end: 12, top: 4, bottom: 4),
                 child: Row(children: [
-                  IgnorePointer(
-                    child: SizedBox.square(
-                      dimension: 20,
-                      child: ExcludeFocus(
-                        child: Checkbox(
-                          tristate: true,
-                          value: ticked,
-                          onChanged: (_) {},
-                          activeColor: t.ink,
-                          checkColor: t.onInk,
-                          side: BorderSide(width: 2, color: t.graphite),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                      ),
-                    ),
+                  Icon(
+                    switch (ticked) { true => Icons.circle, false => Icons.circle_outlined, null => Icons.contrast },
+                    size: 18,
+                    color: ticked == false ? t.graphite : t.markerText,
                   ),
                   const SizedBox(width: 8),
                   Expanded(

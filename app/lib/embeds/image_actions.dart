@@ -31,6 +31,7 @@ class CanvasImageActions extends ChangeNotifier {
     required this.viewport,
     required this.openWebsite,
     required this.websitePicture,
+    this.finishTyping,
   });
 
   final CanvasController controller;
@@ -53,6 +54,7 @@ class CanvasImageActions extends ChangeNotifier {
 
   final void Function(int id) openWebsite;
   final Future<Uint8List?> Function(int id, double zoom) websitePicture;
+  final bool Function(int id)? finishTyping;
 
   final layerKey = GlobalKey<FloatingLayerState>();
   final layerMenuFocus = FocusScopeNode(debugLabel: 'Embed layer menu');
@@ -60,7 +62,7 @@ class CanvasImageActions extends ChangeNotifier {
 
   int? actionsFor;
   int? focused;
-  ({int? id, Rect anchor, LayerRoom room})? layerMenu;
+  ({int? id, Rect anchor, double scale, LayerRoom room})? layerMenu;
 
   EmbedFrame? _selected;
   bool _hasEmbed = false;
@@ -68,6 +70,7 @@ class CanvasImageActions extends ChangeNotifier {
   Rect areaWithoutInspector = Rect.zero;
   List<FloatingEmbedOut> floating = const [];
   bool phone = false;
+  bool cancelWindowDrag() => layerKey.currentState?.cancelWindowDrag() ?? false;
 
   bool _disposed = false;
 
@@ -78,14 +81,16 @@ class CanvasImageActions extends ChangeNotifier {
   EmbedListItem? item(int id) => list().where((e) => e.id == id).firstOrNull;
 
   void showFrame(List<FloatingEmbedOut> embeds, {required Rect area, required Rect withoutInspector,
-      required EmbedFrame? selected, bool hasEmbed = false}) {
+      required EmbedFrame? selected, bool hasEmbed = false, Iterable<EmbedFrame> pinned = const []}) {
     floating = embeds;
     this.area = area;
     areaWithoutInspector = withoutInspector;
+    if (selected != null && selected.id != this.selected) actionsFor = selected.id;
+    if (selected == null && hasEmbed && actionsFor == this.selected) actionsFor = null;
     _selected = selected;
     _hasEmbed = hasEmbed;
     final open = {for (final e in embeds) if (e.state == FloatingState.open) e.id};
-    if (!open.contains(actionsFor)) actionsFor = null;
+    if (!open.contains(actionsFor) && !pinned.any((e) => e.id == actionsFor)) actionsFor = null;
     if (!open.contains(focused)) focused = null;
   }
 
@@ -108,7 +113,8 @@ class CanvasImageActions extends ChangeNotifier {
 
   int? get keyboardTarget {
     final id = focused;
-    if (layerKey.currentState?.hasKeyboardFocus == true || (layerMenuFocus.hasFocus && layerMenu?.id == id)) {
+    if (layerKey.currentState?.hasKeyboardFocus == true ||
+        (layerMenuFocus.hasFocus && layerMenu?.id == id)) {
       return id;
     }
     return null;
@@ -212,11 +218,14 @@ class CanvasImageActions extends ChangeNotifier {
   }
 
   void setFloating(int id, FloatingImageState state) {
+    if (state != FloatingImageState.open && finishTyping?.call(id) == false) return;
     final image = item(id);
     final othersOpen = phone
         ? floating.where((embed) => embed.state == FloatingState.open).map((embed) => embed.id)
         : const <int>[];
-    if (image == null || !controller.setFloatingState(id, state, othersOpen: othersOpen)) return;
+    if (image == null) return;
+    if (!image.floating && state == FloatingImageState.minimized && !controller.floatImage(id)) return;
+    if (!controller.setFloatingState(id, state, othersOpen: othersOpen)) return;
     final opening = state == FloatingImageState.open;
     if (opening) {
       focused = id;
@@ -239,6 +248,7 @@ class CanvasImageActions extends ChangeNotifier {
   }
 
   void float(int id) {
+    if (finishTyping?.call(id) == false) return;
     final image = item(id);
     if (image == null || !controller.floatImage(id)) return;
     if (image.kind == EmbedKind.web) openWebsite(id);
@@ -256,6 +266,7 @@ class CanvasImageActions extends ChangeNotifier {
   }
 
   void pin(int id, FloatingFit shown) {
+    if (finishTyping?.call(id) == false) return;
     final image = item(id);
     if (image == null) return;
     if (image.kind == EmbedKind.web) {
@@ -314,6 +325,7 @@ class CanvasImageActions extends ChangeNotifier {
   }
 
   void delete(int id) {
+    if (finishTyping?.call(id) == false) return;
     final image = item(id);
     if (image == null || !controller.deleteImage(id)) return;
     if (focused == id) focused = null;
@@ -358,7 +370,7 @@ class CanvasImageActions extends ChangeNotifier {
     if (!changed) return;
     final room = layerRoom(id);
     final menu = layerMenu;
-    if (menu != null && menu.id == id) layerMenu = (id: id, anchor: menu.anchor, room: room);
+    if (menu != null && menu.id == id) layerMenu = (id: id, anchor: menu.anchor, scale: menu.scale, room: room);
     _changed();
     final image = id == null ? null : item(id);
     if (id != null && image == null) return;
@@ -382,13 +394,13 @@ class CanvasImageActions extends ChangeNotifier {
     return image.layerCount > 1 ? null : 'Float or clone another $kind to change the order.';
   }
 
-  void toggleLayerMenu(int? id, Rect anchor) {
+  void toggleLayerMenu(int? id, Rect anchor, {double scale = 1}) {
     if (layerMenu != null && layerMenu?.id == id) {
       dismissLayerMenu();
       return;
     }
     _layerMenuAnchor = FocusManager.instance.primaryFocus;
-    layerMenu = (id: id, anchor: anchor, room: layerRoom(id));
+    layerMenu = (id: id, anchor: anchor, scale: scale, room: layerRoom(id));
     _changed();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_disposed && layerMenu != null && layerMenu?.id == id) layerMenuFocus.requestFocus();

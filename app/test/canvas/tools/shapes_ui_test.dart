@@ -272,12 +272,14 @@ void main() {
         expect(tester.widget<CanvasDock>(dock).selectedTool, core.Tool.shape);
         await tool(tester, 'Shapes');
         final popover = tester.getRect(find.byType(ShapePopover));
+        expect(popover.width, lessThan(300));
+        expect(find.descendant(of: find.byType(ShapePopover), matching: find.byIcon(Icons.check)), findsNothing);
         expect((Offset.zero & size).intersect(popover), popover, reason: 'all of it shows at $size $position');
         expect(popover.overlaps(tester.getRect(dock)), isFalse, reason: '$size $position');
         for (final name in ['Line', 'Arrow', 'Rectangle', 'Ellipse']) {
           final option = tester.getRect(find.descendant(of: find.byType(ShapePopover), matching: find.bySemanticsLabel(name)));
           expect(popover.intersect(option), option, reason: '$name at $size $position');
-          expect(option.shortestSide, greaterThanOrEqualTo(48), reason: '$name at $size $position');
+          expect(option.shortestSide, 32, reason: '$name at $size $position');
         }
         expect(tester.takeException(), isNull, reason: '$size $position');
       }
@@ -296,12 +298,12 @@ void main() {
   }));
 
   for (final size in [_phone, _tablet, _desktop]) {
-    testWidgets('chosen pen and shape samples use the desk fill at ${size.width}', (tester) => on(TargetPlatform.linux, () async {
+    testWidgets('chosen pen and shape samples use the selected fill at ${size.width}', (tester) => on(TargetPlatform.linux, () async {
       await open(tester, size: size);
       void check(String label) {
         final button = find.ancestor(of: find.text(label), matching: find.byType(OutlinedButton));
         final fill = tester.widget<OutlinedButton>(button).style!.backgroundColor?.resolve({});
-        expect(fill, BrandTokens.of(tester.element(button)).desk);
+        expect(fill, BrandTokens.of(tester.element(button)).selected);
       }
       await tool(tester, 'Pen');
       check('Fountain');
@@ -496,6 +498,23 @@ void main() {
       expect(tester.widget<Opacity>(find.byType(Opacity)).opacity, 0);
     }
   });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final kind in PenKind.values) {
+      testWidgets('${platform.name} skips native preview setup and geometry for ${kind.name}', (tester) => on(platform, () async {
+        final calls = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, (call) async {
+          calls.add(call.method);
+          return null;
+        });
+        addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(InkLayer.channel, null));
+        await open(tester, inkLayer: true, settings: _settings.copyWith(penKind: kind, compact: true));
+        await tester.pump();
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(calls, platform == TargetPlatform.android ? ['setCanvasTop'] : isEmpty);
+      }));
+    }
+  }
 
   for (final kind in PenKind.values) {
     testWidgets('native pressure ink stays off for ${kind.name}', (tester) => on(TargetPlatform.android, () async {

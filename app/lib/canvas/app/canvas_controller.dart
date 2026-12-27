@@ -34,7 +34,7 @@ class CanvasController {
   void finishStroke() => _engine.finishStroke();
   void cancelStroke() => _engine.cancelStroke();
   bool straightenStroke() => _engine.straightenStroke();
-  void pan(double dx, double dy) => _engine.pan(dx, dy);
+  void pan(double dx, double dy, {double? pullFraction}) => _engine.pan(dx, dy, pullFraction: pullFraction);
   void zoomAt(double x, double y, double factor) => _engine.zoomAt(x, y, factor);
 
   BigInt get navigationRevision => _engine.navigationRevision();
@@ -316,6 +316,29 @@ class CanvasController {
 
   void keepTyped(int? id, TextContent content, {required double width, required double height}) =>
       _engine.keepTyped(id, content, width: width, height: height);
+
+  int? addTypedPage(String name, String text, List<int> images, {double? paperWidthMm, double? paperHeightMm,
+      required double x, required double y, required double width, required double height}) {
+    final id = _engine.addTypedPage(name, text, images, paperWidthMm: paperWidthMm, paperHeightMm: paperHeightMm,
+        x: x, y: y, width: width, height: height);
+    if (id != null) edited();
+    return id;
+  }
+
+  bool? changeTypedPage(int id, String text, List<int> images, {required double width, required double height}) {
+    final changed = _engine.changeTypedPage(id, text, images, width: width, height: height);
+    if (changed ?? false) edited();
+    return changed;
+  }
+
+  void keepTypedPage(int id, String text, List<int> images, {required double width, required double height}) =>
+      _engine.keepTypedPage(id, text, images, width: width, height: height);
+
+  bool? convertTextToPage(int id, {required double width, required double height}) {
+    final changed = _engine.convertTextToPage(id, width: width, height: height);
+    if (changed ?? false) edited();
+    return changed;
+  }
 
   bool deleteImage(int id) => _editedIf(_engine.deleteEmbed(id));
 

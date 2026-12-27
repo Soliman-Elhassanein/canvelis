@@ -35,15 +35,22 @@ class CanvasPages {
     _paperImages.need(frame);
   }
 
-  void resetPull() => _pull.reset();
+  void resetPull() {
+    if (_pull.progress == 0) return;
+    _pull.reset();
+    _host.controller.pan(0, 0);
+    _host.frames.changed(FrameReason.view);
+  }
 
-  void panned(double dx, double dy) => _pull.step(dx, dy,
-      active: _host.space.pages && !_host.input.lockPan,
-      viewportHeight: _host.feed.viewport?.height,
-      handPanning: _host.input.handPanning);
+  void pan(double dx, double dy) {
+    final active = _host.space.pages && !_host.input.lockPan && !_host.input.handPanning;
+    final travel = _pull.step(dx, dy, active: active, viewportHeight: _host.feed.viewport?.height);
+    _host.controller.pan(dx, travel, pullFraction: _pull.progress * PagePull.fraction);
+  }
 
   void panEnded() {
-    if (!_pull.end(active: _host.space.pages && !_host.input.lockPan)) return;
+    if (_pull.progress < 1 || !_host.space.pages || _host.input.lockPan) return resetPull();
+    _pull.reset();
     _host.controller.appendPage();
     _host.frames.changed(FrameReason.paper);
   }
@@ -71,6 +78,8 @@ class CanvasPages {
     engine: _host.engine,
     canvasTitle: title(),
     assetImages: paperImages,
+    colors: _host.settings.paperColors,
+    onAddColor: (color) => _host.keep(_host.settings.copyWith(paperColors: [..._host.settings.paperColors, color])),
     onMutated: _paperEdited,
     revision: _host.space.revision,
     pickImagePath: pickImagePath(),
@@ -87,10 +96,10 @@ class CanvasPages {
     onOpenCanvasOptions: openPaper,
   );
 
-  Widget? pullSlot(CanvasChromeLayout layout) => _host.space.pages && _pull.overscrollPx > 2.0
+  Widget? pullSlot(CanvasChromeLayout layout) => _host.space.pages && _pull.progress > 0
       ? PagePullSlot(
           layout: layout,
-          overscrollPx: _pull.overscrollPx,
+          progress: _pull.progress,
           lastPageBottomY: _pull.lastBottomY,
           lastPageCenterX: _pull.centerX,
         )
