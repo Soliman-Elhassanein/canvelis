@@ -372,6 +372,7 @@ dependencies = [
  "minisign-verify",
  "num-bigint",
  "num-traits",
+ "serde_json",
  "sha2",
 ]
 

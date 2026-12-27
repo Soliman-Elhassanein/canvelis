@@ -10,7 +10,7 @@ import '../canvas/app/values.dart';
 import '../canvas/render/frame_owner.dart';
 import '../canvas_prefs.dart';
 import '../settings.dart';
-import 'pdf_marking.dart' show PdfPen;
+import 'pdf_reading.dart' show PdfPen;
 import 'pdf_pages_view.dart' show PdfPress;
 
 class PdfTools {
