@@ -64,6 +64,30 @@ class _Page extends SealedPage {
   void resize(int width, int height, double scale) {}
 }
 
+class _HelperPage extends SealedPage {
+  _HelperPage(super.code) : super(program: Platform.environment['VISUAL_TEST_HELPER']);
+
+  Size? natural;
+
+  @override
+  void onVisualEvent(Map<String, Object?> event) {
+    if (event case {'naturalWidth': final num width, 'naturalHeight': final num height}) {
+      natural = Size(width.toDouble(), height.toDouble());
+    }
+    super.onVisualEvent(event);
+  }
+}
+
+final _started = <SealedPage>[];
+
+Future<void> _close(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox());
+  expect(_started.where((page) => !page.disposed), isEmpty);
+  var stopped = false;
+  unawaited(Future.wait([for (final page in _started) page.stopped]).then((_) => stopped = true));
+  await pumpUntil(tester, () => stopped, waitingFor: 'the helpers to stop');
+}
+
 Future<void> _tap(WidgetTester tester, Finder button) async {
   await tester.ensureVisible(button);
   await frames(tester);
@@ -103,7 +127,11 @@ Future<_Client> _open(
     settings: settings,
     dark: dark,
     uiScale: scale,
-    startVisual: start ?? (helper == null ? _Page.new : (code) => SealedPage(code, program: helper)),
+    startVisual: (code) {
+      final page = start?.call(code) ?? (helper == null ? _Page(code) : SealedPage(code, program: helper));
+      _started.add(page);
+      return page;
+    },
   );
   await _tap(tester, find.byKey(const ValueKey('dock-more-options')));
   await _tap(tester, find.text('Add visual'));
@@ -128,7 +156,10 @@ void main() {
   });
 
   setUp(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (_) async => null);
+    _started.clear();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      ..setMockMethodCallHandler(SystemChannels.platform, (_) async => null)
+      ..setMockMethodCallHandler(SystemChannels.scribe, (_) async => false);
   });
 
   final send = find.byTooltip('Generate visual');
@@ -187,7 +218,7 @@ void main() {
         expect(tester.getRect(visual), initial);
         expect(core.debugSessionStats().undoLen, undo);
         debugDisableShadows = true;
-        await tester.pumpWidget(const SizedBox());
+        await _close(tester);
       }, skip: !Platform.isLinux);
     }
   }
@@ -214,7 +245,7 @@ void main() {
     expect(core.listEmbeds().single.id, id);
     core.undo();
     expect(core.listEmbeds(), isEmpty);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('new visual stays readable at quarter zoom, appears on the map and deletes', (tester) async {
@@ -232,7 +263,7 @@ void main() {
     await key(tester, LogicalKeyboardKey.escape);
     await key(tester, LogicalKeyboardKey.delete);
     expect(core.listEmbeds(), isEmpty);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('draft handles resize while pasting, typing and generating', (tester) async {
@@ -263,7 +294,7 @@ void main() {
     client.stream.add(VisualAnswer(_code, null, null, null));
     await frames(tester);
     expect(tester.getSize(box), resized);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   for (final reopen in [true, false]) {
@@ -287,7 +318,7 @@ void main() {
       expect(item.floating, isFalse);
       if (reopen) {
         final bytes = await tester.runAsync(() => core.saveDocument(canvasId: Uint8List(16)));
-        await tester.pumpWidget(const SizedBox());
+        await _close(tester);
         await tester.runAsync(() => core.openDocument(bytes: bytes!));
         expect(core.listEmbeds().single.damaged, isFalse);
         expect(core.visual(id: item.id)!.$1, '');
@@ -303,7 +334,7 @@ void main() {
       expect(core.listEmbeds(), isEmpty);
       core.redo();
       expect(core.visual(id: item.id)!.$1, _code);
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -350,7 +381,7 @@ void main() {
     await frames(tester);
     expect(find.text('What is sent'), findsOneWidget);
     expect(client.calls, 0);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('keyboard focus returns to a parked entry before submitting', (tester) async {
@@ -366,7 +397,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await frames(tester);
     expect(core.visual(id: core.listEmbeds().single.id)!.$1, '<p>Words</p>');
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('empty pinned visual keeps the entry and the words', (tester) async {
@@ -380,7 +411,7 @@ void main() {
     expect(pillOf(id), findsOneWidget);
     expect(paste, findsOneWidget);
     expect(find.text(_words), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('phone first layout keeps 340 wide and fits the bar', (tester) async {
@@ -394,14 +425,56 @@ void main() {
     windows.page!.onVisualEvent({'event': 'alive', 'naturalWidth': 600, 'naturalHeight': 220});
     await frames(tester);
     expect(tester.getSize(find.byKey(ValueKey('floating-picture-$id'))), const Size(340, 220));
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
+
+  const undisturbed = '<script>let quiet;const rest=()=>{clearTimeout(quiet);quiet=setTimeout(()=>{'
+      'throw Error(`height \${innerHeight} style \${document.documentElement.getAttribute("style")}`)},800)};'
+      'rest();addEventListener("resize",rest)</script>';
+  const sizeCanvas = 'const c=document.querySelector("canvas"),size=()=>{c.width=innerWidth;c.height=innerHeight};size();';
+  const canvas = '<body style="margin:0"><canvas style="display:block"></canvas>';
+  for (final (name, code, fills, checked) in [
+    ('content as tall as its box', '<html style="color: red"><body style="margin:0"><div style="height:151px">Words</div>', false, true),
+    ('a full viewport block', '<html style="color: red"><body style="margin:0"><div style="height:100vh">Words</div>', true, true),
+    ('a full height body', '<html style="color: red; height: 100%"><body style="margin:0;height:100%">Words', true, true),
+    ('a centered page', '<html style="color: red"><body style="margin:0;min-height:100vh;display:grid;place-items:center">Words', true, true),
+    ('a partly stretched page', '<html style="color: red"><body style="margin:0"><div style="height:calc(50vh + 75px)">Words</div>', true, true),
+    ('a canvas sized once', '$canvas<script>$sizeCanvas</script>', true, false),
+    ('a canvas sized after a pause', '$canvas<script>${sizeCanvas}let t;onresize=()=>{clearTimeout(t);t=setTimeout(size,250)}</script>', true, false),
+  ]) {
+    test('first layout tells $name from its box', () async {
+      final page = _HelperPage(checked ? '$code$undisturbed' : code)..resize(360, 151, 1);
+      addTearDown(() {
+        page.dispose();
+        return page.stopped;
+      });
+      Future<void> until(bool Function() done) async {
+        for (var i = 0; i < 300 && !done() && page.trouble == null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(page.trouble, isNull);
+        expect(done(), isTrue);
+      }
+
+      await until(() => !page.loading);
+      Size? fitted;
+      page.fit(680, (width, height) => fitted = Size(width, height));
+      await until(() => fitted != null);
+      expect(page.natural, fills ? Size.zero : const Size(340, 151));
+      expect(fitted, page.natural);
+      if (checked) {
+        await until(() => page.error != null);
+        expect(page.error, contains('height 151 style color: red'));
+      }
+    }, skip: !Platform.isLinux || !Platform.environment.containsKey('VISUAL_TEST_HELPER'));
+  }
 
   for (final width in [375, 820, 1280]) {
     for (final dark in [false, true]) {
       testWidgets('paste menu fits rendered page at $width dark $dark', (tester) async {
         debugDisableShadows = false;
-        await _open(tester, width, saved: false, dark: dark, floating: true);
+        late _HelperPage page;
+        await _open(tester, width, saved: false, dark: dark, floating: true, start: (code) => page = _HelperPage(code));
         final name = '$width-${dark ? 'dark' : 'light'}';
         final windows = tester.widget<VisualPrompt>(find.byType(VisualPrompt)).windows;
         await tester.enterText(words, 'Make a counter');
@@ -420,14 +493,20 @@ void main() {
         await _tap(tester, find.text('Paste'));
         final id = core.listEmbeds().single.id;
         expect(core.visual(id: id)!.$1, _code);
-        await pumpUntil(tester, () => windows.page?.picture.value != null || windows.failure != null);
+        for (var i = 0; i < 500 && windows.page?.picture.value == null && windows.failure == null; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump();
+        }
+        await pumpUntil(tester, () => page.natural != null || windows.failure != null, waitingFor: 'the helper to measure the page');
         await settle(tester);
         expect(windows.failure, isNull);
+        expect(page.natural!.width, 340);
+        expect(page.natural!.height, closeTo(150, 1));
         expect(tester.getSize(find.byKey(ValueKey('floating-picture-$id'))).width, 340);
+        expect(tester.getSize(find.byKey(ValueKey('floating-picture-$id'))).height, closeTo(151, 1));
         await keep(tester, 'counter-$name');
         debugDisableShadows = true;
-        await tester.pumpWidget(const SizedBox());
-        await tester.pump(const Duration(seconds: 4));
+        await _close(tester);
       }, skip: !Platform.isLinux || !Platform.environment.containsKey('VISUAL_TEST_HELPER'));
 
       testWidgets('empty entry, Escape, retry and Stop at $width dark $dark', (tester) async {
@@ -512,7 +591,7 @@ void main() {
         await _tap(tester, find.text('AI settings'));
         expect(find.byKey(const ValueKey('settings-page-ai')), findsOneWidget);
         debugDisableShadows = true;
-        await tester.pumpWidget(const SizedBox());
+        await _close(tester);
       }, skip: !Platform.isLinux);
     }
   }
@@ -531,7 +610,7 @@ void main() {
       await frames(tester);
       await pillAction(tester, core.listEmbeds().single.id, 'Delete');
       expect(core.listEmbeds(), isEmpty);
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -564,7 +643,7 @@ void main() {
       await frames(tester);
       expect(item().rect.toList(), first);
       _joined(tester);
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -583,7 +662,7 @@ void main() {
     await frames(tester, 13);
     expect(core.visual(id: id)!.$1, '<p>Test</p>');
     expect(tester.getSize(find.byKey(ValueKey('floating-picture-$id'))), const Size(420, 271));
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   for (final floating in [false, true]) {
@@ -627,7 +706,7 @@ void main() {
           (call) async => call.method == 'Clipboard.getData' ? {'text': pasted} : null);
       await key(tester, LogicalKeyboardKey.keyV, control: true);
       expect(core.visual(id: id)!.$1, pasted);
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -650,7 +729,7 @@ void main() {
           (call) async => call.method == 'Clipboard.getData' ? {'text': source} : null);
       await key(tester, LogicalKeyboardKey.keyV, control: true);
       expect(core.visual(id: core.listEmbeds().single.id)!.$1, source);
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -683,7 +762,7 @@ void main() {
     clipboard = pasted;
     await _tap(tester, paste);
     expect(core.visual(id: core.listEmbeds().single.id)!.$1, pasted);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('empty visual has one field and paste runs the original multiline code', (tester) async {
@@ -697,7 +776,7 @@ void main() {
     await frames(tester);
     expect(core.visual(id: core.listEmbeds().single.id)!.$1, pasted);
     expect(find.byType(VisualBox), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   for (final code in [true, false]) {
@@ -710,7 +789,7 @@ void main() {
       await key(tester, LogicalKeyboardKey.keyV, control: true);
       expect(tester.widget<TextField>(field).controller!.text, pasted);
       expect(core.listEmbeds(), hasLength(1));
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
 
     testWidgets('paste into a selected pinned visual with code editor $code', (tester) async {
@@ -724,7 +803,7 @@ void main() {
       await key(tester, LogicalKeyboardKey.keyV, control: true);
       expect(tester.widget<TextField>(field).controller!.text, pasted);
       expect(core.listEmbeds(), hasLength(1));
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
 
     testWidgets('visual field menu pastes with code editor $code', (tester) async {
@@ -734,7 +813,7 @@ void main() {
       await _tap(tester, find.text('Paste'));
       expect(tester.widget<TextField>(field).controller!.text, pasted);
       expect(core.listEmbeds(), hasLength(1));
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -745,7 +824,7 @@ void main() {
     await key(tester, LogicalKeyboardKey.keyV, control: true);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
     expect(core.listEmbeds(), hasLength(2));
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   for (final width in [375, 820, 1280]) {
@@ -760,7 +839,7 @@ void main() {
         await key(tester, LogicalKeyboardKey.keyZ, control: true);
         expect(editor.controller.text, isEmpty);
         expect(core.listEmbeds(), hasLength(1));
-        await tester.pumpWidget(const SizedBox());
+        await _close(tester);
       }, skip: !Platform.isLinux);
     }
   }
@@ -778,7 +857,7 @@ void main() {
         await frames(tester);
         _joined(tester);
       }
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -876,8 +955,7 @@ void main() {
       expect(find.textContaining('cost not known'), findsNothing);
       await _tap(tester, find.byTooltip('Undo'));
       expect(core.visual(id: id)!.$1, _code);
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(const Duration(seconds: 4));
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -912,7 +990,7 @@ void main() {
     expect(pages, hasLength(2));
     expect(windows.page, same(pages.last));
     expect(find.textContaining(r'$0.06'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('a script error in the repair keeps the original words and page', (tester) async {
@@ -935,7 +1013,7 @@ void main() {
     expect(find.text(_words), findsOneWidget);
     expect(core.visual(id: id)!.$1, _code);
     expect(page.disposed, isTrue);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('Stop discards the page being checked during repair', (tester) async {
@@ -951,7 +1029,7 @@ void main() {
     expect(page.disposed, isTrue);
     expect(client.stream.hasListener, isFalse);
     expect(find.text(_words), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('keep a change that arrives during a stroke', (tester) async {
@@ -974,7 +1052,7 @@ void main() {
     await frames(tester);
     expect(core.visual(id: id), (green, 1, 2));
     expect(client.calls, 1);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('a changed version keeps the words and explains the conflict', (tester) async {
@@ -988,7 +1066,7 @@ void main() {
     expect(core.visual(id: id)!.$1, _code);
     expect(find.textContaining('The visual changed'), findsOneWidget);
     expect(find.text(_words), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   for (final dark in [false, true]) {
@@ -1009,7 +1087,7 @@ void main() {
         expect(find.text('AI settings').hitTestable(), findsOneWidget);
         await keep(tester, 'prompt-${dark ? 'dark' : 'light'}-${box.width.round()}');
       }
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -1025,7 +1103,7 @@ void main() {
     expect(panel.right, lessThanOrEqualTo(820));
     expect(panel.top, closeTo(tester.getBottomLeft(find.byType(VisualBox)).dy, .01));
     expect(tester.getBottomRight(find.byTooltip('Close prompt')).dy, lessThanOrEqualTo(panel.bottom));
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('the floating panel fits after an error at maximum scale', (tester) async {
@@ -1044,7 +1122,7 @@ void main() {
     expect(panel.bottom, lessThanOrEqualTo(812));
     expect(tester.getBottomRight(find.byTooltip('Close prompt')).dy, lessThanOrEqualTo(panel.bottom));
     expect(find.text('make it green'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('a scaled down box leaves room for the change panel', (tester) async {
@@ -1059,7 +1137,7 @@ void main() {
     await frames(tester);
     final panel = tester.getRect(find.byKey(const ValueKey('visual-prompt')));
     expect(tester.getBottomRight(find.byTooltip('Close prompt')).dy, lessThanOrEqualTo(panel.bottom));
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('keyboard leaves the phone prompt reachable', (tester) async {
@@ -1071,7 +1149,7 @@ void main() {
     await tester.tapAt(tester.getCenter(send));
     await frames(tester);
     expect(find.text('Stop'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   testWidgets('undoing something else leaves the request running', (tester) async {
@@ -1085,7 +1163,7 @@ void main() {
     expect(core.listEmbeds(), hasLength(1));
     expect(client.stream.hasListener, isTrue);
     expect(find.text('Stop'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   for (final width in [375, 820, 1280]) {
@@ -1143,7 +1221,7 @@ void main() {
         expect(find.text('Key saved'), findsOneWidget);
         await closeSettings(tester, width);
         expect(find.textContaining('Change the key'), findsOneWidget);
-        await tester.pumpWidget(const SizedBox());
+        await _close(tester);
       }, skip: !Platform.isLinux);
     }
   }
@@ -1164,7 +1242,7 @@ void main() {
       await frames(tester);
       expect(send, findsOneWidget);
       expect(tester.widget<VisualPrompt>(find.byType(VisualPrompt)).draft.prefs.settings.aiService, AiService.claude);
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -1182,7 +1260,7 @@ void main() {
     expect(send, findsOneWidget);
     expect(client.calls, 0);
     expect(tester.widget<VisualPrompt>(find.byType(VisualPrompt)).draft.words.text, _words);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   for (final earlyPan in [false, true]) {
@@ -1220,7 +1298,7 @@ void main() {
       await frames(tester);
       expect(tester.getRect(panel).top, closeTo(shown.top + 360, .5));
       _joined(tester);
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -1270,7 +1348,7 @@ void main() {
     await frames(tester);
     expect(tester.getTopLeft(box), position);
     expect(find.text('one\ntwo'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   for (final empty in [false, true]) {
@@ -1300,7 +1378,7 @@ void main() {
       coreChanged(tester);
       await frames(tester);
       expect(find.text(_words), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -1323,7 +1401,7 @@ void main() {
       await tester.tapAt(target);
       await frames(tester);
       expect(find.byKey(const ValueKey('minimap-collapse')), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 
@@ -1344,7 +1422,7 @@ void main() {
     await frames(tester);
     _joined(tester);
     expect(find.text(_words), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await _close(tester);
   }, skip: !Platform.isLinux);
 
   test('custom service settings round trip without a key', () {
@@ -1362,7 +1440,7 @@ void main() {
       await _tap(tester, send);
       final id = core.listEmbeds().single.id;
       if (leave) {
-        await tester.pumpWidget(const SizedBox());
+        await _close(tester);
         core.newCanvas();
         core.addVisual(name: 'Another', code: '', rect: [20, 50, 400, 300]);
       } else {
@@ -1374,7 +1452,7 @@ void main() {
       client.stream.add(VisualAnswer('late', 1, 1, null));
       await frames(tester);
       expect(core.visual(id: id)?.$1, isNot('late'));
-      await tester.pumpWidget(const SizedBox());
+      await _close(tester);
     }, skip: !Platform.isLinux);
   }
 }
