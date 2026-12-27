@@ -24,9 +24,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
-import 'support/app_folders.dart';
-import 'support/pictures.dart';
-import 'support/pump.dart';
+import '../../support/app_folders.dart';
+import '../../support/pictures.dart';
+import '../../support/pump.dart';
 
 class _TestSink implements InputSink {
   int panCount = 0;

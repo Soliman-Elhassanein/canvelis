@@ -14,9 +14,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/memory_store.dart';
-import 'support/pump.dart';
-import 'support/web_pages.dart';
+import '../../support/memory_store.dart';
+import '../../support/pump.dart';
+import '../../support/web_pages.dart';
 
 const _place = Rect.fromLTWH(400, 150, 400, 300);
 
