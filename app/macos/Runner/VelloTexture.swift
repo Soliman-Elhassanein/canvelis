@@ -132,12 +132,12 @@ private final class VelloMetalTexture: NSObject, FlutterTexture {
       }
       if shared.surface != 0, let raw = UnsafeMutableRawPointer(bitPattern: shared.surface) {
         let ioSurface = Unmanaged<IOSurfaceRef>.fromOpaque(raw).takeRetainedValue()
-        var buffer: CVPixelBuffer?
+        var buffer: Unmanaged<CVPixelBuffer>?
         let attrs: [CFString: Any] = [kCVPixelBufferMetalCompatibilityKey: true]
         let status = CVPixelBufferCreateWithIOSurface(
           kCFAllocatorDefault, ioSurface, attrs as CFDictionary, &buffer
         )
-        guard status == kCVReturnSuccess, let pixelBuffer = buffer else {
+        guard status == kCVReturnSuccess, let pixelBuffer = buffer?.takeRetainedValue() else {
           failLocked("CoreVideo could not wrap the IOSurface")
           return nil
         }

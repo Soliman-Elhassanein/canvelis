@@ -43,10 +43,15 @@ class MainFlutterWindow: NSWindow {
       name: "canvelis/web_page",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     ).setMethodCallHandler { [weak flutterViewController] call, result in
-      guard let id = (call.arguments as? NSNumber)?.int64Value,
+      let options = call.arguments as? [String: Any]
+      guard let id = ((options?["id"] ?? call.arguments) as? NSNumber)?.int64Value,
             let registry = flutterViewController,
             let page = FWFWebViewFlutterWKWebViewExternalAPI.webView(forIdentifier: id, withPluginRegistry: registry) else {
         result(nil)
+        return
+      }
+      if call.method == "configureBlocking", let options = options {
+        WebBlocking.configure(page, options, result)
         return
       }
       guard call.method == "take" else {

@@ -10,13 +10,15 @@ import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/app/pdf_selection.dart';
 import '../canvas/app/pdf_text.dart';
+import '../theme/brand.dart';
 import '../updates/update_platform.dart' show openUpdateTarget;
 import 'embed_clipboard.dart';
 import 'open_pdf.dart';
 import 'pdf_finder.dart';
-import 'pdf_marking.dart';
 import 'pdf_picker.dart';
 import 'pdf_rasters.dart';
+
+part 'pdf_marking.dart';
 
 class PdfChrome extends ChangeNotifier {
   void changed() => notifyListeners();
