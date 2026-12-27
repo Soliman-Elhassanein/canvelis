@@ -10,7 +10,7 @@ use crate::session::Session;
 
 impl Session {
     pub fn text_embed(&self, id: u32) -> Option<&TextEmbed> {
-        embed_lists(&self.document.space, &[]).flat_map(|(_, list)| list).find(|e| e.id == id).and_then(|e| e.content.text())
+        embed_lists(&self.document.space, &self.document.floating_embeds).flat_map(|(_, list)| list).find(|e| e.id == id).and_then(|e| e.content.text())
     }
 
     pub fn start_text(&mut self, x: f64, y: f64) -> bool {
@@ -52,7 +52,10 @@ impl Session {
         let place = EmbedPlace::Pinned { origin, size: [window * unit, height * unit], window };
         let content = EmbedContent::Text(Arc::new(text));
         let id = self.next_embed_id as u32;
-        content.fits(&place).then(|| (page_id, Embed { id, name: embed_name("Text", "", id), content, place, damaged: false }))
+        let order = self.scene_by_id(page_id)?.order_on_top()?;
+        content.fits(&place).then(|| (page_id, Embed {
+            id, name: embed_name("Text", "", id), content, place, order, damaged: false,
+        }))
     }
 
     pub fn add_text(&mut self, text: TextEmbed, window: f64, height: f64) -> Option<u32> {
@@ -62,17 +65,36 @@ impl Session {
         self.interaction.embeds.typed = None;
         self.next_embed_id += 1;
         let id = embed.id;
-        let list = self.embed_list_mut(Some(page_id));
-        let added = EmbedChange::Added(Some(page_id), list.len(), embed.clone());
-        list.push(embed);
+        let index = self.scene_by_id_mut(page_id).unwrap().place_embed(embed.clone());
+        let added = EmbedChange::Added(Some(page_id), index, embed);
         self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![added] });
         Some(id)
     }
 
+    pub fn set_text_background(&mut self, id: u32, background: Option<u32>) -> bool {
+        if !self.embeds_idle() { return false; }
+        let Some((scene, index)) = self.find_embed(id) else { return false; };
+        let embed = &mut self.embed_list_mut(scene)[index];
+        let Some(text) = embed.content.text() else { return false; };
+        let after = EmbedContent::Text(Arc::new(text.clone().with_background(background)));
+        if embed.content == after { return false; }
+        let before = std::mem::replace(&mut embed.content, after.clone());
+        self.record_action(UndoAction::Edit { strokes: vec![], embeds: vec![EmbedChange::Shown { id, before, after }] });
+        true
+    }
+
     fn changed_text(embed: &Embed, text: TextEmbed, window: f64, height: f64) -> Option<(EmbedContent, EmbedPlace)> {
-        let (EmbedContent::Text(_), EmbedPlace::Pinned { origin, size, window: shown }) = (&embed.content, &embed.place) else { return None; };
-        let scale = size[0] / shown;
-        let place = EmbedPlace::Pinned { origin: origin.clone(), size: [window * scale, height * scale], window };
+        let text = text.with_background(embed.content.text()?.background);
+        let place = match &embed.place {
+            EmbedPlace::Pinned { origin, size, window: shown } => {
+                let scale = size[0] / shown;
+                EmbedPlace::Pinned { origin: origin.clone(), size: [window * scale, height * scale], window }
+            }
+            EmbedPlace::Floating { rect: [x, y, w, _], window: shown, state } => {
+                let scale = w / shown;
+                EmbedPlace::Floating { rect: [*x, *y, window * scale, height * scale], window, state: *state }
+            }
+        };
         let valid = text.is_valid() && valid_size([window, height]);
         let content = EmbedContent::Text(Arc::new(text));
         (valid && content.fits(&place)).then_some((content, place))
@@ -91,8 +113,10 @@ impl Session {
         let mut embeds = Vec::new();
         if shown != content { embeds.push(EmbedChange::Shown { id, before: shown, after: content }); }
         if before != after {
+            let order = embed.order.clone();
             embeds.push(EmbedChange::Placed {
-                id, before, after, before_scene: scene, after_scene: scene, before_index: index, after_index: index,
+                id, before, after, before_order: order.clone(), after_order: order,
+                before_scene: scene, after_scene: scene, before_index: index, after_index: index,
             });
         }
         if embeds.is_empty() { return Some(false); }
@@ -109,16 +133,22 @@ impl Session {
         let Some((id, text, [window, height])) = self.interaction.embeds.typed.clone() else { return document; };
         match id {
             None => if let Some((page_id, embed)) = self.new_text(text, window, height) {
-                if let Some(embeds) = Arc::make_mut(&mut document).pinned_mut().find(|(page, _)| *page == page_id).map(|(_, embeds)| embeds) {
-                    embeds.push(embed);
+                if let Some(scene) = Arc::make_mut(&mut document).scenes_mut().find(|(page, _)| *page == page_id).map(|(_, scene)| scene) {
+                    scene.place_embed(embed);
                 }
             },
-            Some(id) => if let Some(embed) = Arc::make_mut(&mut document).pinned_mut().flat_map(|(_, embeds)| embeds).find(|e| e.id == id) {
+            Some(id) => {
+                let Some((scene, index)) = self.find_embed(id) else { return document; };
+                let saved = Arc::make_mut(&mut document);
+                let embed = match scene {
+                    None => &mut saved.floating_embeds[index],
+                    Some(pid) => &mut saved.scenes_mut().find(|(page, _)| *page == pid).unwrap().1.embeds[index],
+                };
                 if let Some((content, place)) = Self::changed_text(embed, text, window, height) {
                     embed.content = content;
                     embed.place = place;
                 }
-            },
+            }
         }
         document
     }
@@ -149,6 +179,27 @@ mod tests {
     fn rect(session: &Session, id: u32) -> [f64; 4] {
         session.infinite_scene().embed_rects(&session.view.camera, session.view.viewport)
             .find(|(e, _)| e.id == id).unwrap().1.map(f64::round)
+    }
+
+    #[test]
+    fn text_background_is_one_step_and_survives_edit_and_paste() {
+        let mut session = session();
+        let id = add(&mut session, "First", [100.0, 50.0, 60.0, 35.0]).unwrap();
+        let white = Some(0xFFFF_FFFF);
+        assert!(session.set_text_background(id, white));
+        assert!(!session.set_text_background(id, white));
+        session.undo();
+        assert_eq!(session.text_embed(id).unwrap().background, None);
+        session.redo();
+        assert_eq!(session.text_embed(id).unwrap().background, white);
+        assert_eq!(session.change_text(id, text("Second"), 120.0, 35.0), Some(true));
+        session.select_embeds(&[id]);
+        session.copy_selection();
+        session.paste(500.0, 400.0);
+        assert_eq!(session.list_embeds().len(), 2);
+        for item in session.list_embeds() {
+            assert_eq!(session.text_embed(item.id).unwrap(), &text("Second").with_background(white));
+        }
     }
 
     #[test]
@@ -202,15 +253,49 @@ mod tests {
     }
 
     #[test]
-    fn text_boxes_never_float_and_empty_or_oversized_text_is_refused() {
+    fn empty_or_oversized_text_is_refused() {
         let mut session = session();
         for bad in ["", " \n", &"a".repeat(canvas_model::embed::MAX_TEXT_BYTES + 1)] {
             assert_eq!(add(&mut session, bad, [0.0, 0.0, 60.0, 35.0]), None);
         }
         let id = add(&mut session, "Hello", [0.0, 0.0, 60.0, 35.0]).unwrap();
         assert_eq!(session.change_text(id, text(""), 60.0, 35.0), None);
-        assert!(!session.float_embed(id));
         assert_eq!(session.list_embeds().len(), 1);
+    }
+
+    #[test]
+    fn floating_text_keeps_its_words_and_each_placement_undoes_separately() {
+        let mut session = session();
+        let id = add(&mut session, "Hello", [100.0, 50.0, 120.0, 35.0]).unwrap();
+        let original = session.snapshot();
+        assert!(session.float_embed(id));
+        let floated = session.snapshot();
+        assert_eq!(session.text_embed(id), Some(&text("Hello")));
+        assert!(session.move_floating_embed(id, [200.0, 80.0, 120.0, 35.0], None, true));
+        let moved = session.snapshot();
+        let shown = [200.0, 80.0, 240.0, 70.0];
+        assert!(session.move_floating_embed(id, shown, None, true));
+        let resized = session.snapshot();
+        assert!(session.pin_embed(id, shown, None));
+        assert_eq!(rect(&session, id), shown);
+        let pinned = session.snapshot();
+        for state in [&resized, &moved, &floated, &original] {
+            session.undo();
+            assert!(session.snapshot().all_embeds().eq(state.all_embeds()));
+        }
+        for state in [&floated, &moved, &resized, &pinned] {
+            session.redo();
+            assert!(session.snapshot().all_embeds().eq(state.all_embeds()));
+        }
+        assert!(session.float_embed(id));
+        session.keep_typed(Some(id), text("Saved"), 120.0, 70.0);
+        assert_eq!(session.snapshot_to_save().floating_embeds[0].content.text().unwrap().text, "Saved");
+        assert_eq!(session.change_text(id, text("Edited"), 120.0, 70.0), Some(true));
+        assert!(session.copy_floating_embed(id, false));
+        session.paste(500.0, 400.0);
+        assert_eq!(session.infinite_scene().embeds[0].content.text(), Some(&text("Edited")));
+        let clone = session.clone_embed(id).unwrap();
+        assert_eq!(session.text_embed(clone), Some(&text("Edited")));
     }
 
     fn saved(session: &Session) -> Vec<(u32, String, [f64; 2])> {
@@ -318,14 +403,34 @@ mod tests {
         session.pointer_down(1, 10.0, 10.0, None, 0);
         for i in 1..3000 { session.pointer_move(1, 10.0 + f64::from(i % 900), 10.0 + f64::from(i % 700), None, i as u64 * 1000); }
         session.pointer_up(1, 4_000_000);
-        let ink = |session: &mut Session| session.minimap_snapshot(1.4).strokes.iter()
+        let ink = |session: &mut Session| session.minimap_update(1.4, 0).snapshot.unwrap().strokes.iter()
             .filter(|s| s.color != 0xFF80_8080).map(|s| s.points.len()).sum::<usize>();
         let alone = ink(&mut session);
         for i in 0..2000 {
             assert!(add(&mut session, "a", [f64::from(i % 50) * 20.0, f64::from(i / 50) * 20.0, 18.0, 18.0]).is_some());
         }
-        let strokes = session.minimap_snapshot(1.4).strokes;
+        let strokes = session.minimap_update(1.4, 0).snapshot.unwrap().strokes;
         assert_eq!(strokes.iter().filter(|s| s.color == 0xFF80_8080).count(), 2000);
         assert!(ink(&mut session) * 2 >= alone, "{alone}");
+    }
+
+    #[test]
+    fn only_a_dot_at_the_press_is_taken_back() {
+        let mut session = session();
+        session.set_tool(crate::Tool::Draw);
+        let draw = |session: &mut Session, to: f64| {
+            session.pointer_down(1, 300.0, 200.0, None, 0);
+            if to > 0.0 { session.pointer_move(1, 300.0 + to, 200.0, None, 9_000); }
+            session.pointer_up(1, 20_000);
+        };
+        draw(&mut session, 40.0);
+        assert!(!session.take_back_dot([300.0, 200.0]));
+        draw(&mut session, 0.0);
+        assert!(!session.take_back_dot([320.0, 200.0]));
+        assert!(session.take_back_dot([301.0, 200.0]));
+        assert!(!session.can_redo());
+        assert!(!session.take_back_dot([301.0, 200.0]));
+        session.undo();
+        assert!(!session.can_undo());
     }
 }

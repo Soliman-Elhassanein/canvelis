@@ -7,6 +7,7 @@ pub const MAX_PDF_NOTE_BYTES: usize = 64 << 10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PdfEmbed {
+    pub window_size: Option<[f64; 2]>,
     pub link: PdfLink,
     pub pages: Vec<PageRange>,
     pub view: PdfView,
@@ -67,13 +68,19 @@ impl PdfMark {
 }
 
 impl PdfEmbed {
+    pub fn window_at(&self, width: f64) -> Option<[f64; 2]> {
+        let [w, h] = self.window_size?;
+        Some([width, h * (width / w)])
+    }
+
     pub fn shows(&self, page: u32) -> bool {
         self.pages.iter().any(|range| page >= range.first && page - range.first < range.count)
     }
 
     pub fn is_valid(&self) -> bool {
         let PdfView { page, down, across, zoom } = self.view;
-        self.link.is_valid()
+        self.window_size.is_none_or(crate::embed::valid_size)
+            && self.link.is_valid()
             && self.pages.len() <= MAX_PDF_RANGES
             && self.pages.iter().all(|range| range.count > 0 && range.first.checked_add(range.count).is_some())
             && self.pages.windows(2).all(|pair| pair[0].first + pair[0].count <= pair[1].first)
@@ -110,6 +117,7 @@ mod tests {
 
     fn chapter() -> PdfEmbed {
         PdfEmbed {
+            window_size: None,
             link: PdfLink::Copy { file_name: "Physics 1a2b.pdf".into() },
             pages: vec![PageRange { first: 4, count: 3 }, PageRange { first: 9, count: 1 }],
             view: PdfView { page: 4, down: 0.0, across: 0.0, zoom: 1.0 },

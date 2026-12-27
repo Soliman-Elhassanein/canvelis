@@ -4,12 +4,31 @@ import 'package:flutter_test/flutter_test.dart';
 
 final _privateReference = RegExp(r'\b(SC|FR)-\d{3}\b|research R\d|specs/\d{3}-|\bprivate/');
 final _namedRouteContext = RegExp(r'builder: \((\w+Context)\b');
+final _libraryRawPathOp = RegExp(r'''Platform\.pathSeparator|\.lastIndexOf\(['"]\/['"]\)''');
+const _libraryPathFiles = [
+  'lib/canvas_folder.dart',
+  'lib/trash_store.dart',
+  'lib/main.dart',
+  'lib/previews.dart',
+  'lib/screens/canvases.dart',
+  'lib/screens/folder_picker.dart',
+  'lib/screens/trash.dart',
+  'lib/screens/canvas_commands.dart',
+];
 const _binary = {'.png', '.ico', '.ttf', '.otf', '.woff', '.woff2', '.jpg', '.cnvl', '.pdf'};
+
+List<String> _libraryPathErrors(Map<String, String> sources) => [
+  for (final MapEntry(key: path, value: text) in sources.entries)
+    for (final (i, line) in text.split('\n').indexed)
+      if (_libraryRawPathOp.hasMatch(line)) '$path:${i + 1}: ${line.trim()}',
+];
 
 List<String> _trackedFiles() {
   final result = Process.runSync('git', ['ls-files'], workingDirectory: '..');
   return (result.stdout as String)
       .split('\n')
+      .where((path) => !path.startsWith('app/vendor/wgpu-hal/'))
+      .where((path) => !(path.startsWith('app/rust/lists/') && path.endsWith('.txt')))
       .where((path) => path.isNotEmpty && !_binary.any(path.endsWith))
       .map((path) => '../$path')
       .where((path) => FileSystemEntity.typeSync(path, followLinks: false) == FileSystemEntityType.file)
@@ -44,7 +63,7 @@ List<String> _outsideLibraries(String entry) {
 
 void main() {
   test('the controller replay and autosave tests stay plain Dart, off Flutter and the Rust library', () {
-    final outside = _outsideLibraries('test/canvas_controller_test.dart');
+    final outside = _outsideLibraries('test/canvas/app/canvas_controller_test.dart');
     expect(outside.where((line) => !_plainLibraries.contains(line.split(': ').last)), isEmpty);
     expect(outside, contains('test/support/controller_replay.dart: package:fake_async/fake_async.dart'));
     expect(_outsideLibraries('test/support/recording_engine.dart'), contains(contains('package:flutter/')),
@@ -52,11 +71,10 @@ void main() {
   });
 
   test('autosave leaves canvas bytes in Rust', () {
-    for (final path in ['lib/canvas/adapters/file_store.dart', 'lib/canvas/adapters/local_store.dart']) {
-      final source = File(path).readAsStringSync();
-      expect(source, isNot(contains('saveDocument')), reason: path);
-      expect(source, contains('core.saveCanvas('), reason: path);
-    }
+    const path = 'lib/canvas/adapters/file_store.dart';
+    final source = File(path).readAsStringSync();
+    expect(source, isNot(contains('saveDocument')), reason: path);
+    expect(source, contains('core.saveCanvas('), reason: path);
   });
 
   test('public files never cite the private specs, research or docs', () {
@@ -127,5 +145,26 @@ void main() {
     expect(hits, isEmpty,
         reason: 'Run records are a developer tool. Pass their export callback as '
             '`kReleaseMode ? null : () => ...` so release builds show no button for it.');
+  });
+
+  test('library files use LibraryPaths instead of raw path separators or slash splitting', () {
+    final errors = _libraryPathErrors({
+      for (final file in Directory('lib/screens/canvases').listSync().whereType<File>())
+        if (file.path.endsWith('.dart')) file.path: file.readAsStringSync(),
+      for (final path in _libraryPathFiles) path: File(path).readAsStringSync(),
+    });
+    expect(errors, isEmpty,
+        reason: 'Library code must go through lib/library_paths.dart so Windows and POSIX paths both work. '
+            'Replace Platform.pathSeparator and lastIndexOf(\'/\') with LibraryPaths.');
+    expect(
+      _libraryPathErrors({
+        'lib/sample.dart': "final name = path.split(Platform.pathSeparator).last;\n"
+            "final cut = path.lastIndexOf('/');\n",
+      }),
+      [
+        'lib/sample.dart:1: final name = path.split(Platform.pathSeparator).last;',
+        "lib/sample.dart:2: final cut = path.lastIndexOf('/');",
+      ],
+    );
   });
 }

@@ -18,7 +18,7 @@ fn start() -> std::sync::MutexGuard<'static, ()> {
     let turn = CANVAS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     load_scene(7, 1_000);
     set_tool(Tool::Draw);
-    frame(W, H, 16_667);
+    frame(W, H, 16_667, None);
     turn
 }
 
@@ -60,7 +60,7 @@ fn lock_edits_never_wait_for_tile_production() {
     let _turn = start();
     let times = (0..RUNS).map(|run| {
         invalidate_tiles();
-        let (took, frame) = while_held(Stage::Produce, run, || frame(W, H, 16_667));
+        let (took, frame) = while_held(Stage::Produce, run, || frame(W, H, 16_667, None));
         assert!(!frame.tiles.is_empty(), "run {run}: the held frame drew nothing");
         took
     }).collect();
@@ -97,9 +97,9 @@ fn lock_frames_plan_in_the_order_they_read_and_keep_every_scene_event() {
     let _turn = start();
     assert_eq!(set_paper(PaperSpecOut { pattern: PaperPattern::Grid, ..Default::default() }, true), None);
     let held = hold(Stage::Read);
-    let first = thread::spawn(|| frame(W, H, 16_667));
+    let first = thread::spawn(|| frame(W, H, 16_667, None));
     held.entered.recv_timeout(Duration::from_secs(10)).expect("the first frame never read the session");
-    let second = thread::spawn(|| frame(W, H, 16_667));
+    let second = thread::spawn(|| frame(W, H, 16_667, None));
     thread::sleep(Duration::from_millis(100));
     let waited = !second.is_finished();
     let started = Instant::now();

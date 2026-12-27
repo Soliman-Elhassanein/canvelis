@@ -74,7 +74,6 @@ class _FirstRunScreenState extends State<FirstRunScreen> {
             child: FilledButton.icon(
               onPressed: _busy ? null : _pick,
               style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.standard,
                 backgroundColor: t.onNight,
                 foregroundColor: t.night,
                 minimumSize: const Size(double.infinity, 52),
@@ -179,7 +178,6 @@ class _FolderUnavailableScreenState extends State<FolderUnavailableScreen> {
             child: FilledButton.icon(
               onPressed: _busy ? null : () => _run(widget.onChooseFolder),
               style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.standard,
                 minimumSize: const Size(200, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
@@ -197,7 +195,7 @@ class _FolderUnavailableScreenState extends State<FolderUnavailableScreen> {
               message: 'Try again',
               child: OutlinedButton(
                 onPressed: _busy ? null : () => _run(widget.onRetry!),
-                style: OutlinedButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(160, 48)),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(160, 48)),
                 child: const Text('Try again'),
               ),
             ),

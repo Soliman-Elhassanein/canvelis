@@ -10,7 +10,7 @@ import '../canvas/app/values.dart';
 import '../canvas/render/frame_owner.dart';
 import '../canvas_prefs.dart';
 import '../settings.dart';
-import 'pdf_marking.dart' show PdfPen;
+import 'pdf_reading.dart' show PdfPen;
 import 'pdf_pages_view.dart' show PdfPress;
 
 class PdfTools {
@@ -81,9 +81,13 @@ class PdfTools {
     _ => SystemMouseCursors.precise,
   };
 
-  PdfPen pen(int id) {
+  PdfPen pen(int id) => _pen(_inHand(id) == PdfTool.highlighter);
+
+  PdfPen get dockPen => _pen(controller.tool == CanvasTool.highlight);
+
+  PdfPen _pen(bool highlighter) {
     final settings = prefs.settings;
-    return _inHand(id) == PdfTool.highlighter
+    return highlighter
         ? (color: settings.highlighterColor, width: settings.highlighterWidth, highlighter: true)
         : (color: settings.penColor, width: settings.penWidth, highlighter: false);
   }

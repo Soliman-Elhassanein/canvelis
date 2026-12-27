@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/material.dart';
 
 import '../../src/rust/api.dart' show EmbedFrame, TextEmbed;
-import '../../theme/brand.dart' show darkTextColor, highlightColor, selectionColor;
+import '../../theme/brand.dart' show darkTextColor, lightTextColor, highlightColor, selectionColor;
 import 'text_marks.dart';
 
 const textBoxPadding = EdgeInsets.symmetric(horizontal: 6, vertical: 4);
@@ -28,7 +28,7 @@ TextStyle textBoxStyle(Color color, double size, {int marks = 0, int heading = 0
 typedef TextShape = ({RRect? box, List<Offset> line, Color color, double stroke});
 
 class TextBlock {
-  TextBlock(this.text, this.parts, this.style, {required this.fromRight, this.left = 0, this.right = 0});
+  TextBlock(this.text, this.parts, this.style, {required this.fromRight, this.left = 0, this.right = 0, this.sources = const [0]});
 
   final String text;
   final List<TextPart> parts;
@@ -36,6 +36,7 @@ class TextBlock {
   final bool fromRight;
   final double left;
   final double right;
+  final List<int> sources;
   Offset at = Offset.zero;
 
   double get size => style(0).fontSize!;
@@ -48,10 +49,33 @@ class TextBlock {
   );
 
   Rect get area => at & painter.size;
+
+  int sourceAt(Offset point) {
+    final shown = painter.getPositionForOffset(point - at).offset;
+    final part = parts.lastIndexWhere((part) => part.start <= shown);
+    return part < 0 ? sources.first : sources[part] + shown - parts[part].start;
+  }
+}
+
+Color readableTextColor(Color color, Color? background) {
+  if (background == null) return color;
+  final ground = background.computeLuminance() + .05;
+  double contrast(Color ink) {
+    final value = ink.computeLuminance() + .05;
+    return math.max(value, ground) / math.min(value, ground);
+  }
+  if (contrast(color) >= 4.5) return color;
+  if (contrast(darkTextColor) >= 4.5) return darkTextColor;
+  if (contrast(lightTextColor) >= 4.5) return lightTextColor;
+  return ground >= .225 ? Colors.black : Colors.white;
 }
 
 class TextBoxLayout {
-  TextBoxLayout(String text, {required this.color, required this.size, required double width, bool hug = false}) {
+  TextBoxLayout.fromEmbed(TextEmbed text, double width, {Color? paper}) : this(text.text, color: Color(text.color), size: text.size,
+      width: width, background: text.background == null ? paper : Color(text.background!));
+
+  TextBoxLayout(String text, {required Color color, required this.size, required double width, bool hug = false, this.background})
+      : color = readableTextColor(color, background) {
     var sections = [for (final line in textLines(text)) ?_section(text, line)];
     if (sections.isEmpty) sections = [for (final line in textLines(text)) ?_section(text, asWritten(line))];
     final inner = math.max(1.0, width - textBoxPadding.horizontal);
@@ -71,13 +95,20 @@ class TextBoxLayout {
       if (room < inner) across(room);
     }
     _stack(sections, room);
+    if (background case final fill?) {
+      shapes.insert(0, (box: RRect.fromRectAndRadius(Offset.zero & box, Radius.zero), line: const [], color: fill, stroke: 0));
+    }
   }
 
   final Color color;
+  final Color? background;
   final double size;
   final shapes = <TextShape>[];
   final blocks = <TextBlock>[];
   late final Size box;
+
+  int? sourceAt(Offset point) =>
+      (blocks.where((block) => point.dy < block.area.bottom).firstOrNull ?? blocks.lastOrNull)?.sourceAt(point);
 
   String get plain => blocks.map((block) => block.text).join('\n');
 
@@ -88,12 +119,14 @@ class TextBoxLayout {
     final code = line.kind == TextLineKind.code;
     final shown = StringBuffer();
     final parts = <TextPart>[];
+    final sources = <int>[];
     if (line.kind != TextLineKind.rule) {
       for (final (:start, :end, :marks) in textParts(text, line)) {
         if (marks & greyMark != 0) continue;
         final from = shown.length;
         shown.write(text.substring(start, end));
         parts.add((start: from, end: shown.length, marks: marks));
+        sources.add(start);
       }
     }
     final words = shown.toString();
@@ -107,7 +140,7 @@ class TextBoxLayout {
       _ => 0,
     };
     final block = TextBlock(words, parts, (marks) => textBoxStyle(base, size, heading: heading, marks: code ? codeText : marks),
-        fromRight: fromRight, left: fromRight ? 0 : lead, right: fromRight || code ? lead : 0);
+        fromRight: fromRight, left: fromRight ? 0 : lead, right: fromRight || code ? lead : 0, sources: sources.isEmpty ? [line.start] : sources);
     return (block: block, line: line);
   }
 
@@ -281,7 +314,7 @@ void paintTextBox(Canvas canvas, TextBoxLayout layout, Rect at, double scale, {S
 }
 
 void paintTextEmbed(Canvas canvas, TextEmbed text, Rect at, double width) {
-  final layout = TextBoxLayout(text.text, color: Color(text.color), size: text.size, width: width);
+  final layout = TextBoxLayout.fromEmbed(text, width);
   paintTextBox(canvas, layout, at, at.width / width);
   layout.dispose();
 }

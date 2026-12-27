@@ -9,11 +9,64 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: gates-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  gates:
+  checks:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: core, steps: '"script tests" "rust core"' }
+          - { name: lint, steps: '"rust lint" "flutter analyze"' }
+          - { name: app 1, steps: '"flutter test"', part: 1/5 }
+          - { name: app 2, steps: '"flutter test"', part: 2/5 }
+          - { name: app 3, steps: '"flutter test"', part: 3/5 }
+          - { name: app 4, steps: '"flutter test"', part: 4/5 }
+          - { name: app 5, steps: '"flutter test"', part: 5/5 }
+    env:
+      TEST_PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
+        if: matrix.part
       - uses: jdx/mise-action@v2
-      - run: node scripts/gates.mjs
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: app/rust
+          shared-key: ${{ matrix.part && 'app' || matrix.name }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: matrix.name != 'core'
+        run: echo "FLUTTER_SDK=$(mise where flutter)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        if: matrix.name != 'core'
+        with:
+          path: |
+            ~/.pub-cache
+            ${{ env.FLUTTER_SDK }}/bin/cache/flutter_tools.snapshot
+            ${{ env.FLUTTER_SDK }}/bin/cache/flutter_tools.stamp
+            ${{ env.FLUTTER_SDK }}/packages/flutter_tools/.dart_tool
+            ${{ env.FLUTTER_SDK }}/packages/flutter_tools/pubspec.lock
+          key: flutter-${{ hashFiles('app/pubspec.lock', 'app/hook/**', 'mise.toml') }}
+      - uses: actions/cache@v4
+        if: matrix.part
+        id: hooks
+        with:
+          path: |
+            app/.dart_tool/hooks_runner
+            !app/.dart_tool/hooks_runner/canvelis
+          key: hooks-${{ hashFiles('app/pubspec.lock', 'app/hook/**', 'mise.toml') }}
+      - run: node scripts/gates.mjs ${{ matrix.steps }}
+      - if: matrix.part && steps.hooks.outputs.cache-hit != 'true'
+        run: cd app && flutter build bundle --debug --target-platform linux-x64 --no-pub
+
+  gates:
+    needs: checks
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.checks.result }}" = success

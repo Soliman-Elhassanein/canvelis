@@ -1080,50 +1080,34 @@ mod linux {
                 }
                 MoveResult::Failed(msg) => return Err(RenameError::Failed(msg)),
             }
-            match move_noreplace(&sidecar, &dest, caps).0 {
-                MoveResult::Ok => {
-                    let _ = fsync_dir(parent);
-                    let Some((stamp, mode)) = lstat_stamp(&dest)
-                        .map_err(|e| RenameError::Failed(e.to_string()))?
-                    else {
-                        return Err(RenameError::Failed("renamed file vanished".into()));
-                    };
-                    return Ok(CanvasHandle { path: dest_str, stamp, mode });
-                }
-                MoveResult::Exists => {
-                    let _ = move_noreplace(&sidecar, target, caps);
-                    return Err(RenameError::Taken);
-                }
-                MoveResult::Unsupported => {
-                    let _ = move_noreplace(&sidecar, target, caps);
-                    return Err(RenameError::Unsupported);
-                }
-                MoveResult::NotFound => {
-                    let _ = move_noreplace(&sidecar, target, caps);
-                    return Err(RenameError::Failed("staged file vanished".into()));
-                }
-                MoveResult::Failed(msg) => {
-                    let _ = move_noreplace(&sidecar, target, caps);
-                    return Err(RenameError::Failed(msg));
-                }
+            let moved = move_noreplace(&sidecar, &dest, caps).0;
+            if !matches!(moved, MoveResult::Ok) {
+                let _ = move_noreplace(&sidecar, target, caps);
+            }
+            match moved {
+                MoveResult::Ok => {}
+                MoveResult::Exists => return Err(RenameError::Taken),
+                MoveResult::Unsupported => return Err(RenameError::Unsupported),
+                MoveResult::NotFound => return Err(RenameError::Failed("staged file vanished".into())),
+                MoveResult::Failed(msg) => return Err(RenameError::Failed(msg)),
+            }
+        } else {
+            match move_noreplace(target, &dest, caps).0 {
+                MoveResult::Ok => {}
+                MoveResult::Exists => return Err(RenameError::Taken),
+                MoveResult::Unsupported => return Err(RenameError::Unsupported),
+                MoveResult::NotFound => return Err(RenameError::Failed("canvas file vanished".into())),
+                MoveResult::Failed(msg) => return Err(RenameError::Failed(msg)),
             }
         }
 
-        match move_noreplace(target, &dest, caps).0 {
-            MoveResult::Ok => {
-                let _ = fsync_dir(parent);
-                let Some((stamp, mode)) = lstat_stamp(&dest)
-                    .map_err(|e| RenameError::Failed(e.to_string()))?
-                else {
-                    return Err(RenameError::Failed("renamed file vanished".into()));
-                };
-                Ok(CanvasHandle { path: dest_str, stamp, mode })
-            }
-            MoveResult::Exists => Err(RenameError::Taken),
-            MoveResult::Unsupported => Err(RenameError::Unsupported),
-            MoveResult::NotFound => Err(RenameError::Failed("canvas file vanished".into())),
-            MoveResult::Failed(msg) => Err(RenameError::Failed(msg)),
-        }
+        let _ = fsync_dir(parent);
+        let Some((stamp, mode)) = lstat_stamp(&dest)
+            .map_err(|e| RenameError::Failed(e.to_string()))?
+        else {
+            return Err(RenameError::Failed("renamed file vanished".into()));
+        };
+        Ok(CanvasHandle { path: dest_str, stamp, mode })
     }
 
     pub fn move_noreplace_path(from: &Path, to: &Path) -> Result<(), MovePathError> {
@@ -1616,6 +1600,8 @@ mod tests {
 
         #[test]
         fn all_crash_points_recover_completely_across_modes() {
+            let old = include_bytes!("../../test/fixtures/corpus/infinite_ink_bookmarks.cnvl").as_slice();
+            let new = include_bytes!("../../test/fixtures/corpus/images_pinned_floating.cnvl").as_slice();
             let crash_matrix: [(&str, Caps, &[SavePoint]); 3] = [
                 ("exchange", MODES[0].1, &[SavePoint::Journaled, SavePoint::Exchanged]),
                 (
@@ -1635,7 +1621,7 @@ mod tests {
                     let sb = Sandbox::new(&format!("crash-{mode_name}"));
                     let expected_decoys = plant_decoys(&sb.folder);
                     let target = sb.folder.join("x.cnvl");
-                    let h0 = create_inner(&target, b"OLD", &sb.journal, caps, &mut |_| {}).unwrap();
+                    let h0 = create_inner(&target, old, &sb.journal, caps, &mut |_| {}).unwrap();
                     let crashed = std::cell::Cell::new(false);
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let mut hook = |pt: SavePoint| {
@@ -1644,17 +1630,20 @@ mod tests {
                                 panic!("simulated crash");
                             }
                         };
-                        save_inner(&h0, b"NEW", &sb.journal, caps, &mut hook)
+                        save_inner(&h0, new, &sb.journal, caps, &mut hook)
                     }));
                     assert!(result.is_err() && crashed.get());
 
                     let log = recover_inner(&sb.journal, caps);
                     assert!(!log.is_empty(), "{mode_name} left empty recovery log");
                     let content = fs::read(&target).unwrap();
-                    assert!(content == b"OLD" || content == b"NEW");
+                    assert!(content == old || content == new);
+                    canvas_format::parse(&content).unwrap();
                     check_decoys(&sb.folder, &expected_decoys);
                     assert_eq!(snapshot(&sb.folder).len(), expected_decoys.len() + 1);
                     assert!(snapshot(&sb.journal).is_empty());
+                    assert!(recover_inner(&sb.journal, caps).is_empty());
+                    assert_eq!(fs::read(&target).unwrap(), content);
                     tested += 1;
                 }
             }

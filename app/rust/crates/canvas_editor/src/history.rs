@@ -2,28 +2,36 @@ use std::collections::HashMap;
 
 use canvas_model::document::{DocumentBookmark, Page, Space};
 use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
+use canvas_model::order::OrderKey;
 use canvas_model::paper::PaperSpec;
 use canvas_model::scene::Change;
 
 use crate::embeds::MarkChange;
 use crate::session::{move_slot, History, SceneEvent, Session};
 
+const DOT_REACH_PX: f32 = 4.0;
+
 pub enum EmbedChange {
+    Outside(u64),
     Marked(MarkChange),
+    PdfLength { id: u32, window_size: [f64; 2], full_height: f64, expand: bool },
     Shown { id: u32, before: EmbedContent, after: EmbedContent },
     Added(Option<u64>, usize, Embed),
     Removed(Option<u64>, usize, Embed),
     Placed {
         id: u32, before: EmbedPlace, after: EmbedPlace,
+        before_order: OrderKey, after_order: OrderKey,
         before_scene: Option<u64>, after_scene: Option<u64>,
         before_index: usize, after_index: usize,
     },
-    Reordered { id: u32, scene: Option<u64>, from: usize, to: usize },
+    Reordered {
+        id: u32, scene: Option<u64>, from: usize, to: usize,
+        before_order: OrderKey, after_order: OrderKey,
+    },
     Renamed { id: u32, before: String, after: String },
 }
 
 pub enum UndoAction {
-    Outside(u64),
     Edit { strokes: Vec<(u64, Change)>, embeds: Vec<EmbedChange> },
     Paper {
         edits: Vec<(u64, PaperSpec, PaperSpec)>,
@@ -96,8 +104,8 @@ impl Session {
     }
 
     pub(crate) fn apply_undo_action(&mut self, action: &mut UndoAction, forward: bool) {
+        let inserted = matches!(action, UndoAction::PageInserted { .. });
         match action {
-            UndoAction::Outside(step) => self.history.outside_steps.push((*step, forward)),
             UndoAction::Edit { strokes, embeds } => {
                 self.apply_stroke_changes(strokes, forward);
                 if forward {
@@ -129,63 +137,31 @@ impl Session {
                     *default_paper = if forward { after.clone() } else { before.clone() };
                 }
             }
-            UndoAction::PageInserted { index, slot, removed_bookmarks } => {
-                if forward {
-                    let taken = slot.take().expect("slot missing on redo insert");
-                    let at = {
-                        let Space::Pages { pages, .. } = &mut self.document.space else { return; };
-                        let at = (*index).min(pages.len());
-                        pages.insert(at, taken);
-                        at
-                    };
-                    let restored_bm = std::mem::take(removed_bookmarks);
-                    self.restore_bookmarks(&restored_bm);
-                    self.view.active_page_idx = at;
-                    self.frame_page_internal(at, 0, false);
-                } else {
-                    let removed_and_len = {
-                        let Space::Pages { pages, .. } = &mut self.document.space else { return; };
-                        (*index < pages.len()).then(|| (pages.remove(*index), pages.len()))
-                    };
-                    if let Some((removed, new_len)) = removed_and_len {
-                        self.scene_events.push(SceneEvent::PageRemoved(removed.id));
-                        *removed_bookmarks = self.remove_bookmarks_for_page(removed.id);
-                        *slot = Some(removed);
-                        let target = (*index).min(new_len.saturating_sub(1));
-                        self.view.active_page_idx = target;
-                        self.frame_page_internal(target, 0, false);
-                    }
-                }
-            }
-            UndoAction::PageDeleted { index, slot, removed_bookmarks } => {
-                if forward {
-                    let removed_and_len = {
-                        let Space::Pages { pages, .. } = &mut self.document.space else { return; };
-                        (*index < pages.len() && pages.len() > 1)
-                            .then(|| (pages.remove(*index), pages.len()))
-                    };
-                    if let Some((removed, new_len)) = removed_and_len {
-                        self.scene_events.push(SceneEvent::PageRemoved(removed.id));
-                        *removed_bookmarks = self.remove_bookmarks_for_page(removed.id);
-                        *slot = Some(removed);
-                        let target = (*index).min(new_len - 1);
-                        self.view.active_page_idx = target;
-                        self.frame_page_internal(target, 0, false);
-                    }
-                } else {
-                    let restored = slot.take().expect("slot missing on undo delete");
-                    let at = if let Space::Pages { pages, .. } = &mut self.document.space {
-                        let at = (*index).min(pages.len());
-                        pages.insert(at, restored);
-                        at
+            UndoAction::PageInserted { index, slot, removed_bookmarks }
+            | UndoAction::PageDeleted { index, slot, removed_bookmarks } => {
+                let target = if forward == inserted {
+                    let page = slot.take().expect(if forward {
+                        "slot missing on redo insert"
                     } else {
-                        return;
-                    };
-                    let restored_bm = std::mem::take(removed_bookmarks);
-                    self.restore_bookmarks(&restored_bm);
-                    self.view.active_page_idx = at;
-                    self.frame_page_internal(at, 0, false);
-                }
+                        "slot missing on undo delete"
+                    });
+                    let Space::Pages { pages, .. } = &mut self.document.space else { return; };
+                    let at = (*index).min(pages.len());
+                    pages.insert(at, page);
+                    self.restore_bookmarks(&std::mem::take(removed_bookmarks));
+                    at
+                } else {
+                    let Space::Pages { pages, .. } = &mut self.document.space else { return; };
+                    if *index >= pages.len() || (forward && pages.len() == 1) { return; }
+                    let removed = pages.remove(*index);
+                    let target = (*index).min(pages.len().saturating_sub(1));
+                    self.scene_events.push(SceneEvent::PageRemoved(removed.id));
+                    *removed_bookmarks = self.remove_bookmarks_for_page(removed.id);
+                    *slot = Some(removed);
+                    target
+                };
+                self.view.active_page_idx = target;
+                self.frame_page_internal(target, 0, false);
             }
             UndoAction::PageMoved { from, to } => {
                 let (src, dst) = if forward { (*from, *to) } else { (*to, *from) };
@@ -213,6 +189,18 @@ impl Session {
         }
     }
 
+    pub fn take_back_dot(&mut self, at: [f64; 2]) -> bool {
+        let Some(UndoAction::Edit { strokes, embeds }) = self.history.undo.last() else { return false; };
+        let [(page_id, change @ Change::Splice { removed, inserted, .. })] = strokes.as_slice() else { return false; };
+        if !self.idle() || !self.can_undo() || !embeds.is_empty() || !removed.is_empty() || inserted.len() != 1 { return false; }
+        let (Some(scene), Some(camera)) = (self.scene_by_id(*page_id), self.page_camera_for_id(*page_id)) else { return false; };
+        let lines = scene.screen_lines(&camera, self.view.viewport, &[change.tile_index()], at);
+        if lines.is_empty() || lines.iter().flatten().any(|p| p.x.hypot(p.y) > DOT_REACH_PX) { return false; }
+        self.undo();
+        self.history.redo.pop();
+        true
+    }
+
     pub fn redo(&mut self) {
         if !self.embeds_idle() {
             return;
@@ -227,10 +215,15 @@ impl Session {
     }
 
 
-    pub fn record_outside_change(&mut self) -> u64 {
+    pub(crate) fn outside_change(&mut self) -> (u64, EmbedChange) {
         self.history.outside_count += 1;
         let step = self.history.outside_count;
-        self.record_action(UndoAction::Outside(step));
+        (step, EmbedChange::Outside(step))
+    }
+
+    pub fn record_outside_change(&mut self) -> u64 {
+        let (step, change) = self.outside_change();
+        self.record_edit(vec![], vec![change]);
         step
     }
 

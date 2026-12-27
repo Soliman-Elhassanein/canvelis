@@ -1,5 +1,3 @@
-; Windows installer. Built by the release workflow:
-; iscc /DAppVersion=<version> /DSourceDir=<release-dir> /DOutputDir=<out-dir> packaging\windows\canvelis.iss
 #define AppName "Canvelis"
 
 [Setup]

@@ -8,9 +8,11 @@ import '../canvas/render/embed_images.dart' show EmbedKindName;
 import '../canvas/render/highlighter.dart' show inkPaint;
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
-import '../src/rust/api.dart' show EmbedKind, LayerStep, SelectMode, ShapeKind;
+import '../src/rust/api.dart' show EmbedKind, EmbedListItem, LayerRoom, LayerStep, SelectMode, ShapeKind;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
+import 'color_picker_panel.dart';
 import 'instant_dropdown.dart';
+import 'settings_sheet.dart' show OneFingerChoice;
 import '../theme/brand.dart';
 
 class CanvasTopBar extends StatelessWidget {
@@ -59,7 +61,6 @@ class CanvasTopBar extends StatelessWidget {
       shape: StadiumBorder(side: BorderSide(color: t.line)),
       child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: child),
     );
-    final buttonStyle = IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size.square(actionSize));
     final titleLabel = Text(
       title,
       maxLines: 1,
@@ -97,7 +98,6 @@ class CanvasTopBar extends StatelessWidget {
                 if (onBack != null)
                   IconButton(
                     tooltip: 'Back',
-                    style: buttonStyle,
                     icon: Icon(Icons.arrow_back, color: t.ink, semanticLabel: 'Back to canvases'),
                     onPressed: onBack,
                   ),
@@ -125,7 +125,6 @@ class CanvasTopBar extends StatelessWidget {
           child: IconButton(
             key: const ValueKey('inspector-button'),
             tooltip: 'More',
-            style: buttonStyle,
             icon: Icon(Icons.tune, color: t.ink, semanticLabel: 'Canvas settings'),
             onPressed: onMore,
           ),
@@ -139,7 +138,11 @@ String _px(double width) =>
     width == width.roundToDouble() ? width.toStringAsFixed(0) : width.toStringAsFixed(1);
 
 class DrawingStylePopover extends StatefulWidget {
+  final DeviceSettings? pens;
+  final ValueChanged<PenKind>? onPen;
   const DrawingStylePopover({
+    this.pens,
+    this.onPen,
     super.key,
     required this.presets,
     required this.color,
@@ -419,14 +422,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
     final toolName = presets.name;
     final t = BrandTokens.of(context);
     final paper = !presets.isHighlighter && DrawingStylePopover.previewOnPaper(Color(pickedColor ?? presets.defaultColor), t.surface);
-    return Material(
-      color: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: BrandTokens.of(context).line),
-      ),
+    return PopoverCard(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 320),
         child: LayoutBuilder(builder: (context, constraints) {
@@ -813,7 +809,9 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                 ),
                                 const SizedBox(height: 6),
                               ],
-                              if (!forSelection) ExcludeSemantics(
+                              if (widget.pens case final pens?)
+                                _PenSamples(pens, widget.onPen!)
+                              else if (!forSelection) ExcludeSemantics(
                                 child: Container(
                                   key: const ValueKey('sample-stroke'),
                                   height: 32,
@@ -910,155 +908,6 @@ class _DashedCircle extends CustomPainter {
 
   @override
   bool shouldRepaint(_DashedCircle old) => old.color != color;
-}
-
-class ColorPickerPanel extends StatefulWidget {
-  const ColorPickerPanel({super.key, required this.initial, required this.onAdd, required this.onCancel});
-
-  final Color initial;
-  final ValueChanged<Color> onAdd;
-  final VoidCallback onCancel;
-
-  @override
-  State<ColorPickerPanel> createState() => _ColorPickerPanelState();
-}
-
-class _ColorPickerPanelState extends State<ColorPickerPanel> {
-  late HSVColor _hsv = HSVColor.fromColor(widget.initial.withValues(alpha: 1));
-  late final _hex = TextEditingController(text: _hexOf(_hsv.toColor()));
-
-  static String _hexOf(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
-
-  @override
-  void dispose() {
-    _hex.dispose();
-    super.dispose();
-  }
-
-  void _set(HSVColor next) => setState(() {
-    _hsv = next;
-    _hex.text = _hexOf(next.toColor());
-  });
-
-  void _typed(String text) {
-    final digits = text.trim().replaceFirst('#', '');
-    if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(digits)) return;
-    setState(() => _hsv = HSVColor.fromColor(Color(int.parse(digits, radix: 16)).withValues(alpha: 1)));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
-    final color = _hsv.toColor();
-    Widget knob(Color fill) => Container(
-      width: 18,
-      height: 18,
-      decoration: BoxDecoration(
-        color: fill,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 2),
-        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 1, spreadRadius: 0.5)],
-      ),
-    );
-    return Column(key: const ValueKey('color-picker'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      LayoutBuilder(builder: (context, box) {
-        const height = 120.0;
-        void pick(Offset at) => _set(_hsv
-            .withSaturation((at.dx / box.maxWidth).clamp(0.0, 1.0))
-            .withValue(1 - (at.dy / height).clamp(0.0, 1.0)));
-        return Semantics(
-          label: 'Color shade',
-          child: GestureDetector(
-            key: const ValueKey('color-picker-shade'),
-            onPanDown: (d) => pick(d.localPosition),
-            onPanUpdate: (d) => pick(d.localPosition),
-            child: SizedBox(
-              height: height,
-              child: Stack(clipBehavior: Clip.none, children: [
-                Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  color: HSVColor.fromAHSV(1, _hsv.hue, 1, 1).toColor(),
-                ))),
-                Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  gradient: const LinearGradient(colors: [Colors.white, Colors.transparent]),
-                ))),
-                Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  gradient: const LinearGradient(
-                    begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Colors.black, Colors.transparent]),
-                ))),
-                Positioned(left: _hsv.saturation * box.maxWidth - 9, top: (1 - _hsv.value) * height - 9, child: knob(color)),
-              ]),
-            ),
-          ),
-        );
-      }),
-      LayoutBuilder(builder: (context, box) {
-        void pick(Offset at) => _set(_hsv.withHue((at.dx / box.maxWidth).clamp(0.0, 1.0) * 360));
-        return Semantics(
-          label: 'Hue',
-          child: GestureDetector(
-            key: const ValueKey('color-picker-hue'),
-            onPanDown: (d) => pick(d.localPosition),
-            onPanUpdate: (d) => pick(d.localPosition),
-            child: SizedBox(
-              height: 32,
-              child: Stack(alignment: Alignment.centerLeft, clipBehavior: Clip.none, children: [
-                Container(height: 14, decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(7),
-                  gradient: LinearGradient(colors: [
-                    for (var hue = 0.0; hue <= 360; hue += 60) HSVColor.fromAHSV(1, hue, 1, 1).toColor(),
-                  ]),
-                )),
-                Positioned(left: _hsv.hue / 360 * box.maxWidth - 9, child: knob(HSVColor.fromAHSV(1, _hsv.hue, 1, 1).toColor())),
-              ]),
-            ),
-          ),
-        );
-      }),
-      Row(children: [
-        Container(
-          width: 28,
-          height: 28,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(color: t.graphite.withValues(alpha: 0.6), width: 1.5),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(child: TextField(
-          key: const ValueKey('color-picker-hex'),
-          controller: _hex,
-          onChanged: _typed,
-          style: TextStyle(fontSize: 13, color: t.ink, fontFamily: 'monospace'),
-          decoration: InputDecoration(
-            isDense: true,
-            labelText: 'Hex',
-            filled: true,
-            fillColor: t.desk,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-          ),
-        )),
-        const SizedBox(width: 6),
-        OutlinedButton(
-          onPressed: widget.onCancel,
-          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 10),
-            foregroundColor: t.ink, side: BorderSide(color: t.line)),
-          child: const Text('Cancel'),
-        ),
-        const SizedBox(width: 6),
-        FilledButton(
-          key: const ValueKey('color-picker-add'),
-          onPressed: () => widget.onAdd(_hsv.toColor()),
-          style: FilledButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12),
-            backgroundColor: t.ink, foregroundColor: t.onInk),
-          child: const Text('Add'),
-        ),
-      ]),
-    ]);
-  }
 }
 
 class _SampleStroke extends CustomPainter {
@@ -1159,7 +1008,6 @@ class ViewLockPill extends StatelessWidget {
             TextButton(
               onPressed: onUnlock,
               style: TextButton.styleFrom(
-                visualDensity: VisualDensity.standard,
                 minimumSize: const Size(64, 48),
                 foregroundColor: BrandTokens.of(context).ink,
               ),
@@ -1298,7 +1146,6 @@ Widget canvasViewSection({
           OutlinedButton.icon(
             onPressed: onPressed,
             style: OutlinedButton.styleFrom(
-              visualDensity: VisualDensity.standard,
               foregroundColor: tokens.ink,
               side: BorderSide(color: tokens.line),
               minimumSize: const Size(120, 48),
@@ -1313,34 +1160,18 @@ Widget canvasViewSection({
   );
 });
 
-Future<void> showPenDetectedDialog({
+Future<({bool palmRejection, bool fingerToPan})?> showPenDetectedDialog({
   required BuildContext context,
   required bool initialPalmRejection,
-  required bool initialFingerToPan,
-  required Future<void> Function({required bool palmRejection, required bool fingerToPan})
-  onChanged,
-}) {
-  return showDialog<void>(
-    context: context,
-    builder: (context) => _PenDetectedDialog(
-      initialPalmRejection: initialPalmRejection,
-      initialFingerToPan: initialFingerToPan,
-      onChanged: onChanged,
-    ),
-  );
-}
+}) => showDialog<({bool palmRejection, bool fingerToPan})>(
+  context: context,
+  builder: (context) => _PenDetectedDialog(initialPalmRejection),
+);
 
 class _PenDetectedDialog extends StatefulWidget {
-  const _PenDetectedDialog({
-    required this.initialPalmRejection,
-    required this.initialFingerToPan,
-    required this.onChanged,
-  });
+  const _PenDetectedDialog(this.initialPalmRejection);
 
   final bool initialPalmRejection;
-  final bool initialFingerToPan;
-  final Future<void> Function({required bool palmRejection, required bool fingerToPan})
-  onChanged;
 
   @override
   State<_PenDetectedDialog> createState() => _PenDetectedDialogState();
@@ -1348,17 +1179,15 @@ class _PenDetectedDialog extends StatefulWidget {
 
 class _PenDetectedDialogState extends State<_PenDetectedDialog> {
   late bool _palmRejection = widget.initialPalmRejection;
-  late bool _fingerToPan = widget.initialFingerToPan;
+  bool _fingerToPan = true;
 
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1398,29 +1227,12 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Palm rejection'),
                 subtitle: const Text('Ignore touch while your pen is active'),
-                activeThumbColor: BrandTokens.of(context).ink,
                 value: _palmRejection,
-                onChanged: (value) async {
-                  setState(() => _palmRejection = value);
-                  await widget.onChanged(
-                    palmRejection: value,
-                    fingerToPan: _fingerToPan,
-                  );
-                },
+                onChanged: (value) => setState(() => _palmRejection = value),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Finger to pan'),
-                subtitle: const Text('Drag with one finger to pan the canvas'),
-                activeThumbColor: BrandTokens.of(context).ink,
-                value: _fingerToPan,
-                onChanged: (value) async {
-                  setState(() => _fingerToPan = value);
-                  await widget.onChanged(
-                    palmRejection: _palmRejection,
-                    fingerToPan: value,
-                  );
-                },
+              OneFingerChoice(
+                selected: _fingerToPan,
+                onSelected: (value) => setState(() => _fingerToPan = value),
               ),
               const SizedBox(height: 12),
               Align(
@@ -1431,9 +1243,11 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                   child: Tooltip(
                     message: 'Done',
                     child: FilledButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: () => Navigator.of(context).pop((
+                        palmRejection: _palmRejection,
+                        fingerToPan: _fingerToPan,
+                      )),
                       style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.standard,
                         backgroundColor: BrandTokens.of(context).ink,
                         minimumSize: const Size(88, 48),
                       ),
@@ -1527,12 +1341,26 @@ class DockMoreOptionsPopover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    return Material(
-      color: t.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
+    Widget addRow(String key, IconData icon, String label, VoidCallback onTap) => Semantics(
+      button: true,
+      child: InkWell(
+        key: ValueKey(key),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(children: [
+              Icon(icon, size: 24, color: t.ink),
+              const SizedBox(width: 12),
+              Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
+            ]),
+          ),
+        ),
+      ),
+    );
+    return PopoverCard(
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 220, maxWidth: 256),
         child: Padding(
@@ -1541,64 +1369,12 @@ class DockMoreOptionsPopover extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (onAddImage case final addImage?) ...[
-                Semantics(
-                  button: true,
-                  child: InkWell(
-                    key: const ValueKey('dock-add-image'),
-                    onTap: addImage,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: Row(children: [
-                          Icon(Icons.add_photo_alternate, size: 24, color: t.ink),
-                          const SizedBox(width: 12),
-                          Text('Add image', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              if (onAddImage case final addImage?)
+                addRow('dock-add-image', Icons.add_photo_alternate, 'Add image', addImage),
               if (onAddPdf case final addPdf?)
-                Semantics(
-                  button: true,
-                  child: InkWell(
-                    key: const ValueKey('dock-add-pdf'),
-                    onTap: addPdf,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: Row(children: [
-                          Icon(Icons.picture_as_pdf, size: 24, color: t.ink),
-                          const SizedBox(width: 12),
-                          Text('Add PDF', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
+                addRow('dock-add-pdf', Icons.picture_as_pdf, 'Add PDF', addPdf),
               if (onAddWebsite case final addWebsite?)
-                Semantics(
-                  button: true,
-                  child: InkWell(
-                    key: const ValueKey('dock-add-website'),
-                    onTap: addWebsite,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: Row(children: [
-                          Icon(Icons.language, size: 24, color: t.ink),
-                          const SizedBox(width: 12),
-                          Text('Add website', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: t.ink)),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
+                addRow('dock-add-website', Icons.language, 'Add website', addWebsite),
               if (onAddImage != null || onAddPdf != null || onAddWebsite != null) Divider(height: 9, thickness: 1, color: t.line),
               if (onEmbeds case final embeds?) ...[
                 ListTile(
@@ -1640,11 +1416,7 @@ class _ModePopover<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    return Material(
-      color: t.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+    return PopoverCard(
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1662,7 +1434,6 @@ class _ModePopover<T> extends StatelessWidget {
                   icon: CustomPaint(size: const Size(14, 26), painter: DockToolPainter(kind: kind, tokens: t)),
                   label: Text(label),
                   style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
                     minimumSize: const Size(48, 48),
                     backgroundColor: option == selected ? t.desk : null,
                     foregroundColor: t.ink,
@@ -1678,6 +1449,11 @@ class _ModePopover<T> extends StatelessWidget {
   }
 }
 
+String selectionLabel(int count, bool hasEmbed) {
+  final noun = hasEmbed ? 'item' : 'stroke';
+  return '$count $noun${count == 1 ? '' : 's'}';
+}
+
 class SelectionActionBar extends StatelessWidget {
   const SelectionActionBar({
     super.key,
@@ -1690,12 +1466,12 @@ class SelectionActionBar extends StatelessWidget {
     required this.onCopy,
     required this.onDelete,
     this.onFloat,
-    this.onLayer,
+    required this.onLayer,
     this.onRename,
   });
 
   static Size sizeFor({required bool image, bool floats = true, bool twoRows = false}) => !image
-      ? (twoRows ? const Size(2 * 48 + 8, 2 * 48 + 8) : const Size(4 * 48 + 9 + 8, 56))
+      ? (twoRows ? const Size(3 * 48 + 8, 2 * 48 + 8) : const Size(5 * 48 + 18 + 8, 56))
       : twoRows
           ? Size((floats ? 4 : 3) * 48 + 8, 2 * 48 + 8)
           : Size((floats ? 7 : 6) * 48 + 18 + 8, 56);
@@ -1713,11 +1489,10 @@ class SelectionActionBar extends StatelessWidget {
   final VoidCallback onDelete;
 
   final VoidCallback? onFloat;
-  final VoidCallback? onLayer;
+  final VoidCallback onLayer;
   final VoidCallback? onRename;
 
   Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
-    style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
     icon: Icon(icon, color: color ?? BrandTokens.of(context).ink, semanticLabel: label),
     tooltip: tooltip,
     onPressed: onPressed,
@@ -1726,39 +1501,34 @@ class SelectionActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final divider = SizedBox(height: 32, child: VerticalDivider(width: 9, color: BrandTokens.of(context).line));
-    final image = onLayer != null && onRename != null;
+    final image = onRename != null;
     final float = image && onFloat != null
         ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!)
         : null;
-    final layer = image ? _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer!) : null;
+    final layer = _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer);
     final rename = image ? _button(context, Icons.edit, 'Rename', 'Rename', onRename!) : null;
     final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
     final cut = _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut);
     final copy = _button(context, Icons.content_copy, 'Copy (Ctrl+C)', 'Copy', onCopy);
     final deleteLabel = switch (embedKind) {
       final kind? => 'Delete 1 ${kind.noun}',
-      null when hasEmbed => 'Delete $count ${count == 1 ? 'item' : 'items'}',
-      null => 'Delete $count ${count == 1 ? 'stroke' : 'strokes'}',
+      null => 'Delete ${selectionLabel(count, hasEmbed)}',
     };
     final delete = _button(context, Icons.delete, 'Delete (Del)', deleteLabel, onDelete,
       color: BrandTokens.of(context).danger);
-    return Material(
-      color: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: BrandTokens.of(context).line),
-      ),
+    return PopoverCard(
       child: Padding(
         padding: const EdgeInsets.all(4),
         child: twoRows
             ? Column(mainAxisSize: MainAxisSize.min, children: [
-                Row(mainAxisSize: MainAxisSize.min, children: image ? [?float, layer!, rename!, clone] : [clone, cut]),
-                Row(mainAxisSize: MainAxisSize.min, children: image ? [cut, copy, delete] : [copy, delete]),
+                Row(mainAxisSize: MainAxisSize.min, children: [?float, layer, ?rename, clone, if (!image) cut]),
+                Row(mainAxisSize: MainAxisSize.min, children: [if (image) cut, copy, delete]),
               ])
             : Row(mainAxisSize: MainAxisSize.min, children: [
-                if (image) ...[?float, layer!, rename!, divider],
+                ?float,
+                layer,
+                ?rename,
+                divider,
                 clone,
                 cut,
                 copy,
@@ -1770,28 +1540,24 @@ class SelectionActionBar extends StatelessWidget {
   }
 }
 
-String layerPlace(int index, int count) => index == 0
-    ? 'on top'
-    : index == count - 1
-        ? 'at the bottom'
-        : '${index + 1} of $count from the top';
+String? layerPlace(EmbedListItem? image, LayerRoom room) {
+  if (!room.above && (image == null || image.layerIndex == 0)) return 'on top';
+  if (!room.below && (image == null || image.layerIndex == image.layerCount - 1)) return 'at the bottom';
+  return image == null ? null : '${image.layerIndex + 1} of ${image.layerCount} from the top';
+}
 
 class LayerMenu extends StatelessWidget {
   const LayerMenu({
     super.key,
-    required this.name,
-    required this.index,
-    required this.count,
+    required this.heading,
+    required this.enabled,
     required this.keys,
     required this.onStep,
     this.note,
   });
 
-  final String name;
-
-  final int index;
-  final int count;
-
+  final String heading;
+  final Set<LayerStep> enabled;
   final Map<LayerStep, String> keys;
   final ValueChanged<LayerStep> onStep;
 
@@ -1802,6 +1568,7 @@ class LayerMenu extends StatelessWidget {
     final t = BrandTokens.of(context);
     final sub = TextStyle(fontSize: 12, color: t.graphite);
     final note = this.note;
+    final first = enabled.firstOrNull;
     Widget row(LayerStep step, IconData icon, String label, bool enabled) => Semantics(
       button: true,
       enabled: enabled,
@@ -1811,7 +1578,7 @@ class LayerMenu extends StatelessWidget {
         excludeFromSemantics: true,
         child: InkWell(
           key: ValueKey('layer-${step.name}'),
-          autofocus: enabled && (step == LayerStep.top || (index == 0 && step == LayerStep.down)),
+          autofocus: enabled && step == first,
           onTap: enabled ? () => onStep(step) : null,
           child: ExcludeSemantics(
             child: ConstrainedBox(
@@ -1832,11 +1599,7 @@ class LayerMenu extends StatelessWidget {
         ),
       ),
     );
-    return Material(
-      color: t.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+    return PopoverCard(
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 220, maxWidth: 256),
         child: Padding(
@@ -1849,12 +1612,12 @@ class LayerMenu extends StatelessWidget {
               : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    child: Text('$name · ${layerPlace(index, count)}', style: sub),
+                    child: Text(heading, style: sub),
                   ),
-                  row(LayerStep.top, Icons.vertical_align_top, 'Move to top', index > 0),
-                  row(LayerStep.up, Icons.arrow_upward, 'Move up', index > 0),
-                  row(LayerStep.down, Icons.arrow_downward, 'Move down', index < count - 1),
-                  row(LayerStep.bottom, Icons.vertical_align_bottom, 'Move to bottom', index < count - 1),
+                  row(LayerStep.top, Icons.vertical_align_top, 'Move to top', enabled.contains(LayerStep.top)),
+                  row(LayerStep.up, Icons.arrow_upward, 'Move up', enabled.contains(LayerStep.up)),
+                  row(LayerStep.down, Icons.arrow_downward, 'Move down', enabled.contains(LayerStep.down)),
+                  row(LayerStep.bottom, Icons.vertical_align_bottom, 'Move to bottom', enabled.contains(LayerStep.bottom)),
                 ]),
         ),
       ),
@@ -1881,7 +1644,6 @@ class OneTimeHint extends StatelessWidget {
           Flexible(child: Text(text, style: TextStyle(color: t.onInk, fontSize: 13, fontWeight: FontWeight.w500))),
           IconButton(
             tooltip: 'Dismiss hint',
-            style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
             icon: Icon(Icons.close, size: 18, color: t.onInk, semanticLabel: 'Dismiss hint'),
             onPressed: onDismiss,
           ),
@@ -1891,3 +1653,78 @@ class OneTimeHint extends StatelessWidget {
   }
 }
 
+
+class _PenSamples extends StatelessWidget {
+  const _PenSamples(this.settings, this.select);
+
+  final DeviceSettings settings;
+  final ValueChanged<PenKind> select;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = BrandTokens.of(context);
+    return LayoutBuilder(builder: (context, constraints) {
+      final columns = ((constraints.maxWidth + 4) / 88).floor().clamp(1, PenKind.values.length);
+      return Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final kind in PenKind.values)
+          SizedBox(
+            width: (constraints.maxWidth + 4) / columns - 4,
+            height: 48,
+            child: Semantics(
+              selected: settings.penKind == kind,
+              child: OutlinedButton(
+                onPressed: () => select(kind),
+                style: OutlinedButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  side: BorderSide(color: settings.penKind == kind ? tokens.ink : tokens.line),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                  foregroundColor: tokens.ink,
+                ),
+                child: Stack(children: [
+                  Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    CustomPaint(size: const Size(62, 19), painter: _PenSample(kind,
+                      Color(kind == PenKind.fountain ? settings.fountainColor : settings.ballpointColor),
+                      kind == PenKind.fountain ? settings.fountainWidth : settings.ballpointWidth)),
+                    const SizedBox(height: 2),
+                    Text(kind.label, style: const TextStyle(fontSize: 12)),
+                  ])),
+                  if (settings.penKind == kind)
+                    const Positioned(left: 4, top: 2, child: Icon(Icons.check, size: 13)),
+                ]),
+              ),
+            ),
+          ),
+      ]);
+    });
+  }
+}
+
+class _PenSample extends CustomPainter {
+  const _PenSample(this.kind, this.color, this.width);
+
+  final PenKind kind;
+  final Color color;
+  final double width;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = math.min(width, 10.0);
+    canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(5)),
+      Paint()..color = color.computeLuminance() > .85 ? const Color(PaperPalette.darkCharcoal) : Colors.white);
+    final paint = Paint()..color = color;
+    if (kind == PenKind.fountain) {
+      canvas.drawPath(Path()
+        ..moveTo(6, 13)
+        ..quadraticBezierTo(17, 4 - w, 31, 10 - w * .45)
+        ..quadraticBezierTo(45, 16 - w, 56, 6)
+        ..quadraticBezierTo(45, 16 + w, 31, 10 + w * .45)
+        ..quadraticBezierTo(17, 4 + w, 6, 13), paint);
+    } else {
+      canvas.drawPath(Path()..moveTo(6, 12)..quadraticBezierTo(19, 5, 31, 10)..quadraticBezierTo(43, 15, 56, 7),
+        paint..style = PaintingStyle.stroke..strokeCap = StrokeCap.round..strokeWidth = w);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PenSample old) => old.kind != kind || old.width != width || old.color != color;
+}

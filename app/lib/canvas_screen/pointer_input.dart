@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -7,10 +9,22 @@ import '../canvas/render/flutter_presenter.dart' show moveHandle, rotateHandle;
 import '../canvas/render/frame_owner.dart';
 import '../embeds/page_presses.dart';
 import '../input.dart';
+import '../records.dart' show nowUs;
 import '../screens/canvas_pointers.dart';
 import '../screens/hold_to_paste.dart';
+import '../screens/hold_to_straighten.dart';
 import '../src/rust/api.dart' show Tool;
 import 'canvas_host.dart';
+
+class _EraseHold {
+  _EraseHold(this.down, VoidCallback switchTool)
+      : rest = down, timer = Timer(const Duration(milliseconds: 500), switchTool);
+
+  final PointerDownEvent down;
+  final Timer timer;
+  PointerEvent? rest;
+  Tool? previousBrush;
+}
 
 class CanvasPointerInput {
   CanvasPointerInput(
@@ -27,7 +41,7 @@ class CanvasPointerInput {
   final CanvasHost _host;
   final void Function(Tool? tool) activate;
   final Rect? Function() selectionBox;
-  final bool Function() mayPaste;
+  final bool Function(PointerDownEvent) mayPaste;
   final Future<bool> Function() canPaste;
   final Future<void> Function(Offset at) paste;
   final bool Function(PointerDownEvent event) pressTaken;
@@ -36,7 +50,7 @@ class CanvasPointerInput {
   late final _pointers = CanvasPointers(elsewhere: pages.covers);
   late final _hold = HoldToPaste(
     canPaste: canPaste,
-    stillWanted: () => _host.mounted() && _selecting && ModalRoute.of(_host.context())?.isCurrent != false,
+    stillWanted: () => _host.mounted() && ModalRoute.of(_host.context())?.isCurrent != false,
     open: (at) async {
       _cancelInput();
       final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
@@ -54,7 +68,35 @@ class CanvasPointerInput {
   bool get grabbing => panning || (_hand && _pointers.handDragging);
   bool get quickSelecting => _pointers.quickSelect != null;
 
+  _EraseHold? _erase;
+
+  bool get temporarilyErasing => _erase?.previousBrush != null;
+
+  void _stopEraseHold({bool restore = true}) {
+    final hold = _erase;
+    if (hold == null) return;
+    hold.timer.cancel();
+    _erase = null;
+    if (restore && hold.previousBrush != null) activate(hold.previousBrush);
+  }
+
+  void otherPointerDown(PointerDownEvent event) {
+    if (_erase?.down.pointer != event.pointer && !_isPalm(event)) _stopEraseHold();
+  }
+
+  bool _isPalm(PointerEvent event) => event.kind == PointerDeviceKind.touch && _host.settings.palmRejection;
+
+  void _switchToEraser() {
+    final hold = _erase!;
+    hold.previousBrush = _tool;
+    _host.feed.cancel(keepPenContact: true);
+    activate(_host.settings.eraserMode.tool);
+    _erase = hold;
+    _pointers.track(hold.rest!);
+  }
+
   void toolChanging() {
+    _stopEraseHold(restore: false);
     cancelHold();
     drain(keepPenContact: true);
     _host.feed
@@ -69,6 +111,7 @@ class CanvasPointerInput {
   void cancelHold() => _hold.cancel();
 
   void drain({bool keepPenContact = false}) {
+    _stopEraseHold();
     _pointers.dropMiddle();
     _host.feed.drain(keepPenContact: keepPenContact);
   }
@@ -97,14 +140,16 @@ class CanvasPointerInput {
     switch (event) {
       case PointerPanZoomUpdateEvent():
         final pinched = event.scale > 0 ? event.scale : _pinched;
-        _enqueue(event, InputKind.touchpad, _host.records.nowUs(), scale: pinched / _pinched);
+        _enqueue(event, InputKind.touchpad, nowUs(), scale: pinched / _pinched);
         _pinched = pinched;
       case PointerPanZoomEndEvent():
-        _enqueue(event, InputKind.touchpadEnd, _host.records.nowUs());
+        _enqueue(event, InputKind.touchpadEnd, nowUs());
     }
   }
 
   void _down(PointerDownEvent event) {
+    if (!_isPalm(event)) _stopEraseHold();
+    cancelHold();
     if (pages.owns(event)) return;
     if (pages.takeTouchFor(event) case final first?) _down(first);
     if (pressTaken(event)) return;
@@ -117,21 +162,25 @@ class CanvasPointerInput {
         ..quickSelect = event.pointer
         ..quickSelectTool = previousTool;
     }
+    final alone = !held;
     if (_pointers.hold(event, hand: _hand)) _host.frames.changed(FrameReason.tools);
-    _enqueue(event, InputKind.down, _host.records.nowUs());
-    if (press != CanvasPress.quickSelect) _startLongPress(event);
+    _enqueue(event, InputKind.down, nowUs());
+    if (press == CanvasPress.quickSelect) return;
+    if (alone || _host.settings.palmRejection) _startEraseHold(event);
+    if (alone) _startLongPress(event);
   }
 
   void hold(PointerEvent event, {required VoidCallback select}) {
     switch (event) {
       case PointerDownEvent():
+        cancelHold();
         if (held) return;
         final before = _hand ? Tool.select : _tool;
         if (!_selecting) activate(Tool.select);
         select();
         if (before != Tool.select) _pointers.quickSelectTool = before;
         _pointers.hold(event, hand: false);
-        _enqueue(event, InputKind.down, _host.records.nowUs());
+        _enqueue(event, InputKind.down, nowUs());
       case PointerMoveEvent():
         _move(event);
       default:
@@ -140,41 +189,58 @@ class CanvasPointerInput {
   }
 
   void _move(PointerMoveEvent event) {
+    final hold = _erase;
+    if (hold != null && hold.down.pointer == event.pointer) {
+      if (CanvasPointers.isSecondary(event)) {
+        _stopEraseHold();
+      } else if (!temporarilyErasing) {
+        hold.rest = event;
+        if ((event.localPosition - hold.down.localPosition).distance > HoldToStraighten.slopPx) _stopEraseHold();
+      } else if (hold.rest case final rest?) {
+        if (event.localPosition == rest.localPosition) return;
+        _enqueue(rest, InputKind.down, nowUs());
+        hold.rest = null;
+      }
+    }
     final move = _pointers.move(event, lockPan: _host.input.lockPan, hand: _hand, selectTool: _tool == Tool.select);
     if (move.changed) _host.frames.changed(FrameReason.tools);
     if (!move.follow) return;
-    _enqueue(event, InputKind.move, _host.records.nowUs());
-    _hold.track(event);
+    _enqueue(event, InputKind.move, nowUs());
+    _hold.track(event, slop: !_hand && _tool == Tool.draw ? HoldToStraighten.slopPx : HoldToPaste.slopPx);
   }
 
   void _release(PointerEvent event) {
     final release = _pointers.release(event);
     if (release.changed) _host.frames.changed(FrameReason.tools);
     if (!release.held) return;
-    _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, _host.records.nowUs());
+    _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, nowUs());
+    if (event.pointer == _erase?.down.pointer) _stopEraseHold();
     if (release.quick) return;
     _hold.track(event);
     if (release.selectHand && !_hand) activate(null);
   }
 
+  void _startEraseHold(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.stylus && !_hand && (_tool == Tool.draw || _tool == Tool.highlight) &&
+        _host.settings.holdToErase) {
+      _erase = _EraseHold(event, _switchToEraser);
+    }
+  }
+
   void _startLongPress(PointerDownEvent event) {
-    _hold.cancel();
+    final touch = event.kind == PointerDeviceKind.touch;
+    if (!touch && !_selecting) return;
     final at = event.localPosition;
     final box = selectionBox();
     final onSelection = box != null && [box, moveHandle(box), rotateHandle(box)].any((area) => area.contains(at));
-    if (!_selecting || onSelection || event.buttons & kMiddleMouseButton != 0 || !mayPaste()) return;
-    if (event.kind == PointerDeviceKind.touch && _host.input.gestureFor(InputSample(
-      id: 0, kind: InputKind.down, pointer: event.pointer, device: InputDevice.touch,
-      x: at.dx, y: at.dy, timeUs: event.timeStamp.inMicroseconds)) != 'draw') {
-      return;
-    }
+    if (onSelection || event.buttons & kMiddleMouseButton != 0 || !mayPaste(event)) return;
     _hold.start(at);
   }
 
   bool get held => _pointers.anyHeld;
 
   void signal(PointerSignalEvent event) {
-    final arrival = _host.records.nowUs();
+    final arrival = nowUs();
     if (event is PointerScrollEvent) {
       GestureBinding.instance.pointerSignalResolver.register(
         event, (event) => _enqueue(event, InputKind.wheel, arrival));
@@ -183,7 +249,7 @@ class CanvasPointerInput {
 
   void zoomFromMinimap(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    final arrival = _host.records.nowUs();
+    final arrival = nowUs();
     final wheel = PointerScrollEvent(
       timeStamp: event.timeStamp,
       kind: event.kind,
@@ -229,7 +295,10 @@ class CanvasPointerInput {
     ),
   ));
 
-  void dispose() => _pointers.dispose();
+  void dispose() {
+    _stopEraseHold(restore: false);
+    _pointers.dispose();
+  }
 }
 
 class _Areas extends CustomClipper<Path> {

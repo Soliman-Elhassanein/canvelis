@@ -2,22 +2,20 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 
-import '../../src/rust/api.dart' show FrameOut, SpaceKind;
+import '../../src/rust/api.dart' show FrameOut;
 import 'frame_owner.dart';
 import 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
 import 'vello_compose.dart';
 import 'vello_frame_queue.dart';
 
 class ScreenUpload {
-  ScreenUpload(this.compositor, {this.frames, this.infiniteCompositor});
+  ScreenUpload(this.compositor, {this.frames});
 
   final VelloCompositor compositor;
-  final VelloCompositor? infiniteCompositor;
   final FrameOwner? frames;
   final ids = VelloImageIds();
   late final _queue = VelloFrameQueue<ScreenUploadRequest, Composed>(
-    (request) =>
-        _render(request.frame.spaceKind == SpaceKind.infinite ? infiniteCompositor ?? compositor : compositor, request),
+    (request) => _render(compositor, request),
     publish: _publish,
     releaseRequest: (request) => request.dispose(),
     releaseResult: (result) => result.image.dispose(),

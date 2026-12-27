@@ -1,4 +1,5 @@
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -64,13 +65,14 @@ Future<PdfContents> openPdf(String path, {String? password}) => PdfWorker.shared
   _open.remove(path)?.close();
   final document = openDocument(path, password);
   _open[path] = _OpenDocument(document, password, pdfStamp(path));
-  return (book: _bookOf(document), sizes: _sizesOf(document));
+  final readOnly = File(path).statSync().mode & 0x92 == 0 || pdfium.FPDF_GetDocPermissions(document) & 32 == 0;
+  return (book: _bookOf(document), sizes: _sizesOf(document), readOnly: readOnly);
 }));
 
 Future<void> closePdf(String path) => PdfWorker.shared.run(() => _open.remove(path)?.close());
 
-Future<Uint8List> renderPdf(String path, PdfRasterArea area, {bool Function()? wanted}) async {
-  final pixels = await PdfWorker.shared.run(() => _render(path, area), wanted: wanted);
+Future<Uint8List> renderPdf(String path, PdfRasterArea area, {bool Function()? wanted, bool overlayNotes = false}) async {
+  final pixels = await PdfWorker.shared.run(() => _render(path, area, overlayNotes: overlayNotes), wanted: wanted);
   return pixels.materialize().asUint8List();
 }
 
@@ -79,6 +81,58 @@ Future<PdfPageText> readPdfText(String path, int page) =>
 
 Future<List<PdfMatch>> searchPdf(String path, String typed, List<int> pages, {bool Function()? wanted}) =>
     PdfWorker.shared.run(() => _search(_documentAt(path), typed, pages), patient: true, wanted: wanted);
+
+Future<List<List<PdfLink>>> readPdfLinks(String path, List<int> pages, {bool Function()? wanted}) =>
+    PdfWorker.shared.run(() {
+      final open = _documentAt(path);
+      return [for (final page in pages) _linksOn(open.document, open.page(page))];
+    }, wanted: wanted);
+
+List<PdfLink> _linksOn(pdf.FPDF_DOCUMENT document, pdf.FPDF_PAGE page) => using((arena) {
+  final links = <PdfLink>[];
+  final index = arena<Int>();
+  final link = arena<pdf.FPDF_LINK>();
+  final box = arena<pdf.FS_RECTF>();
+  late final frame = PdfFrame.of(page);
+  while (pdfium.FPDFLink_Enumerate(page, index, link) != 0) {
+    if (pdfium.FPDFLink_GetAnnotRect(link.value, box) == 0) continue;
+    final bounds = frame.partOf(box.ref.left, box.ref.top, box.ref.right, box.ref.bottom);
+    var dest = pdfium.FPDFLink_GetDest(document, link.value);
+    if (dest == nullptr) {
+      final action = pdfium.FPDFLink_GetAction(link.value);
+      if (action == nullptr) continue;
+      final type = pdfium.FPDFAction_GetType(action);
+      if (type == pdf.PDFACTION_URI) {
+        final address = _address(document, action);
+        if (address != null) links.add((bounds: bounds, page: null, address: address));
+        continue;
+      }
+      if (type != pdf.PDFACTION_GOTO) continue;
+      dest = pdfium.FPDFAction_GetDest(document, action);
+      if (dest == nullptr) continue;
+    }
+    final target = pdfium.FPDFDest_GetDestPageIndex(document, dest);
+    if (target >= 0) links.add((bounds: bounds, page: target, address: null));
+  }
+  return links;
+});
+
+Uri? _address(pdf.FPDF_DOCUMENT document, pdf.FPDF_ACTION action) => using((arena) {
+  final length = pdfium.FPDFAction_GetURIPath(document, action, nullptr, 0);
+  if (length <= 1 || length > 65536) return null;
+  final bytes = arena<Uint8>(length);
+  if (pdfium.FPDFAction_GetURIPath(document, action, bytes.cast(), length) != length) return null;
+  try {
+    final uri = Uri.tryParse(bytes.cast<Utf8>().toDartString(length: length - 1));
+    return switch (uri?.scheme) {
+      'http' || 'https' when uri!.host.isNotEmpty => uri,
+      'mailto' => uri,
+      _ => null,
+    };
+  } on FormatException {
+    return null;
+  }
+});
 
 Future<List<List<PdfMark>>> readPdfMarks(String path, List<int> pages, {bool patient = false, bool Function()? wanted}) =>
     PdfWorker.shared.run(() {
@@ -114,7 +168,7 @@ List<PdfPageSize> _sizesOf(pdf.FPDF_DOCUMENT document) => using((arena) {
   ];
 });
 
-TransferableTypedData _render(String path, PdfRasterArea area) => using((arena) {
+TransferableTypedData _render(String path, PdfRasterArea area, {required bool overlayNotes}) => using((arena) {
   final page = _documentAt(path).page(area.page);
   final stride = area.width * 4;
   final bytes = stride * area.height;
@@ -122,10 +176,17 @@ TransferableTypedData _render(String path, PdfRasterArea area) => using((arena) 
   pixels.asTypedList(bytes).fillRange(0, bytes, 0xFF);
   final bitmap = pdfium.FPDFBitmap_CreateEx(area.width, area.height, pdf.FPDFBitmap_BGRA, pixels.cast(), stride);
   if (bitmap == nullptr) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen, 'no bitmap');
-  pdfium
-    ..FPDF_RenderPageBitmap(
-        bitmap, page, -area.left, -area.top, area.pageWidth, area.pageHeight, 0, pdf.FPDF_ANNOT)
-    ..FPDFBitmap_Destroy(bitmap);
+  void draw() => pdfium.FPDF_RenderPageBitmap(
+      bitmap, page, -area.left, -area.top, area.pageWidth, area.pageHeight, 0, pdf.FPDF_ANNOT);
+  try {
+    if (overlayNotes) {
+      withoutPdfNotes(page, draw);
+    } else {
+      draw();
+    }
+  } finally {
+    pdfium.FPDFBitmap_Destroy(bitmap);
+  }
   return TransferableTypedData.fromList([pixels.asTypedList(bytes)]);
 });
 

@@ -2,12 +2,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use canvas_model::asset::{
-    match_asset, validate_image_params, ImageAsset, ImageMime, MAX_IMAGE_ASSETS, MAX_IMAGE_ASSET_BYTES,
-    MAX_TOTAL_ASSET_BYTES,
+    match_asset, may_be_see_through, validate_image_params, ImageAsset, ImageMime, MAX_IMAGE_ASSETS,
+    MAX_IMAGE_ASSET_BYTES, MAX_TOTAL_ASSET_BYTES,
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
 use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_TEXTS, MAX_TEXT_BYTES};
+use canvas_model::order::{OrderKey, MAX_ORDER_KEY_BYTES};
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
 };
@@ -18,6 +19,7 @@ use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 #[derive(Clone, Debug)]
 pub struct DocumentTile {
     pub origin: CanvasPos,
+    pub order: OrderKey,
     pub strokes: Vec<DocumentStroke>,
 }
 
@@ -31,7 +33,10 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 13;
+pub const FORMAT_VERSION: u16 = 16;
+const FORMAT_WITHOUT_TEXT_BACKGROUND: u16 = 15;
+const FORMAT_WITHOUT_FULL_LENGTH: u16 = 14;
+const FORMAT_WITHOUT_ORDER: u16 = 13;
 const FORMAT_WITHOUT_TEXT: u16 = 12;
 const FORMAT_WITHOUT_IMAGE_WINDOW: u16 = 11;
 const FORMAT_WITHOUT_FLOATING_WINDOW: u16 = 10;
@@ -78,6 +83,11 @@ impl DocumentMeta {
     }
 
     fn validate_embeds(&self) -> Result<(), String> {
+        for list in std::iter::once(self.embeds.as_slice()).chain(self.pages.iter().map(|p| p.embeds.as_slice())) {
+            if list.windows(2).any(|w| w[0].order > w[1].order) {
+                return Err("Embeds are out of order".into());
+            }
+        }
         let pages: Vec<_> = self.pages.iter().map(|p| (&p.paper, p.embeds.as_slice())).collect();
         validate_embeds(self.space_kind, &self.default_paper, self.cover, &self.embeds, &pages, &self.floating_embeds,
             &self.assets)
@@ -127,7 +137,7 @@ fn validate_embeds(
         for e in list {
             let content_valid = match &e.content {
                 EmbedContent::Image { asset_id } => *asset_id != 0,
-                EmbedContent::Pdf(pdf) => pdf.is_valid(),
+                EmbedContent::Pdf(pdf) => pdf.is_valid() && (pdf.window_size.is_none() || (!floating && space_kind == SpaceKind::Infinite)),
                 EmbedContent::Web { address, picture } => floating == picture.is_none() && *picture != Some(0) && valid_address(address),
                 EmbedContent::Text(text) => text.is_valid(),
             };
@@ -254,51 +264,80 @@ struct Writer {
 }
 
 impl Writer {
-    fn embeds(&mut self, list: &[Embed], version: u16) {
+    fn embeds(&mut self, list: &[Embed], version: u16, sort_by_order: bool) {
         self.u32(list.len() as u32);
+        if sort_by_order && list.windows(2).any(|w| w[0].order > w[1].order) {
+            let mut sorted: Vec<&Embed> = list.iter().collect();
+            sorted.sort_by(|a, b| a.order.cmp(&b.order));
+            for e in sorted {
+                self.write_embed(e, version);
+            }
+            return;
+        }
         for e in list {
-            self.u32(e.id);
-            self.u8(match e.content {
-                EmbedContent::Image { .. } => 0,
-                EmbedContent::Pdf(_) => 1,
-                EmbedContent::Web { .. } => 2,
-                EmbedContent::Text(_) => 3,
-            });
-            self.u16(e.name.len() as u16);
-            self.bytes.extend_from_slice(e.name.as_bytes());
-            match &e.content {
-                EmbedContent::Image { asset_id } => self.u32(*asset_id),
-                EmbedContent::Pdf(pdf) => self.pdf(pdf),
-                EmbedContent::Web { address, picture } => {
-                    self.u16(address.len() as u16);
-                    self.bytes.extend_from_slice(address.as_bytes());
-                    if let Some(asset_id) = picture { self.u32(*asset_id); }
-                }
-                EmbedContent::Text(text) => {
-                    self.text(&text.text);
-                    self.u32(text.color);
-                    self.f64(text.size);
-                    self.f64(text.wrap);
+            self.write_embed(e, version);
+        }
+    }
+
+    fn write_embed(&mut self, e: &Embed, version: u16) {
+        self.u32(e.id);
+        self.u8(match &e.content {
+            EmbedContent::Pdf(pdf) if pdf.window_size.is_some() => 4,
+            EmbedContent::Image { .. } => 0,
+            EmbedContent::Pdf(_) => 1,
+            EmbedContent::Web { .. } => 2,
+            EmbedContent::Text(_) => 3,
+        });
+        self.u16(e.name.len() as u16);
+        self.bytes.extend_from_slice(e.name.as_bytes());
+        match &e.content {
+            EmbedContent::Image { asset_id } => self.u32(*asset_id),
+            EmbedContent::Pdf(pdf) => {
+                self.pdf(pdf);
+                if let Some([w, h]) = pdf.window_size {
+                    self.f64(w);
+                    self.f64(h);
                 }
             }
-            match &e.place {
-                EmbedPlace::Pinned { origin, size, window } => {
-                    if saves_window(e.content.kind(), false, version) { self.f64(*window); }
-                    self.pos(origin);
-                    self.f64(size[0]);
-                    self.f64(size[1]);
-                }
-                EmbedPlace::Floating { rect, window, state } => {
-                    if saves_window(e.content.kind(), true, version) { self.f64(*window); }
-                    for v in rect { self.f64(*v); }
-                    self.u8(match state {
-                        FloatingState::Open => 0,
-                        FloatingState::Minimized => 1,
-                        FloatingState::Closed => 2,
-                    });
-                }
+            EmbedContent::Web { address, picture } => {
+                self.u16(address.len() as u16);
+                self.bytes.extend_from_slice(address.as_bytes());
+                if let Some(asset_id) = picture { self.u32(*asset_id); }
+            }
+            EmbedContent::Text(text) => {
+                self.text(&text.text);
+                self.u32(text.color);
+                self.f64(text.size);
+                self.f64(text.wrap);
+                if version > FORMAT_WITHOUT_TEXT_BACKGROUND { self.u32(text.background.unwrap_or(0)); }
             }
         }
+        match &e.place {
+            EmbedPlace::Pinned { origin, size, window } => {
+                if saves_window(e.content.kind(), false, version) { self.f64(*window); }
+                self.pos(origin);
+                self.f64(size[0]);
+                self.f64(size[1]);
+            }
+            EmbedPlace::Floating { rect, window, state } => {
+                if saves_window(e.content.kind(), true, version) { self.f64(*window); }
+                for v in rect { self.f64(*v); }
+                self.u8(match state {
+                    FloatingState::Open => 0,
+                    FloatingState::Minimized => 1,
+                    FloatingState::Closed => 2,
+                });
+            }
+        }
+        if version > FORMAT_WITHOUT_ORDER {
+            self.order(&e.order);
+        }
+    }
+
+    fn order(&mut self, order: &OrderKey) {
+        let bytes = order.saved_bytes();
+        self.u16(bytes.len() as u16);
+        self.bytes.extend_from_slice(bytes);
     }
 
     fn pdf(&mut self, pdf: &PdfEmbed) {
@@ -426,6 +465,9 @@ impl Writer {
         self.u32(tiles.len() as u32);
         for tile in tiles {
             self.pos(&tile.origin);
+            if version > FORMAT_WITHOUT_ORDER {
+                self.order(&tile.order);
+            }
             self.u32(tile.strokes.len() as u32);
             for stroke in &tile.strokes {
                 let TileStroke { style, group, offset, drawn_zoom, .. } = stroke;
@@ -510,6 +552,11 @@ impl Reader<'_> {
                     let asset_id = self.u32()?;
                     (EmbedContent::Image { asset_id }, !assets.contains(&asset_id))
                 }
+                4 if version > FORMAT_WITHOUT_FULL_LENGTH => {
+                    let mut pdf = self.pdf()?;
+                    pdf.window_size = Some([self.f64()?, self.f64()?]);
+                    (EmbedContent::Pdf(Arc::new(pdf)), false)
+                }
                 1 if version >= 7 => (EmbedContent::Pdf(Arc::new(self.pdf()?)), false),
                 2 if version >= 8 => {
                     let len = self.u16()? as usize;
@@ -518,7 +565,7 @@ impl Reader<'_> {
                     let picture = if floating { None } else { Some(self.u32()?) };
                     (EmbedContent::Web { address, picture }, picture.is_some_and(|id| !assets.contains(&id)))
                 }
-                3 if version > FORMAT_WITHOUT_TEXT => (EmbedContent::Text(Arc::new(self.text_embed()?)), false),
+                3 if version > FORMAT_WITHOUT_TEXT => (EmbedContent::Text(Arc::new(self.text_embed(version)?)), false),
                 _ => return Err("Unknown embed type".into()),
             };
             let window = if saves_window(content.kind(), floating, version) { Some(self.f64()?) } else { None };
@@ -544,17 +591,28 @@ impl Reader<'_> {
                 });
                 EmbedPlace::Pinned { origin, size, window }
             };
-            if matches!(&content, EmbedContent::Text(text) if !text.is_valid() || !content.fits(&place)) { continue; }
-            list.push(Embed { id, name, place, content, damaged });
+            let order = if version > FORMAT_WITHOUT_ORDER { self.order()? } else { OrderKey::default() };
+            if matches!(&content, EmbedContent::Text(text) if floating && version <= FORMAT_WITHOUT_TEXT_BACKGROUND || !text.is_valid() || !content.fits(&place)) { continue; }
+            list.push(Embed { id, name, place, content, order, damaged });
         }
         Ok(list)
     }
 
-    fn text_embed(&mut self) -> Result<TextEmbed, String> {
+    fn order(&mut self) -> Result<OrderKey, String> {
+        let len = self.u16()? as usize;
+        if len > MAX_ORDER_KEY_BYTES {
+            return Err("Order key too long".into());
+        }
+        OrderKey::from_saved(self.take(len)?)
+    }
+
+    fn text_embed(&mut self, version: u16) -> Result<TextEmbed, String> {
         let len = self.u32()? as usize;
         let text = String::from_utf8_lossy(self.take(len)?).into_owned();
         let kept = text[..text.floor_char_boundary(MAX_TEXT_BYTES)].to_owned();
-        Ok(TextEmbed::new(kept, self.u32()?, self.f64()?, self.f64()?))
+        let words = TextEmbed::new(kept, self.u32()?, self.f64()?, self.f64()?);
+        let color = if version > FORMAT_WITHOUT_TEXT_BACKGROUND { self.u32()? } else { 0 };
+        Ok(if color == 0 { words } else { words.with_background(Some(color)) })
     }
 
     fn pdf(&mut self) -> Result<PdfEmbed, String> {
@@ -577,7 +635,7 @@ impl Reader<'_> {
         let count = self.u32()? as usize;
         if count > MAX_PDF_MARKS { return Err("Too many marks on a PDF".into()); }
         let marks = (0..count).map(|_| self.pdf_mark()).collect::<Result<_, String>>()?;
-        Ok(PdfEmbed { link, pages, view, marks: Arc::new(marks), marks_stay })
+        Ok(PdfEmbed { window_size: None, link, pages, view, marks: Arc::new(marks), marks_stay })
     }
 
     fn pdf_mark(&mut self) -> Result<PdfMark, String> {
@@ -715,6 +773,7 @@ impl Reader<'_> {
         let mut tiles = Vec::new();
         for _ in 0..tile_count {
             let origin = self.pos()?;
+            let order = if version > FORMAT_WITHOUT_ORDER { self.order()? } else { OrderKey::default() };
             let stroke_count = self.u32()? as usize;
             let mut strokes = Vec::new();
             for _ in 0..stroke_count {
@@ -735,7 +794,7 @@ impl Reader<'_> {
                 }
                 strokes.push(DocumentStroke { style, group, offset, drawn_zoom, points });
             }
-            tiles.push(DocumentTile { origin, strokes });
+            tiles.push(DocumentTile { origin, order, strokes });
         }
         Ok(tiles)
     }
@@ -777,6 +836,18 @@ impl Reader<'_> {
         validate_cover(cover, asset_ids)?;
         Ok(cover)
     }
+}
+
+fn scene_needs_order(scene: &Scene) -> bool {
+    scene.embeds.iter().any(|e| !e.order.is_default())
+        || scene.tiles().windows(2).any(|w| w[0].order > w[1].order)
+        || (!scene.embeds.is_empty() && scene.tiles().iter().any(|t| t.order < OrderKey::default()))
+}
+
+fn needs_order(document: &DocumentSnapshot) -> bool {
+    document.floating_embeds.iter().any(|e| !e.order.is_default())
+        || scene_needs_order(&document.scene)
+        || document.pages.iter().any(|p| scene_needs_order(&p.scene))
 }
 
 pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8]) -> Result<Vec<u8>, String> {
@@ -830,15 +901,19 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
         .map(|tile| tile.strokes.len()).sum::<usize>();
     let estimated_bytes = total_asset_bytes + 256 + strokes * 64;
     let mut writer = Writer { bytes: Vec::with_capacity(estimated_bytes) };
-    let version = document.all_embeds().map(|e| match (&e.content, &e.place) {
+    let embed_version = document.all_embeds().map(|e| match (&e.content, &e.place) {
         (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
             if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_WITHOUT_TEXT },
-        (EmbedContent::Text(_), _) => FORMAT_VERSION,
+        (EmbedContent::Text(_), EmbedPlace::Floating { .. }) => FORMAT_VERSION,
+        (EmbedContent::Text(text), _) if text.background.is_some() => FORMAT_VERSION,
+        (EmbedContent::Text(_), _) => FORMAT_WITHOUT_ORDER,
         (_, EmbedPlace::Floating { rect, window, .. }) if *window != rect[2] => FORMAT_WITHOUT_IMAGE_WINDOW,
         (EmbedContent::Pdf(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_WEB,
         (EmbedContent::Web { .. }, _) => FORMAT_WITHOUT_PDF_WINDOW,
+        (EmbedContent::Pdf(pdf), _) if pdf.window_size.is_some() => FORMAT_WITHOUT_TEXT_BACKGROUND,
         (EmbedContent::Pdf(_), EmbedPlace::Pinned { .. }) => FORMAT_WITHOUT_FLOATING_WINDOW,
     }).max().unwrap_or(FORMAT_WITHOUT_PDF);
+    let version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_FULL_LENGTH) } else { embed_version };
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
     writer.bytes.extend_from_slice(canvas_id);
@@ -891,11 +966,11 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
             writer.tiles(page.scene.tiles(), version)?;
         }
     }
-    writer.embeds(&scene.embeds, version);
+    writer.embeds(&scene.embeds, version, true);
     for page in pages {
-        writer.embeds(&page.scene.embeds, version);
+        writer.embeds(&page.scene.embeds, version, true);
     }
-    writer.embeds(&document.floating_embeds, version);
+    writer.embeds(&document.floating_embeds, version, false);
     Ok(writer.bytes)
 }
 
@@ -927,7 +1002,7 @@ fn scene_of(tiles: Vec<DocumentTile>, embeds: Vec<Embed>) -> Scene {
         let strokes = tile.strokes.into_iter()
             .map(|s| TileStroke::new(s.style, s.group, s.points, s.offset, s.drawn_zoom))
             .collect();
-        (tile.origin, strokes)
+        (tile.origin, tile.order, strokes)
     }), embeds)
 }
 
@@ -1049,7 +1124,8 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
             validate_image_params(data, width_px, height_px, mime)?;
             let (sha256, existing) = match_asset(&assets, data);
             let bytes = existing.map_or_else(|| Arc::from(data), |asset| Arc::clone(&asset.bytes));
-            assets.push(ImageAsset { id, mime, width_px, height_px, bytes, sha256 });
+            let see_through = existing.map_or_else(|| may_be_see_through(mime, &bytes), |asset| asset.see_through);
+            assets.push(ImageAsset { id, mime, width_px, height_px, bytes, sha256, see_through });
         }
         validate_paper(&default_paper, space_kind, &asset_ids)?;
 
@@ -1114,6 +1190,13 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
         meta.floating_embeds = reader.embeds(version, true, &mut left, &assets)?;
         meta.validate_embeds()?;
     }
+    if version == 5 && reader.bytes.len() == 16 {
+        let min = reader.f64()?;
+        let max = reader.f64()?;
+        if !(0.1..=16.0).contains(&min) || !(0.1..=16.0).contains(&max) || min >= max - 1e-6 {
+            return Err("invalid legacy zoom limits".to_string());
+        }
+    }
     if !reader.bytes.is_empty() {
         return Err(format!("{} unexpected bytes at the end", reader.bytes.len()));
     }
@@ -1121,1104 +1204,7 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod tiny_images;
 
-    fn save(
-        tiles: &[DocumentTile],
-        camera: &Camera,
-        canvas_id: &[u8],
-        bookmarks: &[DocumentBookmark],
-        meta: &DocumentMeta,
-    ) -> Result<Vec<u8>, String> {
-        serialize(&snapshot_of(tiles.to_vec(), bookmarks.to_vec(), meta.clone()), camera, canvas_id)
-    }
-
-    fn sample() -> (Vec<DocumentTile>, Camera) {
-        let origin = CanvasPos::default().shifted([100.5, -300.25]);
-        let points: Arc<[Point]> = vec![
-            Point { x: 0.0, y: 0.0, width: 2.0 },
-            Point { x: 10.5, y: -3.25, width: 2.0 },
-        ]
-        .into();
-        let highlight = StrokeStyle { kind: BrushKind::Highlight, color: 0xFF38_BDF8 };
-        let tiles = vec![DocumentTile {
-            origin,
-            strokes: vec![
-                DocumentStroke {
-                    style: StrokeStyle::DEFAULT_PEN,
-                    group: 7,
-                    offset: [0.25, -0.5],
-                    drawn_zoom: 1.0,
-                    points: points.clone(),
-                },
-                DocumentStroke { style: highlight, group: 9, offset: [1.0, 2.0], drawn_zoom: 2.0, points },
-            ],
-        }];
-        (tiles, Camera::default())
-    }
-
-    fn sample_asset(id: u32, mime: ImageMime, width_px: u32, height_px: u32, bytes: Vec<u8>) -> ImageAsset {
-        let sha256 = match_asset(&[], &bytes).0;
-        ImageAsset { id, mime, width_px, height_px, bytes: bytes.into(), sha256 }
-    }
-
-    fn tiny_png() -> Vec<u8> {
-        vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1]
-    }
-
-    fn tiny_jpeg() -> Vec<u8> {
-        vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F']
-    }
-
-    fn v4_pages_sample() -> (Camera, Vec<DocumentBookmark>, DocumentMeta) {
-        let (tiles, camera) = sample();
-        let assets = vec![
-            sample_asset(1, ImageMime::Png, 120, 160, tiny_png()),
-            sample_asset(2, ImageMime::Jpeg, 200, 150, tiny_jpeg()),
-        ];
-        let custom_pattern = PaperSpec {
-            pattern: PaperPattern::CustomPattern,
-            paper_color: 0xFF23_262E,
-            base_pattern: PaperPattern::Grid,
-            spacing_mm: 6.5,
-            margin_enabled: true,
-            margin_mm: 28.0,
-            line_color: 0xFF6E_7891,
-            image_asset_id: None,
-            image_cover_fit: true,
-        };
-        let custom_image = PaperSpec {
-            pattern: PaperPattern::CustomImage,
-            image_asset_id: Some(2),
-            ..PaperSpec::default()
-        };
-        let meta = DocumentMeta {
-            embeds: vec![], floating_embeds: vec![],
-            space_kind: SpaceKind::Pages,
-            infinite_zoom: false,
-            default_paper: custom_pattern.clone(),
-            page_width_mm: 210.0,
-            page_height_mm: 297.0,
-            cover: CoverKind::Image { asset_id: 1 },
-            assets,
-            pages: vec![
-                DocumentPage {
-                    embeds: vec![],
-                    id: 10,
-                    width_mm: 210.0,
-                    height_mm: 297.0,
-                    paper: custom_pattern,
-                    tiles: tiles.clone(),
-                },
-                DocumentPage {
-                    embeds: vec![],
-                    id: 25,
-                    width_mm: 210.0,
-                    height_mm: 297.0,
-                    paper: custom_image,
-                    tiles: Vec::new(),
-                },
-            ],
-        };
-        let bookmarks = vec![DocumentBookmark {
-            page_id: 25,
-            name: "Diagram".to_string(),
-            pos: CanvasPos::default().shifted([50.0, 60.0]),
-            view_level: 0,
-            zoom: 2.0,
-        }];
-        (camera, bookmarks, meta)
-    }
-
-    #[test]
-    fn round_trips_the_id_tiles_and_camera_exactly() {
-        let (tiles, camera) = sample();
-        let id = [9_u8; 16];
-        let mut meta = DocumentMeta::infinite_default();
-        meta.infinite_zoom = false;
-        let bytes = save(&tiles, &camera, &id, &[], &meta).unwrap();
-        let ParsedDocument {
-            canvas_id: parsed_id,
-            camera: parsed_camera,
-            tiles: parsed_tiles,
-            bookmarks: parsed_bookmarks,
-            meta: parsed_meta,
-        } = parse(&bytes).unwrap();
-        assert_eq!(parsed_id, id);
-        assert_eq!(parsed_camera, camera);
-        assert!(parsed_bookmarks.is_empty());
-        assert_eq!(parsed_meta.space_kind, SpaceKind::Infinite);
-        assert!(!parsed_meta.infinite_zoom);
-        assert_eq!(parsed_tiles.len(), tiles.len());
-        assert_eq!(parsed_tiles[0].origin, tiles[0].origin);
-        assert_eq!(parsed_tiles[0].strokes.len(), 2);
-        for (parsed, saved) in parsed_tiles[0].strokes.iter().zip(&tiles[0].strokes) {
-            assert_eq!(parsed.style, saved.style);
-            assert_eq!(parsed.group, saved.group);
-            assert_eq!(parsed.offset, saved.offset);
-            assert_eq!(&*parsed.points, &*saved.points);
-        }
-    }
-
-    #[test]
-    fn v4_pages_assets_covers_and_bookmarks_round_trip() {
-        let (camera, bookmarks, meta) = v4_pages_sample();
-        let id = [14_u8; 16];
-        let bytes = save(&[], &camera, &id, &bookmarks, &meta).unwrap();
-        let parsed = parse(&bytes).unwrap();
-        assert_eq!(parsed.canvas_id, id);
-        assert!(parsed.tiles.is_empty());
-        assert_eq!(parsed.bookmarks, bookmarks);
-        assert_eq!(parsed.meta.space_kind, SpaceKind::Pages);
-        assert!(!parsed.meta.infinite_zoom);
-        assert_eq!(parsed.meta.cover, CoverKind::Image { asset_id: 1 });
-        assert_eq!(parsed.meta.assets, meta.assets);
-        assert_eq!(parsed.meta.pages.len(), 2);
-        assert_eq!(parsed.meta.pages[0].id, 10);
-        assert_eq!(parsed.meta.pages[0].paper, meta.default_paper);
-        assert_eq!(parsed.meta.pages[0].tiles[0].strokes.len(), 2);
-        assert_eq!(parsed.meta.pages[1].id, 25);
-        assert_eq!(parsed.meta.pages[1].paper.image_asset_id, Some(2));
-
-        let mut pdf_hook_meta = meta.clone();
-        pdf_hook_meta.cover = CoverKind::PdfPage { page_index: 4 };
-        let pdf_bytes = save(&[], &camera, &id, &bookmarks, &pdf_hook_meta).unwrap();
-        assert_eq!(parse(&pdf_bytes).unwrap().meta.cover, CoverKind::PdfPage { page_index: 4 });
-    }
-
-    fn version_one(tiles: &[DocumentTile], camera: &Camera, id: &[u8]) -> Vec<u8> {
-        let mut writer = Writer { bytes: Vec::new() };
-        writer.bytes.extend_from_slice(&MAGIC);
-        writer.u16(1);
-        writer.bytes.extend_from_slice(id);
-        writer.pos(&camera.pos);
-        writer.i64(camera.view_level);
-        writer.f64(camera.zoom);
-        writer.u32(tiles.len() as u32);
-        for tile in tiles {
-            writer.pos(&tile.origin);
-            writer.u32(tile.strokes.len() as u32);
-            for stroke in &tile.strokes {
-                writer.f32(stroke.offset[0]);
-                writer.f32(stroke.offset[1]);
-                writer.u32(stroke.points.len() as u32);
-                for point in stroke.points.iter() {
-                    writer.f32(point.x);
-                    writer.f32(point.y);
-                    writer.f32(point.width);
-                }
-            }
-        }
-        writer.bytes
-    }
-
-    fn version_two(tiles: &[DocumentTile], camera: &Camera, id: &[u8]) -> Vec<u8> {
-        let mut writer = Writer { bytes: Vec::new() };
-        writer.bytes.extend_from_slice(&MAGIC);
-        writer.u16(2);
-        writer.bytes.extend_from_slice(id);
-        writer.pos(&camera.pos);
-        writer.i64(camera.view_level);
-        writer.f64(camera.zoom);
-        writer.tiles(scene_of(tiles.to_vec(), vec![]).tiles(), 2).unwrap();
-        writer.bytes
-    }
-
-    fn version_three(
-        tiles: &[DocumentTile],
-        camera: &Camera,
-        id: &[u8],
-        bookmarks: &[DocumentBookmark],
-    ) -> Vec<u8> {
-        let mut writer = Writer { bytes: version_two(tiles, camera, id) };
-        writer.bytes[4..6].copy_from_slice(&3_u16.to_le_bytes());
-        writer.u32(bookmarks.len() as u32);
-        for bookmark in bookmarks {
-            let name_bytes = bookmark.name.as_bytes();
-            writer.u32(name_bytes.len() as u32);
-            writer.bytes.extend_from_slice(name_bytes);
-            writer.pos(&bookmark.pos);
-            writer.i64(bookmark.view_level);
-            writer.f64(bookmark.zoom);
-        }
-        writer.bytes
-    }
-
-    #[test]
-    fn version_one_and_three_open_as_infinite_blank_with_infinite_zoom() {
-        let (tiles, camera) = sample();
-        let bytes = version_one(&tiles, &camera, &[3_u8; 16]);
-        assert_eq!(classify(&bytes), DocumentClass::Readable);
-        let parsed = parse(&bytes).unwrap();
-        assert_eq!(parsed.canvas_id, [3_u8; 16]);
-        assert_eq!(parsed.camera, camera);
-        assert!(parsed.bookmarks.is_empty());
-        assert_eq!(parsed.meta.space_kind, SpaceKind::Infinite);
-        assert!(parsed.meta.infinite_zoom);
-        assert_eq!(parsed.meta.default_paper, PaperSpec::default());
-        assert_eq!(parsed.tiles[0].strokes.iter().map(|s| s.group).collect::<Vec<_>>(), [0, 1]);
-        for (parsed_s, saved) in parsed.tiles[0].strokes.iter().zip(&tiles[0].strokes) {
-            assert_eq!(parsed_s.style, StrokeStyle::DEFAULT_PEN);
-            assert_eq!(parsed_s.offset, saved.offset);
-            assert_eq!(&*parsed_s.points, &*saved.points);
-        }
-
-        let v3_bookmarks = vec![DocumentBookmark {
-            page_id: 0,
-            name: "Origin".to_string(),
-            pos: CanvasPos::default(),
-            view_level: 0,
-            zoom: 1.0,
-        }];
-        let v3_bytes = version_three(&tiles, &camera, &[3_u8; 16], &v3_bookmarks);
-        let parsed_v3 = parse(&v3_bytes).unwrap();
-        assert_eq!(parsed_v3.meta.space_kind, SpaceKind::Infinite);
-        assert!(parsed_v3.meta.infinite_zoom);
-        assert_eq!(parsed_v3.bookmarks, v3_bookmarks);
-
-        let resaved = save(
-            &parsed.tiles,
-            &parsed.camera,
-            &parsed.canvas_id,
-            &parsed.bookmarks,
-            &parsed.meta,
-        )
-        .unwrap();
-        assert_eq!(u16::from_le_bytes([resaved[4], resaved[5]]), FORMAT_WITHOUT_PDF);
-    }
-
-    #[test]
-    fn unknown_brushes_and_newer_versions_are_refused() {
-        let (tiles, camera) = sample();
-        let meta = DocumentMeta::infinite_default();
-        let mut prefix = Writer { bytes: Vec::new() };
-        prefix.pos(&camera.pos);
-        prefix.i64(camera.view_level);
-        prefix.f64(camera.zoom);
-        prefix.u32(tiles.len() as u32);
-        prefix.pos(&tiles[0].origin);
-        prefix.u32(tiles[0].strokes.len() as u32);
-        let brush = 4 + 2 + ID_BYTES + prefix.bytes.len();
-        let bytes = save(&tiles, &camera, &[1_u8; 16], &[], &meta).unwrap();
-        assert_eq!(bytes[brush], 0, "the first stroke starts with the pen brush");
-        let mut unknown = bytes.clone();
-        unknown[brush] = 2;
-        assert_eq!(parse(&unknown).unwrap_err(), "brush 2 is unknown");
-        assert_eq!(classify(&unknown), DocumentClass::Corrupt);
-        let mut newer = bytes.clone();
-        newer[4] = (FORMAT_VERSION + 1) as u8;
-        assert_eq!(classify(&newer), DocumentClass::NewerVersion);
-        assert!(parse(&newer).unwrap_err().contains("newer"));
-    }
-
-    #[test]
-    fn every_truncation_is_rejected_without_panicking() {
-        let (camera, bookmarks, meta) = v4_pages_sample();
-        let bytes = save(&[], &camera, &[1_u8; 16], &bookmarks, &meta).unwrap();
-        for end in 0..bytes.len() {
-            assert!(!parse(&bytes[..end]).unwrap_err().is_empty(), "prefix {end}");
-        }
-        let mut trailing = bytes.clone();
-        trailing.push(0);
-        assert!(parse(&trailing).is_err());
-    }
-
-    #[test]
-    fn rejects_broken_headers_and_values() {
-        let (tiles, camera) = sample();
-        let id = [1_u8; 16];
-        let meta = DocumentMeta::infinite_default();
-        let bytes = save(&tiles, &camera, &id, &[], &meta).unwrap();
-        let mut broken = bytes.clone();
-        broken[0] = b'X';
-        assert_eq!(parse(&broken).unwrap_err(), "this file is not a Canvelis canvas");
-        for version in [0_u8, (FORMAT_VERSION + 1) as u8] {
-            let mut broken = bytes.clone();
-            broken[4] = version;
-            broken[5] = 0;
-            assert!(parse(&broken).is_err(), "version {version}");
-        }
-        assert_eq!(parse(&broken[..2]).unwrap_err(), "the file ends early");
-
-        let mut writer = Writer { bytes: Vec::new() };
-        writer.bytes.extend_from_slice(&MAGIC);
-        writer.u16(FORMAT_VERSION);
-        writer.bytes.extend_from_slice(&id);
-        writer.pos(&CanvasPos::default());
-        writer.i64(0);
-        writer.f64(0.0);
-        let zero_zoom = writer.bytes.clone();
-        writer.bytes.clear();
-        writer.bytes.extend_from_slice(&MAGIC);
-        writer.u16(FORMAT_VERSION);
-        writer.bytes.extend_from_slice(&id);
-        writer.pos(&CanvasPos::default());
-        writer.i64(0);
-        writer.f64(f64::NAN);
-        let nan_zoom = writer.bytes.clone();
-
-        writer.bytes.clear();
-        writer.bytes.extend_from_slice(&MAGIC);
-        writer.u16(FORMAT_VERSION);
-        writer.bytes.extend_from_slice(&id);
-        writer.pos(&CanvasPos::default());
-        writer.i64(0);
-        writer.f64(1.0);
-        writer.u32(1);
-        writer.pos(&CanvasPos::default());
-        writer.u32(1);
-        writer.u8(0);
-        writer.u32(StrokeStyle::DEFAULT_PEN.color);
-        writer.u32(0);
-        writer.f32(0.0);
-        writer.f32(0.0);
-        writer.u32(0);
-        let empty_stroke = writer.bytes.clone();
-        let mut nan_point = empty_stroke.clone();
-        nan_point.pop();
-        nan_point.extend_from_slice(&1_u32.to_le_bytes());
-        nan_point.extend_from_slice(&f32::NAN.to_le_bytes());
-        nan_point.extend_from_slice(&0.0_f32.to_le_bytes());
-        nan_point.extend_from_slice(&0.0_f32.to_le_bytes());
-        let mut negative_width = empty_stroke.clone();
-        negative_width.pop();
-        negative_width.extend_from_slice(&1_u32.to_le_bytes());
-        negative_width.extend_from_slice(&0.0_f32.to_le_bytes());
-        negative_width.extend_from_slice(&0.0_f32.to_le_bytes());
-        negative_width.extend_from_slice(&(-1.0_f32).to_le_bytes());
-        let mut huge_count = empty_stroke.clone();
-        huge_count.pop();
-        huge_count.extend_from_slice(&u32::MAX.to_le_bytes());
-        let mut huge_cell = empty_stroke.clone();
-        huge_cell.splice(22..26, (MAX_CELL_BYTES as u32 + 1).to_le_bytes());
-
-        for (name, bytes) in [
-            ("zero zoom", &zero_zoom[..]),
-            ("nan zoom", &nan_zoom[..]),
-            ("empty stroke", &empty_stroke[..]),
-            ("nan point", &nan_point[..]),
-            ("negative width", &negative_width[..]),
-            ("huge point count", &huge_count[..]),
-            ("huge cell", &huge_cell[..]),
-        ] {
-            assert!(!parse(bytes).unwrap_err().is_empty(), "{name}");
-        }
-
-        let mut deep = empty_stroke.clone();
-        deep.splice(22..30, 4097_i64.to_le_bytes());
-        assert!(!parse(&deep).unwrap_err().is_empty(), "level out of range");
-        assert_eq!(
-            save(&tiles, &camera, &[0_u8; 15], &[], &meta).unwrap_err(),
-            "the canvas id is 15 bytes, not 16"
-        );
-    }
-
-    #[test]
-    fn rejects_i64_min_levels_and_out_of_range_zoom_without_panicking() {
-        let mut cam_pos_min = Writer { bytes: Vec::new() };
-        cam_pos_min.bytes.extend_from_slice(&MAGIC);
-        cam_pos_min.u16(FORMAT_VERSION);
-        cam_pos_min.bytes.extend_from_slice(&[1_u8; ID_BYTES]);
-        cam_pos_min.i64(i64::MIN);
-        cam_pos_min.bigint(&0.into());
-        cam_pos_min.bigint(&0.into());
-        cam_pos_min.f32(0.0);
-        cam_pos_min.f32(0.0);
-        cam_pos_min.i64(0);
-        cam_pos_min.f64(1.0);
-        cam_pos_min.u32(0);
-        cam_pos_min.u32(0);
-        assert!(parse(&cam_pos_min.bytes).is_err());
-
-        let mut view_level_min = Writer { bytes: Vec::new() };
-        view_level_min.bytes.extend_from_slice(&MAGIC);
-        view_level_min.u16(FORMAT_VERSION);
-        view_level_min.bytes.extend_from_slice(&[1_u8; ID_BYTES]);
-        view_level_min.pos(&CanvasPos::default());
-        view_level_min.i64(i64::MIN);
-        view_level_min.f64(1.0);
-        view_level_min.u32(0);
-        view_level_min.u32(0);
-        assert!(parse(&view_level_min.bytes).is_err());
-
-        let mut tile_level_min = Writer { bytes: Vec::new() };
-        tile_level_min.bytes.extend_from_slice(&MAGIC);
-        tile_level_min.u16(FORMAT_VERSION);
-        tile_level_min.bytes.extend_from_slice(&[1_u8; ID_BYTES]);
-        tile_level_min.pos(&CanvasPos::default());
-        tile_level_min.i64(0);
-        tile_level_min.f64(1.0);
-        tile_level_min.u32(1);
-        tile_level_min.i64(i64::MIN);
-        tile_level_min.bigint(&0.into());
-        tile_level_min.bigint(&0.into());
-        tile_level_min.f32(0.0);
-        tile_level_min.f32(0.0);
-        tile_level_min.u32(0);
-        tile_level_min.u32(0);
-        assert!(parse(&tile_level_min.bytes).is_err());
-
-        let (tiles, _) = sample();
-        let meta = DocumentMeta::infinite_default();
-        for bad_zoom in [
-            0.0,
-            -1.0,
-            0.5,
-            f64::MIN_POSITIVE,
-            1e-300,
-            LEVEL_SCALE,
-            1e300,
-            f64::MAX,
-            f64::INFINITY,
-            f64::NAN,
-        ] {
-            let bad_cam = Camera { zoom: bad_zoom, ..Camera::default() };
-            let bytes = save(&tiles, &bad_cam, &[1_u8; ID_BYTES], &[], &meta).unwrap();
-            assert!(parse(&bytes).is_err(), "zoom {bad_zoom} should be rejected");
-        }
-
-        for good_zoom in [1.0, LEVEL_SCALE - 1.0] {
-            let good_cam = Camera { zoom: good_zoom, ..Camera::default() };
-            let bytes = save(&tiles, &good_cam, &[1_u8; ID_BYTES], &[], &meta).unwrap();
-            assert!(parse(&bytes).is_ok(), "zoom {good_zoom} should be accepted");
-        }
-    }
-
-    #[test]
-    fn replace_canvas_id_updates_readable_v1_v2_v3_v4_and_preserves_bookmarks() {
-        let (tiles, camera) = sample();
-        let old_id = [1_u8; ID_BYTES];
-        let new_id = [42_u8; ID_BYTES];
-        let bookmarks = vec![
-            DocumentBookmark {
-                page_id: 0,
-                name: "Formulas".to_string(),
-                pos: CanvasPos::default().shifted([24.5, -18.25]),
-                view_level: 1,
-                zoom: 4.5,
-            },
-            DocumentBookmark {
-                page_id: 0,
-                name: "Summary".to_string(),
-                pos: CanvasPos::default(),
-                view_level: 0,
-                zoom: 1.0,
-            },
-        ];
-
-        let v3_bytes = version_three(&tiles, &camera, &old_id, &bookmarks);
-        let reid_v3 = replace_canvas_id(&v3_bytes, &new_id).unwrap();
-        assert_ne!(reid_v3, v3_bytes);
-        let parsed_v3 = parse(&reid_v3).unwrap();
-        assert_eq!(parsed_v3.canvas_id, new_id);
-        assert_eq!(parsed_v3.tiles.len(), 1);
-        assert_eq!(parsed_v3.bookmarks, bookmarks);
-        assert_eq!(parse(&v3_bytes).unwrap().canvas_id, old_id);
-
-        let v2_bytes = version_two(&tiles, &camera, &old_id);
-        let reid_v2 = replace_canvas_id(&v2_bytes, &new_id).unwrap();
-        let parsed_v2 = parse(&reid_v2).unwrap();
-        assert_eq!(parsed_v2.canvas_id, new_id);
-        assert_eq!(parsed_v2.tiles.len(), 1);
-        assert!(parsed_v2.bookmarks.is_empty());
-
-        let v1_bytes = version_one(&tiles, &camera, &old_id);
-        let reid_v1 = replace_canvas_id(&v1_bytes, &new_id).unwrap();
-        assert_eq!(parse(&reid_v1).unwrap().canvas_id, new_id);
-
-        let (v4_cam, v4_bm, v4_meta) = v4_pages_sample();
-        let v4_bytes = save(&[], &v4_cam, &old_id, &v4_bm, &v4_meta).unwrap();
-        let reid_v4 = replace_canvas_id(&v4_bytes, &new_id).unwrap();
-        let parsed_v4 = parse(&reid_v4).unwrap();
-        assert_eq!(parsed_v4.canvas_id, new_id);
-        assert_eq!(parsed_v4.bookmarks, v4_bm);
-        assert_eq!(parsed_v4.meta.pages.len(), 2);
-
-        assert!(replace_canvas_id(b"corrupt", &new_id).is_none());
-        let mut newer = v4_bytes.clone();
-        newer[4..6].copy_from_slice(&(FORMAT_VERSION + 1).to_le_bytes());
-        assert!(replace_canvas_id(&newer, &new_id).is_none());
-        assert!(replace_canvas_id(&v4_bytes, &[7_u8; 15]).is_none());
-    }
-
-    #[test]
-    fn v3_bookmarks_truncation_and_malformed_bounds_are_rejected() {
-        let (tiles, camera) = sample();
-        let meta = DocumentMeta::infinite_default();
-        let bookmark = DocumentBookmark {
-            page_id: 0,
-            name: "Intro".to_string(),
-            pos: CanvasPos::default().shifted([5.0, -7.5]),
-            view_level: 0,
-            zoom: 2.5,
-        };
-        let valid = save(&tiles, &camera, &[5_u8; ID_BYTES], std::slice::from_ref(&bookmark), &meta).unwrap();
-        for end in 0..valid.len() {
-            assert!(parse(&valid[..end]).is_err(), "truncated at {end}");
-        }
-
-        let too_long_name = "a".repeat(MAX_BOOKMARK_NAME_BYTES + 1);
-        assert!(save(
-            &tiles,
-            &camera,
-            &[5_u8; ID_BYTES],
-            &[DocumentBookmark { name: too_long_name, ..bookmark.clone() }],
-            &meta,
-        )
-        .is_err());
-
-        let mut writer = Writer {
-            bytes: version_two(&tiles, &camera, &[5_u8; ID_BYTES]),
-        };
-        writer.bytes[4..6].copy_from_slice(&3_u16.to_le_bytes());
-        writer.u32(1);
-        writer.u32(2);
-        writer.bytes.extend_from_slice(&[0xFF, 0xFE]);
-        writer.pos(&bookmark.pos);
-        writer.i64(0);
-        writer.f64(1.0);
-        assert!(parse(&writer.bytes).is_err());
-
-        let mut bad_zoom = Writer {
-            bytes: version_two(&tiles, &camera, &[5_u8; ID_BYTES]),
-        };
-        bad_zoom.bytes[4..6].copy_from_slice(&3_u16.to_le_bytes());
-        bad_zoom.u32(1);
-        bad_zoom.u32(1);
-        bad_zoom.bytes.push(b'A');
-        bad_zoom.pos(&bookmark.pos);
-        bad_zoom.i64(0);
-        bad_zoom.f64(0.5);
-        assert!(parse(&bad_zoom.bytes).is_err());
-    }
-
-    #[test]
-    fn parsing_equal_images_shares_bytes_and_preserves_both_ids() {
-        let (camera, bookmarks, mut meta) = v4_pages_sample();
-        meta.assets[1] = ImageAsset { id: 2, ..meta.assets[0].clone() };
-        let saved = save(&[], &camera, &[8; ID_BYTES], &bookmarks, &meta).unwrap();
-        let assets = parse(&saved).unwrap().meta.assets;
-        assert_eq!(assets, meta.assets);
-        assert!(Arc::ptr_eq(&assets[0].bytes, &assets[1].bytes));
-    }
-
-    #[test]
-    fn v4_rejects_malicious_assets_dimensions_and_dangling_references() {
-        let (camera, bookmarks, base_meta) = v4_pages_sample();
-        let id = [8_u8; 16];
-
-        let mut bad_png = base_meta.clone();
-        bad_png.assets[0].bytes = Arc::from(&b"not-a-png"[..]);
-        assert!(save(&[], &camera, &id, &bookmarks, &bad_png).is_err());
-
-        let mut oversized = base_meta.clone();
-        let mut bytes = tiny_png();
-        bytes.resize(MAX_IMAGE_ASSET_BYTES + 1, 0);
-        oversized.assets[0].bytes = bytes.into();
-        assert!(save(&[], &camera, &id, &bookmarks, &oversized).is_err());
-
-        let mut too_many_assets = base_meta.clone();
-        too_many_assets.assets = (1..=(MAX_IMAGE_ASSETS as u32 + 1))
-            .map(|aid| sample_asset(aid, ImageMime::Png, 10, 10, tiny_png()))
-            .collect();
-        assert!(save(&[], &camera, &id, &bookmarks, &too_many_assets).is_err());
-
-        let mut total_overflow = base_meta.clone();
-        let mut four_mb = tiny_png();
-        four_mb.resize(MAX_IMAGE_ASSET_BYTES, 0);
-        let large = sample_asset(1, ImageMime::Png, 100, 100, four_mb);
-        total_overflow.assets = (1..=9_u32)
-            .map(|id| ImageAsset { id, ..large.clone() })
-            .collect();
-        assert!(save(&[], &camera, &id, &bookmarks, &total_overflow).is_err());
-
-        let mut dangling_cover = base_meta.clone();
-        dangling_cover.cover = CoverKind::Image { asset_id: 999 };
-        assert!(save(&[], &camera, &id, &bookmarks, &dangling_cover).is_err());
-
-        let mut img_on_infinite = DocumentMeta::infinite_default();
-        img_on_infinite.default_paper.pattern = PaperPattern::CustomImage;
-        img_on_infinite.default_paper.image_asset_id = Some(1);
-        img_on_infinite.assets = vec![sample_asset(1, ImageMime::Png, 10, 10, tiny_png())];
-        assert!(save(&[], &camera, &id, &[], &img_on_infinite).is_err());
-
-        for bad_w in [49.9, 2000.1, f64::NAN, f64::INFINITY] {
-            let mut bad_dim = base_meta.clone();
-            bad_dim.page_width_mm = bad_w;
-            assert!(save(&[], &camera, &id, &bookmarks, &bad_dim).is_err());
-        }
-
-        let mut dup_page_id = base_meta.clone();
-        dup_page_id.pages[1].id = dup_page_id.pages[0].id;
-        assert!(save(&[], &camera, &id, &bookmarks, &dup_page_id).is_err());
-
-        let mut zero_pages = base_meta.clone();
-        zero_pages.pages.clear();
-        assert!(save(&[], &camera, &id, &bookmarks, &zero_pages).is_err());
-    }
-
-    #[test]
-    fn v5_drawn_zoom_and_v4_backwards_compatibility() {
-        let (mut tiles, camera) = sample();
-        tiles[0].strokes[0].drawn_zoom = 1.0;
-        tiles[0].strokes[1].drawn_zoom = 2.0;
-        let mut meta = DocumentMeta::infinite_default();
-        meta.infinite_zoom = false;
-        let id = [19_u8; ID_BYTES];
-
-        let bytes = save(&tiles, &camera, &id, &[], &meta).unwrap();
-        let parsed = parse(&bytes).unwrap();
-        assert_eq!(parsed.tiles[0].strokes[0].drawn_zoom, 1.0);
-        assert_eq!(parsed.tiles[0].strokes[1].drawn_zoom, 2.0);
-
-        let mut v4_writer = Writer { bytes: Vec::new() };
-        v4_writer.bytes.extend_from_slice(&MAGIC);
-        v4_writer.u16(4);
-        v4_writer.bytes.extend_from_slice(&id);
-        v4_writer.pos(&camera.pos);
-        v4_writer.i64(camera.view_level);
-        v4_writer.f64(camera.zoom);
-        v4_writer.tiles(scene_of(tiles.clone(), vec![]).tiles(), 4).unwrap();
-        v4_writer.u32(0);
-        v4_writer.u8(0);
-        v4_writer.bool(false);
-        v4_writer.paper(&meta.default_paper);
-        v4_writer.u32(0);
-        let parsed_v4 = parse(&v4_writer.bytes).unwrap();
-        assert_eq!(parsed_v4.tiles[0].strokes[0].drawn_zoom, 0.0);
-    }
-
-    fn pinned(id: u32, asset_id: u32, level: i64) -> Embed {
-        let origin = CanvasPos { level, ..CanvasPos::default() }.shifted([-23.5, 17.25]);
-        Embed {
-            id, name: format!("Image {id}"), content: EmbedContent::Image { asset_id },
-            place: EmbedPlace::Pinned { origin, size: [3.125, 9.5], window: 340.0 }, damaged: false,
-        }
-    }
-
-    fn encoded(meta: &DocumentMeta) -> Result<Vec<u8>, String> {
-        save(&[], &Camera::default(), &[4; ID_BYTES], &[], meta)
-    }
-
-    #[test]
-    fn format_six_preserves_places_order_and_missing_images() {
-        for mut meta in [DocumentMeta::infinite_default(), v4_pages_sample().2] {
-            meta.assets.push(sample_asset(3, ImageMime::Png, 10, 10, tiny_png()));
-            meta.assets.push(sample_asset(4, ImageMime::Jpeg, 10, 10, tiny_jpeg()));
-            let list = if meta.pages.is_empty() { &mut meta.embeds } else { &mut meta.pages[1].embeds };
-            list.extend([pinned(1, 3, 0), pinned(2, 3, 4), pinned(3, 3, 21), pinned(4, 99, 0)]);
-            list[3].damaged = true;
-            for (id, state) in [(5, FloatingState::Open), (6, FloatingState::Minimized), (7, FloatingState::Closed)] {
-                let mut e = pinned(id, if id == 7 { 4 } else { 3 }, 0);
-                e.place = EmbedPlace::Floating { rect: [-1.25, 4.5, 77.0, 35.0], window: 340.0, state };
-                meta.floating_embeds.push(e);
-            }
-            let bytes = encoded(&meta).unwrap();
-            assert_eq!(bytes[4], 6);
-            assert_eq!(classify(&bytes), DocumentClass::Readable);
-            let copy = replace_canvas_id(&bytes, &[7; ID_BYTES]).unwrap();
-            assert_eq!(&copy[22..], &bytes[22..]);
-            let loaded = parse(&copy).unwrap().meta;
-            assert!(loaded.all_embeds().eq(meta.all_embeds()));
-            assert_eq!(loaded.assets, meta.assets);
-            assert_eq!(encoded(&loaded).unwrap(), bytes);
-        }
-    }
-
-    fn pdf(link: PdfLink) -> PdfEmbed {
-        let mark = |page, shape| PdfMark { page, color: 0x66F5_C518, shape };
-        let marks = vec![
-            mark(41, PdfShape::Ink { highlighter: true, width: 0.01, points: Arc::from([[0.125, 0.5], [0.25, 0.625]]) }),
-            mark(60, PdfShape::Note { at: [0.9, 0.25], text: "ملاحظة".into() }),
-            mark(42, PdfShape::Text {
-                kind: PdfTextMark::StrikeOut, lines: Arc::from([[0.125, 0.25, 0.5, 0.3125]]), words: "one line".into(),
-            }),
-        ];
-        PdfEmbed {
-            link, pages: vec![PageRange { first: 40, count: 12 }, PageRange { first: 60, count: 1 }],
-            view: PdfView { page: 41, down: 0.25, across: 0.125, zoom: 1.5 }, marks: Arc::new(marks), marks_stay: true,
-        }
-    }
-
-    fn with_pdf(id: u32, pdf: PdfEmbed) -> Embed {
-        let mut embed = Embed { content: EmbedContent::Pdf(Arc::new(pdf)), ..pinned(id, 1, 0) };
-        if let EmbedPlace::Pinned { window, .. } = &mut embed.place { *window = 612.5; }
-        embed
-    }
-
-    #[test]
-    fn pdfs_keep_their_links_pages_view_marks_and_window() {
-        for mut meta in [DocumentMeta::infinite_default(), v4_pages_sample().2] {
-            let without = encoded(&meta).unwrap();
-            assert_eq!(without[4], 6);
-            let list = if meta.pages.is_empty() { &mut meta.embeds } else { &mut meta.pages[1].embeds };
-            list.extend([with_pdf(1, pdf(PdfLink::Copy { file_name: "كتاب 1a2b.pdf".into() })), pinned(2, 99, 0)]);
-            list[1].damaged = true;
-            let mut floating = with_pdf(3, pdf(PdfLink::Original { path: "/home/me/book.pdf".into() }));
-            floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: 300.0, state: FloatingState::Open };
-            meta.floating_embeds.push(floating);
-            let bytes = encoded(&meta).unwrap();
-            assert_eq!(bytes[4], 10);
-            let loaded = parse(&bytes).unwrap().meta;
-            assert!(loaded.all_embeds().eq(meta.all_embeds()));
-            assert_eq!(encoded(&loaded).unwrap(), bytes);
-            for end in without.len()..bytes.len() {
-                assert!(parse(&bytes[..end]).is_err(), "prefix {end}");
-            }
-            let mut older = bytes;
-            let width = older.windows(8).position(|w| w == 612.5_f64.to_le_bytes()).unwrap();
-            older.drain(width..width + 8);
-            let mut first = with_pdf(1, pdf(PdfLink::Copy { file_name: "كتاب 1a2b.pdf".into() }));
-            if let EmbedPlace::Pinned { window, .. } = &mut first.place { *window = 540.0; }
-            for version in [7, 9] {
-                older[4] = version;
-                assert_eq!(parse(&older).unwrap().meta.all_embeds().find(|e| e.id == 1), Some(&first));
-            }
-            older[4] = 6;
-            assert_eq!(classify(&older), DocumentClass::Corrupt);
-        }
-        let mut floating = with_pdf(3, pdf(PdfLink::Original { path: "/home/me/book.pdf".into() }));
-        floating.place = EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: 300.0, state: FloatingState::Open };
-        let mut meta = DocumentMeta::infinite_default();
-        meta.floating_embeds.push(floating);
-        assert_eq!(encoded(&meta).unwrap()[4], 7, "an older app can still open a floating PDF");
-    }
-
-    #[test]
-    fn a_website_keeps_a_picture_and_its_page_width_only_while_it_is_pinned() {
-        let mut meta = DocumentMeta::infinite_default();
-        let web = |address: &str| Embed {
-            content: EmbedContent::Web { address: address.into(), picture: None },
-            place: EmbedPlace::Floating { rect: [1.0, 2.0, 300.0, 400.0], window: 300.0, state: FloatingState::Closed }, ..pinned(4, 1, 0)
-        };
-        meta.floating_embeds.push(web("https://مثال.example/a?b=1"));
-        let bytes = encoded(&meta).unwrap();
-        assert_eq!(bytes[4], 9);
-        let loaded = parse(&bytes).unwrap().meta;
-        assert_eq!(loaded.floating_embeds, meta.floating_embeds);
-        assert_eq!(encoded(&loaded).unwrap(), bytes);
-        let mut older = bytes.clone();
-        older[4] = 7;
-        assert_eq!(classify(&older), DocumentClass::Corrupt);
-        let shown = |picture, window| Embed {
-            content: EmbedContent::Web { address: "https://a.example/".into(), picture },
-            place: EmbedPlace::Pinned { origin: CanvasPos::default(), size: [280.0, 310.0], window }, ..pinned(5, 1, 0)
-        };
-        meta.embeds.push(shown(Some(1), 560.0));
-        let bytes_with_picture = encoded(&meta).unwrap();
-        assert_eq!(parse(&bytes_with_picture).unwrap().meta.embeds, [Embed { damaged: true, ..shown(Some(1), 560.0) }]);
-        let width = bytes_with_picture.windows(8).position(|w| w == 560.0_f64.to_le_bytes()).unwrap();
-        let mut eight = bytes_with_picture;
-        eight.drain(width..width + 8);
-        eight[4] = 8;
-        assert_eq!(parse(&eight).unwrap().meta.embeds, [Embed { damaged: true, ..shown(Some(1), 280.0) }]);
-        for size in [[60000.0, 90000.0], [0.5, 0.3]] {
-            let mut far = meta.clone();
-            far.embeds[0].place = EmbedPlace::Pinned { origin: CanvasPos::default(), size, window: 777.0 };
-            let mut eight = encoded(&far).unwrap();
-            let width = eight.windows(8).position(|w| w == 777.0_f64.to_le_bytes()).unwrap();
-            eight.drain(width..width + 8);
-            eight[4] = 8;
-            let opened = parse(&eight).unwrap().meta;
-            assert_eq!(parse(&encoded(&opened).unwrap()).unwrap().meta.embeds, opened.embeds, "{size:?}");
-        }
-        for (picture, window) in [(None, 560.0), (Some(0), 560.0), (Some(1), 0.0), (Some(1), f64::NAN), (Some(1), 1e9)] {
-            meta.embeds[0] = shown(picture, window);
-            assert!(encoded(&meta).is_err());
-        }
-        meta.embeds.clear();
-        let mut other = bytes;
-        let scheme = other.windows(8).position(|w| w == b"https://").unwrap();
-        other[scheme..scheme + 8].copy_from_slice(b"file:///");
-        assert!(parse(&other).is_err());
-        meta.floating_embeds[0] = web("file:///etc/passwd");
-        assert!(encoded(&meta).is_err());
-    }
-
-    #[test]
-    fn only_a_scaled_floating_window_needs_format_eleven_and_it_keeps_its_page_width() {
-        let web = |width: f64| Embed {
-            content: EmbedContent::Web { address: "https://a.example/".into(), picture: None },
-            place: EmbedPlace::Floating { rect: [1.0, 2.0, 336.0, 372.0], window: width, state: FloatingState::Minimized }, ..pinned(4, 1, 0)
-        };
-        let book = |width: f64| Embed {
-            content: EmbedContent::Pdf(Arc::new(pdf(PdfLink::Copy { file_name: "a.pdf".into() }))), id: 5, ..web(width)
-        };
-        let mut meta = DocumentMeta::infinite_default();
-        meta.floating_embeds = vec![book(336.0)];
-        assert_eq!(encoded(&meta).unwrap()[4], 7);
-        meta.floating_embeds.push(web(336.0));
-        let unscaled = encoded(&meta).unwrap();
-        assert_eq!(unscaled[4], 9);
-        assert_eq!(parse(&unscaled).unwrap().meta.floating_embeds, meta.floating_embeds);
-        meta.assets.push(sample_asset(1, ImageMime::Png, 10, 10, tiny_png()));
-        let mut picture = pinned(6, 1, 0);
-        picture.place = EmbedPlace::Floating { rect: [1.0, 2.0, 30.0, 40.0], window: 340.0, state: FloatingState::Open };
-        for scaled in [web(560.0), book(560.0), web(210.0)] {
-            meta.floating_embeds = vec![book(336.0), picture.clone(), scaled];
-            meta.floating_embeds[0].id = 7;
-            let bytes = encoded(&meta).unwrap();
-            assert_eq!(bytes[4], 11);
-            let loaded = parse(&bytes).unwrap().meta;
-            assert_eq!(loaded.floating_embeds, meta.floating_embeds);
-            assert_eq!(encoded(&loaded).unwrap(), bytes);
-            for end in unscaled.len() - 300..bytes.len() {
-                assert!(parse(&bytes[..end]).is_err(), "prefix {end}");
-            }
-        }
-        meta.floating_embeds = vec![web(560.0)];
-        let bytes = encoded(&meta).unwrap();
-        let width = bytes.windows(8).position(|w| w == 560.0_f64.to_le_bytes()).unwrap();
-        for bad in [0.0, -560.0, 0.5, 1e9, f64::NAN, f64::INFINITY] {
-            let mut damaged = bytes.clone();
-            damaged[width..width + 8].copy_from_slice(&bad.to_le_bytes());
-            assert_eq!(classify(&damaged), DocumentClass::Corrupt, "{bad}");
-            meta.floating_embeds = vec![web(bad)];
-            assert!(encoded(&meta).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn an_image_keeps_its_page_width_and_an_older_one_opens_with_a_width_that_suits_its_size() {
-        let image = |id, size: [f64; 2], window| Embed {
-            damaged: true, place: EmbedPlace::Pinned { origin: CanvasPos::default(), size, window }, ..pinned(id, 9, 0)
-        };
-        let floating = |id, side: f64, window| Embed {
-            place: EmbedPlace::Floating { rect: [1.0, 2.0, side, side], window, state: FloatingState::Open }, ..image(id, [1.0; 2], 0.0)
-        };
-        let mut meta = DocumentMeta::infinite_default();
-        meta.embeds = vec![image(1, [64.0, 48.0], 340.0), image(2, [810.0, 540.0], 810.0), image(3, [7200.0, 4800.0], 1024.0), image(4, [0.01, 900.0], 340.0)];
-        meta.floating_embeds = vec![floating(5, 96.0, 340.0), floating(6, 500.0, 500.0)];
-        let six = encoded(&meta).unwrap();
-        assert_eq!(six[4], 6, "an older app can still open images that kept the width they started with");
-        assert!(parse(&six).unwrap().meta.all_embeds().eq(meta.all_embeds()));
-
-        let scaled = Embed {
-            content: EmbedContent::Web { address: "https://a.example/".into(), picture: None }, damaged: false, ..floating(7, 300.0, 560.0)
-        };
-        let mut eleven = meta.clone();
-        eleven.floating_embeds.push(scaled);
-        let bytes = encoded(&eleven).unwrap();
-        assert_eq!(bytes[4], 11);
-        assert!(parse(&bytes).unwrap().meta.all_embeds().eq(eleven.all_embeds()));
-
-        for changed in [image(1, [64.0, 48.0], 212.5), floating(5, 96.0, 212.5)] {
-            let mut resized = meta.clone();
-            let place = if changed.id == 1 { &mut resized.embeds[0] } else { &mut resized.floating_embeds[0] };
-            *place = changed;
-            let bytes = encoded(&resized).unwrap();
-            assert_eq!(bytes[4], 12);
-            let loaded = parse(&bytes).unwrap().meta;
-            assert!(loaded.all_embeds().eq(resized.all_embeds()));
-            assert_eq!(encoded(&loaded).unwrap(), bytes);
-            let width = bytes.windows(8).position(|w| w == 212.5_f64.to_le_bytes()).unwrap();
-            for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-                let mut damaged = bytes.clone();
-                damaged[width..width + 8].copy_from_slice(&bad.to_le_bytes());
-                assert_eq!(classify(&damaged), DocumentClass::Corrupt, "{bad}");
-            }
-        }
-    }
-
-    fn text(id: u32, words: &str) -> Embed {
-        Embed {
-            id, name: format!("Text {id}"), content: EmbedContent::Text(Arc::new(TextEmbed::new(words.into(), 0xFF1B_2340, 20.0, 400.0))),
-            place: EmbedPlace::Pinned { origin: CanvasPos::default(), size: [60.5, 35.25], window: 121.0 }, damaged: false,
-        }
-    }
-
-    #[test]
-    fn only_a_canvas_with_text_needs_the_new_format_and_it_keeps_the_text_exactly() {
-        let mut meta = DocumentMeta::infinite_default();
-        meta.assets.push(sample_asset(1, ImageMime::Png, 1, 1, tiny_png()));
-        let mut wide = pinned(1, 1, 0);
-        let EmbedPlace::Pinned { window, .. } = &mut wide.place else { unreachable!() };
-        *window = 1000.0;
-        meta.embeds = vec![wide];
-        assert_eq!(encoded(&meta).unwrap()[4], FORMAT_WITHOUT_TEXT as u8, "a canvas without text still opens in older versions");
-        meta.embeds.push(text(2, "# مرحبا\n**bold**"));
-        let bytes = encoded(&meta).unwrap();
-        assert_eq!(bytes[4], FORMAT_VERSION as u8);
-        assert_eq!(parse(&bytes).unwrap().meta.embeds, meta.embeds);
-    }
-
-    #[test]
-    fn damaged_or_oversized_text_never_loses_the_rest_of_the_canvas() {
-        let mut meta = DocumentMeta::infinite_default();
-        meta.embeds = vec![text(1, "first"), text(2, "MARKER"), text(3, "last")];
-        let bytes = encoded(&meta).unwrap();
-        let at = bytes.windows(6).position(|w| w == b"MARKER").unwrap();
-        let read = |bytes: &[u8]| -> Vec<_> {
-            parse(bytes).unwrap().meta.embeds.iter().map(|e| (e.id, e.content.text().unwrap().text.clone())).collect()
-        };
-        let mut broken = bytes.clone();
-        broken[at] = 0xFF;
-        assert_eq!(read(&broken), [(1, "first".into()), (2, "\u{FFFD}ARKER".into()), (3, "last".into())]);
-        let size = at + 6 + 4;
-        let mut broken = bytes.clone();
-        broken[size..size + 8].copy_from_slice(&f64::NAN.to_le_bytes());
-        assert_eq!(read(&broken), [(1, "first".into()), (3, "last".into())]);
-        let mut long = bytes[..at - 4].to_vec();
-        long.extend_from_slice(&((MAX_TEXT_BYTES + 3) as u32).to_le_bytes());
-        long.extend("é".repeat(MAX_TEXT_BYTES / 2 + 1).bytes().chain(*b"x"));
-        long.extend_from_slice(&bytes[at + 6..]);
-        let kept = read(&long);
-        assert_eq!((kept.len(), kept[1].1.len()), (3, MAX_TEXT_BYTES));
-    }
-
-    #[test]
-    fn an_older_floating_window_of_any_size_opens_unscaled_and_is_written_back_unchanged() {
-        let mut meta = DocumentMeta::infinite_default();
-        for (id, side) in [(1, 0.25), (2, 560.0), (3, 90000.0)] {
-            meta.floating_embeds.push(Embed {
-                content: EmbedContent::Web { address: "https://a.example/".into(), picture: None },
-                place: EmbedPlace::Floating { rect: [1.0, 2.0, side, side], window: side, state: FloatingState::Open }, ..pinned(id, 1, 0)
-            });
-        }
-        let bytes = encoded(&meta).unwrap();
-        assert_eq!(bytes[4], 9);
-        for version in [8, 9, 10] {
-            let mut older = bytes.clone();
-            older[4] = version;
-            let loaded = parse(&older).unwrap().meta;
-            assert_eq!(loaded.floating_embeds, meta.floating_embeds);
-            assert_eq!(encoded(&loaded).unwrap(), bytes);
-        }
-    }
-
-    #[test]
-    fn a_pdf_that_breaks_its_own_rules_is_refused_on_save_and_open() {
-        let mut meta = DocumentMeta::infinite_default();
-        meta.embeds.push(with_pdf(1, pdf(PdfLink::Copy { file_name: "a.pdf".into() })));
-        let mut bytes = encoded(&meta).unwrap();
-        let name = bytes.windows(5).position(|w| w == b"a.pdf").unwrap();
-        bytes[name + 1] = b'/';
-        assert!(parse(&bytes).is_err());
-        meta.embeds[0] = with_pdf(1, pdf(PdfLink::Copy { file_name: "../a.pdf".into() }));
-        assert!(encoded(&meta).is_err());
-    }
-
-    #[test]
-    fn old_formats_have_no_embeds_and_keep_old_asset_limits() {
-        let camera = Camera::default();
-        let id = [0; ID_BYTES];
-        let mut legacy = encoded(&DocumentMeta::infinite_default()).unwrap();
-        legacy.truncate(legacy.len() - 8);
-        legacy[4] = 4;
-        let mut five = legacy.clone();
-        five[4] = 5;
-        for bytes in [version_one(&[], &camera, &id), version_two(&[], &camera, &id),
-            version_three(&[], &camera, &id, &[]), legacy, five.clone()]
-        {
-            assert_eq!(parse(&bytes).unwrap().meta.all_embeds().count(), 0);
-        }
-        let offset = five.len() - 4;
-        five[offset..].copy_from_slice(&65_u32.to_le_bytes());
-        assert!(parse(&five).unwrap_err().contains("too many images"));
-        five[4] = (FORMAT_VERSION + 1) as u8;
-        assert_eq!(classify(&five), DocumentClass::NewerVersion);
-    }
-
-    #[test]
-    fn format_six_checks_counts_and_lengths_before_reading_payloads() {
-        let mut meta = DocumentMeta::infinite_default();
-        let mut bytes = encoded(&meta).unwrap();
-        let count = bytes.len() - 12;
-        bytes[count..count + 4].copy_from_slice(&265_u32.to_le_bytes());
-        assert!(parse(&bytes).unwrap_err().contains("too many images"));
-        bytes[count..count + 4].fill(0);
-        bytes[count + 4..count + 8].copy_from_slice(&201_u32.to_le_bytes());
-        assert!(parse(&bytes).unwrap_err().contains("Too many embeds"));
-        meta.assets.push(sample_asset(1, ImageMime::Png, 1, 1, tiny_png()));
-        let mut bytes = encoded(&meta).unwrap();
-        let length = count + 4 + 13;
-        for n in [1024, MAX_EMBED_BYTES as u32 + 1, u32::MAX] {
-            bytes[length..length + 4].copy_from_slice(&n.to_le_bytes());
-            assert!(parse(&bytes).is_err());
-        }
-        meta.embeds = (1..=201).map(|id| pinned(id, 1, 0)).collect();
-        assert!(encoded(&meta).is_err());
-    }
-
-    #[test]
-    fn format_six_allows_both_asset_classes_at_capacity() {
-        let mut meta = DocumentMeta::infinite_default();
-        for id in 1..=264 {
-            let mut png = tiny_png();
-            png.extend_from_slice(&u32::to_le_bytes(id));
-            meta.assets.push(sample_asset(id, ImageMime::Png, 1, 1, png));
-            if id > 64 { meta.embeds.push(pinned(id, id, 0)); }
-        }
-        let mut bytes = encoded(&meta).unwrap();
-        assert_eq!(parse(&bytes).unwrap().meta.assets.len(), 264);
-        let mut section = Writer { bytes: vec![] };
-        section.embeds(&meta.embeds, FORMAT_WITHOUT_PDF);
-        let start = bytes.len() - section.bytes.len() - 4;
-        bytes.truncate(start);
-        bytes.extend_from_slice(&[0; 8]);
-        assert!(parse(&bytes).is_err());
-        meta.embeds.pop();
-        assert!(encoded(&meta).is_err());
-    }
-
-    fn padded_image(id: u32, len: usize) -> ImageAsset {
-        let mut bytes = tiny_png();
-        bytes.resize(len, 0);
-        sample_asset(id, ImageMime::Png, 1, 1, bytes)
-    }
-
-    #[test]
-    fn shared_images_must_fit_both_classes() {
-        let mut meta = v4_pages_sample().2;
-        meta.assets.push(padded_image(3, MAX_IMAGE_ASSET_BYTES + 1));
-        meta.pages[0].embeds.push(pinned(1, 3, 0));
-        let mut bytes = encoded(&meta).unwrap();
-        assert!(parse(&bytes).is_ok());
-        meta.cover = CoverKind::Image { asset_id: 3 };
-        assert!(encoded(&meta).is_err());
-        let mut suffix = Writer { bytes: vec![] };
-        suffix.cover(CoverKind::Image { asset_id: 1 });
-        suffix.u32(2);
-        suffix.u64(meta.pages[0].id);
-        let offset = bytes.windows(suffix.bytes.len()).rposition(|w| w == suffix.bytes).unwrap();
-        bytes[offset + 1..offset + 5].copy_from_slice(&3_u32.to_le_bytes());
-        assert!(parse(&bytes).is_err());
-    }
-
-    #[test]
-    fn format_six_checks_inclusive_byte_totals_on_save_and_open() {
-        let mut meta = DocumentMeta::infinite_default();
-        let full = padded_image(1, MAX_IMAGE_ASSET_BYTES);
-        meta.assets = (1..=33).map(|id| ImageAsset { id, ..full.clone() }).collect();
-        meta.embeds = (9..=33).map(|id| pinned(id, id, 0)).collect();
-        let mut bytes = encoded(&meta).unwrap();
-        assert!(parse(&bytes).is_ok());
-        let count = encoded(&DocumentMeta::infinite_default()).unwrap().len() - 12;
-        let last_len = count + 4 + 32 * (17 + MAX_IMAGE_ASSET_BYTES) + 13;
-        bytes[last_len..last_len + 4].copy_from_slice(&(MAX_IMAGE_ASSET_BYTES as u32 + 1).to_le_bytes());
-        assert!(parse(&bytes).unwrap_err().contains("total embedded image size"));
-        let first_len = count + 4 + 13;
-        bytes[first_len..first_len + 4].copy_from_slice(&(MAX_IMAGE_ASSET_BYTES as u32 - 1).to_le_bytes());
-        bytes.remove(first_len + 3 + MAX_IMAGE_ASSET_BYTES);
-        bytes.insert(last_len + 3 + MAX_IMAGE_ASSET_BYTES, 0);
-        assert!(parse(&bytes).unwrap_err().contains("Embed images exceed limit"));
-        drop(bytes);
-        meta.assets[32] = padded_image(33, MAX_IMAGE_ASSET_BYTES + 1);
-        meta.assets[0] = padded_image(1, MAX_IMAGE_ASSET_BYTES - 1);
-        assert!(encoded(&meta).is_err());
-        meta.assets[0] = full;
-        meta.assets.truncate(8);
-        meta.embeds.clear();
-        meta.assets[7] = padded_image(8, MAX_IMAGE_ASSET_BYTES - tiny_png().len() + 1);
-        meta.assets.push(sample_asset(9, ImageMime::Png, 1, 1, tiny_png()));
-        assert!(encoded(&meta).is_err());
-        meta.embeds.push(pinned(1, 9, 0));
-        let mut bytes = encoded(&meta).unwrap();
-        let mut section = Writer { bytes: vec![] };
-        section.embeds(&meta.embeds, FORMAT_WITHOUT_PDF);
-        bytes.truncate(bytes.len() - section.bytes.len() - 4);
-        bytes.extend_from_slice(&[0; 8]);
-        assert!(parse(&bytes).unwrap_err().contains("Paper images exceed limit"));
-    }
-}
+#[cfg(test)]
+mod tests;

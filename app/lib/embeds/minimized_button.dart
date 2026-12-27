@@ -50,7 +50,6 @@ class MinimizedButton extends StatelessWidget {
     );
     final style = OutlinedButton.styleFrom(
       minimumSize: const Size(height, height),
-      visualDensity: VisualDensity.standard,
       backgroundColor: t.surface,
       foregroundColor: t.ink,
       side: BorderSide(color: t.graphite, width: 1.5),
@@ -104,6 +103,7 @@ class MinimizedButton extends StatelessWidget {
               leadingIcon: EmbedThumbnail(
                 images: images,
                 id: item.picture,
+                icon: item.kind == EmbedKind.text ? item.kind.icon : null,
                 damaged: item.damaged,
               ),
               onPressed: () => onRestore(item.id),

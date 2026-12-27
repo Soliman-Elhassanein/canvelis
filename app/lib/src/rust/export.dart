@@ -15,6 +15,7 @@ abstract class ExportSnapshotHandle implements RustOpaqueInterface {}
 class ExportEmbed {
   final int assetId;
   final int? pdf;
+  final double? pdfWindowHeight;
   final TextEmbed? text;
   final double pageWidth;
   final double left;
@@ -24,10 +25,12 @@ class ExportEmbed {
   final int? sheet;
   final bool overflow;
   final bool damaged;
+  final int inkFrom;
 
   const ExportEmbed({
     required this.assetId,
     this.pdf,
+    this.pdfWindowHeight,
     this.text,
     required this.pageWidth,
     required this.left,
@@ -37,12 +40,14 @@ class ExportEmbed {
     this.sheet,
     required this.overflow,
     required this.damaged,
+    required this.inkFrom,
   });
 
   @override
   int get hashCode =>
       assetId.hashCode ^
       pdf.hashCode ^
+      pdfWindowHeight.hashCode ^
       text.hashCode ^
       pageWidth.hashCode ^
       left.hashCode ^
@@ -51,7 +56,8 @@ class ExportEmbed {
       bottom.hashCode ^
       sheet.hashCode ^
       overflow.hashCode ^
-      damaged.hashCode;
+      damaged.hashCode ^
+      inkFrom.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -60,6 +66,7 @@ class ExportEmbed {
           runtimeType == other.runtimeType &&
           assetId == other.assetId &&
           pdf == other.pdf &&
+          pdfWindowHeight == other.pdfWindowHeight &&
           text == other.text &&
           pageWidth == other.pageWidth &&
           left == other.left &&
@@ -68,7 +75,8 @@ class ExportEmbed {
           bottom == other.bottom &&
           sheet == other.sheet &&
           overflow == other.overflow &&
-          damaged == other.damaged;
+          damaged == other.damaged &&
+          inkFrom == other.inkFrom;
 }
 
 enum ExportFormat { png, pdf, svg, canvelis }

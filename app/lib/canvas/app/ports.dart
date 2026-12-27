@@ -24,7 +24,7 @@ abstract interface class CanvasEngine {
   void setShapeExact(bool exact);
   void setSmoothing(double strength);
   void setPrediction(bool on);
-  void setPenStyle(BrushStyle style);
+  void setPenStyle(BrushStyle style, {required bool ballpoint});
   void setHighlighterStyle(BrushStyle style);
 
   int selectionCount();
@@ -40,6 +40,7 @@ abstract interface class CanvasEngine {
   void paste(double x, double y);
 
   bool canUndo();
+  bool takeBackDot(double x, double y);
   bool canRedo();
   void undo();
   void redo();
@@ -79,6 +80,8 @@ abstract interface class CanvasEngine {
   List<({int step, bool redone})> takeOutsideSteps();
   bool startText(double x, double y);
   int? addText(TextContent content, {required double width, required double height});
+  bool setTextBackground(int id, int? background);
+
   bool? changeText(int id, TextContent content, {required double width, required double height});
   void keepTyped(int? id, TextContent content, {required double width, required double height});
   bool deleteEmbed(int id);
@@ -88,6 +91,7 @@ abstract interface class CanvasEngine {
   bool moveFloatingEmbed(int id, List<double> rect, {double? width, required bool commit});
   bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit});
   bool reorderEmbed(int id, ImageLayerStep step);
+  bool reorderSelection(ImageLayerStep step);
 
   int addPage({required bool afterActive});
   bool duplicatePage(int index);

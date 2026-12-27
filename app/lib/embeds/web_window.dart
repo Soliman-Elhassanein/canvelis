@@ -8,6 +8,7 @@ import 'package:webview_windows/webview_windows.dart';
 import '../canvas/adapters/helper_page.dart';
 import '../canvas/adapters/system_web_page.dart';
 import '../canvas/adapters/web_page.dart';
+import '../canvas/adapters/web_blocking.dart';
 import '../canvas/adapters/windows_web_page.dart';
 import '../canvas/app/web_address.dart';
 import '../theme/brand.dart';
@@ -122,10 +123,12 @@ class WebPageArea extends StatelessWidget {
 }
 
 class WebBar extends StatefulWidget {
-  const WebBar({super.key, required this.tab, required this.title, this.start});
+  const WebBar({super.key, required this.tab, required EmbedTitle this.title, this.start});
+
+  const WebBar.signIn({super.key, required this.tab}) : title = null, start = null;
 
   final WebTab tab;
-  final EmbedTitle title;
+  final EmbedTitle? title;
   final void Function([String? address])? start;
 
   @override
@@ -161,33 +164,67 @@ class _WebBarState extends State<WebBar> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) => ListenableBuilder(
-    listenable: _tab,
+    listenable: includesBlocking && supportsBlocking ? Listenable.merge([_tab, webBlocking]) : _tab,
     builder: (context, _) {
       final page = _tab.page;
       final microphone = _tab.microphoneAllowed && _tab.attended;
-      final room = constraints.maxWidth - 3 * _button - (microphone ? _button : 0);
+      final shield = includesBlocking && supportsBlocking && webBlocking.enabled;
+      final room = constraints.maxWidth - (shield ? 4 : 3) * _button - (microphone ? _button : 0);
       final wide = room >= _roomForBoth;
       final tight = room < _roomForName + _button;
       final back = page != null && page.canGoBack;
       final forward = page != null && page.canGoForward;
-      return EmbedBar(
-        title: widget.title,
-        named: wide || !_typing,
-        children: [
-          if (back || !tight) PdfHeaderButton(Icons.arrow_back, 'Back', back ? _inUse((page) => page.back()) : null),
-          if (forward || !tight) PdfHeaderButton(Icons.arrow_forward, 'Forward', forward ? _inUse((page) => page.forward()) : null),
-          if (page != null && page.loading && _tab.live)
+      final signIn = widget.title == null;
+      final address = signIn ? page!.currentAddress : _tab.address;
+      final compact = widget.start != null && constraints.maxWidth < 304 + (microphone ? _button : 0) + (shield ? _button : 0);
+      final controls = [
+        if (!compact && (back || !tight || signIn)) PdfHeaderButton(Icons.arrow_back, 'Back', back ? _inUse((page) => page.back()) : null),
+        if (!compact && (forward || !tight || signIn)) PdfHeaderButton(Icons.arrow_forward, 'Forward', forward ? _inUse((page) => page.forward()) : null),
+        if (!compact || !_typing && constraints.maxWidth >= 160)
+          if (!signIn && page != null && page.loading && _tab.live)
             PdfHeaderButton(Icons.close, 'Stop loading', page.stop)
           else
             PdfHeaderButton(Icons.refresh, 'Reload', page != null ? _inUse((page) => page.reload()) : widget.start),
-          if (_typing)
-            Expanded(child: _AddressField(address: _tab.address, go: _go, onLeave: _close))
-          else if (wide)
-            Expanded(child: _AddressButton(address: _tab.address, onPressed: _type))
-          else
-            PdfHeaderButton(Icons.language, 'Change the address', _type, key: const ValueKey('web-address')),
-          if (microphone) _MicrophoneButton(tab: _tab),
-        ],
+        if (_typing)
+          Expanded(child: _AddressField(key: signIn ? ValueKey(address) : null, address: address, go: _go, onLeave: _close))
+        else if (wide || signIn)
+          Expanded(child: _AddressButton(address: address, onPressed: _type, signIn: signIn))
+        else
+          PdfHeaderButton(Icons.language, 'Change the address', _type, key: const ValueKey('web-address')),
+        if (microphone && (!compact || constraints.maxWidth >= 208)) _MicrophoneButton(tab: _tab),
+        if (includesBlocking && shield && (!compact || constraints.maxWidth >= (microphone ? 256 : 208)))
+          _Shield(Uri.tryParse(page?.currentAddress ?? address)?.host ?? ''),
+      ];
+      if (widget.title case final title?) {
+        return EmbedBar(title: title, named: wide || !_typing && (!compact || constraints.maxWidth >= 112), children: controls);
+      }
+      final t = BrandTokens.of(context);
+      return Container(
+        height: 49,
+        color: t.surface,
+        child: Row(children: [
+          if (constraints.maxWidth >= 600)
+            Expanded(child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text('Sign in to websites', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: t.ink)),
+            )),
+          ...controls,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: selectionColor,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(64, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              ),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Done'),
+            ),
+          ),
+        ]),
       );
     },
   ));
@@ -226,6 +263,35 @@ class _Notice extends StatelessWidget {
   }
 }
 
+class _Shield extends StatelessWidget {
+  const _Shield(this.host);
+
+  final String host;
+
+  @override
+  Widget build(BuildContext context) {
+    final paused = webBlocking.allows(host);
+    final available = host.isNotEmpty;
+    return MenuAnchor(
+      menuChildren: [
+        TapRegion(
+          groupId: pinnedEmbedGroup,
+          child: MenuItemButton(
+            onPressed: () => webBlocking.toggleHost(host),
+            child: Text(paused ? 'Restore blocking for $host' : 'Turn off blocking for $host'),
+          ),
+        ),
+      ],
+      builder: (context, menu, _) => PdfHeaderButton(
+        available && !paused ? Icons.shield : Icons.shield_outlined,
+        'Website blocking',
+        available ? () => menu.isOpen ? menu.close() : menu.open() : null,
+        selected: menu.isOpen,
+      ),
+    );
+  }
+}
+
 class _MicrophoneButton extends StatelessWidget {
   const _MicrophoneButton({required this.tab});
 
@@ -255,7 +321,7 @@ class _MicrophoneButton extends StatelessWidget {
 TextStyle _addressStyle(BrandTokens t) => TextStyle(fontSize: 14, color: t.ink);
 
 class _AddressField extends StatelessWidget {
-  const _AddressField({required this.address, required this.go, required this.onLeave});
+  const _AddressField({super.key, required this.address, required this.go, required this.onLeave});
 
   final String address;
   final ValueChanged<String> go;
@@ -288,14 +354,16 @@ class _AddressField extends StatelessWidget {
 }
 
 class _AddressButton extends StatelessWidget {
-  const _AddressButton({required this.address, required this.onPressed});
+  const _AddressButton({required this.signIn, required this.address, required this.onPressed});
 
   final String address;
+  final bool signIn;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
+    final site = signIn ? '' : webSite(address);
     return Tooltip(
       message: 'Change the address',
       excludeFromSemantics: true,
@@ -308,9 +376,48 @@ class _AddressButton extends StatelessWidget {
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
-        child: Text(webSite(address), style: _addressStyle(t), maxLines: 1, overflow: TextOverflow.ellipsis,
-            semanticsLabel: '${webSite(address)}. Change the address'),
+        child: signIn ? SignInAddress(address, editable: true) : Text(site, style: _addressStyle(t), maxLines: 1, overflow: TextOverflow.ellipsis,
+            semanticsLabel: '$site. Change the address'),
       ),
     );
   }
+}
+
+class SignInAddress extends StatelessWidget {
+  const SignInAddress(this.address, {super.key, this.editable = false});
+
+  final String address;
+  final bool editable;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
+    final site = _signInSite(address);
+    final style = DefaultTextStyle.of(context).style.merge(_addressStyle(BrandTokens.of(context)));
+    final painter = TextPainter(textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context));
+    String suffix(int start) => start == 0 ? site : '…${site.substring(start)}';
+    var start = 0;
+    var end = site.length;
+    while (start < end) {
+      final middle = (start + end) ~/ 2;
+      painter.text = TextSpan(text: suffix(middle), style: style);
+      painter.layout();
+      if (painter.width > constraints.maxWidth) {
+        start = middle + 1;
+      } else {
+        end = middle;
+      }
+    }
+    painter.dispose();
+    return Text(suffix(start), style: style, maxLines: 1, textDirection: TextDirection.ltr,
+        semanticsLabel: editable ? '$site. Change the address' : site);
+  });
+}
+
+String _signInSite(String address) {
+  if (address.isEmpty || address == 'about:blank') return '';
+  final uri = Uri.tryParse(address);
+  if (uri == null || uri.host.isEmpty || !(uri.isScheme('https') || uri.isScheme('http'))) {
+    return '${address.split(':').first}:';
+  }
+  return uri.isScheme('https') ? uri.origin.replaceFirst('https://', '') : uri.origin;
 }

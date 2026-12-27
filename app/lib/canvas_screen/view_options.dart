@@ -27,8 +27,8 @@ class CanvasViewOptions {
     _host.keep(_host.settings.copyWith(keepHeaderHidden: hidden));
   }
 
-  ToolPosition toolPosition(double viewportWidth) =>
-      _localToolPosition ?? _host.settings.effectivePosition(canvasIdHex: canvasIdHex(), width: viewportWidth);
+  ToolPosition get toolPosition =>
+      _localToolPosition ?? _host.settings.effectivePosition(canvasIdHex: canvasIdHex());
 
   ToolPosition? get toolPositionOverride {
     final idHex = canvasIdHex();

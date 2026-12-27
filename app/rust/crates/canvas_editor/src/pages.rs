@@ -140,16 +140,8 @@ impl Session {
         self.missing_asset_ids.clear();
         self.document.assets.clear();
         self.next_asset_id = 1;
-        self.view.active_page_idx = 0;
-        self.view.needs_initial_fit = false;
-        self.interaction.reset();
-        self.history.restyled = false;
-        self.history.undo.clear();
-        self.history.redo.clear();
+        self.reset_canvas_state();
         self.document.bookmarks.clear();
-        self.view.view_history.clear();
-        self.view.framed_embed_view = None;
-        self.view.minimap_frozen = None;
         self.bump_nav();
         self.publish();
     }
@@ -206,20 +198,12 @@ impl Session {
         } else {
             config.infinite_zoom
         };
-        self.view.active_page_idx = 0;
-        self.interaction.reset();
-        self.history.restyled = false;
-        self.history.undo.clear();
-        self.history.redo.clear();
+        self.reset_canvas_state();
         self.document.bookmarks.clear();
-        self.view.view_history.clear();
-        self.view.framed_embed_view = None;
-        self.view.minimap_frozen = None;
 
         match config.space_kind {
             SpaceKind::Infinite => {
                 self.replace_space(Space::Infinite { scene: Scene::default(), paper: default_paper });
-                self.view.needs_initial_fit = false;
             }
             SpaceKind::Pages => {
                 let first_page = Page {

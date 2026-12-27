@@ -44,6 +44,12 @@ int? addPdf({
 PdfEmbedOut? pdfEmbed({required int id}) =>
     RustLib.instance.api.crateApiPdfEmbed(id: id);
 
+bool pdfGrewOverContent({required int id}) =>
+    RustLib.instance.api.crateApiPdfGrewOverContent(id: id);
+
+bool setPdfLength({required int id, double? height}) =>
+    RustLib.instance.api.crateApiSetPdfLength(id: id, height: height);
+
 bool setPdfView({
   required int id,
   required int page,
@@ -60,6 +66,16 @@ bool setPdfView({
 
 List<PdfMarkData> pdfMarks({required int id}) =>
     RustLib.instance.api.crateApiPdfMarks(id: id);
+
+BigInt? finishPdfErase({
+  required int id,
+  required List<int> remove,
+  required bool outside,
+}) => RustLib.instance.api.crateApiFinishPdfErase(
+  id: id,
+  remove: remove,
+  outside: outside,
+);
 
 bool changePdfMarks({
   required int id,
@@ -109,8 +125,16 @@ int? cloneEmbed({required int id}) =>
 
 bool gestureActive() => RustLib.instance.api.crateApiGestureActive();
 
+bool inkAboveEmbed({required double x, required double y}) =>
+    RustLib.instance.api.crateApiInkAboveEmbed(x: x, y: y);
+
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
+
+bool setTextBackground({required int id, int? background}) => RustLib
+    .instance
+    .api
+    .crateApiSetTextBackground(id: id, background: background);
 
 TextEmbed? textEmbed({required int id}) =>
     RustLib.instance.api.crateApiTextEmbed(id: id);
@@ -243,6 +267,15 @@ bool setFloatingEmbedState({required int id, required FloatingState state}) =>
 bool reorderEmbed({required int id, required LayerStep step}) =>
     RustLib.instance.api.crateApiReorderEmbed(id: id, step: step);
 
+bool reorderSelection({required LayerStep step}) =>
+    RustLib.instance.api.crateApiReorderSelection(step: step);
+
+LayerRoom selectionLayerRoom() =>
+    RustLib.instance.api.crateApiSelectionLayerRoom();
+
+LayerRoom layerRoom({required int id}) =>
+    RustLib.instance.api.crateApiLayerRoom(id: id);
+
 bool goToEmbed({
   required int id,
   required double width,
@@ -293,18 +326,6 @@ Future<IntakeResult> finishDecoded({
   budgetLeft: budgetLeft,
 );
 
-Future<IntakeItem?> fixtureImage({
-  required List<int> bytes,
-  required int width,
-  required int height,
-  required bool jpeg,
-}) => RustLib.instance.api.crateApiFixtureImage(
-  bytes: bytes,
-  width: width,
-  height: height,
-  jpeg: jpeg,
-);
-
 void logPanics({required String path, required String about}) =>
     RustLib.instance.api.crateApiLogPanics(path: path, about: about);
 
@@ -343,9 +364,6 @@ int registerImageAsset({
 
 Uint8List? imageAssetBytes({required int assetId}) =>
     RustLib.instance.api.crateApiImageAssetBytes(assetId: assetId);
-
-String? setInfiniteZoom({required bool enable}) =>
-    RustLib.instance.api.crateApiSetInfiniteZoom(enable: enable);
 
 String? setPaper({required PaperSpecOut spec, required bool allPages}) =>
     RustLib.instance.api.crateApiSetPaper(spec: spec, allPages: allPages);
@@ -449,9 +467,6 @@ bool canViewBack() => RustLib.instance.api.crateApiCanViewBack();
 BigInt navigationRevision() =>
     RustLib.instance.api.crateApiNavigationRevision();
 
-MinimapSnapshot minimapSnapshot({required double aspect}) =>
-    RustLib.instance.api.crateApiMinimapSnapshot(aspect: aspect);
-
 MinimapUpdate minimapUpdate({
   required double aspect,
   required BigInt knownInkRev,
@@ -495,6 +510,9 @@ void setPrediction({required bool on_}) =>
 void setTool({required Tool tool}) =>
     RustLib.instance.api.crateApiSetTool(tool: tool);
 
+void setBallpoint({required bool on_}) =>
+    RustLib.instance.api.crateApiSetBallpoint(on_: on_);
+
 void setPenStyle({required int color, required double widthPx}) =>
     RustLib.instance.api.crateApiSetPenStyle(color: color, widthPx: widthPx);
 
@@ -508,6 +526,9 @@ void setSmoothing({required double strength}) =>
     RustLib.instance.api.crateApiSetSmoothing(strength: strength);
 
 void undo() => RustLib.instance.api.crateApiUndo();
+
+bool takeBackDot({required double x, required double y}) =>
+    RustLib.instance.api.crateApiTakeBackDot(x: x, y: y);
 
 void redo() => RustLib.instance.api.crateApiRedo();
 
@@ -571,10 +592,12 @@ FrameOut frame({
   required double width,
   required double height,
   required BigInt frameIntervalUs,
+  BigInt? held,
 }) => RustLib.instance.api.crateApiFrame(
   width: width,
   height: height,
   frameIntervalUs: frameIntervalUs,
+  held: held,
 );
 
 Future<Uint8List> saveDocument({required List<int> canvasId}) =>
@@ -745,23 +768,6 @@ Future<PreviewOut> previewStrokes({
   maxPoints: maxPoints,
 );
 
-List<CheckResult> deepZoomChecks() =>
-    RustLib.instance.api.crateApiDeepZoomChecks();
-
-Future<VelloRaster?> rasterizeInk({
-  required List<double> points,
-  required List<int> counts,
-  required int color,
-  required double scale,
-  required bool preferGpu,
-}) => RustLib.instance.api.crateApiRasterizeInk(
-  points: points,
-  counts: counts,
-  color: color,
-  scale: scale,
-  preferGpu: preferGpu,
-);
-
 Future<VelloRaster?> rasterizeInkFills({
   required List<double> points,
   required List<int> counts,
@@ -838,19 +844,15 @@ Future<void> velloDirectClose({required PlatformInt64 target}) =>
 Future<VelloDirectFrame> velloDirectRender({
   required PlatformInt64 target,
   required PlatformInt64 generation,
-  required int width,
-  required int height,
   required List<VelloInkTile> changed,
   required Uint64List keep,
-  required List<VelloPlacement> placements,
+  required VelloPicture picture,
 }) => RustLib.instance.api.crateApiVelloDirectRender(
   target: target,
   generation: generation,
-  width: width,
-  height: height,
   changed: changed,
   keep: keep,
-  placements: placements,
+  picture: picture,
 );
 
 VelloDirectStatus velloDirectDiscard({
@@ -994,28 +996,39 @@ class CanvasSpaceInfo {
           cover == other.cover;
 }
 
-class CheckResult {
-  final String name;
-  final String depth;
-  final double errorPx;
+class ChangedInk {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+  final bool onlyAdded;
 
-  const CheckResult({
-    required this.name,
-    required this.depth,
-    required this.errorPx,
+  const ChangedInk({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+    required this.onlyAdded,
   });
 
   @override
-  int get hashCode => name.hashCode ^ depth.hashCode ^ errorPx.hashCode;
+  int get hashCode =>
+      left.hashCode ^
+      top.hashCode ^
+      right.hashCode ^
+      bottom.hashCode ^
+      onlyAdded.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is CheckResult &&
+      other is ChangedInk &&
           runtimeType == other.runtimeType &&
-          name == other.name &&
-          depth == other.depth &&
-          errorPx == other.errorPx;
+          left == other.left &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom &&
+          onlyAdded == other.onlyAdded;
 }
 
 enum Corner { shape, size }
@@ -1181,9 +1194,13 @@ class EmbedFrame {
   final int textStamp;
   final EmbedKind kind;
   final double pageWidth;
-  final Float32List rect;
+  final Float64List rect;
+  final bool fullLength;
   final bool damaged;
   final bool selected;
+  final int? inkFrom;
+  final int? barInkFrom;
+  final bool seeThrough;
 
   const EmbedFrame({
     required this.id,
@@ -1193,8 +1210,12 @@ class EmbedFrame {
     required this.kind,
     required this.pageWidth,
     required this.rect,
+    required this.fullLength,
     required this.damaged,
     required this.selected,
+    this.inkFrom,
+    this.barInkFrom,
+    required this.seeThrough,
   });
 
   @override
@@ -1206,8 +1227,12 @@ class EmbedFrame {
       kind.hashCode ^
       pageWidth.hashCode ^
       rect.hashCode ^
+      fullLength.hashCode ^
       damaged.hashCode ^
-      selected.hashCode;
+      selected.hashCode ^
+      inkFrom.hashCode ^
+      barInkFrom.hashCode ^
+      seeThrough.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1221,8 +1246,12 @@ class EmbedFrame {
           kind == other.kind &&
           pageWidth == other.pageWidth &&
           rect == other.rect &&
+          fullLength == other.fullLength &&
           damaged == other.damaged &&
-          selected == other.selected;
+          selected == other.selected &&
+          inkFrom == other.inkFrom &&
+          barInkFrom == other.barInkFrom &&
+          seeThrough == other.seeThrough;
 }
 
 enum EmbedKind { image, pdf, web, text }
@@ -1334,6 +1363,9 @@ class FloatingEmbedOut {
 enum FloatingState { open, minimized, closed }
 
 class FrameOut {
+  final BigInt? tileList;
+  final bool tilesChangedOnly;
+  final ChangedInk? changed;
   final InkMark? mark;
   final BigInt? presentationEpoch;
   final int? viewRevision;
@@ -1356,6 +1388,9 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    this.tileList,
+    this.tilesChangedOnly = false,
+    this.changed,
     this.mark,
     this.presentationEpoch,
     this.viewRevision,
@@ -1380,6 +1415,9 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      tileList.hashCode ^
+      tilesChangedOnly.hashCode ^
+      changed.hashCode ^
       mark.hashCode ^
       presentationEpoch.hashCode ^
       viewRevision.hashCode ^
@@ -1406,6 +1444,9 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          tileList == other.tileList &&
+          tilesChangedOnly == other.tilesChangedOnly &&
+          changed == other.changed &&
           mark == other.mark &&
           presentationEpoch == other.presentationEpoch &&
           viewRevision == other.viewRevision &&
@@ -1526,6 +1567,24 @@ class IntakeResult {
           needsDecode == other.needsDecode &&
           sha256 == other.sha256 &&
           cost == other.cost;
+}
+
+class LayerRoom {
+  final bool above;
+  final bool below;
+
+  const LayerRoom({required this.above, required this.below});
+
+  @override
+  int get hashCode => above.hashCode ^ below.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LayerRoom &&
+          runtimeType == other.runtimeType &&
+          above == other.above &&
+          below == other.below;
 }
 
 enum LayerStep { up, down, top, bottom }
@@ -2008,6 +2067,7 @@ class PdfEmbedOut {
   final double width;
   final double height;
   final bool marksStay;
+  final bool fullLength;
 
   const PdfEmbedOut({
     required this.original,
@@ -2020,6 +2080,7 @@ class PdfEmbedOut {
     required this.width,
     required this.height,
     required this.marksStay,
+    required this.fullLength,
   });
 
   @override
@@ -2033,7 +2094,8 @@ class PdfEmbedOut {
       zoom.hashCode ^
       width.hashCode ^
       height.hashCode ^
-      marksStay.hashCode;
+      marksStay.hashCode ^
+      fullLength.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2049,7 +2111,8 @@ class PdfEmbedOut {
           zoom == other.zoom &&
           width == other.width &&
           height == other.height &&
-          marksStay == other.marksStay;
+          marksStay == other.marksStay &&
+          fullLength == other.fullLength;
 }
 
 class PdfMarkData {
@@ -2236,6 +2299,7 @@ class SelectionOut {
   final bool hasEmbed;
   final bool hasInk;
   final Stretch? stretch;
+  final int? paperColor;
 
   const SelectionOut({
     required this.outline,
@@ -2250,6 +2314,7 @@ class SelectionOut {
     required this.hasEmbed,
     required this.hasInk,
     this.stretch,
+    this.paperColor,
   });
 
   @override
@@ -2265,7 +2330,8 @@ class SelectionOut {
       moved.hashCode ^
       hasEmbed.hashCode ^
       hasInk.hashCode ^
-      stretch.hashCode;
+      stretch.hashCode ^
+      paperColor.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2283,7 +2349,8 @@ class SelectionOut {
           moved == other.moved &&
           hasEmbed == other.hasEmbed &&
           hasInk == other.hasInk &&
-          stretch == other.stretch;
+          stretch == other.stretch &&
+          paperColor == other.paperColor;
 }
 
 enum ShapeKind { line, arrow, rectangle, ellipse }
@@ -2325,6 +2392,7 @@ class TextEmbed {
   final int color;
   final double size;
   final double wrap;
+  final int? background;
   final int stamp;
 
   const TextEmbed({
@@ -2332,6 +2400,7 @@ class TextEmbed {
     required this.color,
     required this.size,
     required this.wrap,
+    this.background,
     required this.stamp,
   });
 
@@ -2341,6 +2410,7 @@ class TextEmbed {
       color.hashCode ^
       size.hashCode ^
       wrap.hashCode ^
+      background.hashCode ^
       stamp.hashCode;
 
   @override
@@ -2352,6 +2422,7 @@ class TextEmbed {
           color == other.color &&
           size == other.size &&
           wrap == other.wrap &&
+          background == other.background &&
           stamp == other.stamp;
 }
 
@@ -2392,7 +2463,7 @@ class VelloDirectFrame {
           height == other.height;
 }
 
-enum VelloDirectStatus { ready, busy, lost, gone, stale, invalid }
+enum VelloDirectStatus { ready, busy, lost, gone, stale, invalid, full }
 
 class VelloDirectTarget {
   final PlatformInt64 id;
@@ -2504,8 +2575,65 @@ class VelloInkTile {
           runs == other.runs;
 }
 
+class VelloPage {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+
+  const VelloPage({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+  });
+
+  @override
+  int get hashCode =>
+      left.hashCode ^ top.hashCode ^ right.hashCode ^ bottom.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloPage &&
+          runtimeType == other.runtimeType &&
+          left == other.left &&
+          top == other.top &&
+          right == other.right &&
+          bottom == other.bottom;
+}
+
+class VelloPicture {
+  final int width;
+  final int height;
+  final List<VelloPage> pages;
+  final List<VelloPlacement> placements;
+
+  const VelloPicture({
+    required this.width,
+    required this.height,
+    required this.pages,
+    required this.placements,
+  });
+
+  @override
+  int get hashCode =>
+      width.hashCode ^ height.hashCode ^ pages.hashCode ^ placements.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VelloPicture &&
+          runtimeType == other.runtimeType &&
+          width == other.width &&
+          height == other.height &&
+          pages == other.pages &&
+          placements == other.placements;
+}
+
 class VelloPlacement {
   final BigInt tile;
+  final int? page;
   final double scale;
   final double angle;
   final double dx;
@@ -2513,6 +2641,7 @@ class VelloPlacement {
 
   const VelloPlacement({
     required this.tile,
+    this.page,
     required this.scale,
     required this.angle,
     required this.dx,
@@ -2522,6 +2651,7 @@ class VelloPlacement {
   @override
   int get hashCode =>
       tile.hashCode ^
+      page.hashCode ^
       scale.hashCode ^
       angle.hashCode ^
       dx.hashCode ^
@@ -2533,6 +2663,7 @@ class VelloPlacement {
       other is VelloPlacement &&
           runtimeType == other.runtimeType &&
           tile == other.tile &&
+          page == other.page &&
           scale == other.scale &&
           angle == other.angle &&
           dx == other.dx &&

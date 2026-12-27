@@ -59,6 +59,10 @@ abstract interface class ScreenFramePresenter {
 
   FrameOut? get screenFrame;
 
+  bool settled(FrameOut frame);
+
+  List<Object?> get ownInputs;
+
   void invalidateScreen();
 }
 

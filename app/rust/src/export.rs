@@ -169,6 +169,7 @@ impl From<canvas_export::ExportPage> for ExportPage {
 pub struct _ExportEmbed {
     pub asset_id: u32,
     pub pdf: Option<u32>,
+    pub pdf_window_height: Option<f64>,
     pub text: Option<TextEmbed>,
     pub page_width: f64,
     pub left: f64,
@@ -178,6 +179,7 @@ pub struct _ExportEmbed {
     pub sheet: Option<u32>,
     pub overflow: bool,
     pub damaged: bool,
+    pub ink_from: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]

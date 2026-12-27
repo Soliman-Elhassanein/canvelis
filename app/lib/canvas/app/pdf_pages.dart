@@ -22,7 +22,7 @@ class PdfNeedsPassword implements Exception {
   const PdfNeedsPassword();
 }
 
-typedef PdfContents = ({PdfBook book, List<PdfPageSize> sizes});
+typedef PdfContents = ({PdfBook book, List<PdfPageSize> sizes, bool readOnly});
 
 class PdfMissing implements Exception {
   const PdfMissing();

@@ -57,7 +57,6 @@ class _PdfRowMenuState extends State<PdfRowMenu> {
       onClose: _closed,
       builder: (context, menu, _) => widget.button(_toggle, open: menu.isOpen),
       overlayBuilder: (context, info) {
-        final t = BrandTokens.of(context);
         return CustomSingleChildLayout(
           delegate: _RowPlace(info.anchorRect, _beside),
           child: TapRegion(
@@ -65,12 +64,8 @@ class _PdfRowMenuState extends State<PdfRowMenu> {
             onTapOutside: (_) => _menu.close(),
             child: TapRegion(
               groupId: pinnedEmbedGroup,
-              child: Material(
+              child: PopoverCard(
                 key: const ValueKey('pdf-row-menu'),
-                color: t.surface,
-                surfaceTintColor: Colors.transparent,
-                elevation: 6,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
                 child: Padding(
                   padding: const EdgeInsets.all(4),
                   child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: widget.choices(_menu.close)),

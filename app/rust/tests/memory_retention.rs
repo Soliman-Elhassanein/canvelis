@@ -11,17 +11,17 @@ static SERIAL: Mutex<()> = Mutex::new(());
 fn new_canvas_clears_cached_mesh_bytes() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     new_canvas();
-    let _ = frame(1200.0, 800.0, 8333);
+    let _ = frame(1200.0, 800.0, 8333, None);
     set_tool(Tool::Draw);
     pointer_down(1, 200.0, 200.0, None, 10_000);
     pointer_move(1, 280.0, 240.0, None, 14_000);
     pointer_up(1, 18_000);
-    let _ = frame(1200.0, 800.0, 8333);
+    let _ = frame(1200.0, 800.0, 8333, None);
     let loaded = debug_session_stats();
     assert!(loaded.mesh_tile_bytes > 0 || loaded.mesh_shared_bytes > 0);
 
     new_canvas();
-    let _ = frame(1200.0, 800.0, 8333);
+    let _ = frame(1200.0, 800.0, 8333, None);
     let closed = debug_session_stats();
     assert_eq!(closed.tile_count, 0);
     assert_eq!(closed.stroke_count, 0);
@@ -33,7 +33,7 @@ fn new_canvas_clears_cached_mesh_bytes() {
 fn balanced_same_block_draw_undo_redo_reuses_tile_without_vacant_growth() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     new_canvas();
-    let _ = frame(1200.0, 800.0, 8333);
+    let _ = frame(1200.0, 800.0, 8333, None);
     set_tool(Tool::Draw);
 
     for cycle in 0..30u64 {

@@ -1,7 +1,14 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../canvas/adapters/web_page.dart';
+import '../canvas/adapters/web_blocking.dart';
+import '../canvas/adapters/web_pages.dart';
+import '../embeds/sign_in_page.dart';
+import '../embeds/web_address_field.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
 import '../theme/app_scale.dart';
@@ -13,6 +20,7 @@ import '../updates/update_platform.dart';
 import '../updates/update_service.dart';
 import '../updates/update_source.dart' show isTestUpdateSource;
 import 'first_run.dart';
+import 'instant_dropdown.dart';
 
 Future<void> showSettingsSheet({
   required BuildContext context,
@@ -20,11 +28,13 @@ Future<void> showSettingsSheet({
   required double viewportWidth,
   required Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged,
   required Future<String?> Function() onPickFolder,
+  WebPage Function(String) openWebsite = openWebPage,
   AppUpdates? updates,
 }) {
   Widget buildBody(BuildContext context) => SettingsSheetContent(
     initialSettings: initialSettings,
     updates: updates,
+    openWebsite: openWebsite,
     viewportWidth: viewportWidth,
     onSettingsChanged: onSettingsChanged,
     onPickFolder: onPickFolder,
@@ -56,8 +66,9 @@ Future<void> showSettingsSheet({
 
 enum SettingsSection {
   general('General', 'Canvas folder, theme, app size', Icons.settings_outlined),
-  drawing('Drawing', 'Tool position, palm rejection, finger to pan', Icons.edit_outlined),
+  drawing('Drawing', 'Tool position, palm rejection, one finger', Icons.edit_outlined),
   keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
+  websites('Websites', 'Sign in', Icons.language),
   about('About', 'Version, updates', Icons.info_outline);
 
   const SettingsSection(this.label, this.summary, this.icon);
@@ -71,6 +82,7 @@ class SettingsSheetContent extends StatefulWidget {
     super.key,
     required this.initialSettings,
     this.updates,
+    this.openWebsite = openWebPage,
     required this.viewportWidth,
     required this.onSettingsChanged,
     required this.onPickFolder,
@@ -78,6 +90,7 @@ class SettingsSheetContent extends StatefulWidget {
   });
 
   final DeviceSettings initialSettings;
+  final WebPage Function(String) openWebsite;
   final AppUpdates? updates;
   final double viewportWidth;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
@@ -195,6 +208,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: _keyboard(t)),
               ),
             ],
+            SettingsSection.websites => _websites(t),
             SettingsSection.about => _about(t),
           },
         ],
@@ -216,7 +230,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 if (phone && section != null)
                   IconButton(
                     tooltip: 'Back',
-                    style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
                     onPressed: () => setState(() => _section = null),
                     icon: Icon(Icons.arrow_back, color: t.ink, semanticLabel: 'Back to Settings'),
                   ),
@@ -227,10 +240,6 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 if (!phone || section == null)
                   IconButton(
                     tooltip: 'Close',
-                    style: IconButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      minimumSize: const Size(48, 48),
-                    ),
                     onPressed: widget.onClose,
                     icon: Icon(Icons.close, color: t.ink, semanticLabel: 'Close settings'),
                   ),
@@ -250,6 +259,59 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         ],
       ),
     );
+  }
+
+  final _address = GlobalKey<WebAddressFieldState>();
+
+  List<Widget> _websites(BrandTokens t) {
+    final note = TextStyle(fontSize: 13, height: 1.4, color: t.graphite);
+    return [
+      if (includesBlocking && supportsBlocking) ...[
+        ListenableBuilder(
+          listenable: webBlocking,
+          builder: (context, _) => Column(children: [
+            for (final (bit, title) in const [(1, 'Block ads'), (2, 'Block known third-party trackers'), (4, 'Hide YouTube Shorts')])
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(title, style: TextStyle(fontSize: 15, color: t.ink)),
+                value: webBlocking.selected(bit),
+                onChanged: (_) => webBlocking.toggle(bit),
+              ),
+          ]),
+        ),
+        Text('Use the shield in the address bar to turn these off for one website.', style: note),
+        const Divider(height: 40),
+      ],
+      Text('Sign in to a website', style: _heading(t)),
+      const SizedBox(height: 4),
+      Text('Sign in here once. The website is then signed in on all your canvases.', style: note),
+      const SizedBox(height: 12),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: WebAddressField(
+          key: _address,
+          autofocus: false,
+          decoration: const InputDecoration(hintText: 'Website address'),
+          onAddress: (address) {
+            FocusScope.of(context).unfocus();
+            Navigator.of(context).push(MaterialPageRoute<void>(
+              fullscreenDialog: true,
+              builder: (_) => SignInPage(address: address, start: widget.openWebsite),
+            ));
+          },
+        )),
+        const SizedBox(width: 8),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(84, 48)),
+          onPressed: () => _address.currentState!.submit(),
+          child: const Text('Open'),
+        ),
+      ]),
+      const SizedBox(height: 12),
+      Text([
+        if (defaultTargetPlatform != TargetPlatform.windows) 'Passkeys don’t work here, so choose a password or a code.',
+        'Some websites don’t allow signing in inside another app.',
+      ].join(' '), style: note),
+    ];
   }
 
   TextStyle _heading(BrandTokens t) => TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink);
@@ -416,25 +478,26 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   }
 
   List<Widget> _drawing(BrandTokens t) {
-    final heading = _heading(t);
-    final activePosition = _settings.effectiveDefaultPosition(widget.viewportWidth);
     return [
-      Text('Default tool position', style: heading),
-      const SizedBox(height: 8),
-      ToolPositionSelector(
-        selected: activePosition,
-        onSelected: (pos) => _save(_settings.copyWith(defaultToolPosition: pos)),
+      ChoiceDropdown<ToolPosition>(
+        title: 'Default tool position',
+        values: ToolPosition.values,
+        selected: _settings.effectiveDefaultPosition,
+        label: (position) => switch (position) {
+          ToolPosition.left => 'Left',
+          ToolPosition.right => 'Right',
+          ToolPosition.top => 'Top',
+          ToolPosition.bottom => 'Bottom',
+        },
+        onSelected: (position) => _save(_settings.copyWith(defaultToolPosition: position)),
       ),
-      const SizedBox(height: 24),
-      Text('Default PDF tool', style: heading),
-      Text('Used in every PDF without a tool of its own', style: TextStyle(fontSize: 13, color: t.graphite)),
-      const SizedBox(height: 8),
-      OptionRow<PdfTool>(
+      const SizedBox(height: 16),
+      ChoiceDropdown<PdfTool>(
+        title: 'Default PDF tool',
+        note: 'Used in every PDF without a tool of its own',
         values: PdfTool.values,
         selected: _settings.defaultPdfTool,
         label: (tool) => tool.label,
-        semanticsPrefix: 'Default PDF tool',
-        tooltipPrefix: 'Default PDF tool:',
         onSelected: (tool) => _save(_settings.copyWith(defaultPdfTool: tool)),
       ),
       const SizedBox(height: 20),
@@ -460,25 +523,9 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           ),
         ),
       ),
-      Semantics(
-        toggled: _settings.fingerToPan,
-        label: 'Finger to pan',
-        child: Tooltip(
-          message: 'Pan with one finger instead of drawing',
-          child: SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Finger to pan',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-            ),
-            subtitle: Text(
-              'Drag with one finger to move around the canvas',
-              style: TextStyle(fontSize: 13, color: t.graphite),
-            ),
-            value: _settings.fingerToPan,
-            onChanged: (value) => _save(_settings.copyWith(fingerToPan: value)),
-          ),
-        ),
+      OneFingerChoice(
+        selected: _settings.fingerToPan,
+        onSelected: (value) => _save(_settings.copyWith(fingerToPan: value)),
       ),
       Semantics(
         toggled: _settings.holdToStraighten,
@@ -497,6 +544,26 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
             ),
             value: _settings.holdToStraighten,
             onChanged: (value) => _save(_settings.copyWith(holdToStraighten: value)),
+          ),
+        ),
+      ),
+      Semantics(
+        toggled: _settings.holdToErase,
+        label: 'Hold still to erase',
+        child: Tooltip(
+          message: 'Hold the pen still before drawing to switch to the eraser',
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Hold still to erase',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+            ),
+            subtitle: Text(
+              'Hold the pen still, then move to erase. Lift to draw again.',
+              style: TextStyle(fontSize: 13, color: t.graphite),
+            ),
+            value: _settings.holdToErase,
+            onChanged: (value) => _save(_settings.copyWith(holdToErase: value)),
           ),
         ),
       ),
@@ -978,32 +1045,69 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   }
 }
 
-class ToolPositionSelector extends StatelessWidget {
-  const ToolPositionSelector({
+class OneFingerChoice extends StatelessWidget {
+  const OneFingerChoice({super.key, required this.selected, required this.onSelected});
+
+  final bool selected;
+  final ValueChanged<bool> onSelected;
+
+  @override
+  Widget build(BuildContext context) => ChoiceDropdown<bool>(
+    title: 'One finger',
+    note: 'Two fingers always move and zoom',
+    values: const [false, true],
+    selected: selected,
+    label: (pan) => pan ? 'Move the canvas' : 'Draw',
+    onSelected: onSelected,
+  );
+}
+
+class ChoiceDropdown<T> extends StatelessWidget {
+  const ChoiceDropdown({
     super.key,
+    required this.title,
+    this.note,
+    required this.values,
     required this.selected,
+    required this.label,
     required this.onSelected,
   });
 
-  final ToolPosition selected;
-  final ValueChanged<ToolPosition> onSelected;
-
-  static String labelFor(ToolPosition position) => switch (position) {
-    ToolPosition.left => 'Left',
-    ToolPosition.right => 'Right',
-    ToolPosition.top => 'Top',
-    ToolPosition.bottom => 'Bottom',
-  };
+  final String title;
+  final String? note;
+  final List<T> values;
+  final T selected;
+  final String Function(T) label;
+  final ValueChanged<T> onSelected;
 
   @override
-  Widget build(BuildContext context) => OptionRow<ToolPosition>(
-    values: ToolPosition.values,
-    selected: selected,
-    label: labelFor,
-    semanticsPrefix: 'Tool position',
-    tooltipPrefix: 'Place tools on',
-    onSelected: onSelected,
-  );
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: t.ink)),
+        if (note case final note?) Text(note, style: TextStyle(fontSize: 13, color: t.graphite)),
+      ],
+    );
+    Widget choice({bool isExpanded = false}) => Semantics(
+      label: title,
+      child: InstantDropdown<T>(
+        isExpanded: isExpanded,
+        value: selected,
+        items: [for (final value in values) DropdownMenuItem(value: value, child: Text(label(value)))],
+        onChanged: (value) => onSelected(value as T),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth < MediaQuery.textScalerOf(context).scale(300)
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [heading, const SizedBox(height: 8), choice(isExpanded: true)],
+            )
+          : Row(children: [Expanded(child: heading), const SizedBox(width: 12), choice()]),
+    );
+  }
 }
 
 class OptionRow<T> extends StatelessWidget {

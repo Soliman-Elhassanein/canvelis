@@ -27,7 +27,9 @@ sealed class PdfMark {
   final String id;
   final int color;
 
-  bool get ours => id.startsWith(_ownStart);
+  static bool owns(String id) => id.startsWith(_ownStart);
+
+  bool get ours => owns(id);
 
   PdfPart boundsOn(PdfPageSize page);
 }

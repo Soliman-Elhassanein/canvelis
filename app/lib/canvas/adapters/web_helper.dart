@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'local_store_io.dart';
 import 'web_page.dart';
+import 'web_blocking.dart';
 
 typedef WebEvent = Map<String, Object?>;
 
@@ -13,7 +14,13 @@ class WebHelper {
       : _program = program ?? '${File(Platform.resolvedExecutable).parent.path}/web/canvelis_web',
         _profile = profile ?? '${dataDirectory()}/web';
 
-  static final shared = WebHelper();
+  static final shared = WebHelper().._followSettings();
+
+  void _followSettings() {
+    if (includesBlocking && supportsBlocking) {
+      webBlocking.addListener(() => tell(0, 'blocking', webBlocking.configuration));
+    }
+  }
 
   static const _startTries = 6;
   static const _tryAgainAfter = Duration(seconds: 1);
@@ -24,6 +31,8 @@ class WebHelper {
   Future<void> _turn = Future.value();
   Process? _process;
   int _lastId = 0;
+
+  Future<void> get idle => _turn;
 
   Future<void> _inTurn(Future<void> Function() work) => _turn = _turn.then((_) => work()).catchError((Object error) {
     log('Talking to the web helper failed', error: error);
@@ -36,7 +45,7 @@ class WebHelper {
       if (!_pages.containsKey(id)) return;
       if (_process == null) {
         if (await _start() case final trouble?) {
-          _pages[id]?.call({'event': 'broken', 'trouble': trouble});
+          _pages.remove(id)?.call({'event': 'broken', 'trouble': trouble});
           return;
         }
       }
@@ -44,6 +53,8 @@ class WebHelper {
     }));
     return id;
   }
+
+  void attach(int id, void Function(WebEvent event) hear) => _pages[id] = hear;
 
   void tell(int id, String what, [Map<String, Object?> values = const {}]) =>
       unawaited(_inTurn(() async => _write(id, what, values)));
@@ -80,25 +91,43 @@ class WebHelper {
     process.stdin.done.ignore();
     process.stderr.drain<void>().ignore();
     process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-      final event = jsonDecode(line) as WebEvent;
+      final Object? event;
+      try {
+        event = jsonDecode(line);
+      } on FormatException {
+        return;
+      }
+      if (event is! WebEvent) return;
       switch (event['event']) {
         case 'ready':
           ready.complete(null);
         case 'unsafe':
           ready.complete(WebTrouble.unsafe);
         default:
-          _pages[event['id']]?.call(event);
+          final hear = _pages[event['id']];
+          if (hear == null && event['event'] == 'popup') {
+            close(event['child'] as int);
+          } else {
+            hear?.call(event);
+          }
       }
     }, onDone: () {
       if (!ready.isCompleted) ready.complete(WebTrouble.cannotStart);
       if (_process != process) return;
       _process = null;
-      for (final hear in _pages.values.toList()) {
+      final listeners = _pages.values.toList();
+      _pages.clear();
+      for (final hear in listeners) {
         hear({'event': 'broken', 'trouble': WebTrouble.crashed});
       }
     });
     final trouble = await ready.future;
-    if (trouble == null) _process = process;
+    if (trouble == null) {
+      _process = process;
+      if (includesBlocking && supportsBlocking && webBlocking.enabled) {
+        _write(0, 'blocking', webBlocking.configuration);
+      }
+    }
     return trouble;
   }
 

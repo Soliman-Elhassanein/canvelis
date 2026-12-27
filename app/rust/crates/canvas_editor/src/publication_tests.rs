@@ -4,7 +4,6 @@ use canvas_model::asset::{sha256, ImageMime};
 use canvas_model::embed::{EmbedPlace, FloatingState};
 
 use crate::embeds::images::{AddAt, IntakeItem};
-use crate::navigation::MinimapSnapshot;
 use crate::{Session, Tool};
 
 const W: f64 = 1280.0;
@@ -61,7 +60,7 @@ fn reads_and_view_changes_keep_the_snapshot() {
     s.home();
     s.fit_all();
     s.set_viewport(900.0, 700.0);
-    let _: MinimapSnapshot = s.minimap_snapshot(1.5);
+    let _ = s.minimap_update(1.5, 0);
     s.minimap_begin_navigation(1.5);
     s.minimap_jump_normalized(0.2, 0.7);
     s.minimap_end_navigation();

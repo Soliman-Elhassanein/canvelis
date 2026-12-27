@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../../settings.dart' show PaperPalette;
 import '../../src/rust/api.dart' as core;
 import '../../src/rust/scene.dart' show InfinitePatternFrame;
 
@@ -10,17 +11,6 @@ ui.Color pageEdgeColor({required bool darkPaper}) =>
     darkPaper ? const ui.Color(0xFF3A4150) : const ui.Color(0xFFD5DAE2);
 
 bool isDarkPaper(int argb) => ui.Color(argb).computeLuminance() < 0.35;
-
-String paperPatternLabel(core.PaperPattern pattern) => switch (pattern) {
-  core.PaperPattern.blank => 'Blank',
-  core.PaperPattern.lined => 'Lined',
-  core.PaperPattern.grid => 'Grid',
-  core.PaperPattern.dotted => 'Dotted',
-  core.PaperPattern.cornell => 'Cornell',
-  core.PaperPattern.music => 'Music',
-  core.PaperPattern.customPattern => 'Custom',
-  core.PaperPattern.customImage => 'Image',
-};
 
 ui.Color _fadeColor(ui.Color color, double scaleAlpha) {
   final a = (color.a * scaleAlpha).clamp(0.0, 1.0);
@@ -175,7 +165,7 @@ void paintPagePaper(
         }
       }
     case core.PaperPattern.customPattern:
-      final spacingMm = spec.spacingMm.clamp(3.0, 25.0);
+      final spacingMm = spec.spacingMm.clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm);
       final stepPx = spacingMm * pxPerMm;
       final ruleColor = ui.Color(spec.lineColor);
       switch (spec.basePattern) {
@@ -207,7 +197,7 @@ void paintPagePaper(
           _drawGridRules(canvas, pageRect, visible, stepPx: stepPx, color: ruleColor);
       }
       if (spec.marginEnabled) {
-        final marginPx = spec.marginMm.clamp(10.0, 60.0) * pxPerMm;
+        final marginPx = spec.marginMm.clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm) * pxPerMm;
         final marginX = pageRect.left + marginPx;
         if (marginX < pageRect.right) {
           final vis = _stepVisibility(stepPx);

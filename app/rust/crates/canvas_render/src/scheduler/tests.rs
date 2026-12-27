@@ -511,3 +511,29 @@ fn too_many_added_strokes_and_changed_strokes_start_a_new_base() {
     frame(&scene, &mut cache, &camera, 1000.0, 800.0, &mut output);
     assert!(output[0].base != many && output[0].added.is_none());
 }
+
+#[test]
+fn highlights_moved_or_inserted_below_other_ink_are_never_added_pieces() {
+    use canvas_model::order::OrderKey;
+    use canvas_model::scene::Change;
+    use canvas_model::stroke::{BrushKind, StrokeStyle};
+
+    let mut scene = Scene::default();
+    let mut cache = TileCache::default();
+    let mut output = Vec::new();
+    let camera = Camera::default();
+    let highlight = line(CanvasPos::default(), 30.0, 6.0).styled(StrokeStyle { kind: BrushKind::Highlight, color: 0xffffff00 });
+    scene.add(highlight);
+    scene.start_fresh_tile();
+    scene.add(line(CanvasPos::default(), 40.0, 3.0));
+    scene.settle_order().unwrap();
+    frame(&scene, &mut cache, &camera, 1000.0, 800.0, &mut output);
+    let inserted = vec![scene.tiles()[0].strokes[0].clone()];
+    scene.apply(&Change::Splice { tile: 0, index: 1, removed: vec![], inserted }, true);
+    frame(&scene, &mut cache, &camera, 1000.0, 800.0, &mut output);
+    assert!(output[0].added_after.is_none() && output[0].added.is_none());
+    scene.move_ink(&[(OrderKey::from_bytes(&[0x90]).unwrap(), vec![(0, 1)])]);
+    frame(&scene, &mut cache, &camera, 1000.0, 800.0, &mut output);
+    assert_eq!(output.len(), 3);
+    assert!(output.iter().all(|t| t.added_after.is_none() && t.added.is_none()));
+}

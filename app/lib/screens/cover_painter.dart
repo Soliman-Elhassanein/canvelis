@@ -10,14 +10,12 @@ class BuiltInCoverMeta {
     required this.name,
     required this.primary,
     required this.accent,
-    required this.darkText,
   });
 
   final int id;
   final String name;
   final ui.Color primary;
   final ui.Color accent;
-  final bool darkText;
 }
 
 const List<BuiltInCoverMeta> builtInCovers = [
@@ -26,49 +24,42 @@ const List<BuiltInCoverMeta> builtInCovers = [
     name: 'Canvas Linen',
     primary: ui.Color(0xFFEDE8DF),
     accent: ui.Color(0xFFC5B9A5),
-    darkText: true,
   ),
   BuiltInCoverMeta(
     id: 1,
     name: 'Midnight Cloth',
     primary: ui.Color(0xFF1F2A44),
     accent: ui.Color(0xFF3E5689),
-    darkText: false,
   ),
   BuiltInCoverMeta(
     id: 2,
     name: 'Sage Kraft',
     primary: ui.Color(0xFF5B7364),
     accent: ui.Color(0xFF3E5346),
-    darkText: false,
   ),
   BuiltInCoverMeta(
     id: 3,
     name: 'Terracotta Folio',
     primary: ui.Color(0xFFB55D47),
     accent: ui.Color(0xFF8C3E2B),
-    darkText: false,
   ),
   BuiltInCoverMeta(
     id: 4,
     name: 'Sky Blueprint',
     primary: ui.Color(0xFF2E5C9A),
     accent: ui.Color(0xFF93C5FD),
-    darkText: false,
   ),
   BuiltInCoverMeta(
     id: 5,
     name: 'Charcoal Grid',
     primary: ui.Color(0xFF282C34),
     accent: ui.Color(0xFF475569),
-    darkText: false,
   ),
   BuiltInCoverMeta(
     id: 6,
     name: 'Sandstone Minimal',
     primary: ui.Color(0xFFE7D8C3),
     accent: ui.Color(0xFF9C7A54),
-    darkText: true,
   ),
 ];
 

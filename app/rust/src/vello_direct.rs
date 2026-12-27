@@ -1,4 +1,4 @@
-use crate::api::{VelloDirectFrame, VelloDirectStatus, VelloDirectTarget, VelloInkTile, VelloPlacement};
+use crate::api::{VelloDirectFrame, VelloDirectStatus, VelloDirectTarget, VelloInkTile, VelloPicture};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::api::VelloTint;
 
@@ -13,6 +13,7 @@ fn status(refusal: Refusal) -> VelloDirectStatus {
         Refusal::Gone => VelloDirectStatus::Gone,
         Refusal::Stale => VelloDirectStatus::Stale,
         Refusal::Invalid => VelloDirectStatus::Invalid,
+        Refusal::Full => VelloDirectStatus::Full,
     }
 }
 
@@ -37,8 +38,9 @@ pub(crate) fn close(target: i64) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn render(target: i64, generation: i64, width: u32, height: u32, changed: Vec<VelloInkTile>,
-    keep: Vec<u64>, placements: Vec<VelloPlacement>) -> VelloDirectFrame {
+pub(crate) fn render(target: i64, generation: i64, changed: Vec<VelloInkTile>, keep: Vec<u64>, picture: VelloPicture)
+    -> VelloDirectFrame {
+    let VelloPicture { width, height, pages, placements } = picture;
     let refused = |refusal| VelloDirectFrame { status: status(refusal), slot: 0, generation, width, height };
     if generation <= 0 {
         return refused(Refusal::Invalid);
@@ -60,9 +62,10 @@ pub(crate) fn render(target: i64, generation: i64, width: u32, height: u32, chan
         }).collect(),
     }).collect();
     let placements: Vec<direct::Placement> = placements.iter()
-        .map(|p| direct::Placement { tile: p.tile, scale: p.scale, angle: p.angle, dx: p.dx, dy: p.dy })
+        .map(|p| direct::Placement { tile: p.tile, scale: p.scale, angle: p.angle, dx: p.dx, dy: p.dy, page: p.page })
         .collect();
-    match direct::render_owned(target as u64, generation as u64, width, height, changed, keep, placements) {
+    let pages = pages.iter().map(|page| [page.left, page.top, page.right, page.bottom]).collect();
+    match direct::render_owned(target as u64, generation as u64, (width, height), changed, keep, pages, placements) {
         Ok(done) => VelloDirectFrame {
             status: VelloDirectStatus::Ready, slot: done.slot, generation, width: done.width, height: done.height,
         },
@@ -87,8 +90,8 @@ pub(crate) fn open() -> Result<VelloDirectTarget, String> {
 pub(crate) fn close(_: i64) {}
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn render(_: i64, generation: i64, width: u32, height: u32, _: Vec<VelloInkTile>, _: Vec<u64>,
-    _: Vec<VelloPlacement>) -> VelloDirectFrame {
+pub(crate) fn render(_: i64, generation: i64, _: Vec<VelloInkTile>, _: Vec<u64>, picture: VelloPicture) -> VelloDirectFrame {
+    let VelloPicture { width, height, .. } = picture;
     VelloDirectFrame { status: VelloDirectStatus::Lost, slot: 0, generation, width, height }
 }
 

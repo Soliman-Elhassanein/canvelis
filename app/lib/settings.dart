@@ -254,8 +254,12 @@ enum PageSizePreset {
   required double customHeightMm,
 }) {
   if (preset == PageSizePreset.custom) {
-    final w = customWidthMm.isFinite ? customWidthMm.clamp(50.0, 2000.0) : 210.0;
-    final h = customHeightMm.isFinite ? customHeightMm.clamp(50.0, 2000.0) : 297.0;
+    final w = customWidthMm.isFinite
+        ? customWidthMm.clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm)
+        : 210.0;
+    final h = customHeightMm.isFinite
+        ? customHeightMm.clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm)
+        : 297.0;
     return (w, h);
   }
   return landscape ? (preset.longMm, preset.shortMm) : (preset.shortMm, preset.longMm);
@@ -278,6 +282,12 @@ String describePageDimensions(double widthMm, double heightMm) {
 
 abstract final class PaperPalette {
   static const darkCharcoal = 0xFF23262E;
+  static const minPageMm = 50.0;
+  static const maxPageMm = 2000.0;
+  static const minSpacingMm = 3.0;
+  static const maxSpacingMm = 25.0;
+  static const minMarginMm = 10.0;
+  static const maxMarginMm = 60.0;
 
   static const List<(String, int)> colors = [
     ('White', 0xFFFFFFFF),
@@ -313,6 +323,17 @@ abstract final class PaperPalette {
     showTitle: false,
   );
 }
+
+String paperPatternLabel(core.PaperPattern pattern) => switch (pattern) {
+  core.PaperPattern.blank => 'Blank',
+  core.PaperPattern.lined => 'Lined',
+  core.PaperPattern.grid => 'Grid',
+  core.PaperPattern.dotted => 'Dotted',
+  core.PaperPattern.cornell => 'Cornell',
+  core.PaperPattern.music => 'Music',
+  core.PaperPattern.customPattern => 'Custom',
+  core.PaperPattern.customImage => 'Image',
+};
 
 class CanvasSetupDefaults {
   const CanvasSetupDefaults({
@@ -388,9 +409,9 @@ class CanvasSetupDefaults {
     pattern: paperPattern == core.PaperPattern.customImage ? core.PaperPattern.blank : paperPattern,
     paperColor: paperColor,
     basePattern: customBasePattern,
-    spacingMm: customSpacingMm.clamp(3.0, 25.0),
+    spacingMm: customSpacingMm.clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm),
     marginEnabled: customMarginEnabled,
-    marginMm: customMarginMm.clamp(10.0, 60.0),
+    marginMm: customMarginMm.clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm),
     lineColor: customLineColor,
     imageCoverFit: false,
   );
@@ -421,16 +442,9 @@ class CanvasSetupDefaults {
   }
 
   String shortSummary() {
-    final patternName = switch (paperPattern) {
-      core.PaperPattern.blank => 'Blank',
-      core.PaperPattern.lined => 'Lined',
-      core.PaperPattern.grid => 'Grid',
-      core.PaperPattern.dotted => 'Dotted',
-      core.PaperPattern.cornell => 'Cornell',
-      core.PaperPattern.music => 'Music',
-      core.PaperPattern.customPattern => 'Custom',
-      core.PaperPattern.customImage => 'Blank',
-    };
+    final patternName = paperPatternLabel(
+      paperPattern == core.PaperPattern.customImage ? core.PaperPattern.blank : paperPattern,
+    );
     if (spaceKind == core.SpaceKind.infinite) {
       return 'Infinite · $patternName';
     }
@@ -467,8 +481,12 @@ class CanvasSetupDefaults {
     final pagePreset = PageSizePreset.values.asNameMap()[raw['pagePreset']] ?? PageSizePreset.a4;
     final rawW = raw['customWidthMm'];
     final rawH = raw['customHeightMm'];
-    final customWidthMm = rawW is num && rawW.isFinite ? rawW.toDouble().clamp(50.0, 2000.0) : 210.0;
-    final customHeightMm = rawH is num && rawH.isFinite ? rawH.toDouble().clamp(50.0, 2000.0) : 297.0;
+    final customWidthMm = rawW is num && rawW.isFinite
+        ? rawW.toDouble().clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm)
+        : 210.0;
+    final customHeightMm = rawH is num && rawH.isFinite
+        ? rawH.toDouble().clamp(PaperPalette.minPageMm, PaperPalette.maxPageMm)
+        : 297.0;
     final landscape = raw['landscape'] is bool ? raw['landscape'] as bool : false;
     var paperPattern =
         core.PaperPattern.values.asNameMap()[raw['paperPattern']] ?? core.PaperPattern.blank;
@@ -487,13 +505,15 @@ class CanvasSetupDefaults {
       basePattern = core.PaperPattern.grid;
     }
     final rawSpacing = raw['customSpacingMm'];
-    final customSpacingMm =
-        rawSpacing is num && rawSpacing.isFinite ? rawSpacing.toDouble().clamp(3.0, 25.0) : 8.0;
+    final customSpacingMm = rawSpacing is num && rawSpacing.isFinite
+        ? rawSpacing.toDouble().clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm)
+        : 8.0;
     final customMarginEnabled =
         raw['customMarginEnabled'] is bool ? raw['customMarginEnabled'] as bool : false;
     final rawMargin = raw['customMarginMm'];
-    final customMarginMm =
-        rawMargin is num && rawMargin.isFinite ? rawMargin.toDouble().clamp(10.0, 60.0) : 25.0;
+    final customMarginMm = rawMargin is num && rawMargin.isFinite
+        ? rawMargin.toDouble().clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm)
+        : 25.0;
     final rawLine = raw['customLineColor'];
     final customLineColor = rawLine is int ? rawLine : 0xFFCBD5E1;
     final rawCover = raw['coverDesignId'];
@@ -568,20 +588,32 @@ String canvasIdToHex(List<int> bytes) {
   return out.toString();
 }
 
+enum PenKind {
+  fountain('Fountain'),
+  ballpoint('Ballpoint');
+
+  const PenKind(this.label);
+  final String label;
+}
+
 class DeviceSettings {
   const DeviceSettings({
     this.canvasFolder,
     this.defaultToolPosition,
     this.palmRejection = true,
-    this.fingerToPan = true,
+    this.fingerToPan = false,
     this.holdToStraighten = true,
+    this.holdToErase = true,
     this.penPopupShown = false,
     this.perCanvasPositions = const {},
     this.defaultPdfTool = PdfTool.select,
     this.pdfTools = const {},
     this.pdfHighlightColor,
-    this.penColor = DrawingPresets.darkInk,
-    this.penWidth = DrawingPresets.penWidth,
+    this.penKind = PenKind.fountain,
+    int? ballpointColor,
+    double? ballpointWidth,
+    int penColor = DrawingPresets.darkInk,
+    double penWidth = DrawingPresets.penWidth,
     this.highlighterColor = DrawingPresets.yellow,
     this.highlighterWidth = DrawingPresets.highlighterWidth,
     this.highlighterOverlap = HighlighterOverlap.blend,
@@ -612,20 +644,30 @@ class DeviceSettings {
     this.exportFormat,
     this.exportRange,
     this.exportDirectory,
-  });
+  }) : fountainColor = penColor,
+       fountainWidth = penWidth,
+       ballpointColor = ballpointColor ?? penColor,
+       ballpointWidth = ballpointWidth ?? penWidth;
 
   final String? canvasFolder;
   final ToolPosition? defaultToolPosition;
   final bool palmRejection;
   final bool fingerToPan;
   final bool holdToStraighten;
+  final bool holdToErase;
   final bool penPopupShown;
   final Map<String, ToolPosition> perCanvasPositions;
   final PdfTool defaultPdfTool;
   final Map<String, Map<int, PdfTool>> pdfTools;
   final int? pdfHighlightColor;
-  final int penColor;
-  final double penWidth;
+  final PenKind penKind;
+  final int fountainColor;
+  final double fountainWidth;
+  final int ballpointColor;
+  final double ballpointWidth;
+
+  int get penColor => penKind == PenKind.fountain ? fountainColor : ballpointColor;
+  double get penWidth => penKind == PenKind.fountain ? fountainWidth : ballpointWidth;
   final int highlighterColor;
   final double highlighterWidth;
   final HighlighterOverlap highlighterOverlap;
@@ -667,22 +709,20 @@ class DeviceSettings {
   final ExportRange? exportRange;
   final String? exportDirectory;
 
-  static ToolPosition defaultPositionForWidth(double width) => ToolPosition.bottom;
-
   DeviceSettings withRecent(RecentCanvas entry) => copyWith(recent: List.unmodifiable([
     entry,
     ...recent.where((r) => r.id != entry.id),
   ].take(RecentCanvas.maxEntries)));
 
-  ToolPosition effectiveDefaultPosition(double width) =>
-      defaultToolPosition ?? defaultPositionForWidth(width);
+  ToolPosition get effectiveDefaultPosition =>
+      defaultToolPosition ?? ToolPosition.bottom;
 
-  ToolPosition effectivePosition({required String? canvasIdHex, required double width}) {
+  ToolPosition effectivePosition({required String? canvasIdHex}) {
     if (canvasIdHex != null) {
       final override = perCanvasPositions[canvasIdHex];
       if (override != null) return override;
     }
-    return effectiveDefaultPosition(width);
+    return effectiveDefaultPosition;
   }
 
   DeviceSettings copyWith({
@@ -693,11 +733,15 @@ class DeviceSettings {
     bool? palmRejection,
     bool? fingerToPan,
     bool? holdToStraighten,
+    bool? holdToErase,
     bool? penPopupShown,
     Map<String, ToolPosition>? perCanvasPositions,
     PdfTool? defaultPdfTool,
     Map<String, Map<int, PdfTool>>? pdfTools,
     int? pdfHighlightColor,
+    int? ballpointColor,
+    double? ballpointWidth,
+    PenKind? penKind,
     int? penColor,
     double? penWidth,
     int? highlighterColor,
@@ -738,13 +782,17 @@ class DeviceSettings {
     palmRejection: palmRejection ?? this.palmRejection,
     fingerToPan: fingerToPan ?? this.fingerToPan,
     holdToStraighten: holdToStraighten ?? this.holdToStraighten,
+    holdToErase: holdToErase ?? this.holdToErase,
     penPopupShown: penPopupShown ?? this.penPopupShown,
     perCanvasPositions: perCanvasPositions ?? this.perCanvasPositions,
     defaultPdfTool: defaultPdfTool ?? this.defaultPdfTool,
     pdfTools: pdfTools ?? this.pdfTools,
     pdfHighlightColor: pdfHighlightColor ?? this.pdfHighlightColor,
-    penColor: penColor ?? this.penColor,
-    penWidth: penWidth ?? this.penWidth,
+    penKind: penKind ?? this.penKind,
+    penColor: penColor ?? fountainColor,
+    penWidth: penWidth ?? fountainWidth,
+    ballpointColor: ballpointColor ?? this.ballpointColor,
+    ballpointWidth: ballpointWidth ?? this.ballpointWidth,
     highlighterColor: highlighterColor ?? this.highlighterColor,
     highlighterWidth: highlighterWidth ?? this.highlighterWidth,
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
@@ -783,7 +831,9 @@ class DeviceSettings {
     'defaultToolPosition': defaultToolPosition?.name,
     'palmRejection': palmRejection,
     'fingerToPan': fingerToPan,
+    'oneFingerChoice': true,
     'holdToStraighten': holdToStraighten,
+    'holdToErase': holdToErase,
     'penPopupShown': penPopupShown,
     'perCanvasPositions': {
       for (final entry in perCanvasPositions.entries) entry.key: entry.value.name,
@@ -794,8 +844,11 @@ class DeviceSettings {
         canvas: {for (final MapEntry(key: id, value: tool) in tools.entries) '$id': tool.name},
     },
     'pdfHighlightColor': pdfHighlightColor,
-    'penColor': penColor,
-    'penWidth': penWidth,
+    'penKind': penKind.name,
+    'penColor': fountainColor,
+    'penWidth': fountainWidth,
+    'ballpointColor': ballpointColor,
+    'ballpointWidth': ballpointWidth,
     'highlighterColor': highlighterColor,
     'highlighterWidth': highlighterWidth,
     'highlighterOverlap': highlighterOverlap.name,
@@ -879,8 +932,9 @@ class DeviceSettings {
       canvasFolder: json['canvasFolder'] is String ? json['canvasFolder'] as String : null,
       defaultToolPosition: _parsePosition(json['defaultToolPosition']),
       palmRejection: json['palmRejection'] is bool ? json['palmRejection'] as bool : true,
-      fingerToPan: json['fingerToPan'] is bool ? json['fingerToPan'] as bool : true,
+      fingerToPan: json['fingerToPan'] == true && (json['oneFingerChoice'] == true || json['penPopupShown'] == true),
       holdToStraighten: json['holdToStraighten'] is bool ? json['holdToStraighten'] as bool : true,
+      holdToErase: json['holdToErase'] is bool ? json['holdToErase'] as bool : true,
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),
       defaultPdfTool: PdfTool.values.asNameMap()[json['defaultPdfTool']] ?? PdfTool.select,
@@ -890,6 +944,10 @@ class DeviceSettings {
             if (canvas is String && tools is Map) canvas: _parsePdfTools(tools),
       },
       pdfHighlightColor: BrushPresets._opaqueColor(pdfHighlightColor) ? pdfHighlightColor as int : null,
+      penKind: PenKind.values.asNameMap()[json['penKind']] ?? PenKind.fountain,
+      ballpointColor: json['ballpointColor'] == null ? null : DrawingPresets.pen.withPalette(penPalette)
+          .readColor(json['ballpointColor'], allowUnsaved: !legacyPalette && penPalette != null),
+      ballpointWidth: json['ballpointWidth'] == null ? null : DrawingPresets.pen.readWidth(json['ballpointWidth']),
       penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: !legacyPalette && penPalette != null),
       penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
       highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: !legacyPalette && highlighterPalette != null),
@@ -943,6 +1001,7 @@ class SettingsStore {
   CanvasHandle? _handle;
   bool _corruptOnLoad = false;
   Future<void> _saveChain = Future.value();
+  Future<void> get pendingSaves => _saveChain;
 
   String? get path => directory == null ? null : '$directory/settings.json';
   String? get _journalDirectory => directory == null ? null : '$directory/journal';

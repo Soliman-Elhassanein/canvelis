@@ -32,3 +32,22 @@ String webOrigin(String address) => switch (Uri.tryParse(address)) {
   final uri? when uri.isScheme('https') || uri.isScheme('http') => uri.origin,
   _ => '',
 };
+
+const _embedRefererHosts = {
+  'youtube.com',
+  'www.youtube.com',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+};
+
+const _appReferer = 'https://com.canvelis.canvelis/';
+
+String? webReferer(String address) {
+  final uri = Uri.tryParse(address);
+  if (uri == null || !uri.isScheme('https') || uri.port != 443 || uri.userInfo.isNotEmpty) return null;
+  if (!_embedRefererHosts.contains(uri.host)) return null;
+  final normalized = uri.normalizePath();
+  if (!normalized.path.startsWith('/embed/')) return null;
+  if (normalized.pathSegments.any((segment) => segment == '.' || segment == '..')) return null;
+  return _appReferer;
+}

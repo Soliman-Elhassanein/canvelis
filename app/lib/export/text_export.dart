@@ -113,7 +113,7 @@ Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines
         watch.reset();
       }
       final text = embed.text!;
-      final layout = TextBoxLayout(text.text, color: Color(text.color), size: text.size, width: embed.pageWidth);
+      final layout = TextBoxLayout.fromEmbed(text, embed.pageWidth);
       layouts.add(layout);
       final words = <TextWordOut>[];
       for (final block in layout.blocks) {

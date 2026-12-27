@@ -22,6 +22,7 @@ class CanvasPages {
 
   final _pull = PagePull();
   late final _paperImages = PaperImages(
+    memory: _host.images.memory,
     bytesOf: _host.engine.imageAssetBytes,
     coverId: () => _host.engine.canvasSpaceInfo().cover.imageAssetId,
     onLoaded: () => _host.frames.changed(FrameReason.paper),

@@ -1,3 +1,4 @@
+mod changed;
 mod scheduler;
 
 use canvas_model::coords::Camera;
@@ -8,6 +9,7 @@ use canvas_model::scene::{TileData, TileRevision};
 use canvas_model::stroke::{Point, StrokeStyle};
 use canvas_model::view::ViewState;
 
+pub use changed::ChangedArea;
 pub use scheduler::{Scheduler, TileCache};
 
 pub type TileId = u64;
@@ -96,6 +98,7 @@ pub struct ScenePlan<C> {
 
 pub struct RenderPlan<C> {
     pub scenes: Vec<ScenePlan<C>>,
+    pub changed: Option<ChangedArea>,
 }
 
 pub enum Floating<C> {

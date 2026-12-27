@@ -94,8 +94,8 @@ class CanvasController {
     _engine.setShapeExact(exact);
   }
 
-  void applyBrushes({required BrushStyle pen, required BrushStyle highlighter}) {
-    _engine.setPenStyle(pen);
+  void applyBrushes({bool ballpoint = false, required BrushStyle pen, required BrushStyle highlighter}) {
+    _engine.setPenStyle(pen, ballpoint: ballpoint);
     _engine.setHighlighterStyle(highlighter);
   }
 
@@ -161,6 +161,8 @@ class CanvasController {
     edited();
     return true;
   }
+
+  bool takeBackDot(double x, double y) => _editedIf(_engine.takeBackDot(x, y));
 
   bool redo() {
     if (!_engine.canRedo()) return false;
@@ -304,6 +306,8 @@ class CanvasController {
     return id;
   }
 
+  bool setTextBackground(int id, int? background) => _editedIf(_engine.setTextBackground(id, background));
+
   bool? changeText(int id, TextContent content, {required double width, required double height}) {
     final changed = _engine.changeText(id, content, width: width, height: height);
     if (changed ?? false) edited();
@@ -331,6 +335,7 @@ class CanvasController {
   }
 
   bool reorderImage(int id, ImageLayerStep step) => _editedIf(_engine.reorderEmbed(id, step));
+  bool reorderSelection(ImageLayerStep step) => _editedIf(_engine.reorderSelection(step));
 
   void appendPage() {
     _engine.jumpToPage(_engine.addPage(afterActive: false), 0);

@@ -322,14 +322,28 @@ abstract final class CanvelisTheme {
         decoration: BoxDecoration(color: t.ink, borderRadius: BorderRadius.circular(8)),
         textStyle: TextStyle(color: t.onInk, fontSize: 12, fontFamily: _instrumentSans),
       ),
-      snackBarTheme: SnackBarThemeData(
-        backgroundColor: t.ink,
-        contentTextStyle: TextStyle(color: t.onInk, fontFamily: _instrumentSans),
-        actionTextColor: t.onInk,
-        behavior: SnackBarBehavior.floating,
-      ),
       progressIndicatorTheme: ProgressIndicatorThemeData(color: t.ink),
       dividerTheme: DividerThemeData(color: t.line, space: 1, thickness: 1),
+    );
+  }
+}
+
+class PopoverCard extends StatelessWidget {
+  const PopoverCard({super.key, this.clipBehavior = Clip.none, required this.child});
+
+  final Clip clipBehavior;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Material(
+      color: t.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      clipBehavior: clipBehavior,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+      child: child,
     );
   }
 }

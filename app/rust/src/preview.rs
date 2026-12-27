@@ -22,6 +22,7 @@ pub struct _PreviewEmbed {
     pub image: Option<u32>,
     pub text: Option<TextEmbed>,
     pub page_width: f64,
+    pub ink_from: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]

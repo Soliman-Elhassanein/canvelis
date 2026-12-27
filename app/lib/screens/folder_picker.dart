@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../canvas_folder.dart';
-import 'canvases.dart';
+import '../library_paths.dart';
+import 'canvases/breadcrumbs.dart';
 import '../theme/brand.dart';
 
 Future<String?> showFolderPickerDialog({
@@ -64,13 +65,12 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
   bool get _isSameAsCurrentParent =>
       widget.isMove &&
       widget.currentParentPath != null &&
-      CanvasFolder.normalizeDir(_resolvePath(_browsingPath)) ==
-          CanvasFolder.normalizeDir(_resolvePath(widget.currentParentPath!));
+      LibraryPaths.equals(_resolvePath(_browsingPath), _resolvePath(widget.currentParentPath!));
 
   bool get _isInsideBlocked {
     final blocked = widget.blockedFolderPath;
     if (!widget.isMove || blocked == null) return false;
-    return CanvasFolder.isInsideOrSameDir(_resolvePath(blocked), _resolvePath(_browsingPath));
+    return LibraryPaths.isInsideOrSame(_resolvePath(blocked), _resolvePath(_browsingPath));
   }
 
   static String _resolvePath(String path) => CanvasFolder.resolveDir(path);
@@ -127,8 +127,6 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
     final confirmDisabled = _isSameAsCurrentParent || _isInsideBlocked;
 
     return AlertDialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       title: Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       content: ConstrainedBox(
@@ -171,7 +169,6 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           style: TextButton.styleFrom(
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(68, 48),
           ),
           child: const Text('Cancel'),
@@ -180,7 +177,6 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
           onPressed: confirmDisabled ? null : () => Navigator.of(context).pop(_browsingPath),
           style: FilledButton.styleFrom(
             backgroundColor: BrandTokens.of(context).ink,
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(96, 48),
           ),
           child: Text(widget.confirmLabel),

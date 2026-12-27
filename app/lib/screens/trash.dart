@@ -6,19 +6,22 @@ import '../canvas_folder.dart';
 import '../previews.dart';
 import '../settings.dart';
 import '../trash_store.dart';
-import 'canvases.dart';
+import 'canvas_toast.dart';
+import 'canvases/preview.dart';
 import '../theme/brand.dart';
 
 class TrashScreen extends StatefulWidget {
   const TrashScreen({
     super.key,
     required this.rootPath,
+    required this.toasts,
     required this.trashStore,
     this.previewCache,
     this.highlighterOverlap = HighlighterOverlap.blend,
   });
 
   final String rootPath;
+  final CanvasToasts toasts;
   final TrashStore trashStore;
   final PreviewCache? previewCache;
   final HighlighterOverlap highlighterOverlap;
@@ -30,6 +33,7 @@ class TrashScreen extends StatefulWidget {
 enum _RowTapChoice { restore, deleteForever }
 
 class _TrashScreenState extends State<TrashScreen> {
+  late final CanvasToasts _toasts;
   late final PreviewCache _previews = widget.previewCache ?? PreviewCache();
   List<TrashItem> _items = const [];
   final Map<String, PreviewResult> _previewById = {};
@@ -41,6 +45,7 @@ class _TrashScreenState extends State<TrashScreen> {
   @override
   void initState() {
     super.initState();
+    _toasts = widget.toasts;
     unawaited(_loadTrash(showSpinner: true));
   }
 
@@ -63,7 +68,7 @@ class _TrashScreenState extends State<TrashScreen> {
         _items = const [];
         _loading = false;
       });
-      _showMessage("Couldn't read Trash: $error");
+      _toasts.show("Couldn't read Trash: $error");
     }
   }
 
@@ -80,12 +85,6 @@ class _TrashScreenState extends State<TrashScreen> {
     }
   }
 
-  void _showMessage(String text) {
-    ScaffoldMessenger.maybeOf(context)
-      ?..removeCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
-  }
-
   Future<void> _restoreItem(TrashItem item) async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -93,16 +92,15 @@ class _TrashScreenState extends State<TrashScreen> {
       final res = await widget.trashStore.restore(widget.rootPath, item.id);
       _changed = true;
       _previewById.remove(item.id);
-      await _loadTrash();
-      if (!mounted) return;
+      if (mounted) await _loadTrash();
       final display = item.kind == TrashItemKind.canvas
           ? CanvasFolder.stripCanvasExtension(res.finalName)
           : res.finalName;
-      _showMessage(res.renamedOnCollision
+      _toasts.show(res.renamedOnCollision
           ? 'Restored "$display" to ${item.originalLocationLabel}.'
           : 'Restored "${item.displayName}".');
     } catch (error) {
-      if (mounted) _showMessage("Couldn't restore \"${item.displayName}\": $error");
+      _toasts.show("Couldn't restore \"${item.displayName}\": $error");
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -125,9 +123,9 @@ class _TrashScreenState extends State<TrashScreen> {
       await widget.trashStore.deletePermanently(widget.rootPath, item.id);
       _changed = true;
       _previewById.remove(item.id);
-      await _loadTrash();
+      if (mounted) await _loadTrash();
     } catch (error) {
-      if (mounted) _showMessage("Couldn't permanently delete \"${item.displayName}\": $error");
+      _toasts.show("Couldn't permanently delete \"${item.displayName}\": $error");
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -153,9 +151,9 @@ class _TrashScreenState extends State<TrashScreen> {
       await widget.trashStore.emptyTrash(widget.rootPath);
       _changed = true;
       _previewById.clear();
-      await _loadTrash();
+      if (mounted) await _loadTrash();
     } catch (error) {
-      if (mounted) _showMessage("Couldn't empty Trash: $error");
+      _toasts.show("Couldn't empty Trash: $error");
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -166,8 +164,6 @@ class _TrashScreenState extends State<TrashScreen> {
     final choice = await showDialog<_RowTapChoice>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: BrandTokens.of(ctx).surface,
-        surfaceTintColor: Colors.transparent,
         title: Text(item.displayName, maxLines: 2, overflow: TextOverflow.ellipsis),
         content: Text(
           switch (item.kind) {
@@ -180,7 +176,6 @@ class _TrashScreenState extends State<TrashScreen> {
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             style: TextButton.styleFrom(
-              visualDensity: VisualDensity.standard,
               minimumSize: const Size(64, 48),
             ),
             child: const Text('Cancel'),
@@ -189,7 +184,6 @@ class _TrashScreenState extends State<TrashScreen> {
             onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.deleteForever),
             style: TextButton.styleFrom(
               foregroundColor: BrandTokens.of(ctx).danger,
-              visualDensity: VisualDensity.standard,
               minimumSize: const Size(80, 48),
             ),
             child: const Text('Delete permanently'),
@@ -198,7 +192,6 @@ class _TrashScreenState extends State<TrashScreen> {
             onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.restore),
             style: FilledButton.styleFrom(
               backgroundColor: BrandTokens.of(ctx).ink,
-              visualDensity: VisualDensity.standard,
               minimumSize: const Size(80, 48),
             ),
             child: const Text('Restore'),
@@ -234,10 +227,6 @@ class _TrashScreenState extends State<TrashScreen> {
           scrolledUnderElevation: 1,
           leading: IconButton(
             tooltip: 'Back',
-            style: IconButton.styleFrom(
-              visualDensity: VisualDensity.standard,
-              minimumSize: const Size(48, 48),
-            ),
             icon: const Icon(Icons.arrow_back, semanticLabel: 'Back to canvases'),
             onPressed: () => Navigator.of(context).pop(_changed),
           ),
@@ -259,7 +248,6 @@ class _TrashScreenState extends State<TrashScreen> {
                             ? BrandTokens.of(context).line
                             : BrandTokens.of(context).danger,
                       ),
-                      visualDensity: VisualDensity.standard,
                       minimumSize: const Size(48, 48),
                     ),
                     icon: const Icon(Icons.delete_forever_outlined, size: 18),
@@ -276,10 +264,13 @@ class _TrashScreenState extends State<TrashScreen> {
             children: [
               Divider(height: 1, color: BrandTokens.of(context).line),
               Expanded(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 960),
-                    child: _buildBody(compact),
+                child: PageToastArea(
+                  toasts: _toasts,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 960),
+                      child: _buildBody(compact),
+                    ),
                   ),
                 ),
               ),
@@ -480,11 +471,6 @@ class _TrashRow extends StatelessWidget {
             if (compact)
               IconButton(
                 tooltip: 'Restore ${item.displayName}',
-                style: IconButton.styleFrom(
-                  foregroundColor: BrandTokens.of(context).ink,
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
-                ),
                 icon: Icon(Icons.restore, semanticLabel: 'Restore ${item.displayName}'),
                 onPressed: disabled ? null : onRestore,
               )
@@ -501,7 +487,6 @@ class _TrashRow extends StatelessWidget {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: BrandTokens.of(context).ink,
                         side: BorderSide(color: BrandTokens.of(context).line),
-                        visualDensity: VisualDensity.standard,
                         minimumSize: const Size(48, 48),
                       ),
                       icon: const Icon(Icons.restore, size: 18),
@@ -516,8 +501,6 @@ class _TrashRow extends StatelessWidget {
                 tooltip: 'Delete ${item.displayName} permanently',
                 style: IconButton.styleFrom(
                   foregroundColor: BrandTokens.of(context).danger,
-                  visualDensity: VisualDensity.standard,
-                  minimumSize: const Size(48, 48),
                 ),
                 icon: Icon(
                   Icons.delete_forever_outlined,
@@ -547,15 +530,12 @@ class _PermanentDeleteDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       title: Text(title),
       content: Text(body),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
           style: TextButton.styleFrom(
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(68, 48),
           ),
           child: const Text('Cancel'),
@@ -564,7 +544,6 @@ class _PermanentDeleteDialog extends StatelessWidget {
           onPressed: () => Navigator.of(context).pop(true),
           style: FilledButton.styleFrom(
             backgroundColor: BrandTokens.of(context).danger,
-            visualDensity: VisualDensity.standard,
             minimumSize: const Size(96, 48),
           ),
           child: Text(confirmLabel),

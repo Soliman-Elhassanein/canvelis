@@ -123,6 +123,17 @@ List<String> frameErrors(String file, String source) {
   ];
 }
 
+const _memory = 'canvas/render/picture_memory.dart';
+const _files = {'embeds/pdf_rasters.dart', 'embeds/open_pdf.dart', 'embeds/pdf_windows.dart', 'embeds/web_windows.dart', 'screens/paper_images.dart'};
+final _byteLimits = RegExp(r'\b\w*(bytes|budget|limit)\w*\s*(=|=>|:)[^;,]*?\b\d+\s*(<<\s*\d+|\*\s*1024\b)', caseSensitive: false);
+
+List<String> limitErrors(String file, String source) => [
+  if (file != _memory && (_files.contains(file) || file.startsWith('canvas/render/') || file.startsWith('canvas_screen/')))
+    for (final m in _byteLimits.allMatches(source))
+      "lib/$file:${'\n'.allMatches(source.substring(0, m.start)).length + 1}: '${m[0]}'; only PictureMemory limits kept "
+          'pictures. Ask it for room.',
+];
+
 bool _mayCallBridge(String file) =>
     file.startsWith('src/rust/') ||
     file.startsWith('export/') ||
@@ -171,7 +182,91 @@ Map<String, String> _libSources() => {
       file.path.substring('lib/'.length).replaceAll(r'\', '/'): file.readAsStringSync(),
 };
 
+final _dependency = RegExp(r'''^\s*(?:import|export)\s+([^;]+);''', multiLine: true);
+final _dartPath = RegExp(r'''['"]([^'"]+\.dart)['"]''');
+
+Iterable<String> _dependencies(String file, String source) sync* {
+  for (final directive in _dependency.allMatches(source)) {
+    for (final path in _dartPath.allMatches(directive[1]!)) {
+      final target = _resolve(file, path[1]!);
+      if (target != null) yield target;
+    }
+  }
+}
+
+Iterable<String> suiteImports(String file, String source) => [
+  for (final target in _dependencies(file, source))
+    if (target.endsWith('_test.dart') && (_under(target, 'test/') || _under(target, 'integration_test/')))
+      '$file imports or exports $target. Move shared helpers to a support file.',
+];
+
+List<String> dependencyCycles(Map<String, String> sources) {
+  final done = <String>{};
+  final path = <String>[];
+  final cycles = <String>[];
+  void visit(String file) {
+    if (done.contains(file) || file.startsWith('src/rust/')) return;
+    final start = path.indexOf(file);
+    if (start >= 0) {
+      cycles.add([...path.skip(start), file].join(' -> '));
+      return;
+    }
+    path.add(file);
+    for (final target in _dependencies(file, sources[file]!)) {
+      if (sources.containsKey(target)) visit(target);
+    }
+    path.removeLast();
+    done.add(file);
+  }
+  sources.keys.forEach(visit);
+  return cycles;
+}
+
 void main() {
+  test('handwritten libraries have no import or export cycles', () {
+    expect(dependencyCycles(_libSources()), isEmpty,
+        reason: 'Move shared code below its callers or keep a single owner for the state.');
+  });
+
+  test('cycles follow package imports and conditional exports but ignore parts and generated bindings', () {
+    expect(dependencyCycles({
+      'a.dart': "import 'package:canvelis/f/b.dart';",
+      'f/b.dart': "export '../c.dart' if (dart.library.io) '../a.dart';",
+      'c.dart': "part 'a.dart';",
+      'src/rust/api.dart': "import 'api.dart';",
+    }), ['a.dart -> f/b.dart -> a.dart']);
+  });
+
+  test('test suites never import or export another test entry point', () {
+    final errors = [
+      for (final root in ['test', 'integration_test'])
+        for (final file in Directory(root).listSync(recursive: true).whereType<File>())
+          if (file.path.endsWith('.dart'))
+            ...suiteImports(file.path.replaceAll(r'\', '/'), file.readAsStringSync()),
+    ];
+    expect(errors, isEmpty, reason: errors.join('\n'));
+  });
+
+  test('suite checks include conditional exports and ignore packages and parts', () {
+    const source = '''
+import 'package:flutter_test/flutter_test.dart';
+import '../other_test.dart' as other;
+export 'helpers.dart'
+    if (dart.library.io) '../../integration_test/real_test.dart';
+part of 'owner_test.dart';
+''';
+    expect(suiteImports('test/nested/one.dart', source), [
+      contains('test/other_test.dart'),
+      contains('integration_test/real_test.dart'),
+    ]);
+  });
+
+  test('short messages use CanvasToasts so they share one dismissible slot', () {
+    for (final MapEntry(key: file, value: source) in _libSources().entries) {
+      expect(source.contains('SnackBar'), isFalse, reason: 'Use CanvasToasts instead of SnackBar in lib/$file');
+    }
+  });
+
   test('every file under lib/ follows its folder rules', () {
     final errors = [
       for (final MapEntry(key: file, value: source) in _libSources().entries) ...layerErrors(file, source),
@@ -192,6 +287,13 @@ void main() {
     expect(sources.keys, containsAll([_frameOwner, _collector]));
     expect(_redraws.allMatches(sources[_canvasScreen]!).map((m) => m[0]), unorderedEquals(['FrameOwner(', 'setState']));
     final errors = [for (final MapEntry(key: file, value: source) in sources.entries) ...frameErrors(file, source)];
+    expect(errors, isEmpty, reason: errors.join('\n'));
+  });
+
+  test('only the picture memory limits kept pictures', () {
+    final sources = _libSources();
+    expect(sources.keys, containsAll([_memory, ..._files]));
+    final errors = [for (final MapEntry(key: file, value: source) in sources.entries) ...limitErrors(file, source)];
     expect(errors, isEmpty, reason: errors.join('\n'));
   });
 
@@ -269,6 +371,19 @@ void main() {
       expect(frameErrors(_collector, ask), isEmpty);
       expect(frameErrors(_collector, '$ask$ask'), hasLength(1));
       expect(frameErrors('embeds/embed_title.dart', 'setState(() => _typing = true);'), isEmpty, reason: 'a widget of its own');
+    });
+
+    test('fail on a byte limit of its own', () {
+      const old = ['this.byteBudget = 64 << 20,', 'static const _maxBytes = 256 << 20;', 'int _budgetBytes = 256 << 20;',
+        'final limit = phone ? 96 << 20 : 256 << 20;', 'maxBytes: 64 * 1024 * 1024'];
+      for (final line in old) {
+        expect(limitErrors('canvas/render/x.dart', '\n$line'), [startsWith('lib/canvas/render/x.dart:2: ')], reason: line);
+      }
+      for (final file in _files) {
+        expect(limitErrors(file, 'this.budget = 64 << 20'), hasLength(1));
+      }
+      expect(limitErrors(_memory, old.first), isEmpty);
+      expect(limitErrors('canvas/render/x.dart', 'int maxPixels = 1 << 21; final bytes = width * 4;'), isEmpty);
     });
 
     test('keep the other folders in their direction', () {

@@ -12,15 +12,6 @@ const androidExportChannel = MethodChannel('canvelis/export');
 
 bool isContentUri(String path) => path.startsWith('content://');
 
-Future<ExportFailReason?> saveExport(
-  String target,
-  Uint8List bytes, {
-  String? openCanvasPath,
-}) async {
-  final result = await saveExportCancellable(target, bytes, openCanvasPath: openCanvasPath);
-  return result.fail;
-}
-
 Future<({bool cancelled, ExportFailReason? fail})> saveExportCancellable(
   String target,
   Uint8List bytes, {

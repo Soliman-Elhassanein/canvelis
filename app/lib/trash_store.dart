@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'canvas_folder.dart';
+import 'library_paths.dart';
 
 enum TrashItemKind { canvas, folder, pdf }
 
@@ -35,16 +36,12 @@ class TrashItem {
 
 class RestoreResult {
   const RestoreResult({
-    required this.restoredPath,
     required this.finalName,
     required this.renamedOnCollision,
-    required this.createdParentFolders,
   });
 
-  final String restoredPath;
   final String finalName;
   final bool renamedOnCollision;
-  final int createdParentFolders;
 }
 
 class _TrashRecord {
@@ -81,9 +78,10 @@ class TrashStore {
   final DateTime Function() _now;
 
   static String _trashDir(String realRoot) =>
-      '${realRoot == '/' ? '' : realRoot}/$folderName';
+      LibraryPaths.context.join(realRoot, folderName);
 
-  static String _itemsDir(String trashDir) => '$trashDir/items';
+  static String _itemsDir(String trashDir) =>
+      LibraryPaths.context.join(trashDir, 'items');
 
   static bool _isValidId(String id) =>
       id.isNotEmpty && RegExp(r'^[A-Za-z0-9-]+$').hasMatch(id);
@@ -92,7 +90,7 @@ class TrashStore {
     if (rel.isEmpty) return '';
     final segments = rel.split('/');
     for (final seg in segments) {
-      if (!CanvasFolder.isValidEntryName(seg) || seg != seg.trim()) {
+      if (!LibraryPaths.isSafeSegment(seg) || seg != seg.trim()) {
         throw StateError('invalid relative folder path in Trash metadata');
       }
     }
@@ -111,7 +109,8 @@ class TrashStore {
   }
 
   static _TrashRecord? _parseMetaFile(File file, String trashDir) {
-    final name = CanvasFolder.basename(file.path);
+    final ctx = LibraryPaths.context;
+    final name = LibraryPaths.basename(file.path);
     if (!name.endsWith('.meta.json')) return null;
     final stemId = name.substring(0, name.length - '.meta.json'.length);
     if (!_isValidId(stemId)) return null;
@@ -134,7 +133,7 @@ class TrashStore {
     final deletedAtRaw = decoded['deletedAtUtc'];
     if (id != stemId ||
         storedName is! String ||
-        !CanvasFolder.isValidEntryName(storedName) ||
+        !LibraryPaths.isSafeSegment(storedName) ||
         displayName is! String ||
         parentRelRaw is! String ||
         deletedAtRaw is! String) {
@@ -157,8 +156,8 @@ class TrashStore {
       return null;
     }
 
-    final containerPath = '${_itemsDir(trashDir)}/$id';
-    final payloadPath = '$containerPath/$storedName';
+    final containerPath = ctx.join(_itemsDir(trashDir), id);
+    final payloadPath = ctx.join(containerPath, storedName);
     return _TrashRecord(
       id: id,
       kind: kind,
@@ -188,11 +187,12 @@ class TrashStore {
   }
 
   Future<List<_TrashRecord>> _scanRecords(String trashDir) async {
+    final ctx = LibraryPaths.context;
     final recordsById = <String, _TrashRecord>{};
     final itemsDir = Directory(_itemsDir(trashDir));
 
     for (final entity in Directory(trashDir).listSync(followLinks: false)) {
-      final base = CanvasFolder.basename(entity.path);
+      final base = LibraryPaths.basename(entity.path);
       if (entity is Link) continue;
       if (entity is File && base.endsWith('.meta.json.tmp')) {
         try {
@@ -219,7 +219,7 @@ class TrashStore {
     if (itemsDir.existsSync()) {
       for (final container in itemsDir.listSync(followLinks: false)) {
         if (container is! Directory) continue;
-        final id = CanvasFolder.basename(container.path);
+        final id = LibraryPaths.basename(container.path);
         if (!_isValidId(id) || recordsById.containsKey(id)) continue;
 
         final children = container.listSync(followLinks: false);
@@ -232,8 +232,8 @@ class TrashStore {
 
         final payload = children.first;
         if (payload is Link) continue;
-        final storedName = CanvasFolder.basename(payload.path);
-        if (!CanvasFolder.isValidEntryName(storedName)) continue;
+        final storedName = LibraryPaths.basename(payload.path);
+        if (!LibraryPaths.isSafeSegment(storedName)) continue;
         final kind = payload is Directory
             ? TrashItemKind.folder
             : storedName.toLowerCase().endsWith('.pdf')
@@ -252,7 +252,7 @@ class TrashStore {
           displayName: _displayName(kind, storedName),
           payloadPath: payload.path,
           containerPath: container.path,
-          metaPath: '$trashDir/$id.meta.json',
+          metaPath: ctx.join(trashDir, '$id.meta.json'),
           originalParentRel: kind == TrashItemKind.pdf ? CanvasFolder.pdfFolderName : '',
           deletedAtUtc: deletedAtUtc,
         );
@@ -279,35 +279,17 @@ class TrashStore {
   }
 
   Future<TrashItem> moveToTrash(String rootPath, String entryPath) async {
-    final realRoot = CanvasFolder.normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
+    final ctx = LibraryPaths.context;
+    final realRoot = await CanvasFolder.resolveRealDir(rootPath);
     final trashDir = _trashDir(realRoot);
-
-    final rawParent = CanvasFolder.rawParent(entryPath);
-    if (rawParent == null) {
-      throw StateError('item is outside the canvas folder');
-    }
-    final realParent = CanvasFolder.normalizeDir(await Directory(rawParent).resolveSymbolicLinks());
-    if (!CanvasFolder.isInsideOrSameDir(realRoot, realParent)) {
-      throw StateError('item is outside the canvas folder');
-    }
-    final storedName = CanvasFolder.basename(entryPath);
-    if (storedName.isEmpty || storedName == '.' || storedName == '..') {
-      throw StateError('invalid item path');
-    }
-    final cleanEntry = '${realParent == '/' ? '' : realParent}/$storedName';
-    if (cleanEntry == realRoot || CanvasFolder.isInsideOrSameDir(trashDir, cleanEntry)) {
-      throw StateError('cannot delete the root canvas folder or Trash');
-    }
-    if (FileSystemEntity.isLinkSync(cleanEntry)) {
-      try {
-        final target = CanvasFolder.normalizeDir(File(cleanEntry).resolveSymbolicLinksSync());
-        if (!CanvasFolder.isInsideOrSameDir(realRoot, target)) {
-          throw StateError('symbolic links outside the canvas folder cannot be modified');
-        }
-      } on FileSystemException {
-        throw StateError('symbolic links outside the canvas folder cannot be modified');
-      }
-    }
+    final cleanEntry = await CanvasFolder.resolveEntryInsideRoot(
+      realRoot,
+      entryPath,
+      trashMessage: 'cannot delete the root canvas folder or Trash',
+    );
+    final storedName = LibraryPaths.basename(cleanEntry);
+    final realParent = ctx.normalize(LibraryPaths.rawParent(cleanEntry)!);
+    final originalParentRel = _normalizeRelParent(LibraryPaths.relativePathFrom(realRoot, realParent));
 
     final type = FileSystemEntity.typeSync(cleanEntry, followLinks: false);
     if (type == FileSystemEntityType.notFound) {
@@ -316,9 +298,9 @@ class TrashStore {
 
     final deletedAtUtc = _now().toUtc();
     final id = '${deletedAtUtc.millisecondsSinceEpoch}-${CanvasFolder.randomToken()}';
-    final containerDir = '${_itemsDir(trashDir)}/$id';
+    final containerDir = ctx.join(_itemsDir(trashDir), id);
     await Directory(containerDir).create(recursive: true);
-    final payloadPath = '$containerDir/$storedName';
+    final payloadPath = ctx.join(containerDir, storedName);
 
     var moved = false;
     try {
@@ -335,9 +317,6 @@ class TrashStore {
           ? TrashItemKind.pdf
           : TrashItemKind.canvas;
       final displayName = _displayName(kind, storedName);
-      final originalParentRel = _normalizeRelParent(
-        CanvasFolder.relativePathFrom(realRoot, realParent),
-      );
       final record = _TrashRecord(
         id: id,
         kind: kind,
@@ -345,7 +324,7 @@ class TrashStore {
         displayName: displayName,
         payloadPath: payloadPath,
         containerPath: containerDir,
-        metaPath: '$trashDir/$id.meta.json',
+        metaPath: ctx.join(trashDir, '$id.meta.json'),
         originalParentRel: originalParentRel,
         deletedAtUtc: deletedAtUtc,
       );
@@ -374,38 +353,29 @@ class TrashStore {
     }
   }
 
-  Future<({List<_TrashRecord> surviving, int purged})> _loadAndPurge(String trashDir) async {
+  Future<List<_TrashRecord>> _loadAndPurge(String trashDir) async {
     final nowUtc = _now().toUtc();
     final records = await _scanRecords(trashDir);
     final surviving = <_TrashRecord>[];
-    var purged = 0;
     for (final record in records) {
       if (nowUtc.difference(record.deletedAtUtc) > retention) {
         await CanvasFolder.safeDeleteInside(trashDir, record.containerPath);
         final metaFile = File(record.metaPath);
         if (metaFile.existsSync()) await metaFile.delete();
-        purged++;
       } else {
         surviving.add(record);
       }
     }
-    return (surviving: surviving, purged: purged);
-  }
-
-  Future<int> purgeExpired(String rootPath) async {
-    final realRoot = CanvasFolder.normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
-    final trashDir = _trashDir(realRoot);
-    if (!Directory(trashDir).existsSync()) return 0;
-    return (await _loadAndPurge(trashDir)).purged;
+    return surviving;
   }
 
   Future<List<TrashItem>> list(String rootPath) async {
-    final realRoot = CanvasFolder.normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
+    final realRoot = await CanvasFolder.resolveRealDir(rootPath);
     final trashDir = _trashDir(realRoot);
     if (!Directory(trashDir).existsSync()) return const [];
 
     final nowUtc = _now().toUtc();
-    final records = (await _loadAndPurge(trashDir)).surviving;
+    final records = await _loadAndPurge(trashDir);
     records.sort((a, b) => b.deletedAtUtc.compareTo(a.deletedAtUtc));
 
     return records.map((record) {
@@ -430,7 +400,8 @@ class TrashStore {
     if (!_isValidId(trashId)) {
       throw const FormatException('Invalid Trash item id.');
     }
-    final realRoot = CanvasFolder.normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
+    final ctx = LibraryPaths.context;
+    final realRoot = await CanvasFolder.resolveRealDir(rootPath);
     final trashDir = _trashDir(realRoot);
     if (!Directory(trashDir).existsSync()) {
       throw const FileSystemException('Trash item could not be found.');
@@ -443,13 +414,12 @@ class TrashStore {
     }
 
     var currentDir = realRoot;
-    var createdParents = 0;
     if (match.originalParentRel.isNotEmpty) {
       for (final segment in match.originalParentRel.split('/')) {
-        if (!CanvasFolder.isValidEntryName(segment)) {
+        if (!LibraryPaths.isSafeSegment(segment)) {
           throw StateError('invalid parent folder name in Trash metadata');
         }
-        final next = '${currentDir == '/' ? '' : currentDir}/$segment';
+        final next = ctx.join(currentDir, segment);
         final type = FileSystemEntity.typeSync(next, followLinks: false);
         if (type == FileSystemEntityType.link) {
           throw StateError('cannot restore across a symbolic link');
@@ -459,15 +429,14 @@ class TrashStore {
         }
         if (type == FileSystemEntityType.notFound) {
           await Directory(next).create();
-          createdParents++;
         }
         currentDir = next;
       }
     }
 
-    final realDest = CanvasFolder.normalizeDir(await Directory(currentDir).resolveSymbolicLinks());
-    if (!CanvasFolder.isInsideOrSameDir(realRoot, realDest) ||
-        CanvasFolder.isInsideOrSameDir(trashDir, realDest)) {
+    final realDest = await CanvasFolder.resolveRealDir(currentDir);
+    if (!LibraryPaths.isInsideOrSame(realRoot, realDest) ||
+        LibraryPaths.isInsideOrSame(trashDir, realDest)) {
       throw StateError('restore destination is outside the canvas folder');
     }
 
@@ -489,10 +458,8 @@ class TrashStore {
     }
 
     return RestoreResult(
-      restoredPath: moved.path,
       finalName: moved.finalName,
       renamedOnCollision: moved.renamed,
-      createdParentFolders: createdParents,
     );
   }
 
@@ -500,7 +467,7 @@ class TrashStore {
     if (!_isValidId(trashId)) {
       throw const FormatException('Invalid Trash item id.');
     }
-    final realRoot = CanvasFolder.normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
+    final realRoot = await CanvasFolder.resolveRealDir(rootPath);
     final trashDir = _trashDir(realRoot);
     if (!Directory(trashDir).existsSync()) return;
 
@@ -514,7 +481,7 @@ class TrashStore {
   }
 
   Future<int> emptyTrash(String rootPath) async {
-    final realRoot = CanvasFolder.normalizeDir(await Directory(rootPath).resolveSymbolicLinks());
+    final realRoot = await CanvasFolder.resolveRealDir(rootPath);
     final trashDir = _trashDir(realRoot);
     if (!Directory(trashDir).existsSync()) return 0;
 

@@ -94,7 +94,7 @@ Future<void> runPerfFocusSuite({
           'vello_evictions_delta': (vello?.debugEvictions ?? 0) - evictBefore,
           'vello_stale_delta': (vello?.debugStale ?? 0) - staleBefore,
           'vello_pending': vello?.debugPending ?? 0,
-          'vello_bytes': vello?.debugBytes ?? 0,
+          'vello_bytes': vello?.bytes ?? 0,
           'vello_ready': vello?.ready ?? 0,
         });
       }

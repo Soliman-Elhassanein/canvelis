@@ -10,6 +10,7 @@ final class InkLayer: NSObject, FlutterPlugin {
   private var overlay: InkOverlay?
   private var prediction = false
   private var paletteBounds: [Double]?
+  private var pdfPages: [CGRect] = []
 
   private init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -39,6 +40,7 @@ final class InkLayer: NSObject, FlutterPlugin {
           view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
           controller.view.addSubview(view)
           view.paletteBounds = paletteBounds
+          view.pdfPages = pdfPages
           overlay = view
         } catch {
           result(FlutterError(code: "unavailable", message: error.localizedDescription, details: nil))
@@ -55,6 +57,13 @@ final class InkLayer: NSObject, FlutterPlugin {
       }
       prediction = enabled
       overlay?.prediction = enabled
+      result(nil)
+    case "setPdfPages":
+      let values = call.arguments as? [Double] ?? []
+      pdfPages = stride(from: 0, to: values.count - 3, by: 4).map { i in
+        CGRect(x: values[i], y: values[i + 1], width: values[i + 2] - values[i], height: values[i + 3] - values[i + 1])
+      }
+      overlay?.pdfPages = pdfPages
       result(nil)
     case "setPaletteBounds":
       paletteBounds = call.arguments as? [Double]
@@ -129,6 +138,7 @@ private final class InkOverlay: UIView {
   private var nextBatch = 0
 
   var paletteBounds: [Double]?
+  var pdfPages: [CGRect] = []
 
   var prediction = false {
     didSet {
@@ -216,7 +226,6 @@ private final class InkOverlay: UIView {
 
   func clearFinished() {
     finished.removeAll(keepingCapacity: true)
-    // Flutter's acknowledgement can arrive after the next native stroke has begun.
     if activeTouch == nil { points.removeAll(keepingCapacity: true) }
     drawInk()
   }
@@ -265,7 +274,10 @@ private final class InkOverlay: UIView {
     }
     for touch in changed {
       if touch.phase == .began && activeTouch == nil {
-        guard touch.type == .direct || touch.type == .pencil || touch.type == .indirectPointer else { continue }
+        if touch.type != .direct && touch.type != .pencil {
+          guard #available(iOS 13.4, *), touch.type == .indirectPointer else { continue }
+        }
+        if pdfPages.contains(where: { $0.contains(touch.location(in: self)) }) { continue }
         if let bounds = paletteBounds, bounds.count == 4 {
           let point = touch.location(in: self)
           let dx = (Double(point.x) - bounds[0]) / bounds[2]
@@ -368,7 +380,6 @@ private final class InkOverlay: UIView {
       nextBatch += 1
       inFlight[id] = batch
       drawable.addPresentedHandler { [weak self] presented in
-        // Metal's presentedTime uses mach absolute seconds, the CLOCK_UPTIME_RAW time base.
         let time = presented.presentedTime > 0 ? Int64(presented.presentedTime * 1_000_000) : nil
         DispatchQueue.main.async { self?.resolve(id, presentedUs: time) }
       }

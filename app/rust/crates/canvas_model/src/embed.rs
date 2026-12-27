@@ -1,15 +1,16 @@
-use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use crate::coords::{cell_scale, Camera, CanvasPos};
 use crate::exact::ExactView;
+use crate::order::OrderKey;
 use crate::pdf::PdfEmbed;
 
 pub const MAX_EMBEDS: usize = 200;
 pub const MAX_TEXTS: usize = 10_000;
 pub const MAX_TEXT_BYTES: usize = 200_000;
 pub const MAX_TEXT_SIZE: f64 = 1000.0;
+const MAX_PDF_HEIGHT: f64 = 1e8;
 const MAX_TEXT_HEIGHT: f64 = 1e8;
 pub const MAX_EMBED_BYTES: usize = 100 * 1024 * 1024;
 pub const MAX_NAME_BYTES: usize = 255;
@@ -28,6 +29,7 @@ pub struct Embed {
     pub name: String,
     pub content: EmbedContent,
     pub place: EmbedPlace,
+    pub order: OrderKey,
     pub damaged: bool,
 }
 
@@ -45,14 +47,21 @@ pub struct TextEmbed {
     pub color: u32,
     pub size: f64,
     pub wrap: f64,
+    pub background: Option<u32>,
     pub stamp: u32,
 }
 
 impl TextEmbed {
     pub fn new(text: String, color: u32, size: f64, wrap: f64) -> Self {
+        Self { text, color: color | 0xFF00_0000, size, wrap, background: None, stamp: 0 }.with_background(None)
+    }
+
+    pub fn with_background(mut self, color: Option<u32>) -> Self {
+        self.background = color.map(|value| value | 0xFF00_0000);
         let mut hasher = DefaultHasher::new();
-        (&text, color, size.to_bits(), wrap.to_bits()).hash(&mut hasher);
-        Self { text, color: color | 0xFF00_0000, size, wrap, stamp: hasher.finish() as u32 }
+        (&self.text, self.color, self.size.to_bits(), self.wrap.to_bits(), self.background).hash(&mut hasher);
+        self.stamp = hasher.finish() as u32;
+        self
     }
 
     pub fn is_valid(&self) -> bool {
@@ -81,15 +90,23 @@ impl EmbedContent {
 
     pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. } | Self::Text(_)) }
 
+    pub fn pdf_window(&self, width: f64) -> Option<[f64; 2]> {
+        match self {
+            Self::Pdf(pdf) => pdf.window_at(width),
+            _ => None,
+        }
+    }
+
     pub fn fits(&self, place: &EmbedPlace) -> bool {
         let (size, window) = match *place {
             EmbedPlace::Pinned { size, window, .. } => (size, window),
             EmbedPlace::Floating { rect: [_, _, w, h], window, .. } => ([w, h], window),
         };
         valid_size(size) && match (self, place) {
+            (Self::Pdf(pdf), EmbedPlace::Pinned { .. }) if pdf.window_size.is_some() =>
+                pdf.window_at(size[0]).is_some_and(|saved| valid_pdf_length(window, saved, size[1])),
             (Self::Image { .. }, _) => valid_size([window, 1.0]),
-            (Self::Text(_), EmbedPlace::Pinned { .. }) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
-            (Self::Text(_), EmbedPlace::Floating { .. }) => false,
+            (Self::Text(_), _) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
             (_, EmbedPlace::Pinned { .. }) => valid_window(window, size),
             (_, EmbedPlace::Floating { .. }) => window == size[0] || (1.0..=MAX_WINDOW_SIDE).contains(&window),
         }
@@ -177,6 +194,11 @@ pub fn valid_address(address: &str) -> bool {
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     !host.is_empty() && !host.contains(['@', '\\']) && address.len() <= MAX_ADDRESS_BYTES
         && !address.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+pub fn valid_pdf_length(width: f64, saved: [f64; 2], height: f64) -> bool {
+    valid_size(saved) && valid_window(width, saved)
+        && (1.0..=MAX_PDF_HEIGHT).contains(&(width * height / saved[0]))
 }
 
 pub fn valid_window(width: f64, size: [f64; 2]) -> bool {
@@ -270,26 +292,6 @@ fn even_odd_area(polygon: &[[f64; 2]]) -> f64 {
     area
 }
 
-#[derive(Default)]
-pub struct EmbedUsage {
-    count: usize,
-    bytes: usize,
-    assets: HashSet<u32>,
-}
-
-impl EmbedUsage {
-    pub fn try_add(&mut self, asset_id: u32, bytes: usize) -> bool {
-        let extra = if self.assets.contains(&asset_id) { 0 } else { bytes };
-        if self.count >= MAX_EMBEDS || extra > MAX_EMBED_BYTES - self.bytes {
-            return false;
-        }
-        self.assets.insert(asset_id);
-        self.count += 1;
-        self.bytes += extra;
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,26 +336,5 @@ mod tests {
             assert!(!valid_size([1.0, side]));
             assert!(!valid_size([side, 1.0]));
         }
-    }
-
-    #[test]
-    fn repeated_images_still_count_as_embeds() {
-        let mut usage = EmbedUsage::default();
-        for _ in 0..200 {
-            assert!(usage.try_add(1, 100 * 1024 * 1024));
-        }
-        assert!(!usage.try_add(1, 1));
-    }
-
-    #[test]
-    fn paper_asset_counts_once_from_its_first_embed() {
-        let mut usage = EmbedUsage::default();
-        let paper_id = 9;
-        assert!(usage.try_add(1, 100 * 1024 * 1024 - 10));
-        assert!(!usage.try_add(2, 11));
-        assert!(usage.try_add(paper_id, 10));
-        assert!(usage.try_add(paper_id, 10));
-        assert!(!usage.try_add(2, 1));
-        assert_eq!(usage.count, 3);
     }
 }

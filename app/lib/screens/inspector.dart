@@ -79,7 +79,6 @@ class _InspectorState extends State<Inspector> {
         ),
         IconButton(
           tooltip: section == InspectorSection.embeds ? 'Close embeds' : 'Close',
-          style: IconButton.styleFrom(visualDensity: VisualDensity.standard, minimumSize: const Size(48, 48)),
           icon: Icon(Icons.close, color: t.ink, semanticLabel: standalone ? 'Close ${title.toLowerCase()}' : 'Close canvas settings'),
           onPressed: widget.onClose,
         ),

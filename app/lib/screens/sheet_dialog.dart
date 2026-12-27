@@ -24,8 +24,6 @@ Future<T?> showSheetOrDialog<T>({
   return showDialog<T>(
     context: context,
     builder: (context) => Dialog(
-      backgroundColor: BrandTokens.of(context).surface,
-      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),

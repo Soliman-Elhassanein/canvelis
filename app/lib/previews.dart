@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' show Colors;
 import 'canvas/render/preview_ink.dart';
 import 'canvas/adapters/file_store.dart';
 import 'canvas_folder.dart';
+import 'library_paths.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'screens/cover_painter.dart';
 import 'screens/image_import.dart';
@@ -54,7 +55,7 @@ class PreviewCache {
 
   static String? _defaultCacheDirectory() {
     final base = platform.cacheDirectory();
-    return base == null ? null : '$base/previews';
+    return base == null ? null : LibraryPaths.context.join(base, 'previews');
   }
 
   static String _fnv64(String text) {
@@ -70,7 +71,6 @@ class PreviewCache {
 
   Future<PreviewResult> getPreview(
     String canvasPath, {
-    int maxPoints = 600,
     HighlighterOverlap overlap = HighlighterOverlap.blend,
     String? title,
   }) async {
@@ -84,13 +84,13 @@ class PreviewCache {
       return const PreviewResult(status: PreviewStatus.cantAccess);
     }
 
-    final resolvedTitle =
-        title ?? CanvasFolder.stripCanvasExtension(canvasPath.split(Platform.pathSeparator).last);
+    final ctx = LibraryPaths.context;
+    final resolvedTitle = title ?? CanvasFolder.titleFromPath(canvasPath);
     final key =
         'v5_${overlap.name}_${_fnv64('$canvasPath\n$resolvedTitle')}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
     final cacheDir = _cacheDirectory;
-    final cacheFile = cacheDir == null ? null : File('$cacheDir/$key.png');
-    final metaFile = cacheDir == null ? null : File('$cacheDir/$key.meta');
+    final cacheFile = cacheDir == null ? null : File(ctx.join(cacheDir, '$key.png'));
+    final metaFile = cacheDir == null ? null : File(ctx.join(cacheDir, '$key.meta'));
     if (cacheFile != null &&
         metaFile != null &&
         await cacheFile.exists() &&
@@ -123,7 +123,7 @@ class PreviewCache {
       return const PreviewResult(status: PreviewStatus.cantAccess);
     }
 
-    final preview = await FileStore.preview(bytes, maxPoints: maxPoints);
+    final preview = await FileStore.preview(bytes, maxPoints: 600);
     if (preview.newerVersion) {
       return const PreviewResult(status: PreviewStatus.newerVersion);
     }
@@ -224,42 +224,51 @@ class PreviewCache {
             ),
           );
         }
+        void paintInk(int from, int to) {
+          if (from >= to) return;
+          paintPreviewInk(
+            canvas,
+            rect.size,
+            preview.strokes.getRange(from, to).map((stroke) => (
+              points: stroke.points,
+              width: (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble()),
+              color: stroke.color,
+              highlighter: stroke.isHighlighter,
+              group: stroke.group,
+            )),
+            ratio: 1,
+            overlap: overlap,
+            darkPaper: (_, _) => isDarkPaper(preview.paper.paperColor),
+          );
+        }
+
+        var next = 0;
         for (final embed in preview.embeds) {
-          final rect = ui.Rect.fromLTRB(
+          final stop = embed.inkFrom.clamp(next, preview.strokes.length);
+          paintInk(next, stop);
+          next = stop;
+          final box = ui.Rect.fromLTRB(
             embed.left * widthPx, embed.top * heightPx,
             embed.right * widthPx, embed.bottom * heightPx,
           );
           if (embed.text case final text?) {
-            paintTextEmbed(canvas, text, rect, embed.pageWidth);
+            paintTextEmbed(canvas, text, box, embed.pageWidth);
             continue;
           }
           final index = embed.image;
           final image = index == null ? null : await decodeUiImage(preview.embedImages[index], targetWidth: 256);
           if (image == null) {
-            canvas.drawRect(rect, ui.Paint()..color = Colors.grey.shade400);
+            canvas.drawRect(box, ui.Paint()..color = Colors.grey.shade400);
           } else {
             try {
               canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-                rect, ui.Paint()..filterQuality = ui.FilterQuality.medium);
+                box, ui.Paint()..filterQuality = ui.FilterQuality.medium);
             } finally {
               image.dispose();
             }
           }
         }
-        paintPreviewInk(
-          canvas,
-          rect.size,
-          preview.strokes.map((stroke) => (
-            points: stroke.points,
-            width: (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble()),
-            color: stroke.color,
-            highlighter: stroke.isHighlighter,
-            group: stroke.group,
-          )),
-          ratio: 1,
-          overlap: overlap,
-          darkPaper: (_, _) => isDarkPaper(preview.paper.paperColor),
-        );
+        paintInk(next, preview.strokes.length);
       } finally {
         paperImg?.dispose();
       }

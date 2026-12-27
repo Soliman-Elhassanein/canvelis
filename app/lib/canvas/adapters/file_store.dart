@@ -5,22 +5,12 @@ import '../../src/rust/canvas_file.dart';
 import '../../src/rust/preview.dart' show PreviewOut;
 import '../app/autosave.dart';
 import '../app/ports.dart';
+import 'canvas_save_exception.dart';
 import 'failure_log.dart';
 import 'local_store.dart';
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
 
 enum CanvasOpenResult { opened, notFound, unreadable }
-
-class CanvasSaveException implements Exception {
-  const CanvasSaveException(this.status, [this.message]);
-
-  final core.SaveStatus status;
-  final String? message;
-
-  @override
-  String toString() =>
-      message == null ? 'CanvasSaveException(${status.name})' : 'CanvasSaveException(${status.name}: $message)';
-}
 
 class FileStore implements CanvasStore {
   FileStore({String? journalDirectory, this.onSaveOutcome, this.onSaveFailure})
@@ -39,10 +29,8 @@ class FileStore implements CanvasStore {
   core.SaveStatus? _lastOutcome;
 
   Autosave? get autosave => _autosave;
-  CanvasHandle? get handle => _handle;
   String? get path => _path;
   Uint8List? get canvasId => _canvasId;
-  core.SaveStatus? get lastOutcome => _lastOutcome;
   bool get hasUnsavedChanges => _autosave?.dirty ?? false;
 
   static String? _defaultJournalDirectory() {
@@ -84,19 +72,7 @@ class FileStore implements CanvasStore {
       case core.OpenStatus.ok:
         break;
     }
-    try {
-      final id = await core.openDocument(bytes: opened.bytes);
-      _handle = opened.handle;
-      _path = opened.handle!.path;
-      _pendingCreatePath = null;
-      _createParentDirectory = false;
-      _canvasId = id;
-      _autosave = Autosave(this, onFailure: onSaveFailure);
-      return CanvasOpenResult.opened;
-    } catch (error, stack) {
-      logFailure('Parsing canvas failed; keeping file untouched', error, stack);
-      return CanvasOpenResult.unreadable;
-    }
+    return _openDocument(opened.bytes, path: opened.handle!.path, handle: opened.handle);
   }
 
   Future<CanvasOpenResult> _openFallback(String path) async {
@@ -108,9 +84,17 @@ class FileStore implements CanvasStore {
       return CanvasOpenResult.unreadable;
     }
     if (saved == null) return CanvasOpenResult.notFound;
+    return _openDocument(saved, path: path);
+  }
+
+  Future<CanvasOpenResult> _openDocument(
+    Uint8List bytes, {
+    required String path,
+    CanvasHandle? handle,
+  }) async {
     try {
-      final id = await core.openDocument(bytes: saved);
-      _handle = null;
+      final id = await core.openDocument(bytes: bytes);
+      _handle = handle;
       _path = path;
       _pendingCreatePath = null;
       _createParentDirectory = false;

@@ -97,36 +97,36 @@ fn a_large_duplicate_shares_geometry_and_keeps_every_semantic() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let count = 100_000;
     load_scene(11, count);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     lasso_all();
     assert_eq!(selection_count(), count);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     let original = ink();
 
     let clone = measure(clone_selection);
     report("clone", &clone);
     assert_eq!(selection_count(), count, "the clone is selected");
-    let first = measure(|| drop(frame(W, H, 8_333)));
+    let first = measure(|| drop(frame(W, H, 8_333, None)));
     report("first frame after clone", &first);
     let cloned = ink();
     assert!(cloned.len() > original.len(), "the clone is saved");
     assert!(copy_selection());
 
     undo();
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     assert_eq!(same(&ink(), &original), Ok(()), "undo leaves the document as it was");
     redo();
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     assert_eq!(same(&ink(), &cloned), Ok(()), "redo brings the same clone back");
 
     let paste = measure(|| paste(40.0, 40.0));
     report("paste", &paste);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     assert_eq!(selection_count(), count, "the paste is selected");
 
     let reopened = ink();
     assert_eq!(open_document(reopened.clone()), Ok(CANVAS_ID.to_vec()), "the saved duplicate reopens");
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     assert_eq!(same(&ink(), &reopened), Ok(()), "save and reopen keep every stroke");
 
     let shared = SHARED_ALLOCATIONS_PER_STROKE * count as usize + 4_096;
@@ -160,9 +160,9 @@ fn draw_long_strokes() {
 fn duplicating_long_strokes_keeps_no_copy_of_their_points() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     load_scene(11, 0);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     draw_long_strokes();
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     lasso_all();
     assert_eq!(selection_count() as usize, LONG_STROKES);
     let original = ink();
@@ -177,7 +177,7 @@ fn duplicating_long_strokes_keeps_no_copy_of_their_points() {
     zoom_at(W / 2.0, H / 2.0, 1.5);
     let paste_zoomed = measure(|| paste(30.0, 30.0));
     report("long paste at another zoom", &paste_zoomed);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
 
     undo();
     undo();

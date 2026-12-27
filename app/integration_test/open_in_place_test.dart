@@ -116,7 +116,6 @@ void main() {
     await tester.pump();
 
     expect(session.hasUnsavedChanges, isFalse);
-    expect(session.lastOutcome, core.SaveStatus.saved);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

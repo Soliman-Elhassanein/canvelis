@@ -65,10 +65,7 @@ pub struct MinimapInkCache {
     pub ref_zoom: f64,
     pub content_raw: Option<[f64; 4]>,
     pub extent: [f64; 4],
-    pub strokes: Vec<MinimapStroke>,
     pub pins: Vec<MinimapPin>,
-    pub page_rects: Vec<MinimapPageRect>,
-    pub has_ink: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +99,32 @@ fn validate_bookmark_name(name: &str, existing: &[DocumentBookmark], skip: Optio
         }
     }
     Ok(trimmed.to_string())
+}
+
+fn fit_extent(raw: [f64; 4], [min_w, min_h]: [f64; 2], aspect: f64) -> [f64; 4] {
+    let cx = (raw[0] + raw[2]) / 2.0;
+    let cy = (raw[1] + raw[3]) / 2.0;
+    let mut ew = (raw[2] - raw[0]).max(min_w) * 1.12;
+    let mut eh = (raw[3] - raw[1]).max(min_h) * 1.12;
+    if ew / eh < aspect {
+        ew = eh * aspect;
+    } else {
+        eh = ew / aspect;
+    }
+    [cx - ew / 2.0, cy - eh / 2.0, cx + ew / 2.0, cy + eh / 2.0]
+}
+
+fn view_box([a, b]: [[f64; 2]; 2], extent: [f64; 4]) -> [f32; 4] {
+    let side = |i: usize| {
+        if !a[i].is_finite() || !b[i].is_finite() {
+            return (0.0, 1.0);
+        }
+        let span = (extent[i + 2] - extent[i]).max(1e-9);
+        let at = |v: f64| (((v - extent[i]) / span) as f32).clamp(0.0, 1.0);
+        (at(a[i].min(b[i])), at(a[i].max(b[i])))
+    };
+    let ((left, right), (top, bottom)) = (side(0), side(1));
+    [left, top, right, bottom]
 }
 
 impl Session {
@@ -427,70 +450,38 @@ impl Session {
         };
 
         for bookmark in &self.document.bookmarks {
-            let global_pos = match &self.document.space {
-                Space::Infinite { .. } => bookmark.pos.clone(),
-                Space::Pages { .. } => match self.page_rect_by_id(bookmark.page_id) {
-                    Some((_, rect)) => bookmark.pos.shifted_from_level([rect[0], rect[1]], 0),
-                    None => continue,
-                },
-            };
-            if (global_pos.level as i128 - ref_level as i128).abs() > MAX_MINIMAP_LEVEL_SPAN {
-                continue;
-            }
-            let d = global_pos.relative_to(&ref_origin, ref_level, ref_zoom);
-            if d[0].is_finite() && d[1].is_finite() && d[0].abs() <= 1e250 && d[1].abs() <= 1e250 {
-                raw[0] = raw[0].min(d[0]);
-                raw[1] = raw[1].min(d[1]);
-                raw[2] = raw[2].max(d[0]);
-                raw[3] = raw[3].max(d[1]);
-                if let Some(c) = &mut content_raw {
-                    c[0] = c[0].min(d[0]);
-                    c[1] = c[1].min(d[1]);
-                    c[2] = c[2].max(d[0]);
-                    c[3] = c[3].max(d[1]);
-                }
+            let Some(d) = self.bookmark_spot(bookmark, &ref_origin, ref_level, ref_zoom) else { continue };
+            for bounds in [Some(&mut raw), content_raw.as_mut()].into_iter().flatten() {
+                bounds[0] = bounds[0].min(d[0]);
+                bounds[1] = bounds[1].min(d[1]);
+                bounds[2] = bounds[2].max(d[0]);
+                bounds[3] = bounds[3].max(d[1]);
             }
         }
         let reusable_raw = content_raw.filter(|c| {
             c[0].is_finite() && c[1].is_finite() && c[2].is_finite() && c[3].is_finite()
         });
-        let cx = (raw[0] + raw[2]) / 2.0;
-        let cy = (raw[1] + raw[3]) / 2.0;
-        let mut ew = (raw[2] - raw[0]).max(min_w) * 1.12;
-        let mut eh = (raw[3] - raw[1]).max(min_h) * 1.12;
-        if ew / eh < safe_aspect {
-            ew = eh * safe_aspect;
-        } else {
-            eh = ew / safe_aspect;
-        }
-        (ref_origin, ref_level, ref_zoom, [cx - ew / 2.0, cy - eh / 2.0, cx + ew / 2.0, cy + eh / 2.0], reusable_raw)
+        (ref_origin, ref_level, ref_zoom, fit_extent(raw, [min_w, min_h], safe_aspect), reusable_raw)
     }
 
-    fn minimap_viewport_box(
-        &self,
-        ref_origin: &CanvasPos,
-        ref_level: i64,
-        ref_zoom: f64,
-        extent: [f64; 4],
-    ) -> ([f64; 2], [f64; 2], f32, f32, f32, f32) {
+    fn bookmark_spot(&self, bookmark: &DocumentBookmark, origin: &CanvasPos, level: i64, zoom: f64) -> Option<[f64; 2]> {
+        let pos = match &self.document.space {
+            Space::Infinite { .. } => bookmark.pos.clone(),
+            Space::Pages { .. } => {
+                let (_, rect) = self.page_rect_by_id(bookmark.page_id)?;
+                bookmark.pos.shifted_from_level([rect[0], rect[1]], 0)
+            }
+        };
+        if (pos.level as i128 - level as i128).abs() > MAX_MINIMAP_LEVEL_SPAN {
+            return None;
+        }
+        let spot = pos.relative_to(origin, level, zoom);
+        spot.iter().all(|v| v.is_finite() && v.abs() <= 1e250).then_some(spot)
+    }
+
+    fn view_corners(&self, origin: &CanvasPos, level: i64, zoom: f64) -> [[f64; 2]; 2] {
         let [vw, vh] = [self.view.viewport[0].max(1.0), self.view.viewport[1].max(1.0)];
-        let ew = (extent[2] - extent[0]).max(1e-9);
-        let eh = (extent[3] - extent[1]).max(1e-9);
-        let tl = self.view.camera.screen_to_canvas(0.0, 0.0, vw, vh).relative_to(ref_origin, ref_level, ref_zoom);
-        let br = self.view.camera.screen_to_canvas(vw, vh, vw, vh).relative_to(ref_origin, ref_level, ref_zoom);
-        let nx = |x: f64| (((x - extent[0]) / ew) as f32).clamp(0.0, 1.0);
-        let ny = |y: f64| (((y - extent[1]) / eh) as f32).clamp(0.0, 1.0);
-        let (vp_left, vp_right) = if tl[0].is_finite() && br[0].is_finite() {
-            (nx(tl[0].min(br[0])), nx(tl[0].max(br[0])))
-        } else {
-            (0.0, 1.0)
-        };
-        let (vp_top, vp_bottom) = if tl[1].is_finite() && br[1].is_finite() {
-            (ny(tl[1].min(br[1])), ny(tl[1].max(br[1])))
-        } else {
-            (0.0, 1.0)
-        };
-        (tl, br, vp_left, vp_top, vp_right, vp_bottom)
+        [[0.0, 0.0], [vw, vh]].map(|[x, y]| self.view.camera.screen_to_canvas(x, y, vw, vh).relative_to(origin, level, zoom))
     }
 
     pub fn minimap_update(&mut self, aspect: f64, known_ink_rev: u64) -> MinimapUpdate {
@@ -504,17 +495,7 @@ impl Session {
                     && cache.key == key
                     && cache.frozen == self.view.minimap_frozen
                 {
-                    let [vw, vh] = [self.view.viewport[0].max(1.0), self.view.viewport[1].max(1.0)];
-                    let tl = self
-                        .view
-                        .camera
-                        .screen_to_canvas(0.0, 0.0, vw, vh)
-                        .relative_to(&cache.ref_origin, cache.ref_level, cache.ref_zoom);
-                    let br = self
-                        .view
-                        .camera
-                        .screen_to_canvas(vw, vh, vw, vh)
-                        .relative_to(&cache.ref_origin, cache.ref_level, cache.ref_zoom);
+                    let [tl, br] = self.view_corners(&cache.ref_origin, cache.ref_level, cache.ref_zoom);
                     let next_extent = if cache.frozen.is_some() {
                         Some(cache.extent)
                     } else if let Some(content_raw) = cache.content_raw {
@@ -546,16 +527,7 @@ impl Session {
                                     ((raw[2] - raw[0]).max(200.0), (raw[3] - raw[1]).max(200.0))
                                 }
                             };
-                            let cx = (raw[0] + raw[2]) / 2.0;
-                            let cy = (raw[1] + raw[3]) / 2.0;
-                            let mut ew = (raw[2] - raw[0]).max(min_w) * 1.12;
-                            let mut eh = (raw[3] - raw[1]).max(min_h) * 1.12;
-                            if ew / eh < safe_aspect {
-                                ew = eh * safe_aspect;
-                            } else {
-                                eh = ew / safe_aspect;
-                            }
-                            Some([cx - ew / 2.0, cy - eh / 2.0, cx + ew / 2.0, cy + eh / 2.0])
+                            Some(fit_extent(raw, [min_w, min_h], safe_aspect))
                         } else {
                             None
                         }
@@ -586,18 +558,7 @@ impl Session {
                             && (sx - sy).abs() <= 1e-4 * sx.abs().max(1.0)
                             && (0.8..=1.25).contains(&sx)
                         {
-                            let nx = |x: f64| (((x - new_extent[0]) / nw) as f32).clamp(0.0, 1.0);
-                            let ny = |y: f64| (((y - new_extent[1]) / nh) as f32).clamp(0.0, 1.0);
-                            let (vp_left, vp_right) = if tl[0].is_finite() && br[0].is_finite() {
-                                (nx(tl[0].min(br[0])), nx(tl[0].max(br[0])))
-                            } else {
-                                (0.0, 1.0)
-                            };
-                            let (vp_top, vp_bottom) = if tl[1].is_finite() && br[1].is_finite() {
-                                (ny(tl[1].min(br[1])), ny(tl[1].max(br[1])))
-                            } else {
-                                (0.0, 1.0)
-                            };
+                            let [vp_left, vp_top, vp_right, vp_bottom] = view_box([tl, br], new_extent);
                             let ink_scale = if (sx - 1.0).abs() <= 1e-6 { 1.0 } else { sx as f32 };
                             let ink_dx = if dx.abs() <= 1e-6 { 0.0 } else { dx as f32 };
                             let ink_dy = if dy.abs() <= 1e-6 { 0.0 } else { dy as f32 };
@@ -628,8 +589,8 @@ impl Session {
         let eh = (extent[3] - extent[1]).max(1e-9);
         let nx = |x: f64| (((x - extent[0]) / ew) as f32).clamp(0.0, 1.0);
         let ny = |y: f64| (((y - extent[1]) / eh) as f32).clamp(0.0, 1.0);
-        let (_, _, vp_left, vp_top, vp_right, vp_bottom) =
-            self.minimap_viewport_box(&ref_origin, ref_level, ref_zoom, extent);
+        let [vp_left, vp_top, vp_right, vp_bottom] =
+            view_box(self.view_corners(&ref_origin, ref_level, ref_zoom), extent);
 
         let (strokes, has_ink, page_rects) = match &self.document.space {
             Space::Infinite { scene, .. } => (
@@ -670,28 +631,16 @@ impl Session {
 
         let mut pins = Vec::new();
         for (bookmark_index, bookmark) in self.document.bookmarks.iter().enumerate() {
-            let global_pos = match &self.document.space {
-                Space::Infinite { .. } => bookmark.pos.clone(),
-                Space::Pages { .. } => match self.page_rect_by_id(bookmark.page_id) {
-                    Some((_, rect)) => bookmark.pos.shifted_from_level([rect[0], rect[1]], 0),
-                    None => continue,
-                },
-            };
-            if (global_pos.level as i128 - ref_level as i128).abs() > MAX_MINIMAP_LEVEL_SPAN {
-                continue;
-            }
-            let d = global_pos.relative_to(&ref_origin, ref_level, ref_zoom);
-            if d[0].is_finite() && d[1].is_finite() && d[0].abs() <= 1e250 && d[1].abs() <= 1e250 {
-                let px = (d[0] - extent[0]) / ew;
-                let py = (d[1] - extent[1]) / eh;
-                if (-0.05..=1.05).contains(&px) && (-0.05..=1.05).contains(&py) {
-                    pins.push(MinimapPin {
-                        bookmark_index: bookmark_index as u32,
-                        name: bookmark.name.clone(),
-                        nx: (px as f32).clamp(0.0, 1.0),
-                        ny: (py as f32).clamp(0.0, 1.0),
-                    });
-                }
+            let Some(d) = self.bookmark_spot(bookmark, &ref_origin, ref_level, ref_zoom) else { continue };
+            let px = (d[0] - extent[0]) / ew;
+            let py = (d[1] - extent[1]) / eh;
+            if (-0.05..=1.05).contains(&px) && (-0.05..=1.05).contains(&py) {
+                pins.push(MinimapPin {
+                    bookmark_index: bookmark_index as u32,
+                    name: bookmark.name.clone(),
+                    nx: (px as f32).clamp(0.0, 1.0),
+                    ny: (py as f32).clamp(0.0, 1.0),
+                });
             }
         }
         self.view.minimap_ink_rev = self.view.minimap_ink_rev.wrapping_add(1).max(1);
@@ -699,7 +648,7 @@ impl Session {
         let can_view_back = self.can_view_back();
         let snapshot = MinimapSnapshot {
             rev: self.view.nav_rev,
-            strokes: strokes.clone(),
+            strokes,
             pins: pins.clone(),
             vp_left,
             vp_top,
@@ -707,7 +656,7 @@ impl Session {
             vp_bottom,
             has_ink,
             can_view_back,
-            page_rects: page_rects.clone(),
+            page_rects,
         };
         self.view.minimap_ink_cache = Some(MinimapInkCache {
             ink_rev,
@@ -719,12 +668,8 @@ impl Session {
             ref_zoom,
             content_raw,
             extent,
-            strokes,
             pins,
-            page_rects,
-            has_ink,
         });
-        self.view.minimap_cache = Some((self.view.nav_rev, key, snapshot.clone()));
         MinimapUpdate {
             rev: self.view.nav_rev,
             ink_rev,
@@ -738,17 +683,6 @@ impl Session {
             ink_dy: 0.0,
             snapshot: Some(snapshot),
         }
-    }
-
-    pub fn minimap_snapshot(&mut self, aspect: f64) -> MinimapSnapshot {
-        let safe_aspect = if aspect.is_finite() { aspect.clamp(0.25, 4.0) } else { 1.4 };
-        let key = [safe_aspect.to_bits(), self.view.viewport[0].to_bits(), self.view.viewport[1].to_bits()];
-        if let Some((rev, cached_key, snapshot)) = &self.view.minimap_cache {
-            if *rev == self.view.nav_rev && *cached_key == key {
-                return snapshot.clone();
-            }
-        }
-        self.minimap_update(aspect, 0).snapshot.expect("known_ink_rev=0 always returns snapshot")
     }
 
     pub fn minimap_begin_navigation(&mut self, aspect: f64) {
@@ -960,10 +894,8 @@ mod tests {
 
     fn uncached_snapshot(s: &mut Session, aspect: f64) -> MinimapSnapshot {
         let saved_ink = s.view.minimap_ink_cache.take();
-        let saved_cache = s.view.minimap_cache.take();
-        let snap = s.minimap_snapshot(aspect);
+        let snap = s.minimap_update(aspect, 0).snapshot.unwrap();
         s.view.minimap_ink_cache = saved_ink;
-        s.view.minimap_cache = saved_cache;
         snap
     }
 

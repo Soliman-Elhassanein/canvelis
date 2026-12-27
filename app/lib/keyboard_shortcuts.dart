@@ -76,6 +76,10 @@ abstract final class AppShortcuts {
   static const leaveSearch = KeyboardShortcut('leaveSearch', 'Leave search', [SingleActivator(LogicalKeyboardKey.escape)]);
   static const closeOrClear = KeyboardShortcut('closeOrClear', 'Close the open panel, or clear the selection',
     [SingleActivator(LogicalKeyboardKey.escape)]);
+  static const searchPdf = KeyboardShortcut('searchPdf', 'Search PDF', [
+    SingleActivator(LogicalKeyboardKey.keyF, control: true),
+    SingleActivator(LogicalKeyboardKey.keyF, meta: true),
+  ]);
   static const previousView = KeyboardShortcut('previousView', 'Previous view', [SingleActivator(_left, alt: true)]);
   static const fitAll = KeyboardShortcut('fitAll', 'Fit everything on screen',
     [SingleActivator(LogicalKeyboardKey.digit0, control: true)]);
@@ -96,7 +100,10 @@ abstract final class AppShortcuts {
   static const text = KeyboardShortcut('text', 'Text', [SingleActivator(LogicalKeyboardKey.keyT)]);
   static const copy = KeyboardShortcut('copy', 'Copy', [SingleActivator(LogicalKeyboardKey.keyC, control: true)]);
   static const cut = KeyboardShortcut('cut', 'Cut', [SingleActivator(LogicalKeyboardKey.keyX, control: true)]);
-  static const paste = KeyboardShortcut('paste', 'Paste', [SingleActivator(LogicalKeyboardKey.keyV, control: true)]);
+  static const paste = KeyboardShortcut('paste', 'Paste', [
+    SingleActivator(LogicalKeyboardKey.keyV, control: true),
+    SingleActivator(LogicalKeyboardKey.keyV, meta: true),
+  ]);
   static const duplicate = KeyboardShortcut('duplicate', 'Duplicate', [SingleActivator(LogicalKeyboardKey.keyD, control: true)]);
   static const delete = KeyboardShortcut('delete', 'Delete', [
     SingleActivator(LogicalKeyboardKey.delete),
@@ -152,7 +159,7 @@ abstract final class AppShortcuts {
   static const groups = <(String, List<KeyboardShortcut>)>[
     ('Anywhere', [commandBar]),
     ('Desk', [search, leaveSearch]),
-    ('Canvas', [closeOrClear, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select, text]),
+    ('Canvas', [closeOrClear, searchPdf, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select, text]),
     ('Selection', [copy, cut, paste, duplicate, delete, nudge, nudgeFar, resize, resizeFar, layerUp, layerDown, layerTop, layerBottom]),
   ];
 

@@ -7,13 +7,17 @@ import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas
 import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/app/pdf_text.dart';
+import '../canvas/render/picture_memory.dart';
 import '../canvas/render/vello_scheduler.dart';
 import 'pdf_rasters.dart';
 
 enum PdfTrouble { missing, locked, damaged }
 
 class PdfShelf {
-  PdfShelf(this.work, {required this.saveFailed, required this.opened});
+  PdfShelf(this.work, {required this.saveFailed, required this.opened, PictureMemory? memory})
+      : memory = memory ?? PictureMemory();
+
+  final PictureMemory memory;
 
   final WorkOrder work;
 
@@ -104,7 +108,8 @@ class OpenPdf extends ChangeNotifier {
       if (_disposed) return;
       if (read.book.pageCount < 1) throw const FormatException('no pages');
       contents = read;
-      rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted), read.sizes, _shelf.work)..addListener(_drawn);
+      rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted, overlayNotes: true), read.sizes, _shelf.work,
+          memory: _shelf.memory)..addListener(_drawn);
     } on PdfNeedsPassword {
       trouble = PdfTrouble.locked;
       wrongPassword = typed != null;
@@ -123,10 +128,31 @@ class OpenPdf extends ChangeNotifier {
     if (trouble == PdfTrouble.locked) ready = _read(typed: password);
   }
 
+  final links = <int, List<PdfLink>>{};
   final marks = <int, List<PdfMark>>{};
   final _asked = <int>{};
   final _undrawn = <({int page, PdfMark mark}), bool>{};
   Iterable<({int page, PdfMark mark})> get undrawn => _undrawn.keys;
+
+  Future<void> wantLinks(List<int> pages) async {
+    final missing = [for (final page in pages) if (!links.containsKey(page)) page];
+    if (missing.isEmpty) return;
+    for (final page in missing) {
+      links[page] = const [];
+    }
+    try {
+      final targets = await readPdfLinks(path, missing, wanted: () => !_disposed);
+      if (_disposed) return;
+      for (final (i, page) in missing.indexed) {
+        links[page] = targets[i];
+      }
+      if (targets.any((links) => links.isNotEmpty)) notifyListeners();
+    } on PdfJobDropped {
+      return;
+    } catch (error, stack) {
+      logFailure('Reading the links of a PDF failed', error, stack);
+    }
+  }
 
   Future<void> wantMarks(List<int> pages, {bool patient = false}) async {
     final missing = [for (final page in pages) if (_asked.add(page)) page];

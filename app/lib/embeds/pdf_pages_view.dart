@@ -9,10 +9,10 @@ import 'package:flutter/services.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_text.dart';
+import '../canvas/render/vello_compose.dart' show VelloCanvas;
 import '../theme/brand.dart';
 import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
 import 'pdf_mark_painter.dart';
-import 'pdf_marking.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
 
@@ -48,7 +48,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   @override
   void dispose() {
     _hold?.cancel();
-    _edge?.cancel();
+    _reading.stopPicking();
     _fling.dispose();
     super.dispose();
   }
@@ -60,6 +60,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _down(PointerDownEvent event) {
+    if (_reading.marking.notePointer != null) return _reading.marking.endNote(cancel: true);
     if (_held.length >= 2 || _picking != null || _marking != null) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons & (kPrimaryButton | kMiddleMouseButton) == 0) return;
     final press = widget.press(event);
@@ -67,13 +68,18 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     final marks = press == PdfPress.draw || press == PdfPress.erase;
     _fling.stop();
     _reading.focus.requestFocus();
+    _mayFollowLink = _held.isEmpty && event.buttons & kMiddleMouseButton == 0;
     _pressed = event.localPosition;
     _hold?.cancel();
+    _reading.marking.dismiss();
+    if (_held.isEmpty && event.buttons & kMiddleMouseButton == 0 && _reading.pressNote(_pressed, event.pointer)) {
+      return;
+    }
     if (press == PdfPress.select && _held.isEmpty) {
       _picking = event.pointer;
       return;
     }
-    if (marks && !_reading.marking.hasNoteAt(event.localPosition)) {
+    if (marks) {
       _held.clear();
       _speed = null;
       _marking = event.pointer;
@@ -94,17 +100,14 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   static const _mostPixels = 4096.0;
   static const _holdTime = Duration(milliseconds: 500);
   static const _slop = 8.0;
-  static const _pickSlop = 3.0;
-  static const _edgeZone = 24.0;
 
   Timer? _hold;
-  Timer? _edge;
   int? _picking;
   int? _marking;
   bool _erasing = false;
+  bool _mayFollowLink = false;
   Offset _pressed = Offset.zero;
   Offset _pointer = Offset.zero;
-  ({Duration time, Offset at})? _lastClick;
 
   void _pickWord(int pointer) {
     if (_held.length != 1 || _held.remove(pointer) == null) return;
@@ -113,54 +116,24 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     _reading.pick(_pressed, words: true);
   }
 
-  void _pickMove(Offset to) {
-    if (!_reading.picker.picking) {
-      if ((to - _pressed).distance < _pickSlop) return;
-      _reading.pick(_pressed);
-    }
-    _pointer = to;
-    _reading.pickTo(to);
-    if (_pastEdge == 0) {
-      _edge?.cancel();
-      _edge = null;
-    } else {
-      _edge ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
-        _reading
-          ..scrollBy(0, _pastEdge / 4)
-          ..pickTo(_pointer);
-      });
-    }
-  }
-
-  double get _pastEdge {
-    final height = context.size?.height ?? 0;
-    if (_pointer.dy < _edgeZone) return _pointer.dy - _edgeZone;
-    if (_pointer.dy > height - _edgeZone) return _pointer.dy - height + _edgeZone;
-    return 0;
-  }
-
   void _pickEnd(PointerEvent event) {
     _picking = null;
-    _edge?.cancel();
-    _edge = null;
+    _reading.stopPicking();
     if (_reading.picker.picking) return _reading.picker.finish();
     if (event is PointerUpEvent) _click(event, twice: true);
   }
 
-  void _click(PointerUpEvent event, {required bool twice}) {
-    if (_reading.marking.openNoteAt(event.localPosition)) return;
-    final last = _lastClick;
-    _lastClick = (time: event.timeStamp, at: event.localPosition);
-    if (twice && last != null && event.timeStamp - last.time < kDoubleTapTimeout &&
-        (event.localPosition - last.at).distance < _slop) {
-      unawaited(_reading.pickWordOrAddNote(event.localPosition));
-    } else {
-      _reading.picker.clear();
-    }
-  }
+  void _click(PointerUpEvent event, {required bool twice}) =>
+      _reading.click(event.localPosition, event.timeStamp, twice: twice, links: _mayFollowLink);
 
   void _move(PointerMoveEvent event) {
-    if (event.pointer == _picking) return _pickMove(event.localPosition);
+    if (event.pointer == _reading.marking.notePointer) {
+      if (_reading.marking.dragging || (event.localPosition - _pressed).distance > _slop) {
+        _reading.marking.dragNote(event.localPosition);
+      }
+      return;
+    }
+    if (event.pointer == _picking) return _reading.dragPick(_pressed, event.localPosition);
     if (event.pointer == _marking) {
       if (_erasing) {
         _erase(event.localPosition);
@@ -169,7 +142,10 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       }
       return;
     }
-    if ((event.localPosition - _pressed).distance > _slop) _hold?.cancel();
+    if ((event.localPosition - _pressed).distance > _slop) {
+      _mayFollowLink = false;
+      _hold?.cancel();
+    }
     final from = _held[event.pointer];
     if (from == null) return;
     final to = event.localPosition;
@@ -208,6 +184,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _up(PointerEvent event) {
+    if (event.pointer == _reading.marking.notePointer) return _reading.marking.endNote(cancel: event is PointerCancelEvent);
     if (event.pointer == _marking) return _markEnd(event);
     if (event.pointer == _picking) return _pickEnd(event);
     _hold?.cancel();
@@ -266,8 +243,15 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       },
       child: MouseRegion(
         cursor: widget.cursor,
-        child: RepaintBoundary(
-          child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading)),
+        child: ListenableBuilder(
+          listenable: _reading,
+          child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading))),
+          builder: (_, child) => Stack(fit: StackFit.expand, children: [
+            child!,
+            if (widget.cursor != SystemMouseCursors.precise)
+              for (final hit in _reading.visibleLinks)
+                Positioned.fromRect(rect: hit.rect, child: const MouseRegion(cursor: SystemMouseCursors.click)),
+          ]),
         ),
       ),
     );
@@ -288,11 +272,11 @@ class PdfPagesPainter extends CustomPainter {
     for (final spot in scroll.visible) {
       final page = scroll.layout.pages[spot.index];
       paintPdfPaper(canvas, pdfPageRect(spot, reading.pixelRatio));
-      _paintPage(canvas, page, scroll, spot, rasters);
       final rect = pdfPageRect(spot, reading.pixelRatio);
       canvas
         ..save()
         ..clipRect(rect);
+      _paintPage(canvas, page, scroll, spot, rasters);
       for (final mark in reading.marking.drawnOver(page)) {
         paintPdfMark(canvas, mark, rect, reading.pdf.contents!.sizes[page]);
       }
@@ -324,11 +308,9 @@ class PdfPagesPainter extends CustomPainter {
     if (finder == null) return;
     for (final (index, match) in finder.matches.indexed) {
       if (match.page != page) continue;
-      final paint = Paint()
-        ..color = index == finder.current ? pdfCurrentHitColor : pdfHitColor
-        ..blendMode = BlendMode.multiply;
+      final color = index == finder.current ? pdfCurrentHitColor : pdfHitColor;
       for (final line in match.lines) {
-        canvas.drawRect(pdfPartRect(line, rect), paint);
+        paintPdfHighlight(canvas, pdfPartRect(line, rect), color);
       }
     }
   }
@@ -349,8 +331,14 @@ Rect pdfPageRect(PdfSpot spot, double ratio) {
   return Rect.fromLTWH(snap(spot.left), snap(spot.top), math.max(1, (spot.width * ratio).round()) / ratio, spot.height);
 }
 
-void paintPdfPaper(Canvas canvas, Rect rect) => canvas
-  ..drawRect(rect.shift(const Offset(0, 1)), Paint()
-    ..color = Colors.black.withValues(alpha: 0.2)
-    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5))
-  ..drawRect(rect, Paint()..color = Colors.white);
+void paintPdfPaper(Canvas canvas, Rect rect) {
+  if (canvas is VelloCanvas) {
+    canvas.drawCardShadow(RRect.fromRectAndRadius(rect, Radius.zero),
+        BoxShadow(offset: const Offset(0, 1), color: Colors.black.withValues(alpha: 0.2), blurRadius: 1.73));
+  } else {
+    canvas.drawRect(rect.shift(const Offset(0, 1)), Paint()
+      ..color = Colors.black.withValues(alpha: 0.2)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
+  }
+  canvas.drawRect(rect, Paint()..color = Colors.white);
+}

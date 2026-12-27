@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../src/rust/api.dart' as core;
+import '../../src/rust/scene.dart' show VisibleTile;
 import '../../src/rust/export.dart' show ExportSnapshotHandle;
 import '../app/pdf_layout.dart';
 import '../app/pdf_marks.dart';
@@ -10,7 +11,8 @@ import '../app/values.dart';
 import 'pdf_mark_data.dart';
 
 class RustEngine implements CanvasEngine {
-  const RustEngine();
+  BigInt? _held;
+  final _sheets = <BigInt, List<VisibleTile>>{};
 
   @override
   void pointerDown(PointerSample sample) => core.pointerDown(id: BigInt.from(sample.pointer), x: sample.x,
@@ -64,7 +66,10 @@ class RustEngine implements CanvasEngine {
   void setPrediction(bool on) => core.setPrediction(on_: on);
 
   @override
-  void setPenStyle(BrushStyle style) => core.setPenStyle(color: style.color, widthPx: style.widthPx);
+  void setPenStyle(BrushStyle style, {required bool ballpoint}) {
+    core.setBallpoint(on_: ballpoint);
+    core.setPenStyle(color: style.color, widthPx: style.widthPx);
+  }
 
   @override
   void setHighlighterStyle(BrushStyle style) =>
@@ -106,6 +111,9 @@ class RustEngine implements CanvasEngine {
 
   @override
   bool canUndo() => core.canUndo();
+
+  @override
+  bool takeBackDot(double x, double y) => core.takeBackDot(x: x, y: y);
 
   @override
   bool canRedo() => core.canRedo();
@@ -151,6 +159,8 @@ class RustEngine implements CanvasEngine {
   void minimapEndNavigation() => core.minimapEndNavigation();
 
   void loadBlank() => core.loadScene(seed: BigInt.zero, strokes: 0);
+
+  bool inkAboveEmbed(double x, double y) => core.inkAboveEmbed(x: x, y: y);
 
   @override
   void selectEmbeds(List<int> ids) => core.selectEmbeds(ids: ids);
@@ -205,6 +215,9 @@ class RustEngine implements CanvasEngine {
   @override
   bool keepPdfMarksInCanvas(int id, {required bool stay}) => core.keepPdfMarksInCanvas(id: id, stay: stay);
 
+  int? finishPdfErase(int id, List<int> remove, {required bool outside}) =>
+      core.finishPdfErase(id: id, remove: remove, outside: outside)?.toInt();
+
   @override
   int recordOutsideChange() => core.recordOutsideChange().toInt();
 
@@ -233,6 +246,9 @@ class RustEngine implements CanvasEngine {
       color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
 
   @override
+  bool setTextBackground(int id, int? background) => core.setTextBackground(id: id, background: background);
+
+  @override
   bool? changeText(int id, TextContent content, {required double width, required double height}) => core.changeText(id: id,
       text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
 
@@ -246,6 +262,9 @@ class RustEngine implements CanvasEngine {
 
   @override
   bool reorderEmbed(int id, ImageLayerStep step) => core.reorderEmbed(id: id, step: step.bridge);
+
+  @override
+  bool reorderSelection(ImageLayerStep step) => core.reorderSelection(step: step.bridge);
 
   @override
   int addPage({required bool afterActive}) => core.addPage(afterActive: afterActive);
@@ -271,11 +290,74 @@ class RustEngine implements CanvasEngine {
   @override
   bool deleteBookmark(int index) => core.deleteBookmark(index: index);
 
-  core.FrameOut frame(double width, double height, int frameIntervalUs) =>
-      core.frame(width: width, height: height, frameIntervalUs: BigInt.from(frameIntervalUs));
+  core.FrameOut frame(double width, double height, int frameIntervalUs) {
+    final frame = core.frame(width: width, height: height, frameIntervalUs: BigInt.from(frameIntervalUs), held: _held);
+    _held = null;
+    if (!frame.tilesChangedOnly) _sheets.clear();
+
+    List<VisibleTile> merge(BigInt page, List<VisibleTile> sent) {
+      if (frame.tilesChangedOnly && sent.isEmpty) return _sheets[page]!;
+      var tiles = sent;
+      if (frame.tilesChangedOnly) {
+        final changes = {for (final tile in sent) tile.id: tile};
+        tiles = [for (final tile in _sheets[page]!) changes[tile.id] ?? tile];
+      }
+      _sheets[page] = sent.any((tile) => tile.changedMesh != null || tile.addedMesh != null || tile.addedAfter != null)
+          ? [
+              for (final tile in tiles)
+                if (tile.changedMesh == null && tile.addedMesh == null && tile.addedAfter == null)
+                  tile
+                else
+                  VisibleTile(id: tile.id, transform: tile.transform, bounds: tile.bounds,
+                      contentGeneration: tile.contentGeneration, clonedFrom: tile.clonedFrom, base: tile.base),
+            ]
+          : tiles;
+      return tiles;
+    }
+
+    final result = core.FrameOut(
+      changed: frame.changed,
+      mark: frame.mark,
+      presentationEpoch: frame.presentationEpoch,
+      viewRevision: frame.viewRevision,
+      rested: frame.rested,
+      pinnedEmbeds: frame.pinnedEmbeds,
+      floatingEmbeds: frame.floatingEmbeds,
+      activeMesh: frame.activeMesh,
+      activeStyle: frame.activeStyle,
+      activeTransform: frame.activeTransform,
+      activeTip: frame.activeTip,
+      activeLast: frame.activeLast,
+      selection: frame.selection,
+      spaceKind: frame.spaceKind,
+      infinitePaper: frame.infinitePaper,
+      infinitePattern: frame.infinitePattern,
+      activePageIndex: frame.activePageIndex,
+      pageCount: frame.pageCount,
+      lastPageBottomY: frame.lastPageBottomY,
+      tiles: merge(BigInt.zero, frame.tiles),
+      pages: [
+        for (final page in frame.pages)
+          core.PageFrameOut(
+            pinnedEmbeds: page.pinnedEmbeds,
+            pageId: page.pageId,
+            pageNumber: page.pageNumber,
+            rectScreen: page.rectScreen,
+            paper: page.paper,
+            activeMesh: page.activeMesh,
+            activeStyle: page.activeStyle,
+            activeTransform: page.activeTransform,
+            selection: page.selection,
+            hasOverflow: page.hasOverflow,
+            tiles: merge(page.pageId, page.tiles),
+          ),
+      ],
+    );
+    _held = frame.tileList;
+    return result;
+  }
   void invalidateTiles() => core.invalidateTiles();
   void acknowledgeRetainedTiles(List<core.RetainedTileAck> acks) => core.acknowledgeRetainedTiles(acks: acks);
-  core.MinimapSnapshot minimapSnapshot(double aspect) => core.minimapSnapshot(aspect: aspect);
   core.MinimapUpdate minimapUpdate(double aspect, BigInt knownInkRev) =>
       core.minimapUpdate(aspect: aspect, knownInkRev: knownInkRev);
   core.ZoomGaugeOut zoomGauge() => core.zoomGauge();
@@ -292,11 +374,17 @@ class RustEngine implements CanvasEngine {
   List<core.BookmarkOut> bookmarks() => core.bookmarks();
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
+  core.LayerRoom layerRoom(int? id) => id == null ? core.selectionLayerRoom() : core.layerRoom(id: id);
+
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
   core.TextEmbed? textEmbed(int id) => core.textEmbed(id: id);
   (double, double, double)? textPlace(int? id) => core.textPlace(id: id);
   String? webAddress(int id) => core.webAddress(id: id);
   bool gestureActive() => core.gestureActive();
+  bool setPdfLength(int id, double? height) => core.setPdfLength(id: id, height: height);
+
+  bool pdfGrewOverContent(int id) => core.pdfGrewOverContent(id: id);
+
   core.PdfEmbedOut? pdfEmbed(int id) => core.pdfEmbed(id: id);
   List<PdfChange> pdfMarks(int id) => [for (final (index, data) in core.pdfMarks(id: id).indexed) pdfMarkOf(index, data)];
   int embedsLeft() => core.embedsLeft();

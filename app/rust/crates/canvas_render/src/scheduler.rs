@@ -9,6 +9,7 @@ use canvas_model::exact::ExactView;
 use canvas_model::paper::{page_camera_for, page_rects, SpaceKind, PX_PER_MM};
 use canvas_model::scene::{large_enough, Scene, TileData, TileRevision};
 
+use crate::changed::Drawn;
 use crate::{
     Floating, FrameInput, PlacedStroke, Placement, PlannedTile, RenderPlan, ScenePlan, TileJob, TileProducer, Transform,
 };
@@ -125,7 +126,7 @@ impl TileCache {
     }
 }
 
-struct Hidden(BTreeMap<usize, Vec<bool>>);
+pub(crate) struct Hidden(BTreeMap<usize, Vec<bool>>);
 
 static NOTHING_HIDDEN: Hidden = Hidden(BTreeMap::new());
 
@@ -142,7 +143,7 @@ impl Hidden {
         Self(tiles)
     }
 
-    fn of(&self, tile: usize) -> &[bool] {
+    pub(crate) fn of(&self, tile: usize) -> &[bool] {
         self.0.get(&tile).map_or(&[], Vec::as_slice)
     }
 }
@@ -159,6 +160,7 @@ pub struct Scheduler<P: TileProducer> {
     retained_acks: HashMap<u64, u64>,
     producer: P,
     lift: Option<Lift<P::Content>>,
+    drawn: Drawn,
 }
 
 impl<P: TileProducer + Default> Default for Scheduler<P> {
@@ -169,7 +171,7 @@ impl<P: TileProducer + Default> Default for Scheduler<P> {
 
 impl<P: TileProducer> Scheduler<P> {
     pub fn new(producer: P) -> Self {
-        Self { caches: HashMap::new(), retained_acks: HashMap::new(), producer, lift: None }
+        Self { caches: HashMap::new(), retained_acks: HashMap::new(), producer, lift: None, drawn: Drawn::default() }
     }
 
     pub fn acknowledge_retained_tiles(&mut self, acks: &[(u64, u64)]) {
@@ -193,6 +195,7 @@ impl<P: TileProducer> Scheduler<P> {
         self.caches.clear();
         self.retained_acks.clear();
         self.producer.clear();
+        self.drawn = Drawn::default();
     }
 
     pub fn history_stepped(&mut self) {
@@ -206,6 +209,7 @@ impl<P: TileProducer> Scheduler<P> {
     }
 
     pub fn invalidate_page(&mut self, page: u64) {
+        self.drawn.invalidate();
         self.caches.entry(page).or_default().invalidate();
         if page == 0 {
             self.retained_acks.clear();
@@ -216,6 +220,7 @@ impl<P: TileProducer> Scheduler<P> {
     }
 
     pub fn invalidate(&mut self, input: &FrameInput) {
+        self.drawn.invalidate();
         self.sync(input);
         for cache in self.caches.values_mut() {
             cache.invalidate();
@@ -289,13 +294,26 @@ impl<P: TileProducer> Scheduler<P> {
 
     pub fn plan(&mut self, input: &FrameInput) -> RenderPlan<P::Content> {
         self.sync(input);
+        let scenes = self.plan_scenes(input);
+        let hidden = self.lift.as_ref().map_or(&NOTHING_HIDDEN, |lift| &lift.hidden);
+        let changed = self.drawn.follow(input, hidden, |source, id| {
+            scenes.iter().any(|scene| {
+                if tile_prefix(scene.page) != id & !0xFFFF_FFFF { return false; }
+                let key = |id: u64| (&source.tiles()[id as u32 as usize].order, id);
+                scene.tiles.binary_search_by_key(&key(id), |tile| key(tile.id)).is_ok_and(|at| scene.tiles[at].added_after.is_some())
+            })
+        });
+        RenderPlan { scenes, changed }
+    }
+
+    fn plan_scenes(&mut self, input: &FrameInput) -> Vec<ScenePlan<P::Content>> {
         let document = input.document;
         let view = input.view;
         let [width, height] = view.viewport;
         if document.space_kind == SpaceKind::Infinite {
             let tiles = self.plan_scene(input, 0, &document.scene, &view.camera, None);
             let screen = [0.0, 0.0, width, height];
-            return RenderPlan { scenes: vec![ScenePlan { page: 0, index: 0, screen, camera: view.camera.clone(), tiles }] };
+            return vec![ScenePlan { page: 0, index: 0, screen, camera: view.camera.clone(), tiles }];
         }
         let cam = &view.camera;
         let rects = page_rects(document.pages.iter().map(|page| (page.width_mm, page.height_mm)));
@@ -331,7 +349,7 @@ impl<P: TileProducer> Scheduler<P> {
             let tiles = self.plan_scene(input, page.id, &page.scene, &page_cam, Some(page.id));
             scenes.push(ScenePlan { page: page.id, index, screen: [tl[0], tl[1], br[0], br[1]], camera: page_cam, tiles });
         }
-        RenderPlan { scenes }
+        scenes
     }
 
     pub fn tiles(&mut self, input: &FrameInput) -> Vec<PlannedTile<P::Content>> {
@@ -355,7 +373,7 @@ impl<P: TileProducer> Scheduler<P> {
             Some(lift) if input.interaction.selection_page == page => &lift.hidden,
             _ => &NOTHING_HIDDEN,
         };
-        let prefix = composite.map_or(0, |page| (page & 0xFFFF_FFFF) << 32);
+        let prefix = composite.map_or(0, tile_prefix);
         let cache = self.caches.entry(page).or_default();
         plan_tiles(
             &mut self.producer,
@@ -365,6 +383,10 @@ impl<P: TileProducer> Scheduler<P> {
             PlanView { scene, camera, viewport: input.view.viewport, prefix },
         )
     }
+}
+
+pub(crate) fn tile_prefix(page: u64) -> u64 {
+    (page & 0xFFFF_FFFF) << 32
 }
 
 struct PlanView<'a> {
@@ -403,14 +425,14 @@ fn screen_center(tile: &TileData, center: [f32; 2], camera: &Camera, width: f64,
 
 fn sent_whole_tiles<P: TileProducer>(producer: &P, scene: &Scene, cache: &TileCache, camera: &Camera,
     [width, height]: [f64; 2], selection: &[(usize, usize)]) -> Option<Vec<PlannedTile<P::Content>>> {
-    let mut picked: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut picked = BTreeMap::new();
     for &(tile, index) in selection {
-        picked.entry(tile).or_default().push(index);
+        picked.entry((&scene.tiles().get(tile)?.order, tile)).or_insert_with(Vec::new).push(index);
     }
     if picked.is_empty() {
         return None;
     }
-    picked.into_iter().map(|(id, mut indices)| {
+    picked.into_iter().map(|((_, id), mut indices)| {
         let tile = scene.tiles().get(id)?;
         let sent = cache.sent(id, tile)?;
         indices.sort_unstable();
@@ -450,11 +472,13 @@ fn plan_tiles<P: TileProducer>(producer: &mut P, cache: &mut TileCache, retained
     let TileCache { tiles: entries, deferred, deferred_at, followed } = cache;
     let followed = std::mem::replace(followed, true);
     let mut added = BTreeMap::new();
-    for id in 0..scene.tiles().len() {
+    for id in scene.drawing_ids() {
         let tile = &scene.tiles()[id];
         let tile_id = prefix | (id as u64 & 0xFFFF_FFFF);
         if let Some(new) = entries[id].follow(tile, followed) {
-            added.insert(id, new);
+            if scene.highest_ink_key() == Some(&tile.order) && !(tile.relocated && new.from == 0) {
+                added.insert(id, new);
+            }
         }
         let consumer_holds = entries[id].cached
             && entries[id].content_generation != 0

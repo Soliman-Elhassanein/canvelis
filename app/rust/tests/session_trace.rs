@@ -59,7 +59,7 @@ impl Session {
         for p in &points[1..] {
             self.time_us += 8_000;
             pointer_move(id, p[0], p[1], Some(0.5), self.time_us);
-            frame(W, H, 8_333);
+            frame(W, H, 8_333, None);
         }
         self.time_us += 8_000;
         pointer_up(id, self.time_us);
@@ -78,7 +78,7 @@ impl Session {
     }
 
     fn selection_box(&self) -> Option<[f64; 4]> {
-        let bounds = frame(W, H, 8_333).selection?.bounds;
+        let bounds = frame(W, H, 8_333, None).selection?.bounds;
         (bounds.len() == 4).then(|| std::array::from_fn(|i| f64::from(bounds[i])))
     }
 
@@ -175,7 +175,14 @@ impl Session {
                 let step = [LayerStep::Up, LayerStep::Down, LayerStep::Top, LayerStep::Bottom][self.rng.below(4) as usize];
                 let floating = self.rng.below(2) == 0;
                 if let Some(e) = self.pick_embed(floating) {
-                    reorder_embed(e.id, step);
+                    let room = layer_room(e.id);
+                    let moved = reorder_embed(e.id, step);
+                    if !floating {
+                        assert_eq!(moved, match step {
+                            LayerStep::Top | LayerStep::Up => room.above,
+                            LayerStep::Bottom | LayerStep::Down => room.below,
+                        });
+                    }
                 }
             }
             "undo" => undo(),
@@ -189,7 +196,7 @@ impl Session {
             }
         }
         let doc = save_document(CANVAS_ID.to_vec()).expect("the session always saves");
-        let frame = frame(W, H, 8_333);
+        let frame = frame(W, H, 8_333, None);
         let mut selection = Sha256::new();
         if let Some(s) = &frame.selection {
             for v in &s.bounds {
@@ -227,7 +234,7 @@ fn trace() -> (String, Vec<&'static str>) {
         .to_vec();
     let mut session = Session { rng: Rng(0x0C4A_5E55), pointer: 0, time_us: 0, images };
     configure(SpaceKind::Infinite);
-    frame(W, H, 8_333);
+    frame(W, H, 8_333, None);
     let mut out = String::new();
     let mut changed = Vec::new();
     let mut last = String::new();
@@ -235,7 +242,7 @@ fn trace() -> (String, Vec<&'static str>) {
         if step == PAGES_FROM {
             configure(SpaceKind::Pages);
             add_page(true);
-            frame(W, H, 8_333);
+            frame(W, H, 8_333, None);
         }
         let (op, doc, count, selection) = session.step(step >= PAGES_FROM);
         let state = format!("doc {doc} sel {count} {selection}");
