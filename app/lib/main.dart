@@ -16,6 +16,7 @@ import 'canvas_folder.dart';
 import 'library_paths.dart';
 import 'licences.dart';
 import 'canvas/adapters/failure_log.dart';
+import 'canvas/adapters/canvas_save_exception.dart';
 import 'canvas/adapters/file_store.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'previews.dart';
@@ -49,7 +50,12 @@ Future<void> main(List<String> args) async {
   }
   await locateAppDirectories();
   if (includesBlocking) {
-    if (supportsBlocking && platform.dataDirectory() != null) await webBlocking.load(platform.dataDirectory()!);
+    if (supportsBlocking) {
+      final directory = Platform.isIOS
+          ? await appDirectoriesChannel.invokeMethod<String>('websiteDirectory')
+          : platform.dataDirectory();
+      if (directory != null) await webBlocking.load(directory);
+    }
   }
   LicenseRegistry.addLicense(bundledLicences);
   startFailureLog();
