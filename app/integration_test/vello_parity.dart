@@ -20,7 +20,10 @@ Widget appAt(Size size) => OverflowBox(
   maxWidth: size.width,
   minHeight: 0,
   maxHeight: size.height,
-  child: RepaintBoundary(key: _screenBoundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
+  child: Builder(builder: (context) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(size: size),
+    child: RepaintBoundary(key: _screenBoundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
+  )),
 );
 
 final canvasFinder = find.byWidgetPredicate((widget) => widget is CustomPaint && widget.painter is CanvasPainter);

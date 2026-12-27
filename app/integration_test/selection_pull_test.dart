@@ -1,22 +1,19 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/renderer_policy.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
-import 'package:canvelis/main.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/pump.dart';
+import 'vello_parity.dart';
 
-final _boundary = GlobalKey();
 final _direct = RendererPolicy.fromEnvironment().directMode;
 
 int _gap(int a, int b) => [for (final shift in const [8, 16, 24]) (((a >> shift) & 0xff) - ((b >> shift) & 0xff)).abs()].reduce(math.max);
@@ -63,37 +60,24 @@ void main() {
           }),
         ]) {
           core.loadScene(seed: BigInt.zero, strokes: 0);
-          await tester.pumpWidget(Align(
-            alignment: Alignment.topLeft,
-            child: RepaintBoundary(key: _boundary, child: SizedBox.fromSize(size: size, child: const SpikeApp())),
-          ));
+          await tester.pumpWidget(appAt(size));
           await tester.pump();
-          final at = Offset(_boundary.currentContext!.size!.width / 2, 300);
+          final at = Offset(size.width / 2, 300);
           draw(at);
           coreChanged(tester);
           await tester.pump();
-          CanvasPainter painter() => tester.widget<CustomPaint>(
-            find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter)).painter! as CanvasPainter;
-          final pictures = painter().presenter as FlutterPresenter;
+          final pictures = canvasPainter(tester).presenter as FlutterPresenter;
           pictures.overlap = overlap;
 
           Future<void> settled(String step) async {
             final direct = pictures.vello;
             bool done() => _direct == DirectMode.off ||
                 direct is DirectVelloTiles && direct.usedInLastPaint &&
-                    (painter().frame.selection!.pivot.isEmpty ? direct.texture!.exactCovering : direct.texture!.floatingExact);
+                    (canvasPainter(tester).frame.selection!.pivot.isEmpty ? direct.texture!.exactCovering : direct.texture!.floatingExact);
             for (var i = 0; i < 300 && !(i > 20 && done()); i++) {
               await tester.pump(const Duration(milliseconds: 10));
             }
             expect(done(), isTrue, reason: '$step reaches the texture');
-          }
-
-          Future<ByteData> screen() async {
-            final image = await (_boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary)
-                .toImage(pixelRatio: tester.view.devicePixelRatio);
-            final bytes = (await image.toByteData())!;
-            image.dispose();
-            return bytes;
           }
 
           core.setTool(tool: core.Tool.select);
@@ -115,17 +99,17 @@ void main() {
               await tester.pump(const Duration(milliseconds: 8));
             }
             await settled('$step, held');
-            final held = await screen();
-            final [left, top, right, bottom] = painter().frame.selection!.bounds;
-            final box = Rect.fromLTRB(math.max(0, left), top, math.min(_boundary.currentContext!.size!.width, right), bottom).deflate(3);
+            final held = await screenPixels(tester.view.devicePixelRatio);
+            final [left, top, right, bottom] = canvasPainter(tester).frame.selection!.bounds;
+            final box = Rect.fromLTRB(math.max(0, left), top, math.min(size.width, right), bottom).deflate(3);
             await gesture.up();
             await tester.pump(const Duration(milliseconds: 8));
-            final first = await screen();
+            final first = await screenPixels(tester.view.devicePixelRatio);
             await settled('$step, dropped');
-            final after = await screen();
+            final after = await screenPixels(tester.view.devicePixelRatio);
 
             final ratio = tester.view.devicePixelRatio;
-            final width = (_boundary.currentContext!.size!.width * ratio).round();
+            final width = (size.width * ratio).round();
             final paper = held.getUint32((((top - 30) * ratio).round() * width + ((left - 30) * ratio).round()) * 4);
             for (final (moment, now) in [('at once', first), ('later', after)]) {
               var ink = 0, far = 0;
