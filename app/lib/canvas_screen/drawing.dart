@@ -296,7 +296,7 @@ class CanvasDrawing {
   );
 
   Widget? popover(CanvasChromeLayout layout, {required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
-      required VoidCallback onAddWebsite, required VoidCallback onEmbeds}) {
+      required VoidCallback onAddWebsite, required VoidCallback? onAddVisual, required VoidCallback onEmbeds}) {
     if (_tools.moreOpen) {
       return DockMoreSlot(
         layout: layout,
@@ -306,6 +306,10 @@ class CanvasDrawing {
           onAddImage: onAddImage,
           onAddPdf: onAddPdf,
           onAddWebsite: onAddWebsite,
+          onAddVisual: onAddVisual == null ? null : () {
+            selectHand();
+            onAddVisual();
+          },
           onEmbeds: onEmbeds,
           floatingPaletteVisible: _host.settings.floatingPaletteVisible,
           onFloatingPaletteChanged: _setPaletteVisible,

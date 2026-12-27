@@ -190,6 +190,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (String, int, int) dco_decode_box_autoadd_record_string_u_8_u_8(dynamic raw);
+
+  @protected
   RestedInk dco_decode_box_autoadd_rested_ink(dynamic raw);
 
   @protected
@@ -586,6 +589,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (String, int, int)? dco_decode_opt_box_autoadd_record_string_u_8_u_8(
+    dynamic raw,
+  );
+
+  @protected
   RestedInk? dco_decode_opt_box_autoadd_rested_ink(dynamic raw);
 
   @protected
@@ -683,6 +691,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (SkipReason, int) dco_decode_record_skip_reason_u_32(dynamic raw);
+
+  @protected
+  (String, int, int) dco_decode_record_string_u_8_u_8(dynamic raw);
 
   @protected
   (int, String) dco_decode_record_u_32_string(dynamic raw);
@@ -972,6 +983,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (double, double, double) sse_decode_box_autoadd_record_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (String, int, int) sse_decode_box_autoadd_record_string_u_8_u_8(
     SseDeserializer deserializer,
   );
 
@@ -1434,6 +1450,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (String, int, int)? sse_decode_opt_box_autoadd_record_string_u_8_u_8(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RestedInk? sse_decode_opt_box_autoadd_rested_ink(
     SseDeserializer deserializer,
   );
@@ -1551,6 +1572,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (SkipReason, int) sse_decode_record_skip_reason_u_32(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (String, int, int) sse_decode_record_string_u_8_u_8(
     SseDeserializer deserializer,
   );
 
@@ -1878,6 +1904,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_record_f_64_f_64_f_64(
     (double, double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_record_string_u_8_u_8(
+    (String, int, int) self,
     SseSerializer serializer,
   );
 
@@ -2490,6 +2522,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_record_string_u_8_u_8(
+    (String, int, int)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_rested_ink(
     RestedInk? self,
     SseSerializer serializer,
@@ -2642,6 +2680,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_skip_reason_u_32(
     (SkipReason, int) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_string_u_8_u_8(
+    (String, int, int) self,
     SseSerializer serializer,
   );
 

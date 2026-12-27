@@ -2,6 +2,7 @@ import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -68,6 +69,9 @@ void main() {
   }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android}));
 
   testWidgets('wide screens list the sections on the left, open on General and switch pages', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'), (_) async => null,
+    );
     for (final size in const [Size(820, 1180), Size(1180, 820), Size(1440, 900)]) {
       for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
         await open(tester, size, theme);
@@ -85,6 +89,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Sign in to a website'), findsOneWidget);
         expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus, isFalse);
+        await tester.tap(find.text('AI'));
+        await tester.pumpAndSettle();
+        expect(find.text('Check and save'), findsOneWidget);
+        expect(find.text('Not now'), findsNothing);
         await tester.tap(tab(SettingsSection.about));
         await tester.pumpAndSettle();
         expect(find.text('Every page has room around it, and every canvas goes deeper.'), findsOneWidget);

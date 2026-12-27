@@ -1011,6 +1011,39 @@ fn ordered_pdf_and_text_keep_the_lowest_compatible_format() {
 }
 
 #[test]
+fn visual_versions_round_trip_with_full_length_and_floating_text() {
+    let mut meta = DocumentMeta::infinite_default();
+    let mut book = pdf(PdfLink::Copy { file_name: "book.pdf".into() });
+    book.window_size = Some([612.5, 400.25]);
+    let mut column = with_pdf(1, book);
+    column.place = EmbedPlace::Pinned { origin: CanvasPos::default(), size: [612.5, 371000.75], window: 612.5 };
+    meta.embeds.push(column);
+    let mut words = text(2, "Floating");
+    words.place = EmbedPlace::Floating { rect: [20.0, 40.0, 200.0, 70.0], window: 100.0, state: FloatingState::Open };
+    meta.floating_embeds.push(words);
+    let old = encoded(&meta).unwrap();
+    assert_eq!(old[4], 16);
+    meta.assets.push(sample_asset(1, ImageMime::Png, 1, 1, tiny_png()));
+    let versions = Arc::from([Arc::from("<html>"), Arc::from("é".repeat(100_000))]);
+    meta.embeds.push(Embed { content: EmbedContent::Visual { versions, shown: 1, picture: Some(1) }, ..pinned(3, 1, 0) });
+    let bytes = encoded(&meta).unwrap();
+    assert_eq!(bytes[4], 17);
+    let reopened = parse(&bytes).unwrap().meta;
+    assert_eq!(reopened.embeds, meta.embeds);
+    assert_eq!(reopened.floating_embeds, meta.floating_embeds);
+    let at = bytes.windows(6).position(|b| b == b"<html>").unwrap();
+    for (back, value) in [(10, 0), (10, 6), (9, 2), (1, 255), (0, 255)] {
+        let mut broken = bytes.clone();
+        broken[at - back] = value;
+        assert!(parse(&broken).is_err());
+    }
+    assert!(parse(&bytes[..at + 2]).is_err());
+    meta.embeds.pop();
+    meta.assets.clear();
+    assert_eq!(encoded(&meta).unwrap(), old);
+}
+
+#[test]
 fn floating_text_without_background_needs_sixteen() {
     let mut meta = DocumentMeta::infinite_default();
     let mut words = text(1, "Floating");

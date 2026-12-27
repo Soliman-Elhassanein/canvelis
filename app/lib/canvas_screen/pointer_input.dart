@@ -170,6 +170,17 @@ class CanvasPointerInput {
     if (alone) _startLongPress(event);
   }
 
+  void drawFromVisual(PointerEvent event) {
+    switch (event) {
+      case PointerDownEvent():
+        _down(event);
+      case PointerMoveEvent():
+        _move(event);
+      default:
+        _release(event);
+    }
+  }
+
   void hold(PointerEvent event, {required VoidCallback select}) {
     switch (event) {
       case PointerDownEvent():
@@ -243,7 +254,10 @@ class CanvasPointerInput {
     final arrival = nowUs();
     if (event is PointerScrollEvent) {
       GestureBinding.instance.pointerSignalResolver.register(
-        event, (event) => _enqueue(event, InputKind.wheel, arrival));
+        event, (_) {
+          pages.inUse.visuals?.canvasWheel = event;
+          _enqueue(event, InputKind.wheel, arrival);
+        });
     }
   }
 
