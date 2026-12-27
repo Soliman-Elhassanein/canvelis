@@ -636,7 +636,7 @@ void main() {
     expect(find.byKey(const ValueKey('view-lock-pill')), findsNothing);
   }));
 
-  testWidgets('all new overlays and sheets have >= 48px targets, semantics, and 0 overflow across 4 sizes',
+  testWidgets('44px dock buttons and 48px overlay targets have semantics and no overflow across 4 sizes',
       (tester) => _onLinux(() async {
     final semantics = tester.ensureSemantics();
     try {
@@ -684,7 +684,12 @@ void main() {
 
           for (final element in find.byType(IconButton).evaluate()) {
             final rect = tester.getRect(find.byWidget(element.widget));
-            expect(rect.width >= 48 && rect.height >= 48, isTrue, reason: '$size IconButton $rect');
+            if (element.findAncestorWidgetOfExactType<CanvasDock>() != null) {
+              expect(rect.size, const Size.square(44), reason: '$size $pos dock button $rect');
+              expect(dockRect.contains(rect.center), isTrue);
+            } else {
+              expect(rect.width >= 48 && rect.height >= 48, isTrue, reason: '$size IconButton $rect');
+            }
             final btn = element.widget as IconButton;
             expect(btn.tooltip?.isNotEmpty, isTrue);
             expect(tester.getSemantics(find.byWidget(btn)).label, isNotEmpty);

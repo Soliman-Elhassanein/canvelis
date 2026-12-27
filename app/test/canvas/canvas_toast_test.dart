@@ -267,7 +267,9 @@ void main() {
         final toast = tester.getRect(find.byType(CanvasToast));
         final dock = tester.getRect(find.byType(CanvasDock));
 
-        expect(toast.top, greaterThanOrEqualTo(topBar.bottom + 8));
+        final settings = tester.getRect(find.byKey(const ValueKey('inspector-button')));
+        expect(toast.top, settings.bottom + 8);
+        expect(toast.top, topBar.bottom + 4);
         expect(toast.left, greaterThanOrEqualTo(8));
         expect(toast.width, lessThanOrEqualTo(CanvasToast.maxWidth));
         expect(toast.right, lessThanOrEqualTo(size.width - 8));
@@ -289,7 +291,7 @@ void main() {
         toast = tester.getRect(find.byType(CanvasToast));
         dock = tester.getRect(find.byType(CanvasDock));
         expect(toast.overlaps(dock), isFalse, reason: 'toast clears top dock at $size');
-        expect(toast.top, dock.top + 64, reason: 'toast follows the top dock at $size');
+        expect(toast.top, dock.bottom + 4, reason: 'toast follows the top dock at $size');
       }
       await tester.pumpWidget(const SizedBox.shrink());
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));

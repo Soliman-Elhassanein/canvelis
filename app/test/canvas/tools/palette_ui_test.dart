@@ -1045,8 +1045,8 @@ void main() {
         final moreBtn = find.byKey(const ValueKey('dock-more-options'));
         await tester.ensureVisible(moreBtn);
         await tester.pump();
-        expect(tester.getSize(moreBtn).width, greaterThanOrEqualTo(size == phone ? 42 : 48));
-        expect(tester.getSize(moreBtn).height, greaterThanOrEqualTo(48));
+        expect(tester.getSize(moreBtn), const Size.square(44));
+        expect(moreBtn.hitTestable(), findsOneWidget);
         await tester.tap(moreBtn);
         await tester.pump();
         final menu = find.byType(DockMoreOptionsPopover);
@@ -1108,7 +1108,7 @@ void main() {
     expect(bottom.menu.right, closeTo(bottom.more.right, 1.0));
     expect(bottom.menu.center.dx, greaterThan(bottom.dock.center.dx));
 
-    const tablet = Size(820, 1040);
+    const tablet = Size(820, 1000);
     final tabletLeft = await openMoreAt(tablet, ToolPosition.left);
     expect(tabletLeft.dock.bottom + 8 + tabletLeft.menu.height, greaterThan(tablet.height));
     expect(tabletLeft.menu.left, tabletLeft.dock.right + 8);
@@ -1117,6 +1117,15 @@ void main() {
     final tabletRight = await openMoreAt(tablet, ToolPosition.right);
     expect(tabletRight.menu.right, tabletRight.dock.left - 8);
     expect(tabletRight.menu.bottom, closeTo(tabletRight.more.bottom, 1.0));
+
+    const justFits = Size(820, 1040);
+    for (final pos in [ToolPosition.left, ToolPosition.right]) {
+      final edge = await openMoreAt(justFits, pos);
+      expect(edge.menu.top, edge.dock.bottom + 8);
+      expect(edge.menu.bottom, lessThanOrEqualTo(justFits.height - 8));
+      expect(pos == ToolPosition.left ? edge.menu.left : edge.menu.right,
+          pos == ToolPosition.left ? edge.dock.left : edge.dock.right);
+    }
 
     const tall = Size(820, 1560);
     final left = await openMoreAt(tall, ToolPosition.left);
