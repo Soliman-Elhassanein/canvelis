@@ -12,8 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pump.dart';
-import 'support/text_boxes.dart';
+import '../../support/pump.dart';
+import '../../support/text_boxes.dart';
 
 const everything = '# Title\n## Smaller heading\n### Smallest\nSome **bold**, *slanted*, ==highlighted== and ~~struck~~ words '
     'with `code` in a line that is long enough to wrap.\n- first\n- second\n  - deeper\n1. one\n2. two\n- [ ] to do\n- [x] done\n'

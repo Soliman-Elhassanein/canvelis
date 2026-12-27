@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/memory_store.dart';
-import 'support/text_boxes.dart';
-import 'support/web_pages.dart' show webPicturePng;
+import '../../support/memory_store.dart';
+import '../../support/text_boxes.dart';
+import '../../support/web_pages.dart' show webPicturePng;
 
 const _box = Offset(400, 217);
 const _outside = Offset(1000, 650);

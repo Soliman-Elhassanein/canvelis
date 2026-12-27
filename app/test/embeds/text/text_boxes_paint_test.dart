@@ -8,7 +8,7 @@ import 'package:canvelis/src/rust/api.dart' show EmbedFrame, EmbedKind, TextEmbe
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/text_boxes.dart';
+import '../../support/text_boxes.dart';
 
 const _view = Size(800, 600);
 
