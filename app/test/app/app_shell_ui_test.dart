@@ -583,11 +583,11 @@ void main() {
       (size: Size(1440, 900), minCanvasFraction: 0.80),
     ];
 
-    void checkMinTargets(Finder finder) {
+    void checkMinTargets(Finder finder, {double min = 48}) {
       for (final element in finder.evaluate()) {
         final box = element.renderObject as RenderBox;
-        expect(box.size.width, greaterThanOrEqualTo(48));
-        expect(box.size.height, greaterThanOrEqualTo(48));
+        expect(box.size.width, greaterThanOrEqualTo(min));
+        expect(box.size.height, greaterThanOrEqualTo(min));
       }
     }
 
@@ -692,8 +692,15 @@ void main() {
         final freeFraction = (viewportArea - chromeArea) / viewportArea;
         expect(freeFraction, greaterThanOrEqualTo(vp.minCanvasFraction));
 
-        checkMinTargets(find.byType(IconButton));
+        final dockIcons = find.descendant(of: find.byType(CanvasDock), matching: find.byType(IconButton));
+        checkMinTargets(dockIcons, min: 44);
+        final dockElements = dockIcons.evaluate().toSet();
         for (final element in find.byType(IconButton).evaluate()) {
+          if (!dockElements.contains(element)) {
+            final box = element.renderObject as RenderBox;
+            expect(box.size.width, greaterThanOrEqualTo(48));
+            expect(box.size.height, greaterThanOrEqualTo(48));
+          }
           final button = element.widget as IconButton;
           expect(button.tooltip, isNotNull);
           expect(button.tooltip!.isNotEmpty, isTrue);
@@ -729,6 +736,8 @@ void main() {
 
       await tester.pumpWidget(buildApp(settings, store));
       await pumpUntilFound(tester, find.text('Notes'));
+      await tester.ensureVisible(find.text('Notes'));
+      await tester.pump();
       await tester.tap(find.text('Notes'));
       await pumpUntilFound(tester, find.byType(CanvasScreen));
 

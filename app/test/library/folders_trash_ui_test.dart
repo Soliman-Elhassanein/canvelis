@@ -35,7 +35,10 @@ Future<void> _settleAnimations(WidgetTester tester) async {
 
 Future<void> _tapMenu(WidgetTester tester, String tooltip, String item) async {
   await _settleAnimations(tester);
-  await tester.tap(find.byTooltip(tooltip));
+  final trigger = find.byTooltip(tooltip);
+  await tester.ensureVisible(trigger);
+  await tester.pump();
+  await tester.tap(trigger);
   await pumpUntilFound(tester, find.text(item));
   await _settleAnimations(tester);
   await tester.tap(find.text(item));
@@ -187,6 +190,8 @@ void main() {
     await _tapMenu(tester, 'More actions for Draft', 'Delete');
     await pumpUntilFound(tester, find.text('Undo'));
     expect(draft.existsSync(), isFalse);
+    await tester.ensureVisible(find.text('New canvas'));
+    await tester.pump();
     await tester.tap(find.text('New canvas'));
     await pumpUntilFound(tester, find.byType(CanvasScreen));
     await pumpUntilGone(tester, find.byType(CanvasesScreen));

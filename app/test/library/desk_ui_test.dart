@@ -219,9 +219,12 @@ void main() {
     await tester.tap(find.text('Recent'));
     await tester.pump();
     final row = find.byKey(const ValueKey('desk-recent-row'));
-    await pumpUntilFound(tester, row);
-    final beta = tester.getRect(find.descendant(of: row, matching: find.text('Beta')));
-    final alpha = tester.getRect(find.descendant(of: row, matching: find.text('Alpha')));
+    final betaFinder = find.descendant(of: row, matching: find.text('Beta'));
+    final alphaFinder = find.descendant(of: row, matching: find.text('Alpha'));
+    await pumpUntilFound(tester, betaFinder);
+    await pumpUntilFound(tester, alphaFinder);
+    final beta = tester.getRect(betaFinder);
+    final alpha = tester.getRect(alphaFinder);
     expect(beta.left, lessThan(alpha.left));
     expect(find.descendant(of: row, matching: find.text('Gone')), findsNothing);
   });
