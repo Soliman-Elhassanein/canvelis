@@ -23,9 +23,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/failure_log.dart';
-import 'support/memory_store.dart';
-import 'support/pdfium.dart';
+import '../../support/failure_log.dart';
+import '../../support/memory_store.dart';
+import '../../support/pdfium.dart';
 
 const _names = ['Jane Doe رسم سري', r'C:\Users\Jane Doe\رسم سري'];
 const _private = ['Jane', 'Doe', 'رسم', 'سري', 'cnvl', 'Users', 'example.com', '127.0.0.1', 'file:/', '/tmp', '/home', 'canvelis-log-'];
