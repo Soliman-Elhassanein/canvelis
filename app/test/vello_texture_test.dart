@@ -3610,6 +3610,38 @@ void main() {
     expect(transport.collectorTextureId.value, isNull, reason: 'already-collected seq does not re-arm collector');
   });
 
+  test('replacing a texture while its floating target closes releases each target once', () async {
+    final core = _Core();
+    final transport = _Transport();
+    VelloTexture create() => VelloTexture(frames: Frames(), core: core, transport: transport);
+    var current = create();
+    await current.open();
+    for (var cycle = 0; cycle < 5; cycle++) {
+      current.prepareFloating();
+      await pumpEventQueue();
+      final floating = transport.opened.last;
+      expect(floating, isNot(current.targetId));
+      final gate = core.closeGates[floating] = Completer<void>();
+      final closing = current.dispose();
+      expect(current.dispose(), same(closing));
+      final next = create();
+      await next.open();
+      final replacement = next.targetId;
+      expect(replacement, isNotNull);
+      gate.complete();
+      await closing;
+      expect(next.targetId, replacement);
+      expect(next.opened, isTrue);
+      expect(core.closed, unorderedEquals(transport.opened.where((id) => id != replacement)));
+      expect(transport.closed, unorderedEquals(core.closed));
+      current = next;
+    }
+    await current.dispose();
+    expect(transport.opened, hasLength(11));
+    expect(core.closed, unorderedEquals(transport.opened));
+    expect(transport.closed, unorderedEquals(transport.opened));
+  });
+
   test('dispose awaits in-flight close initiated by relieve', () async {
     final core = _Core();
     final transport = _Transport();
