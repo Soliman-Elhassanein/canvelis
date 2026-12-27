@@ -17,9 +17,9 @@ import 'package:canvelis/src/rust/stroke.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/analytic_presenter.dart';
-import 'support/frames.dart';
-import 'support/render_frames.dart';
+import '../../support/analytic_presenter.dart';
+import '../../support/frames.dart';
+import '../../support/render_frames.dart';
 
 const _imageColors = [0xFF1B5E20, 0xFFFFB300];
 const _canvasPixels = 64;

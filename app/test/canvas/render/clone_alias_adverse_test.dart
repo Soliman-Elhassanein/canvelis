@@ -9,7 +9,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
+import '../../support/frames.dart';
 
 const _size = ui.Size(140, 140);
 List<StyleRun> _run(int color, {bool highlighter = false}) => [

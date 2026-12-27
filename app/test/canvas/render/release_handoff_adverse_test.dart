@@ -12,7 +12,7 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:flutter/widgets.dart' as w show ClipRect, IgnorePointer, Texture, Transform;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
+import '../../support/frames.dart';
 
 const _size = ui.Size(120, 120);
 Future<(TilePictures, VisibleTile, VisibleTile)> _primeLiftedPair({

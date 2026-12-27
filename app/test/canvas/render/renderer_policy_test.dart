@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb show PlatformInt64Util;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
+import '../../support/frames.dart';
 
 void main() {
   group('RendererPolicy.resolve', () {

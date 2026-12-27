@@ -16,8 +16,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/analytic_presenter.dart';
-import 'support/fake_engine.dart';
+import '../../support/analytic_presenter.dart';
+import '../../support/fake_engine.dart';
 
 const _image = 'test/fixtures/embeds/clean/opaque.png';
 const _paper = Offset(700, 450);

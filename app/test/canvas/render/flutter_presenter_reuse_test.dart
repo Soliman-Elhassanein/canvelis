@@ -14,7 +14,7 @@ import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
+import '../../support/frames.dart';
 
 const _size = ui.Size(120, 120);
 final _zeroBounds = Float32List(4);

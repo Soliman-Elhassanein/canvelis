@@ -7,8 +7,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/text_boxes.dart';
-import 'support/web_pages.dart';
+import '../../support/text_boxes.dart';
+import '../../support/web_pages.dart';
 
 void main() {
   setUpAll(() => RustLib.init());

@@ -21,8 +21,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
-import 'support/render_frames.dart' show infinite, page, paged, pinned, selected, spread, square, styled, tile, triangles, white, wide;
+import '../../support/frames.dart';
+import '../../support/render_frames.dart' show infinite, page, paged, pinned, selected, spread, square, styled, tile, triangles, white, wide;
 
 part 'vello_texture/presentation.dart';
 part 'vello_texture/edits.dart';

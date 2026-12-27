@@ -12,7 +12,7 @@ import 'package:canvelis/src/rust/scene.dart' as core;
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
+import '../../support/frames.dart';
 
 class _NeverReadyRasterizer implements VelloRasterizer {
   @override

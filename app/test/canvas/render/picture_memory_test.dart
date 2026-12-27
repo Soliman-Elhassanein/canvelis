@@ -17,8 +17,8 @@ import 'package:canvelis/screens/paper_images.dart';
 import 'package:canvelis/src/rust/api.dart' show PaperPattern, PaperSpecOut;
 import 'package:canvelis/src/rust/frb_generated.dart';
 
-import 'support/render_frames.dart' show page, paged, square, tile;
-import 'support/frames.dart';
+import '../../support/render_frames.dart' show page, paged, square, tile;
+import '../../support/frames.dart';
 
 const mb = 1 << 20;
 

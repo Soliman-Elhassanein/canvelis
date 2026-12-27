@@ -13,7 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
+import '../../support/frames.dart';
 
 final _requireGpu = Platform.environment['CANVELIS_REQUIRE_GPU'] != null;
 const _area = Size(480, 360);
