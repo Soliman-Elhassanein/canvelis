@@ -12,16 +12,22 @@ export function appTests(part) {
   if (!/^[1-9]\d*\/[1-9]\d*$/.test(part) || index > count) throw new Error(`TEST_PART must look like 1/3, not ${part}`);
   const files = readdirSync(path.join(repoRoot, 'app/test'), { recursive: true })
     .filter((file) => file.endsWith('_test.dart'))
-    .sort();
-  const longest = 'pdf_window_test.dart';
-  if (count === 1 || !files.includes(longest)) return files.filter((_, i) => i % count === index - 1);
+    .sort((a, b) => {
+      const left = path.basename(a), right = path.basename(b);
+      if (left === right) return a < b ? -1 : a > b ? 1 : 0;
+      return left < right ? -1 : 1;
+    });
+  const longest = files.find((file) => path.basename(file) === 'pdf_window_test.dart');
+  if (count === 1 || !longest) return files.filter((_, i) => i % count === index - 1);
   if (index === count) return [longest];
   return files.filter((file) => file !== longest).filter((_, i) => i % (count - 1) === index - 1);
 }
 
 export function flutterTestCommand(cpus, part) {
   const limit = Math.min(6, Math.max(1, Math.floor(cpus / 2)));
-  const files = appTests(part).map((file) => ` "test/${file}"`).join('');
+  const selected = appTests(part);
+  if (part && selected.length === 0) throw new Error(`Empty test shard ${part} would run the entire suite`);
+  const files = selected.map((file) => ` "test/${file}"`).join('');
   return `flutter test --dart-define=CANVELIS_VELLO_GPU=false --concurrency=${limit}${files}`;
 }
 
