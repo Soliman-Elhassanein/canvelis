@@ -159,6 +159,7 @@ class DrawingStylePopover extends StatefulWidget {
     this.onColor,
     this.onWidth,
     this.onAddColor,
+    this.onPickColor,
     this.onMoveColor,
     this.onMoveSize,
     this.onAddSize,
@@ -172,6 +173,7 @@ class DrawingStylePopover extends StatefulWidget {
   final int paperColor;
 
   final ValueChanged<int>? onAddColor;
+  final Future<int?> Function()? onPickColor;
 
   final void Function(int from, int? to)? onMoveColor;
   final void Function(int from, int? to)? onMoveSize;
@@ -840,6 +842,8 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                 DefaultTextEditingShortcuts(
                                   child: ColorPickerPanel(
                                     initial: Color(pickedColor ?? presets.defaultColor),
+                                    onPick: widget.onPickColor,
+                                    full: presets.colors.length >= BrushPresets.savedColorLimit,
                                     onAdd: (picked) => onAddColor!(picked.toARGB32()),
                                     onCancel: () => widget.onAdding?.call(false),
                                   ),
