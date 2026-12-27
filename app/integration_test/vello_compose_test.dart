@@ -110,10 +110,16 @@ void main() {
             final width = (size.width * ratio).round();
             int gap(Uint8List a, int i, List<int> b, int j) =>
                 [for (var c = 0; c < 3; c++) (a[i + c] - b[j + c]).abs()].reduce(math.max);
+            final grips = [
+              for (final embed in painter().frame.pinned)
+                for (final face in find.byKey(ValueKey('embed-pill-face-${embed.id}')).evaluate())
+                  tester.getRect(find.byWidget(face.widget)),
+            ];
             var content = 0, far = 0, stray = 0;
             final clear = directPages ? clearOfControls.shift(Offset(size.width / 2 - clearOfControls.center.dx, 0)) : clearOfControls;
             for (var y = (clear.top * ratio).round(); y < (clear.bottom * ratio).round(); y++) {
               for (var x = (clear.left * ratio).round(); x < (clear.right * ratio).round(); x++) {
+                if (grips.any((rect) => rect.contains(Offset(x / ratio, y / ratio)))) continue;
                 final i = (y * width + x) * 4;
                 final g = gap(screen, i, vectors, i);
                 if (gap(vectors, i, const [255, 255, 255], 0) > 64) {
