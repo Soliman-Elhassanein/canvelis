@@ -200,7 +200,43 @@ Iterable<String> suiteImports(String file, String source) => [
       '$file imports or exports $target. Move shared helpers to a support file.',
 ];
 
+List<String> dependencyCycles(Map<String, String> sources) {
+  final done = <String>{};
+  final path = <String>[];
+  final cycles = <String>[];
+  void visit(String file) {
+    if (done.contains(file) || file.startsWith('src/rust/')) return;
+    final start = path.indexOf(file);
+    if (start >= 0) {
+      cycles.add([...path.skip(start), file].join(' -> '));
+      return;
+    }
+    path.add(file);
+    for (final target in _dependencies(file, sources[file]!)) {
+      if (sources.containsKey(target)) visit(target);
+    }
+    path.removeLast();
+    done.add(file);
+  }
+  sources.keys.forEach(visit);
+  return cycles;
+}
+
 void main() {
+  test('handwritten libraries have no import or export cycles', () {
+    expect(dependencyCycles(_libSources()), isEmpty,
+        reason: 'Move shared code below its callers or keep a single owner for the state.');
+  });
+
+  test('cycles follow package imports and conditional exports but ignore parts and generated bindings', () {
+    expect(dependencyCycles({
+      'a.dart': "import 'package:canvelis/f/b.dart';",
+      'f/b.dart': "export '../c.dart' if (dart.library.io) '../a.dart';",
+      'c.dart': "part 'a.dart';",
+      'src/rust/api.dart': "import 'api.dart';",
+    }), ['a.dart -> f/b.dart -> a.dart']);
+  });
+
   test('test suites never import or export another test entry point', () {
     final errors = [
       for (final root in ['test', 'integration_test'])
