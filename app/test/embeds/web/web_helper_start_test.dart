@@ -7,7 +7,7 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pump.dart';
+import '../../support/pump.dart';
 
 void main() {
   testWidgets('the second app shows the startup notice after engine output', (tester) async {

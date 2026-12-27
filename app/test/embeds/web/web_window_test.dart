@@ -22,8 +22,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
-import 'support/pump.dart';
+import '../../support/frames.dart';
+import '../../support/pump.dart';
 
 class _Page extends WebPage {
   _Page(super.address);

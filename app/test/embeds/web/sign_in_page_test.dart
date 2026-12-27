@@ -4,8 +4,8 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/text_boxes.dart';
-import 'support/web_pages.dart';
+import '../../support/text_boxes.dart';
+import '../../support/web_pages.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
