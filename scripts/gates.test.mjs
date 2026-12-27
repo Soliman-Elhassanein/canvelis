@@ -33,12 +33,17 @@ test('Flutter widget tests use CPU rendering with bounded concurrency on every s
   }
 });
 
-test('a failed step survives completion of the other steps', async () => {
+test('a failed step survives completion of the other steps', async (t) => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'gates-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const attempts = path.join(folder, 'attempts');
+  const cmd = `node -e 'const fs = require("fs"), file = ${JSON.stringify(attempts)}; fs.appendFileSync(file, "x"); process.exitCode = fs.statSync(file).size === 1 ? 1 : 0'`;
   const rows = await runSteps([
-    { name: 'rust core', cmd: 'exit 1' },
+    { name: 'rust core', cmd },
     { name: 'rust lint', cmd: 'exit 0' },
     { name: 'flutter test', cmd: 'exit 0' },
   ]);
+  assert.equal(readFileSync(attempts, 'utf8'), 'x');
   assert.deepEqual(rows.map(({ result }) => result), ['FAIL', 'PASS', 'PASS']);
 });
 
