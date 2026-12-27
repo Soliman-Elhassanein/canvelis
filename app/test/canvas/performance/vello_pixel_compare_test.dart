@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../integration_test/vello_pixel_compare.dart';
+import '../../../integration_test/vello_pixel_compare.dart';
 
 ByteData _makeRgba(int w, int h, int bg, List<(ui.Rect, int)> rects) {
   final data = ByteData(w * h * 4);

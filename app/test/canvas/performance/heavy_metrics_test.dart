@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../integration_test/heavy_metrics.dart';
+import '../../../integration_test/heavy_metrics.dart';
 
 HeavyFrame _frame(int start, int took) =>
     (startUs: start, buildEndUs: start + took ~/ 2, rasterStartUs: start + took ~/ 2, endUs: start + took);

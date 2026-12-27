@@ -6,8 +6,8 @@ import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../integration_test/vello_benchmark_metrics.dart';
-import 'support/frames.dart';
+import '../../../integration_test/vello_benchmark_metrics.dart';
+import '../../support/frames.dart';
 
 class _FakeSurface implements VelloSurface {
   _FakeSurface({required this.gpu});
