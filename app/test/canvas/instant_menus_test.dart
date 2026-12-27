@@ -402,7 +402,7 @@ void main() {
     expect(ran, isTrue);
   });
 
-  testWidgets('library phone overflow and entry menus open immediately on the first frame', (tester) async {
+  testWidgets('library sort dropdown and entry menus open immediately on the first frame', (tester) async {
     final root = (await tester.runAsync(() => Directory.systemTemp.createTemp('canvelis-menus-')))!;
     addTearDown(() => root.delete(recursive: true));
     final folder = Directory('${root.path}/Canvases')..createSync();
@@ -436,15 +436,34 @@ void main() {
     addTearDown(tester.view.reset);
 
     await pumpLibrary(const Size(375, 740));
-    await tester.tap(find.byTooltip('More options'));
+    expect(find.byTooltip('More options'), findsNothing);
+    expect(find.text('New folder'), findsOneWidget);
+    expect(find.byTooltip('Open file'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
+    await tester.tap(find.text('Last edited'));
     await tester.pump();
-    for (final label in ['New folder', 'Open file', 'Settings']) {
+    _expectImmediateFrame(tester, find.text('Name A–Z'));
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+
+    final phoneEntryMenu = find.byTooltip('More actions for Notes').first;
+    await tester.ensureVisible(phoneEntryMenu);
+    await tester.pump();
+    await tester.tap(phoneEntryMenu);
+    await tester.pump();
+    for (final label in ['Open', 'Rename canvas', 'Move', 'Copy', 'Delete']) {
       _expectImmediateFrame(tester, find.text(label));
     }
     await tester.tapAt(const Offset(5, 5));
     await tester.pump();
 
     await pumpLibrary(const Size(1280, 800));
+    await tester.tap(find.text('Last edited'));
+    await tester.pump();
+    _expectImmediateFrame(tester, find.text('Name A–Z'));
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+
     final entryMenu = find.byTooltip('More actions for Notes').first;
     await tester.tap(entryMenu);
     await tester.pump();

@@ -184,18 +184,19 @@ extension _Desk on _CanvasesScreenState {
       SizedBox(width: phone ? 14 : 24),
       tab('Trash', Icons.delete_outline, _tab == _LibraryTab.trash, () => _switchTab(_LibraryTab.trash)),
     ]));
+    final sort = InstantDropdown<bool>(
+      value: _byName,
+      isExpanded: phone,
+      items: const [
+        DropdownMenuItem(value: false, child: Text('Last edited')),
+        DropdownMenuItem(value: true, child: Text('Name A–Z')),
+      ],
+      onChanged: (value) => _setView(byName: value),
+    );
     final controls = Row(mainAxisSize: phone ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
       if (_tab == _LibraryTab.all)
-        Flexible(child: DropdownButtonHideUnderline(child: DropdownButton<bool>(
-          value: _byName, isExpanded: phone, isDense: true, borderRadius: BorderRadius.circular(12),
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 13, color: t.ink),
-          items: const [
-            DropdownMenuItem(value: false, child: Text('Last edited')),
-            DropdownMenuItem(value: true, child: Text('Name A–Z')),
-          ],
-          onChanged: (value) => _setView(byName: value),
-        ))),
+        phone ? Flexible(child: sort) : sort,
       const SizedBox(width: 10),
       Container(
         decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), border: Border.all(color: t.line)),

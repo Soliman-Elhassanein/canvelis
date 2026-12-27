@@ -23,6 +23,7 @@ import 'command_bar.dart';
 import 'library_results.dart';
 import 'package:flutter/services.dart';
 import 'folder_picker.dart';
+import 'instant_dropdown.dart';
 import 'settings_sheet.dart';
 import '../theme/brand.dart';
 import 'compact_switch.dart';
