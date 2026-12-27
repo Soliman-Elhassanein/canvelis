@@ -229,12 +229,12 @@ class CanvasToasts extends ChangeNotifier {
     notifyListeners();
   }
 
-  void saveFailed(VoidCallback retry) {
+  void saveFailed(VoidCallback retry, {String? copyMessage}) {
     if (_disposed) return;
     _saveFailure = CanvasToast(
       key: const ValueKey('canvas-toast'),
-      message: "Couldn't save your ink. We'll try again on your next edit.",
-      actionLabel: 'Try again',
+      message: copyMessage ?? "Couldn't save your ink. We'll try again on your next edit.",
+      actionLabel: copyMessage != null ? 'Save a copy' : 'Try again',
       onAction: retry,
       persistent: true,
       waitForSave: true,
