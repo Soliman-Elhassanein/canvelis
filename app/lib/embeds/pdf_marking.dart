@@ -1,12 +1,4 @@
-import 'dart:math' as math;
-
-import 'package:flutter/widgets.dart';
-
-import '../canvas/app/pdf_layout.dart';
-import '../canvas/app/pdf_marks.dart';
-import '../canvas/app/pdf_selection.dart';
-import '../theme/brand.dart';
-import 'pdf_reading.dart';
+part of 'pdf_reading.dart';
 
 typedef PdfPen = ({int color, double width, bool highlighter});
 
