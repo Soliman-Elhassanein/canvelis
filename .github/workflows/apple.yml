@@ -1,0 +1,50 @@
+name: Apple builds
+
+on:
+  pull_request:
+    paths:
+      - app/macos/**
+      - app/ios/**
+      - app/rust/**
+      - app/lib/**
+      - app/pubspec*
+      - .github/workflows/apple.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apple:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: app/rust
+      - run: echo "FLUTTER_SDK=$(mise where flutter)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            ${{ env.FLUTTER_SDK }}/bin/cache/flutter_tools.snapshot
+            ${{ env.FLUTTER_SDK }}/bin/cache/flutter_tools.stamp
+            ${{ env.FLUTTER_SDK }}/packages/flutter_tools/.dart_tool
+            ${{ env.FLUTTER_SDK }}/packages/flutter_tools/pubspec.lock
+          key: flutter-macos-${{ hashFiles('app/pubspec.lock', 'app/hook/**', 'mise.toml') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            app/.dart_tool/hooks_runner
+            !app/.dart_tool/hooks_runner/canvelis
+          key: hooks-macos-${{ hashFiles('app/pubspec.lock', 'app/hook/**', 'mise.toml') }}
+      - run: cd app && flutter build macos
+        id: macos
+      - run: cd app && flutter build ios --no-codesign
+        if: success() || failure() && steps.macos.outcome == 'failure'

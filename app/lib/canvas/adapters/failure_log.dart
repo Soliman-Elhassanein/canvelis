@@ -9,7 +9,7 @@ import '../../src/rust/api.dart' as core;
 import '../../src/rust/frb_generated.dart' show RustLib;
 import '../../updates/update_source.dart' show appVersion;
 import '../app/pdf_pages.dart' show PdfSaveFailed;
-import 'file_store.dart' show CanvasSaveException;
+import 'canvas_save_exception.dart';
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
 
 const _limit = 1000000;

@@ -274,7 +274,9 @@ private final class InkOverlay: UIView {
     }
     for touch in changed {
       if touch.phase == .began && activeTouch == nil {
-        guard touch.type == .direct || touch.type == .pencil || touch.type == .indirectPointer else { continue }
+        if touch.type != .direct && touch.type != .pencil {
+          guard #available(iOS 13.4, *), touch.type == .indirectPointer else { continue }
+        }
         if pdfPages.contains(where: { $0.contains(touch.location(in: self)) }) { continue }
         if let bounds = paletteBounds, bounds.count == 4 {
           let point = touch.location(in: self)
