@@ -17,7 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'embed_access_test.dart' show announcements;
+import 'support/embed_access.dart' show announcements;
 import 'support/pump.dart';
 
 String _activatorId(SingleActivator key) =>

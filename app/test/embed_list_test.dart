@@ -3,8 +3,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'embed_floating_layer_test.dart' as fixture;
-import 'embed_minimized_button_test.dart' show floatAt;
+import 'support/floating_embeds.dart' as fixture;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -16,8 +15,8 @@ void main() {
       await fixture.onLinux(() async {
         await fixture.openCanvas(tester);
         await tester.tap(find.byTooltip('Select'));
-        final first = await floatAt(tester, 320, 250);
-        final second = await floatAt(tester, 530, 330);
+        final first = await fixture.floatAt(tester, 320, 250);
+        final second = await fixture.floatAt(tester, 530, 330);
         final shown = fixture.pictureRect(tester, second);
         await tester.tapAt(shown.center);
         await tester.tapAt(shown.center);

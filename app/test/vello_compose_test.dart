@@ -18,7 +18,7 @@ import 'package:flutter/painting.dart' show debugDisableShadows;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/frames.dart';
-import 'render_contract_test.dart' show f32, square, styled;
+import 'support/render_frames.dart' show f32, square, styled;
 
 final _requireGpu = Platform.environment['CANVELIS_REQUIRE_GPU'] != null;
 

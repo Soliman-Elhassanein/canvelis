@@ -6,8 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'embed_access_test.dart' show announcements, command, press;
-import 'embed_floating_layer_test.dart' as fixture;
+import 'support/embed_access.dart' show announcements, command, press;
+import 'support/floating_embeds.dart' as fixture;
 import 'support/pump.dart';
 import 'support/text_boxes.dart' show loadTextFonts;
 

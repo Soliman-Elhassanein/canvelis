@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'embed_floating_layer_test.dart' show addImage, desktop, floatImage, onLinux, openCanvas, pictureRect;
+import 'support/floating_embeds.dart' show addImage, desktop, floatImage, onLinux, openCanvas, pictureRect;
 import 'support/pump.dart';
 
 final _field = find.byKey(const ValueKey('embed-name-field'));
