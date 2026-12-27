@@ -10,8 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pdfium.dart';
-import 'support/web_pages.dart' show FakePage, webPicturePng;
+import '../support/pdfium.dart';
+import '../support/web_pages.dart' show FakePage, webPicturePng;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

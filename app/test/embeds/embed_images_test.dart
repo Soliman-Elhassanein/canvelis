@@ -8,7 +8,7 @@ import 'package:canvelis/canvas/render/frame_owner.dart';
 import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
+import '../support/frames.dart';
 
 Map<int, ui.Size> _view(Set<int> ids) => {for (final id in ids) id: const ui.Size.square(64)};
 

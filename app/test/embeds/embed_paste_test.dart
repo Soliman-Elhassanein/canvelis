@@ -15,7 +15,7 @@ import 'package:super_clipboard/super_clipboard.dart';
 import 'package:super_native_extensions/raw_clipboard.dart'
     show DataRepresentationSimple;
 
-import 'support/fake_engine.dart';
+import '../support/fake_engine.dart';
 
 class _Progress extends Fake implements ReadProgress {}
 

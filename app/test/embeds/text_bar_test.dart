@@ -8,9 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/embed_access.dart' show command;
-import 'support/pump.dart';
-import 'support/text_boxes.dart';
+import '../support/embed_access.dart' show command;
+import '../support/pump.dart';
+import '../support/text_boxes.dart';
 
 void main() {
   setUpAll(RustLib.init);

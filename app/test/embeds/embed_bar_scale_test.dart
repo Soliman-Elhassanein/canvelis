@@ -10,8 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pump.dart';
-import 'support/web_pages.dart';
+import '../support/pump.dart';
+import '../support/web_pages.dart';
 
 const _viewport = Size(1440, 900);
 const _smallImageShare = 49 / 340;

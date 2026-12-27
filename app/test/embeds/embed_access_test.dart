@@ -7,9 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/embed_access.dart';
-import 'support/floating_embeds.dart' as fixture;
-import 'support/pump.dart';
+import '../support/embed_access.dart';
+import '../support/floating_embeds.dart' as fixture;
+import '../support/pump.dart';
 
 bool focusInside(Finder finder) {
   final target = finder.evaluate().single;

@@ -3,7 +3,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/floating_embeds.dart' as fixture;
+import '../support/floating_embeds.dart' as fixture;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

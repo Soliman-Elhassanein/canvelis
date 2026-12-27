@@ -28,8 +28,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
-import 'support/pump.dart';
+import '../support/frames.dart';
+import '../support/pump.dart';
 
 const _view = Size(800, 600);
 

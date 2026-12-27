@@ -6,9 +6,9 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/floating_embeds.dart' show settings;
-import 'support/pump.dart';
-import 'support/text_boxes.dart';
+import '../support/floating_embeds.dart' show settings;
+import '../support/pump.dart';
+import '../support/text_boxes.dart';
 
 void main() {
   setUpAll(RustLib.init);

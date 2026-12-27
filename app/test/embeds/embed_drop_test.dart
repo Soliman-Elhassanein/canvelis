@@ -13,8 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
-import 'support/pump.dart';
-import 'support/text_boxes.dart';
+import '../support/pump.dart';
+import '../support/text_boxes.dart';
 
 const _area = Rect.fromLTRB(80, 100, 800, 700);
 const _point = Offset(300, 400);

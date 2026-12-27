@@ -7,10 +7,10 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/floating_embeds.dart' show addImage, settings;
-import 'support/pump.dart';
-import 'support/text_boxes.dart' show loadTextFonts;
-import 'support/web_pages.dart';
+import '../support/floating_embeds.dart' show addImage, settings;
+import '../support/pump.dart';
+import '../support/text_boxes.dart' show loadTextFonts;
+import '../support/web_pages.dart';
 
 Future<Color> pixel(WidgetTester tester, Offset at) async => (await tester.runAsync(() async {
   final image = await captureImage(tester.element(find.byType(MaterialApp)));
