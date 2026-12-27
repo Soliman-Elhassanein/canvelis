@@ -98,14 +98,14 @@ class MinimizedButton extends StatelessWidget {
               semanticsLabel:
                   '${item.kind.title}, ${item.name}, floating, minimized. Restore',
               style: MenuItemButton.styleFrom(
-                minimumSize: const Size(200, height),
+                minimumSize: const Size(156, 32),
               ),
-              leadingIcon: EmbedThumbnail(
+              leadingIcon: SizedBox.square(dimension: 24, child: EmbedThumbnail(
                 images: images,
                 id: item.picture,
-                icon: item.kind == EmbedKind.text ? item.kind.icon : null,
+                icon: item.kind == EmbedKind.text || item.kind == EmbedKind.page ? item.kind.icon : null,
                 damaged: item.damaged,
-              ),
+              )),
               onPressed: () => onRestore(item.id),
               child: Text(
                 item.name,
@@ -120,7 +120,7 @@ class MinimizedButton extends StatelessWidget {
           excludeFromSemantics: true,
           child: MenuItemButton(
             style: MenuItemButton.styleFrom(
-              minimumSize: const Size(200, height),
+              minimumSize: const Size(156, 32),
             ),
             leadingIcon: const Icon(Icons.image_outlined),
             onPressed: onAllEmbeds,

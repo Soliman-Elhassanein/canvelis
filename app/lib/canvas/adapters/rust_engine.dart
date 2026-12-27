@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../../src/rust/api.dart' as core;
 import '../../src/rust/scene.dart' show VisibleTile;
 import '../../src/rust/export.dart' show ExportSnapshotHandle;
@@ -19,6 +21,13 @@ Iterable<(double, double)> dashSample(double width, double length) sync* {
 
 class RustEngine implements CanvasEngine {
   BigInt? _held;
+  (int, BigInt)? replay;
+  void clearReplay() {
+    if (replay != null) core.clearReplay();
+    replay = null;
+  }
+
+  List<core.ReplayStroke> replayStrokes(int group, (int, int)? prefix) => core.replayStrokes(group: group, prefix: prefix);
   final _sheets = <BigInt, List<VisibleTile>>{};
 
   @override
@@ -46,7 +55,7 @@ class RustEngine implements CanvasEngine {
   bool straightenStroke() => core.straightenStroke();
 
   @override
-  void pan(double dx, double dy) => core.pan(dx: dx, dy: dy);
+  void pan(double dx, double dy, {double? pullFraction}) => core.pan(dx: dx, dy: dy, pullFraction: pullFraction);
 
   @override
   void zoomAt(double x, double y, double factor) => core.zoomAt(x: x, y: y, factor: factor);
@@ -264,6 +273,24 @@ class RustEngine implements CanvasEngine {
       text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
 
   @override
+  int? addTypedPage(String name, String text, List<int> images, {double? paperWidthMm, double? paperHeightMm,
+      required double x, required double y, required double width, required double height}) =>
+      core.addTypedPage(name: name, text: text, images: images, paperWidthMm: paperWidthMm, paperHeightMm: paperHeightMm,
+          rect: [x, y, width, height]);
+
+  @override
+  bool? changeTypedPage(int id, String text, List<int> images, {required double width, required double height}) =>
+      core.changeTypedPage(id: id, text: text, images: images, width: width, height: height);
+
+  @override
+  void keepTypedPage(int id, String text, List<int> images, {required double width, required double height}) =>
+      core.keepTypedPage(id: id, text: text, images: images, width: width, height: height);
+
+  @override
+  bool? convertTextToPage(int id, {required double width, required double height}) =>
+      core.convertTextToPage(id: id, width: width, height: height);
+
+  @override
   bool resizePinnedEmbed(int id, List<double> rect, {required double width, required bool commit}) =>
       core.resizePinnedEmbed(id: id, rect: rect, width: width, commit: commit);
 
@@ -298,7 +325,7 @@ class RustEngine implements CanvasEngine {
   bool deleteBookmark(int index) => core.deleteBookmark(index: index);
 
   core.FrameOut frame(double width, double height, int frameIntervalUs) {
-    final frame = core.frame(width: width, height: height, frameIntervalUs: BigInt.from(frameIntervalUs), held: _held);
+    final frame = core.frame(width: width, height: height, frameIntervalUs: BigInt.from(frameIntervalUs), held: _held, replay: replay);
     _held = null;
     if (!frame.tilesChangedOnly) _sheets.clear();
 
@@ -323,6 +350,7 @@ class RustEngine implements CanvasEngine {
     }
 
     final result = core.FrameOut(
+      replay: frame.replay,
       changed: frame.changed,
       mark: frame.mark,
       presentationEpoch: frame.presentationEpoch,
@@ -381,12 +409,48 @@ class RustEngine implements CanvasEngine {
   List<core.BookmarkOut> bookmarks() => core.bookmarks();
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
+  (int, int, bool)? imageAssetInfo(int assetId) => core.imageAssetInfo(assetId: assetId);
+  core.AddBudget pageImageBudget() => core.pageImageBudget();
+  List<int> registerPageImages(List<core.IntakeItem> items) => core.registerPageImages(items: items);
   core.LayerRoom layerRoom(int? id) => id == null ? core.selectionLayerRoom() : core.layerRoom(id: id);
 
   List<core.EmbedListItem> listEmbeds() => core.listEmbeds();
   core.TextEmbed? textEmbed(int id) => core.textEmbed(id: id);
   (double, double, double)? textPlace(int? id) => core.textPlace(id: id);
-  int addVisual(List<double> rect) => core.addVisual(name: '', code: '', rect: rect);
+  @visibleForTesting
+  static int debugTypedPageReads = 0;
+  @visibleForTesting
+  static int debugTypedPageImageReads = 0;
+
+  core.TypedPageOut? typedPage(int id) {
+    debugTypedPageReads++;
+    return core.typedPage(id: id);
+  }
+
+  List<int>? typedPageImages(int id) {
+    debugTypedPageImageReads++;
+    final ids = core.typedPageImages(id: id);
+    return ids == null ? null : List<int>.of(ids);
+  }
+
+  int? typedPageStamp(int id) => core.typedPageStamp(id: id);
+  (double, double, double)? typedPagePlace(int id) => core.typedPagePlace(id: id);
+  int? addRecorder() => core.addRecorder();
+  core.AudioState audioState() => core.audioState();
+  Future<core.AudioState> pressRecord(int id) => core.pressRecord(id: id);
+  Future<core.AudioState> answerRecord(BigInt request, bool allow, String folder, BigInt key) =>
+      core.answerRecord(request: request, allow: allow, folder: folder, key: key);
+  Future<core.AudioState> stopAudio() => core.stopAudio();
+  Future<core.AudioState> pauseAudio() => core.pauseAudio();
+  Future<core.AudioState> seekAudio(BigInt at) => core.seekAudio(at: at);
+  Future<core.AudioState> playAudio(int id, String path, BigInt at) => core.playAudio(id: id, path: path, at: at);
+  (BigInt, String) newSoundName() => core.newSoundName();
+  String? soundName(int id) => core.recorderSound(id: id)?.$1;
+  bool attachSound(int id, BigInt key, BigInt samples) => core.setRecorderSound(id: id, key: key, samples: samples);
+  bool finishSound(BigInt key, BigInt samples) => core.finishSound(key: key, samples: samples);
+  Future<BigInt> soundSamples(String path) => core.soundSamples(path: path);
+
+  int addVisual(List<double> rect) => core.addVisualDraft(rect: rect);
   (String, int, int)? visual(int id) => core.visual(id: id);
   bool saveVisual(int id, String code, {required bool first}) =>
       first ? core.setVisualCode(id: id, code: code) : core.addVisualVersion(id: id, code: code);

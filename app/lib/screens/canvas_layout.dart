@@ -10,12 +10,15 @@ import 'canvas_controls.dart' show CanvasTopBar, SelectionActionBar;
 import 'canvas_dock.dart' show CanvasDock;
 import 'depth_gauge.dart';
 import 'inspector.dart';
+import 'desktop_window.dart';
 import 'minimap.dart';
 
 class CanvasChromeLayout {
   CanvasChromeLayout({
     required this.viewport,
+    required this.pages,
     this.compact = false,
+    this.windowControls = false,
     this.cell = 44,
     required EdgeInsets padding,
     required this.titleWidth,
@@ -26,14 +29,17 @@ class CanvasChromeLayout {
     required this.minimapPosition,
     required this.hasMinimized,
     required this.inspectorOpen,
+    required this.embedsOverTools,
   }) : topSafe = padding.top + 8,
        leftSafe = padding.left + 8,
        rightSafe = padding.right + 8,
        bottomSafe = padding.bottom + 8;
 
-  static const dockReach = 64.0;
+  static const dockReach = 52.0;
 
+  final bool pages;
   final bool compact;
+  final bool windowControls;
   final double cell;
   bool get vertical => toolPosition == ToolPosition.left || toolPosition == ToolPosition.right;
 
@@ -63,6 +69,7 @@ class CanvasChromeLayout {
 
   final bool hasMinimized;
   final bool inspectorOpen;
+  final bool embedsOverTools;
 
   final double topSafe;
   final double leftSafe;
@@ -77,7 +84,9 @@ class CanvasChromeLayout {
   late final double clearLeft = leftSafe + _reach(ToolPosition.left);
   late final double clearRight = rightSafe + _reach(ToolPosition.right);
   late final double titleBottom = topSafe + (compact ? 0 : CanvasTopBar.actionSize);
-  late final bool _dockFitsTitleRow = math.max(titleWidth, CanvasTopBar.optionsWidth) + 12 <=
+  late final double _actionsWidth = CanvasTopBar.optionsWidth(pages) + (windowControls ? DesktopWindowButtons.width : 0);
+  bool get headerShortcuts => !compact && viewport.width - leftSafe - rightSafe >= _actionsWidth + 136;
+  late final bool _dockFitsTitleRow = math.max(titleWidth + 12, _actionsWidth + 8) <=
       (viewport.width - leftSafe - rightSafe - CanvasDock.length) / 2;
   late final double dockTop = compact ? topSafe : toolPosition == ToolPosition.top
       ? (_dockFitsTitleRow ? topSafe : titleBottom + 8)
@@ -94,18 +103,25 @@ class CanvasChromeLayout {
   bool get _minimapOnTop => minimapCorner.y < 0;
   bool get _minimapOnLeft => minimapCorner.x < 0;
 
-  late final EdgeInsets minimapInsets = EdgeInsets.fromLTRB(clearLeft, clearTop, clearRight,
-      clearBottom + (hasMinimized && !_minimapOnLeft ? MinimizedButton.height + 8 : 0));
+  late final EdgeInsets minimapInsets = _minimapInsets();
+
+  EdgeInsets _minimapInsets() {
+    final map = CanvasMinimapOverlay.compactSizeForWidth(viewport.width);
+    final beside = (viewport.width - leftSafe - rightSafe - CanvasDock.length) / 2;
+    final minimized = hasMinimized && !_minimapOnLeft ? MinimizedButton.height + 8 : 0.0;
+    double bottom(double inset) => (beside >= map.width + 14 + inset ? bottomSafe : clearBottom) + minimized;
+    final crossesGauge = _minimapOnTop
+        ? clearTop + map.height + 12 > gaugeTop
+        : viewport.height - bottom(0) - map.height - 12 < gaugeTop + gaugeHeight;
+    final inset = gaugeVisible && gaugeOnLeft == _minimapOnLeft && crossesGauge ? gaugeReach - gaugeInset : 0.0;
+    return EdgeInsets.fromLTRB(clearLeft + (_minimapOnLeft ? inset : 0), clearTop,
+        clearRight + (_minimapOnLeft ? 0 : inset), bottom(inset));
+  }
 
   late final bool gaugeOnLeft = gaugePosition == ZoomGaugePosition.left;
-  bool get _mapSharesGaugeEdge => minimapVisible && _minimapOnLeft == gaugeOnLeft;
-  late final double _gaugeTopLimit = clearTop +
-      (_mapSharesGaugeEdge && _minimapOnTop ? CanvasMinimapOverlay.compactSizeForWidth(viewport.width).height + 12 : 0);
-  late final double _gaugeBottomLimit =
-      viewport.height - clearBottom - (_mapSharesGaugeEdge && !_minimapOnTop ? 200 : 8);
-  late final double gaugeHeight = math.max(0.0,
-      math.min(viewport.height * 0.6, math.min(460.0, _gaugeBottomLimit - _gaugeTopLimit)));
-  late final double gaugeTop = (_gaugeTopLimit + _gaugeBottomLimit - gaugeHeight) / 2;
+  late final double _gaugeRoom = viewport.height - clearBottom - 8 - clearTop;
+  late final double gaugeHeight = math.max(0.0, math.min(viewport.height * 0.6, math.min(460.0, _gaugeRoom)));
+  late final double gaugeTop = clearTop + (_gaugeRoom - gaugeHeight) / 2;
   late final double gaugeInset = gaugeOnLeft ? leftSafe : rightSafe;
   late final bool gaugeVisible = gaugePosition != ZoomGaugePosition.off && gaugeHeight >= 4 * DepthGauge.width;
 
@@ -132,8 +148,10 @@ class CanvasChromeLayout {
   bool get showMinimized => _areas.showMinimized;
 
   ({Rect floating, Rect withoutInspector, double minimizedBottom, bool showMinimized}) _floatingAreas() {
-    var area = Rect.fromLTRB(clearLeft, clearTop, viewport.width - clearRight, viewport.height - clearBottom);
-    if (gaugeVisible) {
+    var area = embedsOverTools
+        ? Rect.fromLTRB(leftSafe, compact ? topSafe : titleBottom + 14, viewport.width - rightSafe, viewport.height - bottomSafe)
+        : Rect.fromLTRB(clearLeft, clearTop, viewport.width - clearRight, viewport.height - clearBottom);
+    if (!embedsOverTools && gaugeVisible) {
       area = gaugeOnLeft
           ? Rect.fromLTRB(math.max(area.left, gaugeReach), area.top, area.right, area.bottom)
           : Rect.fromLTRB(area.left, area.top, math.min(area.right, viewport.width - gaugeReach), area.bottom);
@@ -184,8 +202,8 @@ class CanvasChromeLayout {
   }
 
   ({double left, double width}) pullSlot(double? lastPageCenterX) {
-    final safeLeft = minimapInsets.left;
-    final safeRight = viewport.width - minimapInsets.right;
+    final safeLeft = clearLeft;
+    final safeRight = viewport.width - clearRight;
     final width = math.min(220.0, math.max(0.0, safeRight - safeLeft));
     final half = width / 2.0;
     final fallback = (safeLeft + safeRight) / 2.0;

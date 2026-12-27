@@ -112,6 +112,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AddStatus dco_decode_add_status(dynamic raw);
 
   @protected
+  AudioMode dco_decode_audio_mode(dynamic raw);
+
+  @protected
+  AudioState dco_decode_audio_state(dynamic raw);
+
+  @protected
   BookmarkOut dco_decode_bookmark_out(dynamic raw);
 
   @protected
@@ -188,13 +194,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (String, BigInt) dco_decode_box_autoadd_record_string_u_64(dynamic raw);
+
+  @protected
   (String, int, int) dco_decode_box_autoadd_record_string_u_8_u_8(dynamic raw);
+
+  @protected
+  (int, int) dco_decode_box_autoadd_record_u_32_u_32(dynamic raw);
+
+  @protected
+  (int, int, bool) dco_decode_box_autoadd_record_u_32_u_32_bool(dynamic raw);
+
+  @protected
+  (int, BigInt) dco_decode_box_autoadd_record_u_32_u_64(dynamic raw);
+
+  @protected
+  (BigInt, BigInt) dco_decode_box_autoadd_record_u_64_u_64(dynamic raw);
 
   @protected
   RestedInk dco_decode_box_autoadd_rested_ink(dynamic raw);
 
   @protected
   ScreenPoint dco_decode_box_autoadd_screen_point(dynamic raw);
+
+  @protected
+  SearchPdf dco_decode_box_autoadd_search_pdf(dynamic raw);
 
   @protected
   SelectionOut dco_decode_box_autoadd_selection_out(dynamic raw);
@@ -213,6 +237,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Transform dco_decode_box_autoadd_transform(dynamic raw);
+
+  @protected
+  TypedPageOut dco_decode_box_autoadd_typed_page_out(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
@@ -458,7 +485,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(int, int)> dco_decode_list_record_u_32_u_32(dynamic raw);
 
   @protected
+  List<ReplayGroup> dco_decode_list_replay_group(dynamic raw);
+
+  @protected
+  List<ReplayStroke> dco_decode_list_replay_stroke(dynamic raw);
+
+  @protected
   List<RetainedTileAck> dco_decode_list_retained_tile_ack(dynamic raw);
+
+  @protected
+  List<SearchSource> dco_decode_list_search_source(dynamic raw);
 
   @protected
   List<ShapedWord> dco_decode_list_shaped_word(dynamic raw);
@@ -587,15 +623,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (String, BigInt)? dco_decode_opt_box_autoadd_record_string_u_64(dynamic raw);
+
+  @protected
   (String, int, int)? dco_decode_opt_box_autoadd_record_string_u_8_u_8(
     dynamic raw,
   );
+
+  @protected
+  (int, int)? dco_decode_opt_box_autoadd_record_u_32_u_32(dynamic raw);
+
+  @protected
+  (int, int, bool)? dco_decode_opt_box_autoadd_record_u_32_u_32_bool(
+    dynamic raw,
+  );
+
+  @protected
+  (int, BigInt)? dco_decode_opt_box_autoadd_record_u_32_u_64(dynamic raw);
+
+  @protected
+  (BigInt, BigInt)? dco_decode_opt_box_autoadd_record_u_64_u_64(dynamic raw);
 
   @protected
   RestedInk? dco_decode_opt_box_autoadd_rested_ink(dynamic raw);
 
   @protected
   ScreenPoint? dco_decode_opt_box_autoadd_screen_point(dynamic raw);
+
+  @protected
+  SearchPdf? dco_decode_opt_box_autoadd_search_pdf(dynamic raw);
 
   @protected
   SelectionOut? dco_decode_opt_box_autoadd_selection_out(dynamic raw);
@@ -614,6 +670,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Transform? dco_decode_opt_box_autoadd_transform(dynamic raw);
+
+  @protected
+  TypedPageOut? dco_decode_opt_box_autoadd_typed_page_out(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
@@ -635,6 +694,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<ReplayGroup>? dco_decode_opt_list_replay_group(dynamic raw);
 
   @protected
   List<StyleRun>? dco_decode_opt_list_style_run(dynamic raw);
@@ -691,6 +753,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (SkipReason, int) dco_decode_record_skip_reason_u_32(dynamic raw);
 
   @protected
+  (String, BigInt) dco_decode_record_string_u_64(dynamic raw);
+
+  @protected
   (String, int, int) dco_decode_record_string_u_8_u_8(dynamic raw);
 
   @protected
@@ -700,10 +765,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (int, int) dco_decode_record_u_32_u_32(dynamic raw);
 
   @protected
+  (int, int, bool) dco_decode_record_u_32_u_32_bool(dynamic raw);
+
+  @protected
+  (int, BigInt) dco_decode_record_u_32_u_64(dynamic raw);
+
+  @protected
+  (BigInt, String) dco_decode_record_u_64_string(dynamic raw);
+
+  @protected
+  (BigInt, BigInt) dco_decode_record_u_64_u_64(dynamic raw);
+
+  @protected
   RenameFileOut dco_decode_rename_file_out(dynamic raw);
 
   @protected
   RenameStatus dco_decode_rename_status(dynamic raw);
+
+  @protected
+  ReplayGroup dco_decode_replay_group(dynamic raw);
+
+  @protected
+  ReplayStroke dco_decode_replay_stroke(dynamic raw);
 
   @protected
   RestedInk dco_decode_rested_ink(dynamic raw);
@@ -719,6 +802,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint dco_decode_screen_point(dynamic raw);
+
+  @protected
+  SearchDocument dco_decode_search_document(dynamic raw);
+
+  @protected
+  SearchPdf dco_decode_search_pdf(dynamic raw);
+
+  @protected
+  SearchSource dco_decode_search_source(dynamic raw);
 
   @protected
   SelectMode dco_decode_select_mode(dynamic raw);
@@ -758,6 +850,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Transform dco_decode_transform(dynamic raw);
+
+  @protected
+  TypedPageOut dco_decode_typed_page_out(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -889,6 +984,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AddStatus sse_decode_add_status(SseDeserializer deserializer);
 
   @protected
+  AudioMode sse_decode_audio_mode(SseDeserializer deserializer);
+
+  @protected
+  AudioState sse_decode_audio_state(SseDeserializer deserializer);
+
+  @protected
   BookmarkOut sse_decode_bookmark_out(SseDeserializer deserializer);
 
   @protected
@@ -985,7 +1086,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (String, BigInt) sse_decode_box_autoadd_record_string_u_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   (String, int, int) sse_decode_box_autoadd_record_string_u_8_u_8(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (int, int) sse_decode_box_autoadd_record_u_32_u_32(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (int, int, bool) sse_decode_box_autoadd_record_u_32_u_32_bool(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (int, BigInt) sse_decode_box_autoadd_record_u_32_u_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (BigInt, BigInt) sse_decode_box_autoadd_record_u_64_u_64(
     SseDeserializer deserializer,
   );
 
@@ -994,6 +1120,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint sse_decode_box_autoadd_screen_point(SseDeserializer deserializer);
+
+  @protected
+  SearchPdf sse_decode_box_autoadd_search_pdf(SseDeserializer deserializer);
 
   @protected
   SelectionOut sse_decode_box_autoadd_selection_out(
@@ -1014,6 +1143,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Transform sse_decode_box_autoadd_transform(SseDeserializer deserializer);
+
+  @protected
+  TypedPageOut sse_decode_box_autoadd_typed_page_out(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
@@ -1295,7 +1429,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ReplayGroup> sse_decode_list_replay_group(SseDeserializer deserializer);
+
+  @protected
+  List<ReplayStroke> sse_decode_list_replay_stroke(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RetainedTileAck> sse_decode_list_retained_tile_ack(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SearchSource> sse_decode_list_search_source(
     SseDeserializer deserializer,
   );
 
@@ -1448,7 +1595,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (String, BigInt)? sse_decode_opt_box_autoadd_record_string_u_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   (String, int, int)? sse_decode_opt_box_autoadd_record_string_u_8_u_8(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (int, int)? sse_decode_opt_box_autoadd_record_u_32_u_32(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (int, int, bool)? sse_decode_opt_box_autoadd_record_u_32_u_32_bool(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (int, BigInt)? sse_decode_opt_box_autoadd_record_u_32_u_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (BigInt, BigInt)? sse_decode_opt_box_autoadd_record_u_64_u_64(
     SseDeserializer deserializer,
   );
 
@@ -1459,6 +1631,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint? sse_decode_opt_box_autoadd_screen_point(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SearchPdf? sse_decode_opt_box_autoadd_search_pdf(
     SseDeserializer deserializer,
   );
 
@@ -1487,6 +1664,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Transform? sse_decode_opt_box_autoadd_transform(SseDeserializer deserializer);
 
   @protected
+  TypedPageOut? sse_decode_opt_box_autoadd_typed_page_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -1512,6 +1694,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<ReplayGroup>? sse_decode_opt_list_replay_group(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<StyleRun>? sse_decode_opt_list_style_run(SseDeserializer deserializer);
@@ -1574,6 +1761,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (String, BigInt) sse_decode_record_string_u_64(SseDeserializer deserializer);
+
+  @protected
   (String, int, int) sse_decode_record_string_u_8_u_8(
     SseDeserializer deserializer,
   );
@@ -1585,10 +1775,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (int, int) sse_decode_record_u_32_u_32(SseDeserializer deserializer);
 
   @protected
+  (int, int, bool) sse_decode_record_u_32_u_32_bool(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (int, BigInt) sse_decode_record_u_32_u_64(SseDeserializer deserializer);
+
+  @protected
+  (BigInt, String) sse_decode_record_u_64_string(SseDeserializer deserializer);
+
+  @protected
+  (BigInt, BigInt) sse_decode_record_u_64_u_64(SseDeserializer deserializer);
+
+  @protected
   RenameFileOut sse_decode_rename_file_out(SseDeserializer deserializer);
 
   @protected
   RenameStatus sse_decode_rename_status(SseDeserializer deserializer);
+
+  @protected
+  ReplayGroup sse_decode_replay_group(SseDeserializer deserializer);
+
+  @protected
+  ReplayStroke sse_decode_replay_stroke(SseDeserializer deserializer);
 
   @protected
   RestedInk sse_decode_rested_ink(SseDeserializer deserializer);
@@ -1604,6 +1814,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScreenPoint sse_decode_screen_point(SseDeserializer deserializer);
+
+  @protected
+  SearchDocument sse_decode_search_document(SseDeserializer deserializer);
+
+  @protected
+  SearchPdf sse_decode_search_pdf(SseDeserializer deserializer);
+
+  @protected
+  SearchSource sse_decode_search_source(SseDeserializer deserializer);
 
   @protected
   SelectMode sse_decode_select_mode(SseDeserializer deserializer);
@@ -1643,6 +1862,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Transform sse_decode_transform(SseDeserializer deserializer);
+
+  @protected
+  TypedPageOut sse_decode_typed_page_out(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -1788,6 +2010,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_add_status(AddStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_audio_mode(AudioMode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_audio_state(AudioState self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bookmark_out(BookmarkOut self, SseSerializer serializer);
 
   @protected
@@ -1906,8 +2134,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_record_string_u_64(
+    (String, BigInt) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_record_string_u_8_u_8(
     (String, int, int) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_record_u_32_u_32(
+    (int, int) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_record_u_32_u_32_bool(
+    (int, int, bool) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_record_u_32_u_64(
+    (int, BigInt) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_record_u_64_u_64(
+    (BigInt, BigInt) self,
     SseSerializer serializer,
   );
 
@@ -1920,6 +2178,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_screen_point(
     ScreenPoint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_search_pdf(
+    SearchPdf self,
     SseSerializer serializer,
   );
 
@@ -1953,6 +2217,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_transform(
     Transform self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_typed_page_out(
+    TypedPageOut self,
     SseSerializer serializer,
   );
 
@@ -2321,8 +2591,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_replay_group(
+    List<ReplayGroup> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_replay_stroke(
+    List<ReplayStroke> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_retained_tile_ack(
     List<RetainedTileAck> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_search_source(
+    List<SearchSource> self,
     SseSerializer serializer,
   );
 
@@ -2520,8 +2808,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_record_string_u_64(
+    (String, BigInt)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_record_string_u_8_u_8(
     (String, int, int)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_record_u_32_u_32(
+    (int, int)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_record_u_32_u_32_bool(
+    (int, int, bool)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_record_u_32_u_64(
+    (int, BigInt)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_record_u_64_u_64(
+    (BigInt, BigInt)? self,
     SseSerializer serializer,
   );
 
@@ -2534,6 +2852,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_screen_point(
     ScreenPoint? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_search_pdf(
+    SearchPdf? self,
     SseSerializer serializer,
   );
 
@@ -2574,6 +2898,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_typed_page_out(
+    TypedPageOut? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -2603,6 +2933,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_prim_u_8_strict(
     Uint8List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_replay_group(
+    List<ReplayGroup>? self,
     SseSerializer serializer,
   );
 
@@ -2682,6 +3018,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_record_string_u_64(
+    (String, BigInt) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_record_string_u_8_u_8(
     (String, int, int) self,
     SseSerializer serializer,
@@ -2697,10 +3039,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_record_u_32_u_32((int, int) self, SseSerializer serializer);
 
   @protected
+  void sse_encode_record_u_32_u_32_bool(
+    (int, int, bool) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_u_32_u_64(
+    (int, BigInt) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_u_64_string(
+    (BigInt, String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_u_64_u_64(
+    (BigInt, BigInt) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_rename_file_out(RenameFileOut self, SseSerializer serializer);
 
   @protected
   void sse_encode_rename_status(RenameStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_replay_group(ReplayGroup self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_replay_stroke(ReplayStroke self, SseSerializer serializer);
 
   @protected
   void sse_encode_rested_ink(RestedInk self, SseSerializer serializer);
@@ -2719,6 +3091,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_screen_point(ScreenPoint self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_document(
+    SearchDocument self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_search_pdf(SearchPdf self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_source(SearchSource self, SseSerializer serializer);
 
   @protected
   void sse_encode_select_mode(SelectMode self, SseSerializer serializer);
@@ -2758,6 +3142,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_transform(Transform self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_typed_page_out(TypedPageOut self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_16(int self, SseSerializer serializer);

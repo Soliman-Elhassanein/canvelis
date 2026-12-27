@@ -37,7 +37,7 @@ abstract class NotedEngine implements CanvasEngine {
   bool straightenStroke() => answer('straightenStroke()', (e) => e.straightenStroke());
 
   @override
-  void pan(double dx, double dy) => answer('pan($dx, $dy)', (e) => e.pan(dx, dy));
+  void pan(double dx, double dy, {double? pullFraction}) => answer('pan($dx, $dy)', (e) => e.pan(dx, dy, pullFraction: pullFraction));
 
   @override
   void zoomAt(double x, double y, double factor) => answer('zoomAt($x, $y, $factor)', (e) => e.zoomAt(x, y, factor));
@@ -243,6 +243,24 @@ abstract class NotedEngine implements CanvasEngine {
   @override
   void keepTyped(int? id, TextContent content, {required double width, required double height}) =>
       answer('keepTyped($id, $content, $width, $height)', (e) => e.keepTyped(id, content, width: width, height: height));
+
+  @override
+  int? addTypedPage(String name, String text, List<int> images, {double? paperWidthMm, double? paperHeightMm,
+      required double x, required double y, required double width, required double height}) =>
+      answer('addTypedPage($name, $width, $height)', (e) => e.addTypedPage(name, text, images,
+          paperWidthMm: paperWidthMm, paperHeightMm: paperHeightMm, x: x, y: y, width: width, height: height));
+
+  @override
+  bool? changeTypedPage(int id, String text, List<int> images, {required double width, required double height}) =>
+      answer('changeTypedPage($id, $width, $height)', (e) => e.changeTypedPage(id, text, images, width: width, height: height));
+
+  @override
+  void keepTypedPage(int id, String text, List<int> images, {required double width, required double height}) =>
+      answer('keepTypedPage($id, $width, $height)', (e) => e.keepTypedPage(id, text, images, width: width, height: height));
+
+  @override
+  bool? convertTextToPage(int id, {required double width, required double height}) =>
+      answer('convertTextToPage($id, $width, $height)', (e) => e.convertTextToPage(id, width: width, height: height));
 
   @override
   bool deleteEmbed(int id) => answer('deleteEmbed($id)', (e) => e.deleteEmbed(id));

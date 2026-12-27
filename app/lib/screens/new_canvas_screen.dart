@@ -11,16 +11,19 @@ import 'instant_dropdown.dart';
 import 'paper_cover_controls.dart';
 import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
+import 'compact_switch.dart';
 
 class NewCanvasResult {
   const NewCanvasResult({
     required this.title,
     required this.config,
     required this.updatedDefaults,
+    required this.paperColors,
   });
 
   final String? title;
   final NewCanvasConfig config;
+  final List<int> paperColors;
   final CanvasSetupDefaults updatedDefaults;
 }
 
@@ -38,7 +41,7 @@ Future<NewCanvasResult?> showNewCanvasScreen({
           backgroundColor: BrandTokens.of(context).surface,
           body: SafeArea(
             child: _NewCanvasSetupBody(
-              initialDefaults: settings.setupDefaults,
+              initialDefaults: settings.setupDefaults, initialColors: settings.paperColors,
               pickImagePath: pickImagePath,
               compact: true,
               onCancel: () => Navigator.of(context).pop(),
@@ -58,7 +61,7 @@ Future<NewCanvasResult?> showNewCanvasScreen({
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 780, maxHeight: 680),
         child: _NewCanvasSetupBody(
-          initialDefaults: settings.setupDefaults,
+          initialDefaults: settings.setupDefaults, initialColors: settings.paperColors,
           pickImagePath: pickImagePath,
           compact: false,
           onCancel: () => Navigator.of(context).pop(),
@@ -76,12 +79,14 @@ enum _DimensionUnit { mm, inches }
 class _NewCanvasSetupBody extends StatefulWidget {
   const _NewCanvasSetupBody({
     required this.initialDefaults,
+    required this.initialColors,
     required this.compact,
     required this.onCancel,
     required this.onConfirm,
     this.pickImagePath,
   });
 
+  final List<int> initialColors;
   final CanvasSetupDefaults initialDefaults;
   final bool compact;
   final VoidCallback onCancel;
@@ -93,6 +98,7 @@ class _NewCanvasSetupBody extends StatefulWidget {
 }
 
 class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
+  late List<int> _colors = widget.initialColors;
   static const double _mmPerInch = 25.4;
   static const int _coverTempAssetId = 1;
   static const int _paperTempAssetId = 2;
@@ -254,19 +260,15 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     },
   );
 
+  PaperSpecOut get _visiblePaper => _spaceKind == SpaceKind.infinite &&
+      (_paper.pattern == PaperPattern.customImage || pageTemplates.contains(_paper.pattern))
+      ? copyPaper(_paper, pattern: PaperPattern.blank, marginEnabled: false, imageCoverFit: false)
+      : _paper;
+
   void _confirm() {
     if (!_canCreate) return;
     final (wMm, hMm) = _resolvedSizeMm;
-    final effectivePaper = _spaceKind == SpaceKind.infinite &&
-            _paper.pattern == PaperPattern.customImage
-        ? copyPaper(
-            _paper,
-            pattern: PaperPattern.blank,
-            marginEnabled: false,
-            imageCoverFit: false,
-          )
-        : _paper;
-
+    final effectivePaper = _visiblePaper;
     final coverImport = _coverPick.asset;
     final paperImport = _paperPick.asset;
     final assets = <ImageAssetIn>[
@@ -331,6 +333,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
         title: trimmed.isEmpty ? null : trimmed,
         config: config,
         updatedDefaults: updatedDefaults,
+        paperColors: _colors,
       ),
     );
   }
@@ -371,7 +374,6 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
               key: const ValueKey('setup-create-button'),
               onPressed: _canCreate ? _confirm : null,
               style: FilledButton.styleFrom(
-                backgroundColor: BrandTokens.of(context).ink,
                 minimumSize: const Size(76, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
@@ -410,7 +412,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                 border: Border.all(color: BrandTokens.of(context).line),
               ),
               clipBehavior: Clip.antiAlias,
-              child: PaperPreviewCard(spec: _paper, infinite: true),
+              child: PaperPreviewCard(spec: _visiblePaper, infinite: true),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -546,8 +548,8 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
         ),
         const SizedBox(height: 6),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        IntrinsicHeight(child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
               child: _SpaceCard(
@@ -571,7 +573,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
               ),
             ),
           ],
-        ),
+        )),
         if (_spaceKind == SpaceKind.pages) ...[
           const SizedBox(height: 14),
           Text(
@@ -579,57 +581,37 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
           ),
           const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final p in const [
-                PageSizePreset.a5,
-                PageSizePreset.a4,
-                PageSizePreset.a3,
-                PageSizePreset.letter,
-                PageSizePreset.slide16x9,
-              ])
-                ChoiceChip(
-                  key: ValueKey('setup-size-chip-${p.name}'),
-                  label: Text(p == PageSizePreset.slide16x9 ? '16:9' : p.label),
-                  selected: _preset == p,
-                  showCheckmark: false,
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
-                  selectedColor: BrandTokens.of(context).ink,
-                  backgroundColor: BrandTokens.of(context).surface,
-                  side: BorderSide(color: _preset == p ? BrandTokens.of(context).ink : BrandTokens.of(context).line),
-                  labelStyle: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: _preset == p ? BrandTokens.of(context).onInk : BrandTokens.of(context).ink,
-                  ),
-                  onSelected: (_) => _selectPreset(p),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
           Row(
             children: [
-              Expanded(
-                child: InstantDropdown<PageSizePreset>(
-                  key: const ValueKey('setup-size-dropdown'),
-                  value: _preset,
-                  isExpanded: true,
-                  items: [
-                    for (final p in PageSizePreset.values)
-                      DropdownMenuItem(
-                        value: p,
-                        child: Text(
-                          p == PageSizePreset.custom
-                              ? 'Custom'
-                              : '${p.label} (${p.shortMm.round()} × ${p.longMm.round()} mm)',
-                          overflow: TextOverflow.ellipsis,
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: MediaQuery.textScalerOf(context).scale(210).clamp(210, 320)),
+                  child: InstantDropdown<PageSizePreset>(
+                    key: const ValueKey('setup-size-dropdown'),
+                    value: _preset,
+                    isExpanded: true,
+                    items: [
+                      for (final p in PageSizePreset.values)
+                        DropdownMenuItem(
+                          value: p,
+                          child: Row(children: [
+                            Text(p.label),
+                            if (p != PageSizePreset.custom) ...[
+                              const SizedBox(width: 4),
+                              Expanded(child: FittedBox(
+                                alignment: AlignmentDirectional.centerEnd,
+                                fit: BoxFit.scaleDown,
+                                child: Text('${p.shortMm.round()} × ${p.longMm.round()} mm',
+                                    style: TextStyle(fontSize: 12, color: BrandTokens.of(context).graphite)),
+                              )),
+                            ],
+                          ]),
                         ),
-                      ),
-                  ],
-                  onChanged: (next) {
-                    if (next != null) _selectPreset(next);
-                  },
+                    ],
+                    onChanged: (next) {
+                      if (next != null) _selectPreset(next);
+                    },
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -643,7 +625,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   child: IconButton(
                     key: const ValueKey('setup-orient-portrait'),
                     onPressed: () => _toggleOrientation(false),
-                    style: selectedButtonStyle(context, selected: !_landscape),
+                    style: selectedButtonStyle(context, selected: !_landscape,
+                        minimumSize: const Size(36, 28), padding: EdgeInsets.zero),
+                    iconSize: 17,
                     icon: const Icon(Icons.crop_portrait),
                   ),
                 ),
@@ -659,7 +643,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   child: IconButton(
                     key: const ValueKey('setup-orient-landscape'),
                     onPressed: () => _toggleOrientation(true),
-                    style: selectedButtonStyle(context, selected: _landscape),
+                    style: selectedButtonStyle(context, selected: _landscape,
+                        minimumSize: const Size(36, 28), padding: EdgeInsets.zero),
+                    iconSize: 17,
                     icon: const Icon(Icons.crop_landscape),
                   ),
                 ),
@@ -722,10 +708,8 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
         ],
         if (_spaceKind == SpaceKind.infinite) ...[
           const SizedBox(height: 10),
-          SwitchListTile(
+          CompactSwitchTile(
             key: const ValueKey('setup-infinite-zoom-switch'),
-            dense: true,
-            contentPadding: EdgeInsets.zero,
             title: Text(
               'Infinite zoom',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
@@ -787,7 +771,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
           )
         else
           PaperPickerControls(
-            spec: _paper,
+            spec: _visiblePaper,
+            colors: _colors,
+            onAddColor: (color) => setState(() => _colors = [..._colors, color]),
             allowImageBackground: _spaceKind == SpaceKind.pages,
             allowMargin: _spaceKind == SpaceKind.pages,
             onChanged: (next) {
@@ -808,7 +794,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
     return Column(
       children: [
         _buildHeader(),
-        Divider(height: 1, color: BrandTokens.of(context).line),
+        Divider(height: 1, color: BrandTokens.of(context).divider),
         Expanded(
           child: widget.compact
               ? SingleChildScrollView(
@@ -820,7 +806,7 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                       const SizedBox(height: 16),
                       _buildStructureControls(),
                       const SizedBox(height: 12),
-                      Divider(height: 1, color: BrandTokens.of(context).line),
+                      Divider(height: 1, color: BrandTokens.of(context).divider),
                       const SizedBox(height: 12),
                       _buildStylingControls(),
                     ],
@@ -886,7 +872,7 @@ class _SpaceCard extends StatelessWidget {
         color: t.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: selected ? t.ink : t.line, width: selected ? 2 : 1),
+          side: BorderSide(color: selected ? t.accent : t.edge, width: selected ? 2 : 1),
         ),
         child: InkWell(
           onTap: onTap,

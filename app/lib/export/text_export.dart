@@ -7,7 +7,9 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../canvas/render/text_box.dart';
+import '../canvas/render/recorder_rest.dart';
 import '../canvas/render/text_marks.dart';
+import '../canvas/render/typed_page_layout.dart';
 import '../src/rust/api.dart' as core;
 import '../src/rust/export.dart';
 
@@ -45,8 +47,8 @@ class TextWordOut {
   }
 }
 
-typedef TextBoxOut = ({String plain, List<TextShape> shapes, List<TextWordOut> words});
-typedef TextBoxKey = ({int stamp, double width, String text});
+typedef TextBoxOut = ({String plain, List<TextShape> shapes, List<TextWordOut> words, List<({int assetId, Rect place})> images});
+typedef TextBoxKey = ({int stamp, double width, String text, bool page, BigInt? samples});
 
 class ExportTexts {
   const ExportTexts({this.boxes = const {}, this.fonts = const [], this.pictures = const []});
@@ -55,7 +57,11 @@ class ExportTexts {
   final List<FontPart> fonts;
   final List<ExportImage> pictures;
 
-  static TextBoxKey _keyOf(ExportEmbed embed) => (stamp: embed.text!.stamp, width: embed.pageWidth, text: embed.text!.text);
+  static TextBoxKey _keyOf(ExportEmbed embed) => embed.sound != null
+      ? (stamp: 0, width: embed.pageWidth, text: embed.sound!.$1, page: false, samples: embed.sound!.$2)
+      : embed.page != null
+      ? (stamp: embed.page!.stamp, width: embed.pageWidth, text: embed.page!.text, page: true, samples: null)
+      : (stamp: embed.text!.stamp, width: embed.pageWidth, text: embed.text!.text, page: false, samples: null);
 
   TextBoxOut? of(ExportEmbed embed) => boxes[_keyOf(embed)];
 }
@@ -96,33 +102,62 @@ String fine(double value) {
 Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines}) async {
   final embeds = <TextBoxKey, ({ExportEmbed embed, double scale})>{};
   for (final embed in geometry.pages.expand((page) => page.embeds)) {
-    if (embed.text == null) continue;
+    if (embed.text == null && embed.page == null && embed.sound == null) continue;
     final scale = (embed.right - embed.left) / embed.pageWidth;
     embeds.update(ExportTexts._keyOf(embed), (kept) => scale > kept.scale ? (embed: embed, scale: scale) : kept,
         ifAbsent: () => (embed: embed, scale: scale));
   }
   if (embeds.isEmpty) return const ExportTexts();
+  final imgById = {for (final image in geometry.images) image.assetId: image};
   final watch = Stopwatch()..start();
   final layouts = <TextBoxLayout>[];
+  final pageLayouts = <TypedPageLayout>[];
   final boxes = <TextBoxKey, TextBoxOut>{};
-  final drawn = <TextWordOut, TextBlock>{};
+  final drawn = <TextWordOut, ({TextBlock block, Offset origin})>{};
   try {
     for (final MapEntry(:key, value: (:embed, scale: _)) in embeds.entries) {
       if (watch.elapsedMilliseconds > 8) {
         await Future<void>.delayed(Duration.zero);
         watch.reset();
       }
-      final text = embed.text!;
-      final layout = TextBoxLayout.fromEmbed(text, embed.pageWidth);
+      if (embed.page case final page?) {
+        final layout = TypedPageLayout.light(
+          page,
+          embed.pageWidth,
+          imageInfo: (id) => imgById[id] == null ? null : (imgById[id]!.widthPx, imgById[id]!.heightPx),
+        );
+        pageLayouts.add(layout);
+        final words = <TextWordOut>[];
+        for (final slice in layout.slices) {
+          for (final word in _wordsOf(slice.block, origin: slice.origin, firstLine: slice.firstLine, lastLine: slice.lastLine)) {
+            words.add(word);
+            drawn[word] = (block: slice.block, origin: slice.origin);
+          }
+        }
+        final shapes = <TextShape>[...layout.backgroundShapes(), ...layout.shapes];
+        final pageImages = <({int assetId, Rect place})>[];
+        for (final image in layout.images) {
+          final id = image.assetId;
+          if (!image.missing && id != null && imgById.containsKey(id)) {
+            pageImages.add((assetId: id, place: image.rect));
+          } else {
+            shapes.add((box: RRect.fromRectAndRadius(image.rect, const Radius.circular(8)), line: const [], color: layout.paper, stroke: 0));
+            shapes.add((box: RRect.fromRectAndRadius(image.rect, const Radius.circular(8)), line: const [], color: layout.lineColor, stroke: 1.5));
+          }
+        }
+        boxes[key] = (plain: layout.plain, shapes: shapes, words: words, images: pageImages);
+        continue;
+      }
+      final layout = embed.sound == null ? TextBoxLayout.fromEmbed(embed.text!, embed.pageWidth) : recorderRest(embed.sound!);
       layouts.add(layout);
       final words = <TextWordOut>[];
       for (final block in layout.blocks) {
         for (final word in _wordsOf(block)) {
           words.add(word);
-          drawn[word] = block;
+          drawn[word] = (block: block, origin: block.at);
         }
       }
-      boxes[key] = (plain: layout.plain, shapes: layout.shapes, words: words);
+      boxes[key] = (plain: layout.plain, shapes: layout.shapes, words: words, images: const []);
     }
     final words = [for (final box in boxes.values) ...box.words];
     final fonts = [for (final name in _fontFiles) Uint8List.sublistView(await rootBundle.load('assets/fonts/$name.ttf'))];
@@ -145,7 +180,8 @@ Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines
         final Rect(:left, :top, :right, :bottom) = word.place;
         final area = Rect.fromLTRB(left, top - word.size * 0.25, right, bottom + word.size * 0.25);
         final ratio = math.min(scale * _pictureSharpness, _mostPictureSide / area.longestSide);
-        final (bytes, width, height) = await _picture(drawn[word]!, area, ratio);
+        final entry = drawn[word]!;
+        final (bytes, width, height) = await _picture(entry.block, entry.origin, area, ratio);
         final id = _firstPicture + pictures.length;
         pictures.add(ExportImage(assetId: id, jpeg: false, widthPx: width, heightPx: height, bytes: bytes));
         word.picture = (id: id, place: Rect.fromLTWH(area.left, area.top, width / ratio, height / ratio));
@@ -156,6 +192,9 @@ Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines
     for (final layout in layouts) {
       layout.dispose();
     }
+    for (final layout in pageLayouts) {
+      layout.dispose();
+    }
   }
 }
 
@@ -163,7 +202,8 @@ List<int> _fontsOf(int marks) => marks & codeText != 0 ? const [4, 0, 2] : marks
 
 final _tokens = RegExp(r'\s+|\S+');
 
-Iterable<TextWordOut> _wordsOf(TextBlock block) sync* {
+Iterable<TextWordOut> _wordsOf(TextBlock block, {Offset? origin, int? firstLine, int? lastLine}) sync* {
+  final atOrigin = origin ?? block.at;
   final lines = TextLines(block.painter);
   if (lines.metrics.isEmpty) return;
   List<TextBox> boxesOf(int start, int end) =>
@@ -199,22 +239,23 @@ Iterable<TextWordOut> _wordsOf(TextBlock block) sync* {
       }
       for (final (:start, :end, :line, :direction, :place) in pieces) {
         if (place.width <= 0) continue;
+        if (firstLine != null && line < firstLine || lastLine != null && line > lastLine) continue;
         final style = block.style(marks);
-        yield TextWordOut(blank ? ' ' : block.text.substring(start, end), place.shift(block.at),
-            block.at.dy + lines.metrics[line].baseline, style.fontSize!, style.color!,
+        yield TextWordOut(blank ? ' ' : block.text.substring(start, end), place.shift(atOrigin),
+            atOrigin.dy + lines.metrics[line].baseline, style.fontSize!, style.color!,
             fonts: _fontsOf(marks), slanted: style.fontStyle == FontStyle.italic, fromRight: direction == TextDirection.rtl);
       }
     }
   }
 }
 
-Future<(Uint8List, int, int)> _picture(TextBlock block, Rect area, double ratio) async {
+Future<(Uint8List, int, int)> _picture(TextBlock block, Offset origin, Rect area, double ratio) async {
   final (width, height) = ((area.width * ratio).ceil(), (area.height * ratio).ceil());
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder)
     ..scale(ratio)
     ..translate(-area.left, -area.top);
-  block.painter.paint(canvas, block.at);
+  block.painter.paint(canvas, origin);
   final picture = recorder.endRecording();
   try {
     final image = await picture.toImage(width, height);

@@ -18,7 +18,7 @@ import 'package:flutter/painting.dart' show debugDisableShadows;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/frames.dart';
-import '../../support/render_frames.dart' show f32, square, styled;
+import '../../support/render_frames.dart' show f32, square, styled, spread, tile;
 
 final _requireGpu = Platform.environment['CANVELIS_REQUIRE_GPU'] != null;
 
@@ -321,21 +321,259 @@ void main() {
   });
 
   group('VelloComposer', () {
-    test('page text keeps four Flutter images without keeping uploaded copies or charging the output', () async {
-      final memory = PictureMemory(limit: 100 * 100 * 4);
+    FrameOut textGroups(ui.Size size, int count, {bool full = false}) {
+      final images = <EmbedFrame>[];
+      for (var i = 0; i < count; i++) {
+        expect(startText(x: 20, y: i * 60.0), isTrue);
+        final id = addText(text: 'Text $i', color: 0xff000000, size: 18, wrap: 0, width: 120, height: 50)!;
+        if (i > 0) images.add(_embed(-i, 0, [10, i * 60.0, 20, 20]));
+        images.add(EmbedFrame(id: id, name: '', assetId: 0, textStamp: 1, kind: EmbedKind.text, pageWidth: 120,
+            damaged: false, selected: false, fullLength: false, seeThrough: true,
+            rect: Float64List.fromList(full ? [0, 0, size.width, size.height] : [10, 10 + i * 60.0, 120, 50])));
+      }
+      return _paged([_page(1, [0, 0, size.width, size.height], _paper(PaperPattern.blank), [], images: images)]);
+    }
+
+    FlutterPresenter withUpload(PictureMemory memory, _FakeCompositor fake, ui.Size size) =>
+        FlutterPresenter(composer: VelloComposer(Frames(), compositor: fake, memory: memory),
+            screenUpload: ScreenUpload(fake, memory: memory))..viewport = size;
+
+    test('tablet page uploads keep text, photos and ink through a pan and zoom', () async {
+      final photos = [
+        for (final color in [0xff225577, 0xffaa3311])
+          await _png(1024, 768, (c) => c.drawColor(ui.Color(color), ui.BlendMode.src)),
+      ];
+      const size = ui.Size(2800, 1840);
+      const groups = 4;
+      final memory = PictureMemory(limit: 192 << 20);
+      final embeds = EmbedImages((id) => photos[id - 1], memory: memory);
       final fake = _FakeCompositor();
-      final upload = ScreenUpload(fake, memory: memory);
-      final presenter = FlutterPresenter(composer: VelloComposer(Frames(), compositor: fake, memory: memory), screenUpload: upload)
-        ..viewport = const ui.Size.square(100);
-      final frame = _paged([_page(1, [0, 0, 100, 100], _paper(PaperPattern.blank), [], images: [
-        for (var i = 1; i < 10; i++)
-          if (i.isOdd)
-            EmbedFrame(id: i, name: '', assetId: 0, textStamp: 1, kind: EmbedKind.text, pageWidth: 120, damaged: false,
-                selected: false, fullLength: false, seeThrough: true, rect: Float64List.fromList([0, 0, 50, 50]))
-          else
-            _embed(i, 0, [0, 0, 10, 10]),
+      final ink = VelloTiles(Frames(), preferGpu: false, memory: memory);
+      final frames = Frames();
+      final upload = ScreenUpload(fake, memory: memory, frames: frames);
+      final presenter = FlutterPresenter(embeds: embeds, vello: ink, screenUpload: upload,
+          composer: VelloComposer(Frames(), compositor: fake, memory: memory))..viewport = size;
+      final labels = textGroups(size, groups).pages.single.pinnedEmbeds.where((e) => e.kind == EmbedKind.text).toList();
+      final mesh = spread(0, 0, right: 480, bottom: 480);
+      addTearDown(embeds.dispose);
+      addTearDown(presenter.dispose);
+      for (final (step, zoom) in [1.0, 1.0, 1.05].indexed) {
+        final dx = step * 12.0;
+        final tiles = [
+          for (var i = 0; i < 12; i++)
+            tile(i + 1, mesh: step == 0 ? mesh : null, scale: zoom, x: dx + i % 4 * 512 * zoom, y: i ~/ 4 * 512 * zoom),
+        ];
+        final images = <EmbedFrame>[];
+        for (var i = 0; i < groups; i++) {
+          images.add(EmbedFrame(id: labels[i].id, name: '', assetId: 0, textStamp: 1, kind: EmbedKind.text, pageWidth: 300,
+              damaged: false, selected: false, fullLength: false, seeThrough: true,
+              rect: Float64List.fromList([dx + 40 * zoom, (80 + 320 * i) * zoom, 600 * zoom, 100 * zoom])));
+          if (i < groups - 1) {
+            images.add(_embed(100 + i, i < 2 ? i + 1 : 0, [dx + (750 + i * 850) * zoom, 120 * zoom, 800 * zoom, 600 * zoom]));
+          }
+        }
+        final frame = _paged([_page(1, [dx, 0, dx + size.width * zoom, size.height * zoom], _paper(PaperPattern.blank),
+            tiles, images: images)]);
+        presenter.update(frame);
+        embeds.follow({for (final id in [1, 2]) id: ui.Size(800 * zoom, 600 * zoom)});
+        while (ink.debugPending > 0 || embeds.lookup(1, 800 * zoom, 1) == null || embeds.lookup(2, 800 * zoom, 1) == null) {
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+        }
+        expect(ink.bytes, greaterThan(0));
+        expect(embeds.bytes, 2 * 1024 * 768 * 4);
+        final before = fake.jobs.length;
+        void paint() {
+          final recorder = ui.PictureRecorder();
+          presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
+          recorder.endRecording().dispose();
+        }
+        paint();
+        await pumpEventQueue();
+        expect(fake.jobs, hasLength(before + 1));
+        expect(memory.used, lessThanOrEqualTo(memory.limit));
+        expect(fake.jobs.last.scene.images, hasLength(groups + 2));
+        await fake.finish(before);
+        paint();
+        expect(presenter.lastCompositionPath, CompositionPresentationPath.velloComposed);
+        expect(fake.jobs, hasLength(before + 1));
+        expect(memory.used, lessThanOrEqualTo(memory.limit));
+      }
+      expect(frames.asked, hasLength(3));
+    });
+
+    test('cropped text matches the full raster at integer and fractional pixel ratios', () async {
+      const size = ui.Size(375, 300);
+      final id = textGroups(size, 1).pages.single.pinnedEmbeds.single.id;
+      final label = EmbedFrame(id: id, name: '', assetId: 0, textStamp: 1, kind: EmbedKind.text, pageWidth: 120,
+          damaged: false, selected: false, fullLength: false, seeThrough: true,
+          rect: Float64List.fromList([109.75, 80.5, 189.5, 80]));
+      final presenter = FlutterPresenter();
+      addTearDown(presenter.dispose);
+      final upload = presenter.screenUpload;
+      final texts = presenter.texts;
+      for (final ratio in [1.0, 1.5]) {
+        Future<ui.Image> render(bool crop) async {
+          final canvas = VelloCanvas(size, ratio, upload.ids.idOf, completeFrame: true);
+          upload.drawPageImage('$ratio $crop', canvas, size,
+              (area) => texts.picture([label], size, canvas.width, canvas.height, area: area),
+              bounds: crop ? () => texts.pictureBounds([label]) : null);
+          final scene = canvas.finish()!;
+          if (crop) expect(scene.images.values.single.height, lessThan(canvas.height));
+          upload.submit(ScreenUploadRequest(scene, _paged([]), 1, 0, const []));
+          await upload.whenIdle;
+          return _image(scene.width, scene.height, (c) => expect(upload.show(c), isTrue));
+        }
+        final full = await render(false);
+        final cropped = await render(true);
+        expect((await _compare(cropped, full)).worst, 0);
+        full.dispose();
+        cropped.dispose();
+      }
+    });
+
+    test('page text refuses an upload before exceeding the cap and draws every group directly', () async {
+      for (final width in [375, 820, 1280]) {
+        final size = ui.Size(width.toDouble(), 300);
+        final frame = textGroups(size, 4);
+        final memory = PictureMemory(limit: 150 * 100 * 4);
+        final fake = _FakeCompositor();
+        final presenter = withUpload(memory, fake, size)..update(frame);
+        final direct = FlutterPresenter()..viewport = size..update(frame);
+        addTearDown(presenter.dispose);
+        addTearDown(direct.dispose);
+        Future<Uint8List> pixels(FlutterPresenter p) async {
+          final image = await _image(width, 300, (canvas) => p.paint(canvas, frame, pixelRatio: 1));
+          final data = (await image.toByteData())!.buffer.asUint8List();
+          image.dispose();
+          return data;
+        }
+        final actual = await pixels(presenter);
+        expect(fake.put_, isEmpty);
+        expect(fake.jobs, isEmpty);
+        expect(memory.used, lessThanOrEqualTo(memory.limit));
+        expect(actual, await pixels(direct));
+        for (var i = 0; i < 4; i++) {
+          final row = (10 + i * 60) * width * 4;
+          expect(actual.sublist(row, row + 50 * width * 4), contains(0));
+        }
+      }
+    });
+
+    test('a typed page reserves its raster before painting and releases it when hidden', () async {
+      const size = ui.Size(375, 300);
+      const bytes = 375 * 300 * 4;
+      final rect = Float64List.fromList([10, 10, 320, 240]);
+      final id = addTypedPage(name: 'Page', text: 'Body', images: const [], rect: rect)!;
+      final frame = _paged([_page(1, [0, 0, 375, 300], _paper(PaperPattern.blank), [], images: [
+        EmbedFrame(id: id, name: 'Page', assetId: 0, textStamp: 1, kind: EmbedKind.page, pageWidth: 320,
+            damaged: false, selected: false, fullLength: false, seeThrough: false, rect: rect),
       ])]);
-      presenter.update(frame);
+      final memory = PictureMemory(limit: bytes);
+      final fake = _FakeCompositor();
+      final presenter = withUpload(memory, fake, size)..update(frame);
+      addTearDown(presenter.dispose);
+      final recorder = ui.PictureRecorder();
+      final charges = <int>[];
+      ui.Image.onCreate = (image) => charges.add(memory.used);
+      try {
+        presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
+      } finally {
+        ui.Image.onCreate = null;
+        recorder.endRecording().dispose();
+      }
+      await presenter.screenUpload.whenIdle;
+      expect(charges.first, bytes);
+      expect(fake.put_, isEmpty);
+      expect(fake.jobs, isEmpty);
+      expect(memory.used, bytes);
+      memory.relieve(hidden: true);
+      expect(memory.used, 0);
+    });
+
+    test('page text counts four 4K groups and one finished image without repeating work', () async {
+      const size = ui.Size(3840, 2160);
+      const bytes = 3840 * 2160 * 4;
+      final frame = textGroups(size, 4, full: true);
+      final memory = PictureMemory();
+      final fake = _FakeCompositor();
+      final presenter = withUpload(memory, fake, size)..update(frame);
+      void paint() {
+        final recorder = ui.PictureRecorder();
+        presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
+        recorder.endRecording().dispose();
+      }
+      paint();
+      await pumpEventQueue();
+      final images = fake.jobs.single.scene.images.values;
+      expect(images, hasLength(4));
+      final pending = memory.used;
+      await fake.finish(0);
+      expect(fake.dropped, fake.put_);
+      expect((pending, memory.used), (9 * bytes, 5 * bytes));
+      var made = 0;
+      ui.Image.onCreate = (image) {
+        if (!images.any(image.isCloneOf)) made++;
+      };
+      try {
+        for (var i = 0; i < 3; i++) {
+          paint();
+        }
+      } finally {
+        ui.Image.onCreate = null;
+      }
+      expect((made, fake.put_.length, fake.jobs.length, memory.used), (0, 4, 1, 5 * bytes));
+      memory.relieve(hidden: true);
+      expect(memory.used, 0);
+      expect(images.every((image) => image.debugDisposed), isTrue);
+      presenter.dispose();
+    });
+
+    test('view results count once through replacement, closing, hiding and disposal', () async {
+      final memory = PictureMemory();
+      final fake = _FakeCompositor();
+      final composer = VelloComposer(Frames(), compositor: fake, memory: memory);
+      final upload = ScreenUpload(fake, memory: memory);
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      for (final ratio in [1.0, 2.0]) {
+        final scene = _record((_) {}, ratio: ratio);
+        final bytes = scene.width * scene.height * 4;
+        for (final slot in [VelloComposer.screen, 'window']) {
+          expect(composer.show(canvas, scene, 1, slot: slot), isFalse);
+          final pending = memory.used;
+          await fake.finish(fake.jobs.length - 1);
+          expect(composer.show(canvas, scene, 1, slot: slot), isTrue);
+          expect(memory.used, pending - (ratio == 1 ? 0 : 400));
+        }
+        upload.submit(ScreenUploadRequest(scene, _paged([]), 1, 0, const []));
+        await fake.finish(fake.jobs.length - 1);
+        expect(memory.used, 3 * bytes);
+      }
+      composer.keepOnly({});
+      expect(memory.used, 3200);
+      memory.relieve(hidden: true);
+      expect(memory.used, 0);
+      memory.resume();
+      final scene = _record((_) {});
+      upload.submit(ScreenUploadRequest(scene, _paged([]), 1, 0, const []));
+      await fake.finish(fake.jobs.length - 1);
+      composer.show(canvas, scene, 1);
+      await fake.finish(fake.jobs.length - 1);
+      expect(memory.used, 800);
+      upload.dispose();
+      expect(memory.used, 400);
+      composer.dispose();
+      expect(memory.used, 0);
+      recorder.endRecording().dispose();
+    });
+
+    test('page text keeps four rasters and counts a trimmed one until its upload finishes', () async {
+      const size = ui.Size.square(300);
+      const bytes = 300 * 300 * 4;
+      final memory = PictureMemory(limit: 11 * bytes);
+      final fake = _FakeCompositor();
+      final frame = textGroups(size, 5, full: true);
+      final presenter = withUpload(memory, fake, size)..update(frame);
       final recorder = ui.PictureRecorder();
       presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
       recorder.endRecording().dispose();
@@ -343,40 +581,59 @@ void main() {
       final images = fake.jobs.single.scene.images.values;
       expect(images, hasLength(5));
       expect(images.where((image) => !image.debugDisposed), hasLength(4));
+      expect(memory.used, 11 * bytes);
       await fake.finish(0);
       expect(fake.dropped, fake.put_);
-      expect(memory.used, 0);
-      expect(upload.imageBytes, 40000);
+      expect(memory.used, 5 * bytes);
+      expect(presenter.screenUpload.imageBytes, bytes);
       presenter.dispose();
+      expect(memory.used, 0);
       expect(images.every((image) => image.debugDisposed), isTrue);
     });
 
-    test('full picture memory keeps the first upload and still composes the next frame', () async {
-      final memory = PictureMemory(limit: 64);
+    test('hiding during page composition holds the reservation until the late result is dropped', () async {
+      const size = ui.Size.square(300);
+      const bytes = 300 * 300 * 4;
+      final memory = PictureMemory(limit: 5 * bytes);
+      final fake = _FakeCompositor();
+      final frame = textGroups(size, 2, full: true);
+      final presenter = withUpload(memory, fake, size)..update(frame);
+      final recorder = ui.PictureRecorder();
+      presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
+      recorder.endRecording().dispose();
+      await pumpEventQueue();
+      memory.relieve(hidden: true);
+      expect(memory.used, 5 * bytes);
+      expect(fake.jobs.single.scene.images.values.every((image) => image.debugDisposed), isTrue);
+      await fake.finish(0);
+      expect(presenter.screenUpload.shownFrame, isNull);
+      expect(fake.dropped, fake.put_);
+      expect(memory.used, 0);
+      presenter.dispose();
+    });
+
+    test('full picture memory keeps the visible result and refuses the next upload', () async {
+      final memory = PictureMemory(limit: 464);
       final first = _FakeCompositor(), second = _FakeCompositor();
       final shown = ScreenUpload(first, memory: memory), other = ScreenUpload(second, memory: memory);
       final image = await _image(4, 4, (_) {});
       addTearDown(image.dispose);
-      ScreenUploadRequest request(ScreenUpload upload, double x) => ScreenUploadRequest(
-          _record(idOf: upload.ids.idOf, (c) => c.drawImage(image, ui.Offset(x, 0), ui.Paint())), _paged([]), 1, 0, const []);
+      ScreenUploadRequest request(ScreenUpload upload) => ScreenUploadRequest(
+          _record(idOf: upload.ids.idOf, (c) => c.drawImage(image, ui.Offset.zero, ui.Paint())), _paged([]), 1, 0, const []);
 
-      shown.submit(request(shown, 0));
+      final visible = request(shown);
+      shown.submit(visible);
       await pumpEventQueue();
       expect(first.jobs, hasLength(1));
       await first.finish(0);
-      expect(memory.used, 64);
-      for (var i = 0; i < 2; i++) {
-        final next = request(other, i.toDouble());
-        other.submit(next);
-        await pumpEventQueue();
-        await second.finish(i);
-        expect(other.shownFrame, same(next.frame));
-        expect(other.imageBytes, 400);
-        expect(second.dropped, second.put_);
-        expect(first.dropped, isEmpty);
-        expect(memory.used, 64);
-      }
-      expect(second.put_, hasLength(2));
+      expect(memory.used, 464);
+      other.submit(request(other));
+      await other.whenIdle;
+      expect(second.put_, isEmpty);
+      expect(second.jobs, isEmpty);
+      expect(first.dropped, first.put_);
+      expect(shown.shownFrame, same(visible.frame));
+      expect(memory.used, 400);
       shown.dispose();
       other.dispose();
       expect(memory.used, 0);
@@ -408,7 +665,7 @@ void main() {
       await pumpEventQueue();
       expect(fake.put_, hasLength(1));
       await fake.finish(1);
-      expect(memory.used, 64);
+      expect(memory.used, 464);
       final id = fake.put_.single;
       upload.submit(request(b, 1));
       await pumpEventQueue();
@@ -418,7 +675,7 @@ void main() {
       expect(replacement, isNot(id));
       memory.relieve(hidden: false);
       expect(fake.dropped, [id, replacement]);
-      expect(memory.used, 0);
+      expect(memory.used, 400);
       upload.submit(request(b, 2));
       await pumpEventQueue();
       await fake.finish(3, fail: true);
@@ -688,7 +945,7 @@ void main() {
     test('floating slots share one image budget: held pixels never pass it and every view still renders',
         () async {
       final fake = _FakeCompositor();
-      final composer = VelloComposer(Frames(), compositor: fake, memory: PictureMemory(limit: 2 * 4 * 4 * 4));
+      final composer = VelloComposer(Frames(), compositor: fake, memory: PictureMemory(limit: 3 * 10 * 10 * 4 + 2 * 4 * 4 * 4));
       final canvas = ui.Canvas(ui.PictureRecorder());
       final images = [for (var i = 0; i < 6; i++) await _image(4, 4, (_) {})];
       VelloScene pair(int i) => _record(idOf: composer.idOf, (c) {
@@ -701,9 +958,9 @@ void main() {
         for (final (i, slot) in slots.indexed) {
           if (composer.show(canvas, pair(i), 1, slot: slot)) continue;
           await Future<void>.delayed(Duration.zero);
-          expect(composer.heldBytes, lessThanOrEqualTo(composer.memory.limit));
+          expect(composer.memory.used, lessThanOrEqualTo(composer.memory.limit));
           await fake.finish(job++);
-          expect(composer.heldBytes, lessThanOrEqualTo(composer.memory.limit), reason: 'round $round slot $slot');
+          expect(composer.memory.used, lessThanOrEqualTo(composer.memory.limit), reason: 'round $round slot $slot');
           expect(composer.show(canvas, pair(i), 1, slot: slot), isTrue, reason: 'round $round slot $slot');
         }
       }
@@ -718,7 +975,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(fake.put_, hasLength(sent), reason: 'a view over the budget alone is left to Flutter, sending nothing');
       expect(fake.jobs, hasLength(job));
-      expect(composer.heldBytes, lessThanOrEqualTo(composer.memory.limit));
+      expect(composer.memory.used, lessThanOrEqualTo(composer.memory.limit));
       composer.dispose();
       expect(composer.heldBytes, 0);
       for (final image in images) {
@@ -776,7 +1033,7 @@ void main() {
 
   test('ink beside a card keeps its color, because the shadow lies under it', () async {
     const size = ui.Size(160, 120);
-    final tiles = [_tile(BigInt.from(900), square(10, 82, 150, 100), 0xFF1565C0)];
+    final tiles = [_tile(BigInt.from(900), square(10, 82, 95, 100), 0xFF1565C0)];
     final frame = _infinite(_paper(PaperPattern.blank), tiles, [_embed(1, photo, [30, 20, 100, 60])]);
     final presenter = FlutterPresenter();
     addTearDown(presenter.dispose);
@@ -788,7 +1045,7 @@ void main() {
     final pixels = (await image.toByteData())!;
     image.dispose();
     expect(pixels.getUint32((90 * 160 + 80) * 4), 0x1565C0FF);
-    expect(pixels.getUint32((108 * 160 + 80) * 4), isNot(0xFFFFFFFF), reason: 'the paper there is in the shadow');
+    expect(pixels.getUint32((90 * 160 + 105) * 4), isNot(0xFFFFFFFF), reason: 'the paper there is in the shadow');
   });
 
   for (final gpu in [false, true]) {
@@ -926,7 +1183,7 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 2));
         }
         final decoded = await rig.composed(frame, size, 1);
-        expect((await decoded.toByteData())!.getUint32((8 * 40 + 8) * 4), 0xE53935FF,
+        expect((await decoded.toByteData())!.getUint32((12 * 40 + 12) * 4), 0xE53935FF,
             reason: 'the decoded image once it arrives');
         decoded.dispose();
       });

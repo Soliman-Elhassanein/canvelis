@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
@@ -24,11 +25,12 @@ typedef _Place = ({double top, double end});
 const visualCodeBytes = 200000;
 
 class VisualWindows {
-  VisualWindows({required this.engine, required this.prefs, required this.edited, required this.frames, required this.accepts,
+  VisualWindows({required this.pinnedRect, required this.engine, required this.prefs, required this.edited, required this.frames, required this.accepts,
     required this.openAiSettings, required this.start, required this.focusCanvas, required this.hand, required this.canvasInput});
 
   final Future<void> Function(AiClient) openAiSettings;
   final RustEngine engine;
+  final Rect? Function(int) pinnedRect;
   final VoidCallback focusCanvas;
   final CanvasPrefs prefs;
   final VoidCallback edited;
@@ -39,7 +41,7 @@ class VisualWindows {
   int? id;
   SealedPage? page;
   final codeFocus = FocusNode();
-  final promptFocus = FocusNode();
+  final _entries = <int, VisualDraft>{};
   int? editing;
   final draft = TextEditingController();
   bool asking = false;
@@ -56,6 +58,7 @@ class VisualWindows {
   final void Function(PointerEvent, {bool draw}) canvasInput;
   final _codes = <int, (String, String)>{};
   _View? _measuring;
+  _View? _refreshing;
   double _pending = 0;
   final _places = <_View, _Place?>{};
   Timer? _pause;
@@ -107,6 +110,7 @@ class VisualWindows {
     _pause?.cancel();
     _finishProbe?.cancel();
     _measuring = null;
+    _refreshing = null;
     _pending = 0;
     final probe = _probe;
     if (probe == null) return;
@@ -115,8 +119,75 @@ class VisualWindows {
     _stopped = probe.stopped;
   }
 
+  final _fresh = <int, Rect>{};
+  Rect area = Rect.zero;
+  bool phone = false;
+
+  void _fitFirst(int target, SealedPage current) {
+    if (!_fresh.containsKey(target)) return;
+    final limit = phone ? 340 : area.width.floor().clamp(340, 680);
+    current.fit(limit, (width, height) {
+      final before = _fresh.remove(target);
+      if (before == null || _disposed || page != current || id != target || area.isEmpty) return;
+      final fallback = width == 0 || height == 0;
+      final w = (fallback ? 420.0 : width).clamp(340.0, limit.toDouble());
+      final h = (fallback ? 320.0 : height + embedBarHeight).clamp(200.0, area.height.clamp(200.0, 520.0));
+      final zoom = math.min(1.0, math.min(area.width / w, area.height / h));
+      final size = Size(w, h) * zoom;
+      final origin = before.center - size.center(Offset.zero);
+      final left = origin.dx.clamp(area.left, math.max(area.left, area.right - size.width)).toDouble();
+      final top = origin.dy.clamp(area.top, math.max(area.top, area.bottom - size.height)).toDouble();
+      if (engine.moveFloatingEmbed(target, [left, top, size.width, size.height], width: w, commit: true)) {
+        edited();
+        _changed();
+      }
+    });
+  }
+
+  void resized(int target, Size size) {
+    if (_disposed || !Platform.isLinux || size.isEmpty) return;
+    if (id == target && page != null) {
+      _first?.cancel();
+      _first = Timer(const Duration(milliseconds: 250), _picture);
+      return;
+    }
+    final code = engine.visual(target)?.$1;
+    if (code == null || code.isEmpty) return;
+    final view = _view(target, code, size);
+    if (!prefs.settings.visualHashes.contains(view.$2)) return;
+    _stopProbe();
+    _refreshing = view;
+    _pause = Timer(Duration.zero, () async {
+      await _stopped;
+      if (_refreshing != view || _disposed) return;
+      if (engine.visual(target)?.$1 != code || !prefs.settings.visualHashes.contains(view.$2)) {
+        _stopProbe();
+        return;
+      }
+      final probe = _probe = start(code);
+      _finishProbe = Timer(const Duration(seconds: 4), _stopProbe);
+      void ready() {
+        if (probe.loading || probe.picture.value == null || probe != _probe) return;
+        probe.removeListener(ready);
+        probe.picture.removeListener(ready);
+        _finishProbe?.cancel();
+        _finishProbe = Timer(const Duration(milliseconds: 250), () async {
+          final image = probe.picture.value;
+          if (image != null && probe.trouble == null && probe.error == null) {
+            _save(target, code, image.clone(), refresh: view);
+          }
+          await _saving;
+          if (_probe == probe) _stopProbe();
+        });
+      }
+      probe.addListener(ready);
+      probe.picture.addListener(ready);
+      probe.resize(view.$3, view.$4, 1);
+    });
+  }
+
   void measure(int target, Size size, bool Function() stillOver, {double? by}) {
-    if (_disposed || id != null || editing == target || !Platform.isLinux || size.isEmpty) return;
+    if (_disposed || _refreshing != null || id != null || editing == target || !Platform.isLinux || size.isEmpty) return;
     final code = engine.visual(target)?.$1;
     if (code == null || code.isEmpty) return;
     final view = _view(target, code, size);
@@ -207,40 +278,66 @@ class VisualWindows {
   }
 
   VisualDraft? prompt;
-  final _receipts = <(int, String), (String, double?)>{};
-  (String, double?)? receipt(int target, String code) => _receipts[(target, _hash(target, code))];
   ui.Image? previous;
+
+  void leaveDraft() {
+    final draft = prompt;
+    if (draft == null || _entries[draft.target] != draft) return;
+    prompt = null;
+    if (pinned == draft.target && id != draft.target && editing != draft.target) pinned = null;
+    _changed();
+  }
 
   void closePrompt() {
     if (prompt == null) return;
-    prompt!.dispose();
+    if (_entries[prompt!.target] == prompt) {
+      prompt!.stop();
+    } else {
+      prompt!.dispose();
+    }
     prompt = null;
     _changed();
   }
 
-  void ask(int target) {
+  Rect draftRect(int target, Rect saved, double zoom) {
+    final height = (_entries[target]?.entryHeight ?? 0) * zoom;
+    if (height <= saved.height) return saved;
+    return Rect.fromLTWH(saved.left, saved.top, saved.width, height);
+  }
+
+  bool hasEntry(int target) => _entries.containsKey(target);
+
+  VisualDraft entry(int target) => _entries.putIfAbsent(target, () => _makeDraft(target));
+
+  void ask(int target, {bool focusWords = true}) {
     if (prompt?.target == target) return;
     final visual = engine.visual(target);
     if (visual == null) return;
     closePrompt();
     cancel();
     if (id != target) unawaited(rest());
-    promptFocus.requestFocus();
-    prompt = VisualDraft(target, prefs, _changed, start, (before, answer, current) async {
+    prompt = visual.$1.isEmpty ? entry(target) : _makeDraft(target);
+    if (visual.$1.isNotEmpty) prompt!.revealAt = pinnedRect(target);
+    if (focusWords) prompt!.wordsFocus.requestFocus();
+    if (!prompt!.busy) unawaited(prompt!.refresh());
+    _changed();
+  }
+
+  VisualDraft _makeDraft(int target) {
+    late final VisualDraft draft;
+    draft = VisualDraft(target, prefs, _changed, start, (before, answer, current) async {
       while (current() && engine.gestureActive()) {
         await frames.drawn;
       }
       if (!current() || engine.visual(target) != before) return AiFault.changed;
       if (!engine.saveVisual(target, answer.code, first: before.$1.isEmpty)) return AiFault.saveFailed;
       final last = page?.picture.value?.clone();
-      _receipts[(target, _hash(target, answer.code))] = (prompt!.words.text, answer.dollars);
       edited();
-      _run(target, answer.code, measured: prompt!.takePage());
+      _run(target, answer.code, measured: draft.takePage());
       previous = last;
       return null;
     });
-    unawaited(prompt!.refresh());
-    _changed();
+    return draft;
   }
 
   void send() {
@@ -268,9 +365,12 @@ class VisualWindows {
   }
 
   void save(int target, String code) {
-    if (target != editing || code.trim().isEmpty || utf8.encode(code).length > visualCodeBytes) return;
+    final empty = prompt?.target == target && engine.visual(target)?.$1 == '';
+    if ((!empty && target != editing) || code.trim().isEmpty || utf8.encode(code).length > visualCodeBytes) return;
     final visual = engine.visual(target);
     if (visual == null || !engine.saveVisual(target, code, first: visual.$1.isEmpty)) return;
+    if (empty) closePrompt();
+    if (!empty) _fresh.remove(target);
     cancel();
     edited();
     _run(target, code);
@@ -279,6 +379,7 @@ class VisualWindows {
   void choose(int target, int version) {
     closePrompt();
     if (!engine.chooseVisualVersion(target, version)) return;
+    _fresh.remove(target);
     edited();
     use(target);
   }
@@ -311,6 +412,7 @@ class VisualWindows {
         unawaited(_launch(target, code, _generation));
       } else {
         page = measured..addListener(_status);
+        _fitFirst(target, measured);
         _status();
       }
     }
@@ -321,6 +423,7 @@ class VisualWindows {
     await _stopped;
     if (_disposed || generation != _generation || engine.visual(target)?.$1 != code) return;
     page = start(code)..addListener(_status);
+    _fitFirst(target, page!);
     _changed();
   }
 
@@ -358,11 +461,14 @@ class VisualWindows {
     if (target == null || page?.loading != false) return;
     final image = page?.picture.value?.clone();
     if (image == null) return;
-    final code = _code;
+    _save(target, _code, image);
+  }
+
+  void _save(int target, String code, ui.Image image, {_View? refresh}) {
     _saving = (_saving ?? Future.value()).then((_) async {
       try {
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        if (!_disposed && bytes != null && engine.visual(target)?.$1 == code &&
+        if (!_disposed && (refresh == null || refresh == _refreshing) && bytes != null && engine.visual(target)?.$1 == code &&
             engine.setVisualPicture(target, bytes.buffer.asUint8List())) {
           edited();
           _changed();
@@ -405,10 +511,43 @@ class VisualWindows {
   }
 
   void follow(List<FloatingEmbedOut> floating, List<EmbedFrame> cards, Size viewport) {
+    if (pinned case final target? when prompt?.target == target && engine.visual(target)?.$1 == '') {
+      final window = floating.where((e) => e.id == target).firstOrNull;
+      if (window != null) {
+        final rect = window.rect;
+        _fresh[target] = Rect.fromLTWH(rect[0], rect[1], rect[2], rect[3]);
+      }
+    }
+    for (final target in _fresh.keys.toList()) {
+      final window = floating.where((e) => e.id == target).firstOrNull;
+      final original = _fresh[target]!;
+      if (window == null || window.rect[2] != original.width || window.rect[3] != original.height ||
+          window.pageWidth != original.width || window.state != FloatingState.open) {
+        _fresh.remove(target);
+      } else {
+        _fresh[target] = Offset(window.rect[0], window.rect[1]) & original.size;
+      }
+    }
+    if (_refreshing case (final target, _, final width, final height)) {
+      final window = floating.where((e) => e.id == target).firstOrNull;
+      final card = cards.where((e) => e.id == target).firstOrNull;
+      final rect = window?.rect ?? card?.rect;
+      final layout = window?.pageWidth ?? card?.pageWidth;
+      if (rect == null || layout == null || layout.round() != width ||
+          (rect[3] * layout / rect[2] - (window == null ? 0 : embedBarHeight)).round() != height) {
+        _stopProbe();
+      }
+    }
     if (prompt case final draft?) {
       final window = floating.where((e) => e.id == draft.target).firstOrNull;
       if (engine.visual(draft.target) == null || window != null && window.state != FloatingState.open) closePrompt();
     }
+    _entries.removeWhere((target, draft) {
+      final code = engine.visual(target)?.$1;
+      if (code == '') return false;
+      if (draft != prompt) draft.dispose();
+      return true;
+    });
     final editor = editing;
     if (editor != null && engine.visual(editor) == null) cancel();
     final target = id;
@@ -428,7 +567,9 @@ class VisualWindows {
     _close();
     draft.dispose();
     codeFocus.dispose();
-    promptFocus.dispose();
+    for (final entry in _entries.values) {
+      if (entry != prompt) entry.dispose();
+    }
     focus.dispose();
   }
 }

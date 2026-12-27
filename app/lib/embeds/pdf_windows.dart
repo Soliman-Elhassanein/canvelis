@@ -22,6 +22,7 @@ import 'embed_bar.dart';
 import 'embed_title.dart';
 import 'open_pdf.dart';
 import 'pdf_column_ink.dart';
+import 'pdf_comments.dart';
 import 'pdf_mark_painter.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_rasters.dart';
@@ -62,12 +63,14 @@ class PdfWindows {
   final _windows = <int, PdfReading>{};
   final _built = <int, PdfWindow>{};
 
+  int? idOf(PdfReading reading) => _windows.keys.where((id) => _windows[id] == reading).firstOrNull;
+
   PdfReading? readingOf(int id) => _windows[id];
 
   bool tracksColumn(int id) {
     final reading = _windows[id];
     return reading != null && reading.column &&
-        (id == lastTouched || reading.finder != null || reading.marking.note != null || speaker?.speaksIn(reading) == true);
+        (id == lastTouched || reading.finder != null || reading.marking.note != null || reading.marking.commenting || speaker?.speaksIn(reading) == true);
   }
 
   String _pathOf(PdfEmbedOut pdf) => switch (folder()) {
@@ -87,10 +90,10 @@ class PdfWindows {
         built.tool.tool == tool(id) && built.pages.cursor == cursor(id)) {
       return built;
     }
-    return _built[id] = PdfWindow(reading: reading, title: title, tool: _toolOf(id), pages: _pagesOf(id, reading));
+    return _built[id] = PdfWindow(reading: reading, title: title, tool: toolOf(id), pages: _pagesOf(id, reading));
   }
 
-  PdfToolChoice _toolOf(int id) => (tool: tool(id), choose: (tool) => chooseTool(id, tool));
+  PdfToolChoice toolOf(int id) => (tool: tool(id), choose: (tool) => chooseTool(id, tool));
 
   PdfReading _start(int id) {
     final embed = engine.pdfEmbed(id)!;
@@ -164,20 +167,24 @@ class PdfWindows {
     _rest(id);
     images.forgetPdf(id);
     _pictured.remove(id);
+    _comments.remove(id);
     lastTouched = id;
   }
 
   Widget bar(int id, EmbedTitle title, PinnedUse pinned) => pinned.on
-      ? PdfBar(reading: _windows[id] ??= _start(id), title: title, tool: _toolOf(id), pinned: pinned)
+      ? PdfBar(reading: _windows[id] ??= _start(id), title: title.name, tool: toolOf(id), pinned: pinned)
       : _restingBar(id, title, pinned, scrolled: shown(id) ? _windows[id] : null);
 
   Widget _restingBar(int id, EmbedTitle title, PinnedUse pinned, {required PdfReading? scrolled}) => ListenableBuilder(
     listenable: Listenable.merge([scrolled]),
-    builder: (_, _) => PdfRestingBar(title: title, page: scrolled?.page ?? _pictured[id] ?? engine.pdfEmbed(id)!.page, pinned: pinned,
+    builder: (_, _) => PdfRestingBar(title: title, tool: toolOf(id), page: scrolled?.page ?? _pictured[id] ?? engine.pdfEmbed(id)!.page, pinned: pinned,
         reading: () => readingOf(id), drawn: () => frames.drawn),
   );
 
   final _pictured = <int, int>{};
+  final _comments = <int, List<PdfComment>>{};
+
+  List<PdfComment> previewComments(int id) => _comments[id] ?? const [];
 
   final _used = <int>{};
   final _outdated = <int>{};
@@ -266,7 +273,7 @@ class PdfWindows {
       for (final PdfChange(:page, :mark) in engine.pdfMarks(id)) ...[
         (page, mark.color),
         ...switch (mark) {
-          PdfTextMark(:final kind, :final lines) => [kind, ...lines],
+          PdfTextMark(:final kind, :final lines, :final comment) => [kind, comment, ...lines],
           PdfInkMark(:final width, :final highlighter, :final strokes) =>
             [width, highlighter, for (final stroke in strokes) ...[stroke.length, ...stroke]],
           PdfNoteMark(:final at) => [at],
@@ -331,10 +338,41 @@ class PdfWindows {
     if (_outdated.remove(id)) WidgetsBinding.instance.addPostFrameCallback((_) => images.forgetPdf(id));
   }
 
+  bool get hasPopups => _windows.values.any(_hasPick);
+
   void keepNotes() {
     for (final reading in _windows.values.toList()) {
       reading.marking.keepNote();
     }
+  }
+
+  void closePopups() {
+    for (final reading in _windows.values.toList()) {
+      reading.closePopups();
+    }
+  }
+
+  void closePanels() {
+    for (final reading in _windows.values.toList()) {
+      reading.panelOpen = false;
+    }
+  }
+
+  void leaveAll() {
+    final used = _used.toList();
+    final scrolled = _scrolled.keys.toList();
+    release();
+    for (final id in used) {
+      readingOf(id)
+        ?..marking.keepNote()
+        ..settleNow();
+      _rest(id);
+    }
+    for (final id in scrolled) {
+      readingOf(id)?.settleNow();
+      _rest(id);
+    }
+    if (used.isNotEmpty || scrolled.isNotEmpty) frames.changed(FrameReason.pdfPage);
   }
 
   static const _pictureWait = Duration(seconds: 1);
@@ -451,13 +489,13 @@ class PdfWindows {
   }
 
   void drop(String path, List<PdfChange> changes) {
-    final ids = {for (final change in changes) change.mark.id};
-    _steps.removeWhere((_, step) => step.path == path && step.changes.any((change) => ids.contains(change.mark.id)));
+    final ids = {for (final change in changes) change.mark.key};
+    _steps.removeWhere((_, step) => step.path == path && step.changes.any((change) => ids.contains(change.mark.key)));
     restart(path);
   }
 
   void keepInCanvas(String path, List<PdfChange> changes) {
-    final left = changes.whereType<AddPdfMark>().toList();
+    final left = changes.whereType<AddPdfMark>().where((change) => change.mark.origin == null).toList();
     for (final id in _embedsAt(path)) {
       final parts = _partsOf(engine.pdfEmbed(id)!);
       bool shown(AddPdfMark add) => parts.any((part) => add.page >= part.first && add.page < part.first + part.count);
@@ -502,14 +540,11 @@ class PdfWindows {
   void _paintColumn(Canvas canvas, int id, Rect rect, Size viewport, double ratio) {
     final visible = rect.intersect(Offset.zero & viewport);
     if (visible.isEmpty || _disposed) return;
-    canvas.drawRect(visible, Paint()..color = BrandTokens.light.desk);
+    canvas.drawRect(visible, Paint()..color = images.theme.desk);
     if (!_windows.containsKey(id) && engine.pdfEmbed(id) == null) return;
     final reading = _windows[id] ??= _start(id);
     reading.showColumn(rect, visible, ratio);
-    if (reading.scroll == null) {
-      canvas.drawRect(visible, Paint()..color = Colors.white);
-      return;
-    }
+    if (reading.scroll == null) return;
     canvas
       ..save()
       ..translate(visible.left, visible.top);
@@ -608,19 +643,29 @@ class PdfWindows {
       final place = reading == null || reading.column ? _placeOf(embed) : reading.place;
       final scroll = PdfScroll(pdfLayoutOf(_partsOf(embed), contents.sizes), place, width: embed.width, height: embed.height);
       _pictured[id] = scroll.currentPage;
+      await pdf.wantMarks([for (final spot in scroll.visible) scroll.layout.pages[spot.index]]);
+      final notes = pageComments(scroll, pdf.marks, (page) => marks.where((entry) => entry.page == page).map((entry) => entry.mark));
+      final pins = notes.toList();
+      if (pins.isEmpty) {
+        _comments.remove(id);
+      } else {
+        _comments[id] = pins;
+      }
       return await _draw(pdf, scroll.layout, scroll.visible, Size(embed.width, embed.height),
-          side / math.max(embed.width, embed.height), marks);
+          side / math.max(embed.width, embed.height), marks, transparent: true);
     } finally {
       _shelf.giveBack(pdf);
     }
   }
 
-  Future<ui.Image> _draw(OpenPdf pdf, PdfLayout layout, List<PdfSpot> spots, Size size, double scale, List<PdfChange> marks) async {
+  Future<ui.Image> _draw(OpenPdf pdf, PdfLayout layout, List<PdfSpot> spots, Size size, double scale, List<PdfChange> marks,
+      {bool transparent = false}) async {
     final recorder = ui.PictureRecorder();
     final area = Rect.fromLTWH(0, 0, size.width * scale, size.height * scale);
     final width = math.max(1, area.width.round());
     final height = math.max(1, area.height.round());
-    final canvas = Canvas(recorder)..drawRect(area, Paint()..color = BrandTokens.light.desk);
+    final canvas = Canvas(recorder);
+    if (!transparent) canvas.drawRect(area, Paint()..color = BrandTokens.light.desk);
     final drawn = <ui.Image>[];
     for (final spot in spots) {
       final page = layout.pages[spot.index];

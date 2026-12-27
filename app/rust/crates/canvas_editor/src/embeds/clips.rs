@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use canvas_model::coords::Camera;
-use canvas_model::embed::{Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, TextEmbed};
+use canvas_model::embed::{Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, TextEmbed, TypedPageEmbed};
 use canvas_model::order::OrderKey;
 use canvas_model::pdf::PdfEmbed;
 use canvas_model::scene::ScreenInstance;
@@ -15,6 +15,7 @@ pub(crate) const CLONE_SHIFT_PX: f64 = 24.0;
 
 pub enum Clip {
     Ink(ScreenInstance),
+    FloatingWeb { name: String, address: Arc<str>, size: [f64; 2] },
     Embed { source_id: u32, name: String, rect: [f64; 4], window: f64, content: ClipContent, raised: bool },
 }
 
@@ -24,6 +25,8 @@ pub enum ClipContent {
     Web { address: Arc<str>, picture: Option<IntakeItem> },
     Text(Arc<TextEmbed>),
     Visual { versions: Arc<[Arc<str>]>, shown: u8, picture: Option<IntakeItem> },
+    Sound { key: u64, samples: u64 },
+    Page { text: String, images: Vec<(u32, Option<IntakeItem>)>, paper_mm: Option<[f64; 2]> },
 }
 
 impl ClipContent {
@@ -34,8 +37,41 @@ impl ClipContent {
             Self::Web { .. } => EmbedKind::Web,
             Self::Visual { .. } => EmbedKind::Visual,
             Self::Text(_) => EmbedKind::Text,
+            Self::Sound { .. } => EmbedKind::Sound,
+            Self::Page { .. } => EmbedKind::Page,
         }
     }
+}
+
+pub(crate) fn remap_asset_refs(text: &str, map: &HashMap<u32, u32>) -> String {
+    if map.is_empty() || !text.contains("asset:") {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("asset:") {
+        let prefix = &rest[..at + 6];
+        let after = &rest[at + 6..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        out.push_str(prefix);
+        if digits > 0 {
+            let num = &after[..digits];
+            if let Ok(old) = num.parse::<u32>() {
+                if let Some(&new) = map.get(&old) {
+                    out.push_str(&new.to_string());
+                } else {
+                    out.push_str(num);
+                }
+            } else {
+                out.push_str(num);
+            }
+            rest = &after[digits..];
+        } else {
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub(crate) struct PlacedClip<'a> {
@@ -56,7 +92,12 @@ impl Session {
             return false;
         };
         let raised = embed.order > OrderKey::default();
-        let Some(clip) = self.embed_clip(embed, [0.0, 0.0, width, height], raised) else { return false; };
+        let clip = if let EmbedContent::Web { address, picture: None } = &embed.content {
+            Clip::FloatingWeb { name: embed.name.clone(), address: Arc::clone(address), size: [width, height] }
+        } else {
+            let Some(clip) = self.embed_clip(embed, [0.0, 0.0, width, height], raised) else { return false; };
+            clip
+        };
         if cut && !self.delete_embed(id) {
             return false;
         }
@@ -69,10 +110,20 @@ impl Session {
             bytes: a.bytes.clone(), mime: a.mime, width_px: a.width_px, height_px: a.height_px,
             name: embed.name.clone(), sha256: a.sha256,
         });
+        let picture_any = |asset_id: u32| self.document.assets.iter().find(|a| a.id == asset_id).map(|a| IntakeItem {
+            bytes: a.bytes.clone(), mime: a.mime, width_px: a.width_px, height_px: a.height_px,
+            name: embed.name.clone(), sha256: a.sha256,
+        });
         let content = match &embed.content {
             EmbedContent::Image { asset_id } => ClipContent::Image(picture(*asset_id)),
             EmbedContent::Pdf(pdf) => ClipContent::Pdf(Arc::clone(pdf)),
             EmbedContent::Text(text) => ClipContent::Text(Arc::clone(text)),
+            EmbedContent::Sound { key, samples } => ClipContent::Sound { key: *key, samples: *samples },
+            EmbedContent::Page(page) => ClipContent::Page {
+                text: page.text.clone(),
+                images: page.images.iter().map(|&id| (id, picture_any(id))).collect(),
+                paper_mm: page.paper_mm,
+            },
             EmbedContent::Web { address, picture: Some(shown) } => ClipContent::Web { address: Arc::clone(address), picture: picture(*shown) },
             EmbedContent::Visual { versions, shown, picture: asset } => ClipContent::Visual {
                 versions: versions.clone(), shown: *shown, picture: asset.and_then(picture),
@@ -80,7 +131,7 @@ impl Session {
             EmbedContent::Web { picture: None, .. } => return None,
         };
         let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
-        let raised = raised || matches!(content, ClipContent::Image(_) | ClipContent::Text(_));
+        let raised = raised || matches!(content, ClipContent::Image(_) | ClipContent::Text(_) | ClipContent::Sound { .. } | ClipContent::Page { .. });
         Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, window, content, raised })
     }
 
@@ -102,9 +153,11 @@ impl Session {
             let budget = self.add_budget();
             let mut hashes: HashSet<_> = budget.hashes.into_iter().collect();
             let bytes: usize = places.iter()
-                .filter_map(|clip| match clip.content {
-                    ClipContent::Image(asset) | ClipContent::Visual { picture: asset, .. } | ClipContent::Web { picture: asset, .. } => asset.as_ref(),
-                    ClipContent::Pdf(_) | ClipContent::Text(_) => None,
+                .flat_map(|clip| match clip.content {
+                    ClipContent::Image(asset) | ClipContent::Visual { picture: asset, .. } | ClipContent::Web { picture: asset, .. } =>
+                        asset.as_ref().into_iter().collect::<Vec<_>>(),
+                    ClipContent::Page { images, .. } => images.iter().filter_map(|(_, asset)| asset.as_ref()).collect(),
+                    ClipContent::Pdf(_) | ClipContent::Text(_) | ClipContent::Sound { .. } => Vec::new(),
                 })
                 .filter(|a| hashes.insert(a.sha256.to_vec())).map(|a| a.bytes.len()).sum();
             if bytes > budget.bytes_left as usize { return None; }
@@ -134,6 +187,21 @@ impl Session {
             },
             ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
             ClipContent::Text(text) => EmbedContent::Text(Arc::clone(text)),
+            ClipContent::Sound { key, samples } => EmbedContent::Sound { key: *key, samples: *samples },
+            ClipContent::Page { text, images, paper_mm } => {
+                let mut map = HashMap::new();
+                let mut new_images = Vec::with_capacity(images.len());
+                for (old_id, item) in images {
+                    let new_id = self.clip_asset(item.as_ref());
+                    if new_id != *old_id {
+                        map.insert(*old_id, new_id);
+                    }
+                    if !new_images.contains(&new_id) {
+                        new_images.push(new_id);
+                    }
+                }
+                EmbedContent::Page(Arc::new(TypedPageEmbed::new(remap_asset_refs(text, &map), new_images, *paper_mm)))
+            }
         };
         let id = self.next_embed_id as u32;
         self.next_embed_id += 1;

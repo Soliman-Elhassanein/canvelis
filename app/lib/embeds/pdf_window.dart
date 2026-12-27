@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../theme/brand.dart';
 import 'embed_bar.dart';
 import 'embed_title.dart';
+import 'embed_pill.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_panel.dart';
 import 'pdf_reading.dart';
@@ -21,43 +22,38 @@ class PdfWindow extends StatelessWidget {
   final PdfPagesArea pages;
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    PdfBar(reading: reading, title: title, tool: tool),
-    Expanded(child: pages),
-  ]);
+  Widget build(BuildContext context) => pages;
 }
 
 class PdfBar extends StatelessWidget {
-  const PdfBar({super.key, required this.reading, required this.title, required this.tool, this.pinned});
+  const PdfBar({super.key, required this.reading, required this.tool, required this.title, this.pinned, this.collapse});
 
   final PdfReading reading;
-  final EmbedTitle title;
   final PdfToolChoice tool;
+  final String title;
   final PinnedUse? pinned;
+  final VoidCallback? collapse;
 
   @override
-  Widget build(BuildContext context) => Material(
-    child: LayoutBuilder(builder: (context, constraints) => ListenableBuilder(
-      listenable: Listenable.merge([reading.pdf, reading.chrome]),
-      builder: (context, _) {
-        final narrow = constraints.maxWidth < _narrow;
-        final ready = reading.pdf.contents != null;
-        final width = pinned == null ? double.infinity : constraints.maxWidth;
-        return EmbedBar(
-          title: title,
-          named: width >= 144,
-          leading: width < 344 ? null : PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
-              ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
-          pinned: pinned,
-          children: [
-            if (width >= 424) PdfPageButton(reading: reading, short: narrow),
-            if (width >= 240) PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
-            if (width >= 296) PdfToolButton(choice: tool),
-            if (pinned?.grow case final grow? when width >= 192) PdfHeaderButton(Icons.unfold_more, 'Show full length', grow),
-          ],
-        );
-      },
-    )),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([reading.pdf, reading.chrome]),
+    builder: (context, _) {
+      final ready = reading.pdf.contents != null;
+      final extra = PillTools.of(context)?.extra;
+      return Flex(direction: extra == true ? Axis.vertical : Axis.horizontal, mainAxisSize: MainAxisSize.min, children: [
+        if (extra != true) PdfHeaderButton(Icons.toc, reading.panelOpen ? 'Hide contents and marks' : 'Contents and marks',
+            ready ? () => reading.panelOpen = !reading.panelOpen : null, selected: reading.panelOpen),
+        if (extra != false) ListenableBuilder(
+          listenable: reading,
+          builder: (_, _) => PdfPageButton(page: reading.page, go: (wanted) => _goToPage(reading, wanted),
+              total: collapse == null ? null : reading.pdf.contents?.book.pageCount),
+        ),
+        if (extra != true) PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
+        if (extra != true) PdfToolButton(choice: tool, reading: reading),
+        if (extra != true && collapse != null) PdfHeaderButton(Icons.unfold_less, 'Back to window', collapse),
+        if (pinned case final use?) ...use.buttons(context, title),
+      ]);
+    },
   );
 }
 
@@ -92,8 +88,6 @@ class PdfPagesArea extends StatelessWidget {
       const SingleActivator(LogicalKeyboardKey.space): () => page(1),
       const SingleActivator(LogicalKeyboardKey.home): () => reading.goTo(edge((pages) => pages.first) ?? reading.page),
       const SingleActivator(LogicalKeyboardKey.end): () => reading.goTo(edge((pages) => pages.last) ?? reading.page, down: 1),
-      const SingleActivator(LogicalKeyboardKey.keyF, control: true): reading.find,
-      const SingleActivator(LogicalKeyboardKey.keyF, meta: true): reading.find,
     };
   }
 
@@ -133,7 +127,7 @@ class PdfPagesArea extends StatelessWidget {
     );
     final open = reading.panelOpen && reading.scroll != null && shown.width >= 200 && shown.height >= 96;
     return Stack(children: [
-      PositionedDirectional(start: open && !narrow ? _panelWidth / panelZoom : 0, top: 0, end: 0, bottom: 0, child: pages),
+      Positioned.fill(child: pages),
       if (open)
         PositionedDirectional(
           start: 0,
@@ -165,12 +159,13 @@ class PdfPagesArea extends StatelessWidget {
 
 class PdfRestingBar extends StatelessWidget {
   const PdfRestingBar({super.key, required this.title, required this.page, required this.pinned, required this.reading,
-      required this.drawn});
+      required this.drawn, required this.tool});
 
   final EmbedTitle title;
   final int page;
   final PinnedUse pinned;
   final PdfReading? Function() reading;
+  final PdfToolChoice tool;
   final Future<void> Function() drawn;
 
   VoidCallback _inUse(void Function(PdfReading reading) act) => () async {
@@ -182,27 +177,32 @@ class PdfRestingBar extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) => EmbedBar(
-    title: title,
-    named: constraints.maxWidth >= 144,
-    leading: constraints.maxWidth < 288 ? null : PdfHeaderButton(Icons.toc, 'Contents and marks', _inUse((reading) => reading.panelOpen = true)),
-    pinned: pinned,
-    children: [
-      if (constraints.maxWidth >= 368) TextButton(
-        onPressed: pinned.start,
-        style: _pageStyle(BrandTokens.of(context)),
-        child: Text(_pageLabel(page, short: constraints.maxWidth < _narrow),
-            style: _pageText(BrandTokens.of(context)), maxLines: 1, semanticsLabel: 'Page ${page + 1}'),
-      ),
-      if (constraints.maxWidth >= 240) PdfHeaderButton(Icons.search, 'Search', _inUse((reading) => reading.find())),
-      if (pinned.grow case final grow? when constraints.maxWidth >= 192) PdfHeaderButton(Icons.unfold_more, 'Show full length', grow),
-    ],
-  ));
+  Widget build(BuildContext context) => Flex(
+    direction: PillTools.of(context)?.extra == true ? Axis.vertical : Axis.horizontal,
+    mainAxisSize: MainAxisSize.min, children: [
+    if (PillTools.of(context)?.extra != true) PdfHeaderButton(Icons.toc, 'Contents and marks', _inUse((reading) => reading.panelOpen = true)),
+    if (PillTools.of(context)?.extra != false) PdfPageButton(page: page, go: (wanted) => _inUse((reading) => _goToPage(reading, wanted))()),
+    if (PillTools.of(context)?.extra != true) PdfHeaderButton(Icons.search, 'Search', _inUse((reading) => reading.find())),
+    if (PillTools.of(context)?.extra != true) PdfToolButton(choice: tool, reading: reading()),
+    ...pinned.buttons(context, title.name),
+  ]);
+}
+
+extension on PinnedUse {
+  List<Widget> buttons(BuildContext context, String name) => [
+    if (PillTools.of(context)?.extra == true && grow != null)
+      Tooltip(message: 'Show full length', child: MenuItemButton(
+        leadingIcon: const Icon(Icons.unfold_more, size: 17),
+        onPressed: grow, child: const Text('Show full length'),
+      )),
+    if (PillTools.of(context)?.extra != true) FilledButton(
+      onPressed: on ? leave : start,
+      child: Text(on ? 'Done' : 'Use', semanticsLabel: on ? 'Done using $name' : 'Use $name'),
+    ),
+  ];
 }
 
 const _narrow = 480.0;
-
-String _pageLabel(int page, {required bool short}) => short ? '${page + 1}' : 'Page ${page + 1}';
 
 TextStyle _pageText(BrandTokens t) => TextStyle(fontSize: 14, color: t.ink);
 
@@ -212,12 +212,17 @@ ButtonStyle _pageStyle(BrandTokens t) => TextButton.styleFrom(
   padding: const EdgeInsets.symmetric(horizontal: 6),
 );
 
-class PdfPageButton extends StatefulWidget {
-  const PdfPageButton({super.key, required this.reading, required this.short, this.side = false, this.total});
+void _goToPage(PdfReading reading, int wanted) {
+  final pages = reading.scroll?.layout.pages;
+  if (pages == null || pages.isEmpty) return;
+  reading.goTo(pages.reduce((a, b) => (b - wanted + 1).abs() < (a - wanted + 1).abs() ? b : a));
+}
 
-  final PdfReading reading;
-  final bool short;
-  final bool side;
+class PdfPageButton extends StatefulWidget {
+  const PdfPageButton({super.key, required this.page, required this.go, this.total});
+
+  final int page;
+  final ValueChanged<int> go;
   final int? total;
 
   @override
@@ -246,18 +251,17 @@ class _PdfPageButtonState extends State<PdfPageButton> {
 
   void _type() {
     _text
-      ..text = '${widget.reading.page + 1}'
+      ..text = '${widget.page + 1}'
       ..selection = TextSelection(baseOffset: 0, extentOffset: _text.text.length);
     setState(() => _typing = true);
     _focus.requestFocus();
   }
 
   void _go(String typed) {
-    final pages = widget.reading.scroll?.layout.pages;
     final wanted = int.tryParse(typed);
-    if (pages != null && wanted != null) {
-      final page = pages.reduce((a, b) => (b - wanted + 1).abs() < (a - wanted + 1).abs() ? b : a);
-      widget.reading.goTo(page);
+    if (wanted != null) {
+      if (PillTools.of(context)?.extra == true) MenuController.maybeOf(context)?.close();
+      widget.go(wanted);
     }
     setState(() => _typing = false);
   }
@@ -270,9 +274,8 @@ class _PdfPageButtonState extends State<PdfPageButton> {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (!widget.short) Text('Page ', style: style),
           SizedBox(
-            width: widget.side ? 36 : 56,
+            width: 56,
             child: DefaultTextEditingShortcuts(
               child: CallbackShortcuts(
                 bindings: {
@@ -298,38 +301,36 @@ class _PdfPageButtonState extends State<PdfPageButton> {
     return Tooltip(
       message: 'Go to page',
       excludeFromSemantics: true,
-      child: ListenableBuilder(
-        listenable: widget.reading,
-        builder: (context, _) => TextButton(
-          key: const ValueKey('pdf-page'),
-          onPressed: _type,
-          style: _pageStyle(t),
-          child: _label(t, style),
-        ),
-      ),
+      child: PillTools.of(context)?.extra == true
+          ? MenuItemButton(
+              key: const ValueKey('pdf-page'),
+              closeOnActivate: false,
+              onPressed: _type,
+              leadingIcon: const Icon(Icons.article_outlined, size: 17),
+              trailingIcon: _label(style),
+              child: const Text('Go to page'),
+            )
+          : TextButton(
+              key: const ValueKey('pdf-page'),
+              onPressed: _type,
+              style: _pageStyle(t),
+              child: _label(style),
+            ),
     );
   }
 
-  Widget _label(BrandTokens t, TextStyle style) {
-    final page = widget.reading.page + 1;
+  Widget _label(TextStyle style) {
+    final page = widget.page + 1;
     final total = widget.total;
     if (total == null) {
-      return Text(_pageLabel(page - 1, short: widget.short), style: style, maxLines: 1, semanticsLabel: 'Page $page. Go to page');
+      return Text('$page', style: style, maxLines: 1, semanticsLabel: 'Page $page. Go to page');
     }
     return Semantics(
       label: 'Page $page of $total. Go to page',
       excludeSemantics: true,
       child: FittedBox(
         fit: BoxFit.scaleDown,
-        child: widget.side
-            ? Column(mainAxisSize: MainAxisSize.min, children: [
-                Text('$page', style: style.copyWith(fontWeight: FontWeight.bold)),
-                DecoratedBox(
-                  decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
-                  child: Text('$total', style: TextStyle(fontSize: 11, color: t.graphite)),
-                ),
-              ])
-            : Text(widget.short ? '$page / $total' : 'Page $page of $total', style: style),
+        child: Text('$page / $total', style: style),
       ),
     );
   }

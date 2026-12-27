@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 pub use canvas_export::glyphs::{FontPart, ShapedText, ShapedWord, TextWord, WordGlyph};
-pub use canvas_export::{ExportEmbed, ExportFormat, ExportRange, ExportStroke, ExportSurvey, ExportUnit};
+pub use canvas_export::{ExportFormat, ExportRange, ExportStroke, ExportSurvey, ExportUnit};
 use canvas_model::embed::TextEmbed;
 use canvas_model::shape::Mesh;
 
-use crate::api::PaperSpecOut;
+use crate::api::{PaperSpecOut, TypedPageOut};
 use crate::scene::InfinitePatternFrame;
 
 #[flutter_rust_bridge::frb(mirror(ExportRange))]
@@ -158,19 +158,21 @@ impl From<canvas_export::ExportPage> for ExportPage {
             desk,
             infinite_paper: infinite_paper.map(Into::into),
             sheets: sheets.into_iter().map(Into::into).collect(),
-            embeds,
+            embeds: embeds.into_iter().map(Into::into).collect(),
             mesh,
             strokes,
         }
     }
 }
 
-#[flutter_rust_bridge::frb(mirror(ExportEmbed))]
-pub struct _ExportEmbed {
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportEmbed {
     pub asset_id: u32,
     pub pdf: Option<u32>,
     pub pdf_window_height: Option<f64>,
     pub text: Option<TextEmbed>,
+    pub page: Option<TypedPageOut>,
+    pub sound: Option<(String, u64)>,
     pub page_width: f64,
     pub left: f64,
     pub top: f64,
@@ -180,6 +182,32 @@ pub struct _ExportEmbed {
     pub overflow: bool,
     pub damaged: bool,
     pub ink_from: u32,
+}
+
+impl From<canvas_export::ExportEmbed> for ExportEmbed {
+    fn from(embed: canvas_export::ExportEmbed) -> Self {
+        let canvas_export::ExportEmbed {
+            asset_id, pdf, pdf_window_height, text, page, sound, page_width, left, top, right, bottom, sheet, overflow,
+            damaged, ink_from,
+        } = embed;
+        Self {
+            asset_id,
+            pdf,
+            pdf_window_height,
+            text,
+            page: page.map(Into::into),
+            sound,
+            page_width,
+            left,
+            top,
+            right,
+            bottom,
+            sheet,
+            overflow,
+            damaged,
+            ink_from,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

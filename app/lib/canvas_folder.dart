@@ -1,11 +1,20 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import 'canvas/adapters/local_store.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
+import 'embeds/pdf_finder.dart';
 import 'library_paths.dart';
 import 'src/rust/api.dart' as core;
+import 'storage_access.dart' show storageAccessChannel;
+
+part 'library_search.dart';
 
 enum FolderEntryKind { folder, canvas, corrupt, cantAccess, newerVersion }
 
@@ -285,15 +294,24 @@ class CanvasFolder {
       LibraryPaths.context.join(LibraryPaths.context.normalize(realRoot), '.canvelis-trash');
 
   static const pdfFolderName = 'PDFs';
+  static const soundFolderName = 'Sounds';
+
+  static String soundFolder(String rootPath) =>
+      LibraryPaths.context.join(LibraryPaths.context.normalize(rootPath), soundFolderName);
 
   static String pdfFolder(String rootPath) =>
       LibraryPaths.context.join(LibraryPaths.context.normalize(rootPath), pdfFolderName);
 
-  static Future<List<String>> unusedPdfs(String rootPath) async {
+  static Future<List<String>> unusedMedia(String rootPath) async {
     final ctx = LibraryPaths.context;
-    final folder = pdfFolder(rootPath);
-    if (!Directory(folder).existsSync()) return const [];
-    return [for (final name in await core.unusedPdfs(root: rootPath, folder: folder)) ctx.join(folder, name)];
+    final unused = <String>[];
+    for (final (folder, extension) in [(pdfFolder(rootPath), '.pdf'), (soundFolder(rootPath), '.opus')]) {
+      if (!Directory(folder).existsSync()) continue;
+      for (final name in await core.unusedMedia(root: rootPath, folder: folder)) {
+        if (name.endsWith(extension)) unused.add(ctx.join(folder, name));
+      }
+    }
+    return unused;
   }
 
   static bool isPdfCopy(String realRoot, String path) {
@@ -303,14 +321,20 @@ class CanvasFolder {
         path.toLowerCase().endsWith('.pdf');
   }
 
-  static bool _holdsOnlyPdfs(String realRoot, String path) {
-    if (!LibraryPaths.equals(path, pdfFolder(realRoot))) return false;
+  static bool isSoundCopy(String realRoot, String path) {
+    final parent = LibraryPaths.rawParent(path);
+    return parent != null && LibraryPaths.equals(parent, soundFolder(realRoot)) && path.endsWith('.opus');
+  }
+
+  static bool _holdsOnlyMedia(String realRoot, String path) {
+    final sounds = LibraryPaths.equals(path, soundFolder(realRoot));
+    if (!sounds && !LibraryPaths.equals(path, pdfFolder(realRoot))) return false;
     try {
       final names = [
         for (final entity in Directory(path).listSync(followLinks: false))
           if (LibraryPaths.basename(entity.path) case final name when !name.startsWith('.')) name.toLowerCase(),
       ];
-      return names.isNotEmpty && names.every((name) => name.endsWith('.pdf'));
+      return names.isNotEmpty && names.every((name) => name.endsWith(sounds ? '.opus' : '.pdf'));
     } on FileSystemException {
       return false;
     }
@@ -355,7 +379,7 @@ class CanvasFolder {
       }
 
       if (entity is Directory) {
-        if (_holdsOnlyPdfs(realRoot, entity.path)) continue;
+        if (_holdsOnlyMedia(realRoot, entity.path)) continue;
         final stat = await entity.stat();
         folders.add(FolderEntry(
           name: base,
@@ -371,16 +395,14 @@ class CanvasFolder {
     return (folders, canvasFiles);
   }
 
-  static Future<({int folders, int canvases, List<String> samples})> previewFolder(
+  static Future<({int folders, int canvases})> previewFolder(
     String rootPath,
     String folderPath,
   ) async {
     final (folders, canvases) = await _visibleChildren(rootPath, folderPath);
-    canvases.sort((a, b) => a.$2.compareTo(b.$2));
     return (
       folders: folders.length,
       canvases: canvases.length,
-      samples: [for (final (path, _) in canvases.take(3)) path],
     );
   }
 
@@ -408,7 +430,7 @@ class CanvasFolder {
     await for (final entity in Directory(realCurrent).list(followLinks: false)) {
       final base = LibraryPaths.basename(entity.path);
       if (base.isEmpty || base.startsWith('.')) continue;
-      if (entity is Directory && !_holdsOnlyPdfs(realRoot, entity.path)) {
+      if (entity is Directory && !_holdsOnlyMedia(realRoot, entity.path)) {
         folders.add(FolderEntry(
           name: base,
           path: entity.path,
@@ -870,8 +892,13 @@ class CanvasFolder {
     String query, {
     bool searchAll = false,
   }) async {
-    final trimmedQuery = query.trim();
-    if (trimmedQuery.isEmpty) return const [];
+    if (query.trim().isEmpty) return const [];
+    return _entries(rootPath, scopePath, query.trim(), searchAll);
+  }
+
+  static Future<List<SearchMatch>> _entries(
+    String rootPath, String scopePath, String trimmedQuery, bool searchAll,
+  ) async {
     final needle = trimmedQuery.toLowerCase();
 
     final ctx = LibraryPaths.context;
@@ -955,7 +982,7 @@ class CanvasFolder {
         }
 
         if (entity is Directory) {
-          if (_holdsOnlyPdfs(realRoot, entity.path)) continue;
+          if (_holdsOnlyMedia(realRoot, entity.path)) continue;
           addMatchIfMatched(
             displayName: base,
             fullPath: entity.path,

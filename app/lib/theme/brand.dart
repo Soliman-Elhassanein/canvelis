@@ -1,17 +1,26 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'oklab.dart';
+import 'palette.dart';
 
 const _instrumentSans = 'InstrumentSans';
 
-const selectionColor = Color(0xFF3F51B5);
+const quoteColor = Color(0xFF3F51B5);
+final selectionColor = BrandTokens.light.selection;
+
+Color swatchInk(Color background) => background.computeLuminance() > 0.179 ? Colors.black : Colors.white;
+
 const highlightColor = Color(0xFFFFE27A);
 const darkTextColor = Color(0xFF1B2340);
+const documentLine = Color(0xFFD9D2C2);
+const documentSubtleInk = Color(0xFF5B6072);
 const lightTextColor = Color(0xFFF6F2E9);
 const embedRadius = 10.0;
-const embedShadows = [
-  BoxShadow(color: Color(0x33000000), blurRadius: 2, offset: Offset(0, 1)),
-  BoxShadow(color: Color(0x2E000000), blurRadius: 22, offset: Offset(0, 8)),
-  BoxShadow(color: Color(0x1FFFFFFF), spreadRadius: 1),
-];
+const pillRadius = Radius.circular(16);
+const recorderTrackColor = Color(0xffd9d2c2);
+const recorderRecordColor = Color(0xffb3261e);
+final recorderSeekColor = Color(0xff000000 | AppPalette.canvelis.light.accent);
 const pdfHitColor = Color(0xFFFFD0A6);
 const pdfCurrentHitColor = Color(0xFFFF9F4A);
 const pdfLineColor = Color(0xFFC0392B);
@@ -23,184 +32,237 @@ const _instrumentSerif = 'InstrumentSerif';
 class BrandTokens extends ThemeExtension<BrandTokens> {
   const BrandTokens({
     required this.ink,
-    required this.onInk,
     required this.ink2,
     required this.surface,
     required this.desk,
-    required this.sheetPlain,
-    required this.onSheet,
     required this.penTip,
-    required this.onPenTip,
     required this.graphite,
     required this.line,
+    required this.divider,
     required this.night,
     required this.onNight,
     required this.danger,
-    required this.onDanger,
-    required this.dock,
-    required this.dockTool,
-    required this.dockToolEdge,
-    required this.dockChip,
+    required this.selection,
+    required this.edge,
+    required this.accent,
+    required this.markerText,
+    required this.actionFill,
+    required this.actionHover,
+    required this.actionPressed,
+    required this.hover,
+    required this.selected,
+    required this.pressed,
+    required this.grip,
+    required this.shadow,
   });
 
   final Color ink;
-
-  final Color onInk;
-
   final Color ink2;
-
   final Color surface;
-
   final Color desk;
-
-  final Color sheetPlain;
-
-  final Color onSheet;
-
   final Color penTip;
-
-  final Color onPenTip;
-
   final Color graphite;
-
   final Color line;
-
+  final Color divider;
   final Color night;
-
   final Color onNight;
-
   final Color danger;
+  final Color selection;
+  final Color edge;
+  final Color accent;
+  final Color markerText;
+  final Color actionFill;
+  final Color actionHover;
+  final Color actionPressed;
+  final Color hover;
+  final Color selected;
+  final Color pressed;
+  final Color grip;
+  final Color shadow;
 
-  final Color onDanger;
+  Color get sheetPlain => const Color(0xFFFFFDF8);
+  Color get onSheet => darkTextColor;
+  Color get onInk => surface;
+  Color get onDanger => swatchInk(danger);
+  Color get onAccent => swatchInk(accent);
+  Color get onAction => actionFill.computeLuminance() <= _whiteLabelLimit ? Colors.white : Colors.black;
 
-  final Color dock;
+  static const _whiteLabelLimit = 1.05 / 4.5 - .05;
 
-  final Color dockTool;
+  WidgetStateProperty<Color?> get actionOverlay => WidgetStateProperty.resolveWith((states) {
+    if (states.contains(WidgetState.pressed)) return actionPressed;
+    if (states.contains(WidgetState.hovered) || states.contains(WidgetState.focused)) return actionHover;
+    return null;
+  });
 
-  final Color dockToolEdge;
+  List<BoxShadow> get pillShadows => [
+    BoxShadow(color: shadow.withValues(alpha: .07), blurRadius: 16, offset: const Offset(0, 5)),
+    BoxShadow(color: shadow.withValues(alpha: .086), blurRadius: 3, offset: const Offset(0, 1)),
+  ];
 
-  final Color dockChip;
-
-  static const light = BrandTokens(
-    ink: Color(0xFF1B2340),
-    onInk: Color(0xFFF6F2E9),
-    ink2: Color(0xFF2C3760),
-    surface: Color(0xFFF6F2E9),
-    desk: Color(0xFFE9E4D8),
-    sheetPlain: Color(0xFFFFFDF8),
-    onSheet: Color(0xFF1B2340),
-    penTip: Color(0xFFE4532F),
-    onPenTip: Color(0xFFFFFFFF),
-    graphite: Color(0xFF5B6072),
-    line: Color(0xFFD9D2C2),
-    night: Color(0xFF121318),
-    onNight: Color(0xFFF6F2E9),
-    danger: Color(0xFFB3261E),
-    onDanger: Color(0xFFFFFFFF),
-    dock: Color(0xFFF6F2E9),
-    dockTool: Color(0xFFFFFFFF),
-    dockToolEdge: Color(0xFF111111),
-    dockChip: Color(0xFF5B6072),
+  BoxDecoration get pillOutline => BoxDecoration(
+    borderRadius: const BorderRadius.all(pillRadius),
+    border: Border.all(color: selection, width: 1.6, strokeAlign: BorderSide.strokeAlignOutside),
   );
 
-  static const dark = BrandTokens(
-    ink: Color(0xFFF6F2E9),
-    onInk: Color(0xFF121318),
-    ink2: Color(0xFFD9D2C2),
-    surface: Color(0xFF1C1E26),
-    desk: Color(0xFF121318),
-    sheetPlain: Color(0xFFFFFDF8),
-    onSheet: Color(0xFF1B2340),
-    penTip: Color(0xFFE4532F),
-    onPenTip: Color(0xFFFFFFFF),
-    graphite: Color(0xFFA9ADBA),
-    line: Color(0xFF2E313B),
-    night: Color(0xFF121318),
-    onNight: Color(0xFFF6F2E9),
-    danger: Color(0xFFF2B8B5),
-    onDanger: Color(0xFF601410),
-    dock: Color(0xFF0B0C10),
-    dockTool: Color(0xFFFFFFFF),
-    dockToolEdge: Color(0xFF111111),
-    dockChip: Color(0xFFD9D4C7),
-  );
+  static final light = resolve(AppPalette.canvelis, Brightness.light);
+  static final dark = resolve(AppPalette.canvelis, Brightness.dark);
 
-  static BrandTokens of(BuildContext context) =>
-      Theme.of(context).extension<BrandTokens>() ?? light;
+  static BrandTokens resolve(AppPalette palette, Brightness brightness) {
+    final darkMode = brightness == Brightness.dark;
+    final colors = darkMode ? palette.dark : palette.light;
+    Color rgb(int value) => Color(0xff000000 | value);
+    Color panel(int value) => darkMode ? limitLuminance(rgb(value), 0, .025) : limitLuminance(rgb(value), .75, 1);
+    final bars = panel(colors.bars), desk = panel(colors.desk);
+    final text = darkMode ? limitLuminance(rgb(colors.text), .78, 1) : limitLuminance(rgb(colors.text), 0, .037);
+    Color contrast(Color color, double level, Iterable<Color> backgrounds) {
+      final levels = backgrounds.map((ground) => ground.computeLuminance());
+      if (darkMode) {
+        final brightest = levels.reduce((a, b) => a > b ? a : b);
+        return limitLuminance(color, (brightest + .05) * level - .05, 1);
+      }
+      final darkest = levels.reduce((a, b) => a < b ? a : b);
+      return limitLuminance(color, 0, (darkest + .05) / level - .05);
+    }
+
+    final tip = contrast(rgb(colors.accent), 3, [bars]);
+    final hover = mixLab(bars, tip, .07);
+    final selected = mixLab(bars, tip, .14);
+    final pressed = mixLab(bars, tip, .18);
+    final surfaces = [bars, desk, hover, selected, pressed];
+    final line = mixLab(bars, text, .12);
+    final edge = darkMode
+        ? limitLuminance(mixLab(bars, text, .45), .18, .22)
+        : limitLuminance(mixLab(bars, text, .45), .211, .2166);
+    final accent = contrast(tip, 3, surfaces);
+    final preferWhite = accent.computeLuminance() <= _whiteLabelLimit + .06;
+    final actionFill = preferWhite ? limitLuminance(accent, 0, _whiteLabelLimit) : accent;
+    final actionEnd = preferWhite ? Colors.black : Colors.white;
+    Color action(double amount) => contrast(mixLab(actionFill, actionEnd, amount), 3, [bars, desk]);
+    final hint = contrast(mixLab(bars, text, .55), 4.5, [
+      ...surfaces, Color.alphaBlend(bars.withValues(alpha: .95), darkMode ? Colors.white : Colors.black),
+    ]);
+    return BrandTokens(
+      ink: text,
+      ink2: contrast(mixLab(bars, text, .70), 4.5, surfaces),
+      surface: bars,
+      desk: desk,
+      penTip: tip,
+      graphite: hint,
+      line: line,
+      divider: mixLab(bars, text, .08),
+      night: darkMode ? desk : text,
+      onNight: darkMode ? text : bars,
+      danger: contrast(mixLab(const Color(0xFFCE302B), text, .15), 4.5, surfaces),
+      selection: limitLuminance(tip, .176, .18),
+      edge: edge,
+      accent: accent,
+      markerText: contrast(tip, 4.5, surfaces),
+      actionFill: actionFill,
+      actionHover: action(.07),
+      actionPressed: action(.14),
+      hover: hover,
+      selected: selected,
+      pressed: pressed,
+      grip: contrast(mixLab(bars, text, .45), 3, [bars, desk]),
+      shadow: mixLab(darkMode ? desk : text, Colors.black, .5),
+    );
+  }
+
+  static BrandTokens of(BuildContext context) => Theme.of(context).extension<BrandTokens>() ?? light;
 
   @override
   BrandTokens copyWith({
     Color? ink,
-    Color? onInk,
     Color? ink2,
     Color? surface,
     Color? desk,
-    Color? sheetPlain,
-    Color? onSheet,
     Color? penTip,
-    Color? onPenTip,
     Color? graphite,
     Color? line,
+    Color? divider,
     Color? night,
     Color? onNight,
     Color? danger,
-    Color? onDanger,
-    Color? dock,
-    Color? dockTool,
-    Color? dockToolEdge,
-    Color? dockChip,
+    Color? selection,
+    Color? edge,
+    Color? accent,
+    Color? markerText,
+    Color? actionFill,
+    Color? actionHover,
+    Color? actionPressed,
+    Color? hover,
+    Color? selected,
+    Color? pressed,
+    Color? grip,
+    Color? shadow,
   }) =>
       BrandTokens(
         ink: ink ?? this.ink,
-        onInk: onInk ?? this.onInk,
         ink2: ink2 ?? this.ink2,
         surface: surface ?? this.surface,
         desk: desk ?? this.desk,
-        sheetPlain: sheetPlain ?? this.sheetPlain,
-        onSheet: onSheet ?? this.onSheet,
         penTip: penTip ?? this.penTip,
-        onPenTip: onPenTip ?? this.onPenTip,
         graphite: graphite ?? this.graphite,
         line: line ?? this.line,
+        divider: divider ?? this.divider,
         night: night ?? this.night,
         onNight: onNight ?? this.onNight,
         danger: danger ?? this.danger,
-        onDanger: onDanger ?? this.onDanger,
-        dock: dock ?? this.dock,
-        dockTool: dockTool ?? this.dockTool,
-        dockToolEdge: dockToolEdge ?? this.dockToolEdge,
-        dockChip: dockChip ?? this.dockChip,
+        selection: selection ?? this.selection,
+        edge: edge ?? this.edge,
+        accent: accent ?? this.accent,
+        markerText: markerText ?? this.markerText,
+        actionFill: actionFill ?? this.actionFill,
+        actionHover: actionHover ?? this.actionHover,
+        actionPressed: actionPressed ?? this.actionPressed,
+        hover: hover ?? this.hover,
+        selected: selected ?? this.selected,
+        pressed: pressed ?? this.pressed,
+        grip: grip ?? this.grip,
+        shadow: shadow ?? this.shadow,
       );
 
   @override
   BrandTokens lerp(covariant BrandTokens? other, double t) {
     if (other == null) return this;
-    Color mix(Color a, Color b) => Color.lerp(a, b, t)!;
     return BrandTokens(
-      ink: mix(ink, other.ink),
-      onInk: mix(onInk, other.onInk),
-      ink2: mix(ink2, other.ink2),
-      surface: mix(surface, other.surface),
-      desk: mix(desk, other.desk),
-      sheetPlain: mix(sheetPlain, other.sheetPlain),
-      onSheet: mix(onSheet, other.onSheet),
-      penTip: mix(penTip, other.penTip),
-      onPenTip: mix(onPenTip, other.onPenTip),
-      graphite: mix(graphite, other.graphite),
-      line: mix(line, other.line),
-      night: mix(night, other.night),
-      onNight: mix(onNight, other.onNight),
-      danger: mix(danger, other.danger),
-      onDanger: mix(onDanger, other.onDanger),
-      dock: mix(dock, other.dock),
-      dockTool: mix(dockTool, other.dockTool),
-      dockToolEdge: mix(dockToolEdge, other.dockToolEdge),
-      dockChip: mix(dockChip, other.dockChip),
+      ink: mixLab(ink, other.ink, t),
+      ink2: mixLab(ink2, other.ink2, t),
+      surface: mixLab(surface, other.surface, t),
+      desk: mixLab(desk, other.desk, t),
+      penTip: mixLab(penTip, other.penTip, t),
+      graphite: mixLab(graphite, other.graphite, t),
+      line: mixLab(line, other.line, t),
+      divider: mixLab(divider, other.divider, t),
+      night: mixLab(night, other.night, t),
+      onNight: mixLab(onNight, other.onNight, t),
+      danger: mixLab(danger, other.danger, t),
+      selection: mixLab(selection, other.selection, t),
+      edge: mixLab(edge, other.edge, t),
+      accent: mixLab(accent, other.accent, t),
+      markerText: mixLab(markerText, other.markerText, t),
+      actionFill: mixLab(actionFill, other.actionFill, t),
+      actionHover: mixLab(actionHover, other.actionHover, t),
+      actionPressed: mixLab(actionPressed, other.actionPressed, t),
+      hover: mixLab(hover, other.hover, t),
+      selected: mixLab(selected, other.selected, t),
+      pressed: mixLab(pressed, other.pressed, t),
+      grip: mixLab(grip, other.grip, t),
+      shadow: mixLab(shadow, other.shadow, t),
     );
   }
 }
 
 abstract final class CanvelisTheme {
+  static Map<ShortcutActivator, VoidCallback> recovery(VoidCallback restore) => {
+    const SingleActivator(LogicalKeyboardKey.digit0, control: true, shift: true): restore,
+    const SingleActivator(LogicalKeyboardKey.digit0, meta: true, shift: true): restore,
+  };
+
+  static ThemeData forPalette(AppPalette palette, Brightness brightness) =>
+      _build(BrandTokens.resolve(palette, brightness), brightness);
+
   static ThemeData light() => _build(BrandTokens.light, Brightness.light);
 
   static ThemeData dark() => _build(BrandTokens.dark, Brightness.dark);
@@ -208,16 +270,16 @@ abstract final class CanvelisTheme {
   static ThemeData _build(BrandTokens t, Brightness brightness) {
     final scheme = ColorScheme(
       brightness: brightness,
-      primary: t.ink,
-      onPrimary: t.onInk,
-      primaryContainer: t.desk,
+      primary: t.accent,
+      onPrimary: t.onAccent,
+      primaryContainer: t.selected,
       onPrimaryContainer: t.ink,
       secondary: t.ink2,
       onSecondary: t.onInk,
       secondaryContainer: t.desk,
       onSecondaryContainer: t.ink,
-      tertiary: t.penTip,
-      onTertiary: t.onPenTip,
+      tertiary: t.accent,
+      onTertiary: t.onAccent,
       error: t.danger,
       onError: t.onDanger,
       surface: t.surface,
@@ -228,12 +290,12 @@ abstract final class CanvelisTheme {
       surfaceContainer: t.surface,
       surfaceContainerHigh: t.surface,
       surfaceContainerHighest: t.desk,
-      outline: t.line,
+      outline: t.edge,
       outlineVariant: t.line,
       inverseSurface: t.ink,
       onInverseSurface: t.onInk,
-      shadow: const Color(0xFF000000),
-      scrim: const Color(0xFF000000),
+      shadow: t.shadow,
+      scrim: t.shadow,
       surfaceTint: const Color(0x00000000),
     );
     final base = ThemeData(
@@ -243,14 +305,32 @@ abstract final class CanvelisTheme {
       fontFamily: _instrumentSans,
       visualDensity: VisualDensity.standard,
       scaffoldBackgroundColor: t.desk,
-      dividerColor: t.line,
+      dividerColor: t.divider,
+      hoverColor: t.hover,
+      highlightColor: t.pressed,
+      focusColor: t.selected,
+      disabledColor: t.graphite,
+      shadowColor: t.shadow,
       extensions: [t],
     );
     TextStyle? serif(TextStyle? s) =>
         s?.copyWith(fontFamily: _instrumentSerif, fontWeight: FontWeight.w400, letterSpacing: -0.2);
     final text = base.textTheme;
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(14));
+    WidgetStateProperty<BorderSide?> focusSide(Color color, {BorderSide? idle}) =>
+        WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.focused) ? BorderSide(color: color, width: 2) : idle);
+    bool activeIcon(Set<WidgetState> states) =>
+        !states.contains(WidgetState.disabled) &&
+        (states.contains(WidgetState.selected) || states.contains(WidgetState.focused));
+    final tint = WidgetStateProperty.resolveWith<Color?>((states) {
+      if (states.contains(WidgetState.pressed)) return t.pressed;
+      if (states.contains(WidgetState.hovered)) return t.hover;
+      return null;
+    });
     return base.copyWith(
+      textSelectionTheme: TextSelectionThemeData(selectionHandleColor: t.accent, cursorColor: t.accent),
+      sliderTheme: SliderThemeData(activeTrackColor: t.ink, thumbColor: t.ink, inactiveTrackColor: t.edge),
       textTheme: text.copyWith(
         displayLarge: serif(text.displayLarge),
         displayMedium: serif(text.displayMedium),
@@ -267,25 +347,28 @@ abstract final class CanvelisTheme {
         titleTextStyle: TextStyle(fontFamily: _instrumentSerif, fontSize: 26, color: t.ink),
       ),
       filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
-        backgroundColor: t.ink,
-        foregroundColor: t.onInk,
+        backgroundColor: t.actionFill,
+        foregroundColor: t.onAction,
         shape: shape,
         minimumSize: const Size(48, 48),
         textStyle: const TextStyle(fontFamily: _instrumentSans, fontWeight: FontWeight.w600),
-      )),
+      ).copyWith(overlayColor: t.actionOverlay, side: focusSide(t.onAction))),
       outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
         foregroundColor: t.ink,
-        side: BorderSide(color: t.line),
         shape: shape,
         minimumSize: const Size(48, 48),
-      )),
+      ).copyWith(overlayColor: tint, side: focusSide(t.accent, idle: BorderSide(color: t.edge)))),
       textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(
         foregroundColor: t.ink,
         minimumSize: const Size(48, 48),
-      )),
-      iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(
-        foregroundColor: t.ink,
-        minimumSize: const Size(48, 48),
+      ).copyWith(overlayColor: tint, side: focusSide(t.accent))),
+      iconButtonTheme: IconButtonThemeData(style: ButtonStyle(
+        shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(11))),
+        minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+        backgroundColor: WidgetStateProperty.resolveWith((states) => activeIcon(states) ? t.selected : null),
+        foregroundColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.disabled) ? null : activeIcon(states) ? t.actionFill : t.ink),
+        overlayColor: WidgetStateProperty.resolveWith((states) => activeIcon(states) ? Colors.transparent : tint.resolve(states)),
       )),
       dialogTheme: DialogThemeData(
         backgroundColor: t.surface,
@@ -296,34 +379,100 @@ abstract final class CanvelisTheme {
         backgroundColor: t.surface,
         surfaceTintColor: const Color(0x00000000),
         showDragHandle: true,
-        dragHandleColor: t.line,
+        dragHandleColor: t.grip,
       ),
+      menuButtonTheme: MenuButtonThemeData(style: MenuItemButton.styleFrom(
+        minimumSize: const Size(112, 32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        textStyle: const TextStyle(fontSize: 13, fontFamily: _instrumentSans),
+      )),
+      menuTheme: const MenuThemeData(style: MenuStyle(
+        padding: WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 3)),
+      )),
       popupMenuTheme: PopupMenuThemeData(
+        menuPadding: const EdgeInsets.symmetric(vertical: 3),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
+          fontSize: 13, fontFamily: _instrumentSans,
+          color: states.contains(WidgetState.disabled) ? t.graphite : t.ink,
+        )),
         color: t.surface,
         surfaceTintColor: const Color(0x00000000),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: t.line),
+          side: BorderSide(color: t.edge),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
+        hintStyle: TextStyle(color: t.graphite),
         filled: true,
-        fillColor: brightness == Brightness.light ? t.sheetPlain : t.desk,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: t.line)),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: t.line)),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: t.ink, width: 1.6)),
+        fillColor: t.desk,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: t.edge)),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: t.edge)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: t.accent, width: 1.6)),
       ),
       switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.onInk : t.graphite),
-        trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.ink : t.line),
-        trackOutlineColor: WidgetStateProperty.all(const Color(0x00000000)),
+        thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.onAction : t.graphite),
+        trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.actionFill : t.line),
+        trackOutlineColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.transparent : t.edge),
       ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(color: t.ink, borderRadius: BorderRadius.circular(8)),
         textStyle: TextStyle(color: t.onInk, fontSize: 12, fontFamily: _instrumentSans),
       ),
-      progressIndicatorTheme: ProgressIndicatorThemeData(color: t.ink),
-      dividerTheme: DividerThemeData(color: t.line, space: 1, thickness: 1),
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: t.accent),
+      dividerTheme: DividerThemeData(color: t.divider, space: 1, thickness: 1),
+    );
+  }
+}
+
+class FocusRing extends StatelessWidget {
+  const FocusRing({super.key, required this.child, this.color});
+
+  final Widget child;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    position: DecorationPosition.foreground,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(8),
+      border: Focus.of(context).hasFocus ? Border.all(color: color ?? BrandTokens.of(context).accent, width: 2) : null,
+    ),
+    child: child,
+  );
+}
+
+class MenuChoice extends StatelessWidget {
+  const MenuChoice({super.key, required this.selected, required this.child, this.enabled = true});
+
+  final bool selected;
+  final bool enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Semantics(
+      selected: selected,
+      child: Container(
+        alignment: AlignmentDirectional.centerStart,
+        constraints: const BoxConstraints(minHeight: 28),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: selected ? t.selected : null,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: selected ? t.accent : Colors.transparent),
+        ),
+        child: DefaultTextStyle.merge(
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            color: enabled ? t.ink : t.graphite,
+          ),
+          child: child,
+        ),
+      ),
     );
   }
 }
@@ -342,7 +491,7 @@ class PopoverCard extends StatelessWidget {
       surfaceTintColor: Colors.transparent,
       elevation: 6,
       clipBehavior: clipBehavior,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.line)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: t.edge)),
       child: child,
     );
   }

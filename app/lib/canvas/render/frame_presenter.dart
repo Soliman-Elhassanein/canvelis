@@ -74,6 +74,12 @@ abstract interface class ScreenStyle {
   set pixelRatio(double ratio);
 
   set deskColor(ui.Color color);
+  set selectionInk(ui.Color color);
+  set pageInk(ui.Color color);
+  set pagePaper(ui.Color color);
+  set pageSheet(ui.Color color);
+  set pageLine(ui.Color color);
+  set pageSubtleInk(ui.Color color);
 
   set pageWidthMm(double mm);
   set pageHeightMm(double mm);

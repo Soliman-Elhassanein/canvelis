@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:canvelis/canvas_folder.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvases.dart';
+import 'package:canvelis/screens/desktop_window.dart';
+import 'package:canvelis/screens/library_results.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -270,13 +272,13 @@ void main() {
           final mat = cardMaterial(title);
           final shape = mat.shape! as RoundedRectangleBorder;
           expect(mat.color, t.surface, reason: 'loading bg $title dark=$dark');
-          expect(shape.side, BorderSide.none, reason: 'loading border $title dark=$dark');
+          expect(shape.side, BorderSide(color: t.line), reason: 'loading border $title dark=$dark');
           final mtimeText = tester.widget<Text>(
             find.descendant(of: sheetOf(title), matching: find.text(_formatModified(times[title]!))),
           );
           expect(mtimeText.style!.fontWeight, FontWeight.w400);
           expect(mtimeText.style!.color, t.graphite);
-          expect(mtimeText.style!.fontSize, 11.5);
+          expect(mtimeText.style!.fontSize, 12.5);
           expect(find.descendant(of: sheetOf(title), matching: find.byKey(const ValueKey('tile-page-badge'))), findsNothing);
           expect(find.descendant(of: sheetOf(title), matching: find.byKey(const ValueKey('tile-infinite-badge'))), findsNothing);
           expect(find.descendant(of: sheetOf(title), matching: find.byTooltip('Open $title')), findsOneWidget);
@@ -293,8 +295,8 @@ void main() {
         for (final title in ['Canvas Infinite', 'Canvas Pages', 'Canvas Blank']) {
           final mat = cardMaterial(title);
           final shape = mat.shape! as RoundedRectangleBorder;
-          expect(mat.color, t.sheetPlain, reason: 'loaded bg $title dark=$dark');
-          expect(shape.side, BorderSide.none, reason: 'loaded border $title dark=$dark');
+          expect(mat.color, t.surface, reason: 'loaded bg $title dark=$dark');
+          expect(shape.side, BorderSide(color: t.line), reason: 'loaded border $title dark=$dark');
           await checkPopupMenu(tester, title, expectOpen: true);
           opened.clear();
           await tester.tap(find.descendant(of: sheetOf(title), matching: find.byTooltip('Open $title')));
@@ -303,7 +305,7 @@ void main() {
         }
 
         final infImage = tester.widget<Image>(find.descendant(of: sheetOf('Canvas Infinite'), matching: find.byType(Image)));
-        expect(infImage.fit, BoxFit.cover);
+        expect(infImage.fit, BoxFit.contain);
         final infBadge = find.descendant(of: sheetOf('Canvas Infinite'), matching: find.byKey(const ValueKey('tile-infinite-badge')));
         expect(infBadge, findsOneWidget);
         final infIcon = tester.widget<Icon>(find.descendant(of: infBadge, matching: find.byType(Icon)));
@@ -356,7 +358,7 @@ void main() {
             icon: Icons.update,
             color: t.graphite,
             weight: FontWeight.w400,
-            side: BorderSide.none,
+            side: BorderSide(color: t.line),
             heading: 'Made with a newer version',
             message: 'Update Canvelis before opening this canvas. Your file was not modified.',
           ),
@@ -371,7 +373,7 @@ void main() {
           final subtitle = tester.widget<Text>(find.descendant(of: sheet, matching: find.text(spec.label)));
           expect(subtitle.style!.color, spec.color, reason: '${spec.title} label color dark=$dark');
           expect(subtitle.style!.fontWeight, spec.weight, reason: '${spec.title} label weight dark=$dark');
-          expect(subtitle.style!.fontSize, 11.5);
+          expect(subtitle.style!.fontSize, 12.5);
           final icon = tester.widget<Icon>(find.descendant(of: sheet, matching: find.byIcon(spec.icon)));
           expect(icon.size, 28);
           expect(icon.color, spec.color);
@@ -398,13 +400,12 @@ void main() {
     }
   }));
 
-  testWidgets('list states match table in light and dark themes', (tester) => _onLinux(() async {
+  testWidgets('search rows highlight names and open the selected canvas in light and dark themes', (tester) => _onLinux(() async {
     final semantics = tester.ensureSemantics();
     try {
       for (final dark in [false, true]) {
         final t = dark ? BrandTokens.dark : BrandTokens.light;
-        final gate = Completer<void>();
-        final previews = _ControlledPreviewCache(cacheDirectory: '${cacheDir.path}/list-$dark')..gate = gate;
+        final previews = _ControlledPreviewCache(cacheDirectory: '${cacheDir.path}/list-$dark');
         final opened = <String>[];
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(1280, 1200);
@@ -415,7 +416,7 @@ void main() {
 
         await tester.pumpWidget(wrapTheme(
           dark,
-          CanvasesScreen(
+          DesktopWindow(child: CanvasesScreen(
             rootPath: folder.path,
             settings: DeviceSettings(canvasFolder: folder.path, penPopupShown: true),
             previewCache: previews,
@@ -425,159 +426,41 @@ void main() {
             onSettingsChanged: (s) async => s,
             onPickFolder: () async => null,
             onRootMissing: () {},
-          ),
+          )),
         ));
         await pumpUntilFound(tester, find.byTooltip('Search'));
+        final controls = find.descendant(of: find.byType(AppBar), matching: find.byType(DesktopWindowButtons));
+        for (final width in [375.0, 820.0, 1280.0]) {
+          tester.view.physicalSize = Size(width, 1200);
+          await tester.pump();
+          expect(controls, findsOneWidget);
+          expect(find.byTooltip('Close window').hitTestable(), findsOneWidget);
+          expect(find.byTooltip('Search').hitTestable(), findsOneWidget);
+        }
         await tester.tap(find.byTooltip('Search'));
         await pumpUntilFound(tester, find.byType(TextField));
+        expect(controls, findsOneWidget);
         await tester.enterText(find.byType(TextField), 'Canvas');
-        await pumpUntilFound(tester, find.text('Canvas Infinite'));
+        await pumpUntilFound(tester, find.byType(LibraryRow));
         await _settle(tester);
 
-        Finder rowOf(String title) => find.ancestor(
-              of: find.byTooltip('Open $title'),
-              matching: find.byType(Material),
-            ).first;
-
-        CanvasPreviewTile tileOf(String title) =>
-            tester.widget<CanvasPreviewTile>(find.descendant(of: rowOf(title), matching: find.byType(CanvasPreviewTile)));
-
-        BoxDecoration tileBoxOf(String title) => tester
-            .widget<Container>(
-              find.descendant(
-                of: find.descendant(of: rowOf(title), matching: find.byType(CanvasPreviewTile)),
-                matching: find.byType(Container),
-              ).first,
-            )
-            .decoration! as BoxDecoration;
-
-        for (final title in ['Canvas Infinite', 'Canvas Pages', 'Canvas Blank']) {
-          final mat = tester.widget<Material>(rowOf(title));
-          final shape = mat.shape! as RoundedRectangleBorder;
-          expect(mat.color, t.surface);
-          expect(shape.side, BorderSide(color: t.line), reason: 'list loading border $title dark=$dark');
-          expect(tileBoxOf(title).color, Colors.white, reason: 'list loading tile bg $title dark=$dark');
-          final sub = tester.widget<Text>(
-            find.descendant(of: rowOf(title), matching: find.text('Canvases · ${_formatModified(times[title]!)}')),
-          );
-          expect(sub.style!.fontWeight, FontWeight.w400);
-          expect(sub.style!.color, t.graphite);
-          expect(sub.style!.fontSize, 13);
-          expect(find.descendant(of: rowOf(title), matching: find.byKey(const ValueKey('tile-page-badge'))), findsNothing);
-          expect(find.descendant(of: rowOf(title), matching: find.byKey(const ValueKey('tile-infinite-badge'))), findsNothing);
+        for (final title in paths.keys) {
+          final row = find.byWidgetPredicate((w) => w is LibraryRow && w.hit.source == title);
+          final hit = tester.widget<LibraryRow>(row).hit;
+          expect(hit.source.substring(hit.start, hit.end), 'Canvas');
+          expect(hit.entry.path, paths[title]);
+          final label = tester.widget<Text>(find.descendant(of: row, matching: find.text('Canvas')));
+          expect(label.style!.color, t.ink);
+          final name = tester.widget<Text>(find.descendant(of: row, matching: find.text(title)));
+          expect(name.textSpan!.toPlainText(), title);
+          expect(name.style!.color, t.ink);
+          expect(find.descendant(of: row, matching: find.byIcon(Icons.description_outlined)), findsOneWidget);
         }
-
-        gate.complete();
-        await pumpUntil(
-          tester,
-          () => paths.values.every(previews.finishedPaths.contains),
-          waitingFor: 'list previews dark=$dark',
-        );
+        expect(tester.widgetList<LibraryRow>(find.byType(LibraryRow)).where((r) => r.selected), hasLength(1));
+        await tester.tap(find.text('Canvas Pages'));
         await _settle(tester);
-
-        for (final title in ['Canvas Infinite', 'Canvas Pages', 'Canvas Blank']) {
-          final mat = tester.widget<Material>(rowOf(title));
-          final shape = mat.shape! as RoundedRectangleBorder;
-          expect(mat.color, t.surface);
-          expect(shape.side, BorderSide(color: t.line));
-          expect(tileBoxOf(title).color, Colors.white);
-          expect(tileOf(title).kind, FolderEntryKind.canvas);
-          await checkPopupMenu(tester, title, expectOpen: true);
-          opened.clear();
-          await tester.tap(find.byTooltip('Open $title'));
-          await _settle(tester);
-          expect(opened, [paths[title]]);
-        }
-
-        final infImage = tester.widget<Image>(find.descendant(of: rowOf('Canvas Infinite'), matching: find.byType(Image)));
-        expect(infImage.fit, BoxFit.contain);
-        final infBadge = find.descendant(of: rowOf('Canvas Infinite'), matching: find.byKey(const ValueKey('tile-infinite-badge')));
-        expect(infBadge, findsOneWidget);
-        final infText = tester.widget<Text>(find.descendant(of: infBadge, matching: find.text('∞')));
-        expect(infText.style!.fontSize, 10);
-        expect(infText.style!.height, 1.0);
-        expect(infText.style!.color, t.ink);
-        expect(infText.semanticsLabel, 'Infinite space');
-
-        final pagesBadge = find.descendant(of: rowOf('Canvas Pages'), matching: find.byKey(const ValueKey('tile-page-badge')));
-        expect(pagesBadge, findsOneWidget);
-        final pagesIcon = tester.widget<Icon>(find.descendant(of: pagesBadge, matching: find.byType(Icon)));
-        expect(pagesIcon.icon, Icons.description_outlined);
-        expect(pagesIcon.size, 9);
-        expect(pagesIcon.color, t.ink);
-        expect(pagesIcon.semanticLabel, '2 pages');
-        final pagesCount = tester.widget<Text>(find.descendant(of: pagesBadge, matching: find.text('2')));
-        expect(pagesCount.style!.fontSize, 9.5);
-        expect(pagesCount.style!.height, 1.1);
-        expect(pagesCount.style!.fontWeight, FontWeight.w700);
-        expect(pagesCount.style!.color, t.ink);
-
-        expect(find.descendant(of: rowOf('Canvas Blank'), matching: find.byType(Image)), findsNothing);
-        expect(find.descendant(of: rowOf('Canvas Blank'), matching: find.byKey(const ValueKey('tile-infinite-badge'))), findsOneWidget);
-
-        final listErrorSpecs = [
-          (
-            title: 'Canvas Corrupt',
-            label: 'Corrupt',
-            icon: Icons.broken_image_outlined,
-            color: t.danger,
-            weight: FontWeight.w600,
-            side: BorderSide(color: t.danger),
-            heading: 'Corrupt canvas',
-            message: 'This .cnvl file could not be read. Your file was not modified.',
-          ),
-          (
-            title: 'Canvas Locked',
-            label: "Can't access",
-            icon: Icons.lock_outline,
-            color: t.danger,
-            weight: FontWeight.w600,
-            side: BorderSide(color: t.danger),
-            heading: "Can't access canvas",
-            message: 'Canvelis does not have permission to read this file.',
-          ),
-          (
-            title: 'Canvas Newer',
-            label: 'Newer version',
-            icon: Icons.update,
-            color: t.graphite,
-            weight: FontWeight.w400,
-            side: BorderSide(color: t.line),
-            heading: 'Made with a newer version',
-            message: 'Update Canvelis before opening this canvas. Your file was not modified.',
-          ),
-        ];
-
-        for (final spec in listErrorSpecs) {
-          final row = rowOf(spec.title);
-          final mat = tester.widget<Material>(row);
-          final shape = mat.shape! as RoundedRectangleBorder;
-          expect(mat.color, t.surface);
-          expect(shape.side, spec.side, reason: 'list ${spec.title} border dark=$dark');
-          expect(tileBoxOf(spec.title).color, t.desk, reason: 'list ${spec.title} tile bg dark=$dark');
-          final subtitle = tester.widget<Text>(
-            find.descendant(of: row, matching: find.text('Canvases · ${spec.label}')),
-          );
-          expect(subtitle.style!.color, spec.color);
-          expect(subtitle.style!.fontWeight, spec.weight);
-          expect(subtitle.style!.fontSize, 13);
-          final icon = tester.widget<Icon>(find.descendant(of: row, matching: find.byIcon(spec.icon)));
-          expect(icon.size, 22);
-          expect(icon.color, spec.color);
-          expect(icon.semanticLabel, isNull);
-          expect(find.descendant(of: row, matching: find.byKey(const ValueKey('tile-page-badge'))), findsNothing);
-          expect(find.descendant(of: row, matching: find.byKey(const ValueKey('tile-infinite-badge'))), findsNothing);
-          await checkPopupMenu(tester, spec.title, expectOpen: false);
-          opened.clear();
-          await checkDialog(
-            tester,
-            target: find.byTooltip('Open ${spec.title}'),
-            heading: spec.heading,
-            message: spec.message,
-          );
-          expect(opened, isEmpty);
-        }
-
+        expect(opened, [paths['Canvas Pages']]);
+        expect(find.byType(LibraryRow), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
       }
     } finally {

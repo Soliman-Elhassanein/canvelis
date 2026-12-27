@@ -91,6 +91,13 @@ void main() {
     for (final sample in ['Ballpoint', 'Dashed', 'Fountain', 'Ballpoint']) {
       await tester.tap(find.text(sample));
       await tester.pump();
+      final button = find.widgetWithText(OutlinedButton, sample);
+      final bounds = tester.getRect(find.descendant(of: button, matching: find.byType(Material)).first);
+      final preview = tester.getRect(find.descendant(of: button, matching: find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.painter != null && widget.child == null,
+      )).last);
+      expect(preview.top - bounds.top, closeTo(13, 0.5));
+      expect(bounds.bottom - tester.getBottomLeft(find.text(sample)).dy, closeTo(5, 0.5));
       if (sample == 'Fountain' || sample == 'Dashed') {
         expect(find.text('3 px'), findsOneWidget);
         expect(find.text('Dark ink'), findsOneWidget);
@@ -260,6 +267,7 @@ void main() {
           final where = '$size ${position.name} $tool ${theme.brightness.name}';
           expect(tester.takeException(), isNull, reason: where);
           final box = tester.getRect(popover);
+          expect(box.width, lessThanOrEqualTo(312), reason: where);
           final dock = tester.getRect(find.byType(CanvasDock));
           final top = tester.getRect(
             find.descendant(of: find.byType(CanvasTopBar), matching: find.byType(Material)).first);
@@ -366,7 +374,11 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('tool-prediction-switch')));
     await tester.pump();
-    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('tool-prediction-switch'))).value, isTrue);
+    final prediction = find.descendant(
+      of: find.byKey(const ValueKey('tool-prediction-switch')),
+      matching: find.byType(Switch),
+    );
+    expect(tester.widget<Switch>(prediction).value, isTrue);
 
     await tester.tap(find.byTooltip('Highlighter'));
     await tester.pump();
@@ -376,7 +388,7 @@ void main() {
     await tester.pump();
     expect(find.descendant(of: find.byKey(const ValueKey('tool-settings-panel')), matching: find.text('50%')),
         findsOneWidget);
-    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('tool-prediction-switch'))).value, isFalse);
+    expect(tester.widget<Switch>(prediction).value, isFalse);
 
     final hlSliderRect = tester.getRect(find.byKey(const ValueKey('tool-smoothing-slider')));
     await tester.tapAt(Offset(hlSliderRect.left + hlSliderRect.width * 0.8, hlSliderRect.center.dy));
@@ -398,7 +410,7 @@ void main() {
       tester.widget<Slider>(find.byKey(const ValueKey('tool-smoothing-slider'))).value,
       closeTo(restarted.penSmoothing, 0.001),
     );
-    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('tool-prediction-switch'))).value, isTrue);
+    expect(tester.widget<Switch>(prediction).value, isTrue);
 
     await tester.tap(find.byTooltip('Highlighter'));
     await tester.pump();
@@ -410,7 +422,7 @@ void main() {
       tester.widget<Slider>(find.byKey(const ValueKey('tool-smoothing-slider'))).value,
       closeTo(restarted.highlighterSmoothing, 0.001),
     );
-    expect(tester.widget<SwitchListTile>(find.byKey(const ValueKey('tool-prediction-switch'))).value, isFalse);
+    expect(tester.widget<Switch>(prediction).value, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

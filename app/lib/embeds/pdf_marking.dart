@@ -3,14 +3,15 @@ part of 'pdf_reading.dart';
 typedef PdfPen = ({int color, double width, bool highlighter});
 
 class PdfNote {
-  PdfNote({required this.at, required this.inCanvas, this.existing});
+  PdfNote({required this.at, required this.inCanvas, this.existing, this.locked = false});
 
   final PdfAt at;
   final bool inCanvas;
+  final bool locked;
   final PdfNoteMark? existing;
   late String typed = existing?.text ?? '';
 
-  bool get readOnly => existing != null && !inCanvas && !existing!.ours;
+  bool get readOnly => existing != null && !inCanvas && (locked || !existing!.ours);
 }
 
 abstract interface class PdfMarkStore {
@@ -32,11 +33,14 @@ class PdfMarking {
   final _erased = <PdfChange>[];
   final _erasedIds = <String>{};
   PdfNote? _note;
-  ({int index, PdfMark mark, bool inCanvas})? _edit;
+  ({int index, PdfMark mark, bool inCanvas, bool comment})? _edit;
   ({PdfNote note, Offset grip, int pointer})? _press;
   PdfAt? _destination;
 
   PdfMark? get edit => _edit?.mark;
+  String typedComment = '';
+  bool get commenting => _edit?.comment ?? false;
+  bool get commentReadOnly => _edit?.inCanvas == false && (!edit!.ours || _reading.pdf.contents!.readOnly);
   int? get editIndex => _edit?.index;
   int? get notePointer => _press?.pointer;
   bool get dragging => _destination != null;
@@ -209,26 +213,47 @@ class PdfMarking {
 
   void addInk(List<AddPdfMark> marks) => _change(marks, inCanvas: stay);
 
+  bool _canRemove(PdfMark mark) => !_reading.pdf.contents!.readOnly && (mark.ours || mark.origin != null);
+
+  bool get canRemoveNote => note?.readOnly == true && _canRemove(note!.existing!);
+  bool get canRemoveComment => commentReadOnly && _canRemove(edit!);
+
+  void removeNote() {
+    final current = note!;
+    if (!canRemoveNote) return;
+    _openNote(null);
+    _reading.focus.requestFocus();
+    _change([RemovePdfMark(_pageAt(current.at.index), current.existing!)], inCanvas: false);
+  }
+
   void collectErase(Offset at, double radius, Set<int> removed, Map<String, RemovePdfMark> erased) {
     final place = _reading.placeOn(at);
     if (place == null) return;
     final shields = eraseShields?.call() ?? const <RRect>[];
     for (final mark in _touched(at, _pdfMarksOn, withinPx: radius, shields: shields)) {
-      if (mark.ours) erased[mark.id] = RemovePdfMark(_pageAt(place.index), mark);
+      if (_canRemove(mark)) erased[mark.key] = RemovePdfMark(_pageAt(place.index), mark);
     }
     for (final mark in _touched(at, canvasMarksOn, withinPx: radius, shields: shields)) {
       removed.add(int.parse(mark.id));
     }
   }
 
-  void eraseAt(Offset at, {required double radius}) {
+  void erase(Offset from, Offset to) {
+    const radius = eraserCursorDiameterPx / 2;
+    final steps = math.max(1, ((to - from).distance / radius).ceil());
+    for (var i = 1; i <= steps; i++) {
+      _eraseAt(Offset.lerp(from, to, i / steps)!, radius: radius);
+    }
+  }
+
+  void _eraseAt(Offset at, {required double radius}) {
     final place = _reading.placeOn(at);
     if (place == null) return;
     final page = _pageAt(place.index);
     final shields = eraseShields?.call() ?? const <RRect>[];
     final inPdf = [
       for (final mark in _touched(at, _pdfMarksOn, withinPx: radius, shields: shields))
-        if (mark.ours) RemovePdfMark(page, mark),
+        if (_canRemove(mark)) RemovePdfMark(page, mark),
     ];
     if (inPdf.isNotEmpty) {
       _erased.addAll(inPdf);
@@ -273,7 +298,8 @@ class PdfMarking {
     if (place == null) return null;
     PdfNote? among(Iterable<PdfMark> Function(int page) marks, {required bool inCanvas}) =>
         switch (_touched(at, marks, withinPx: 6).whereType<PdfNoteMark>().lastOrNull) {
-          final mark? => PdfNote(at: (index: place.index, x: mark.at.x, y: mark.at.y), inCanvas: inCanvas, existing: mark),
+          final mark? => PdfNote(at: (index: place.index, x: mark.at.x, y: mark.at.y), inCanvas: inCanvas, existing: mark,
+              locked: _reading.pdf.contents!.readOnly),
           null => null,
         };
     return among(canvasMarksOn, inCanvas: true) ?? among(_pdfMarksOn, inCanvas: false);
@@ -286,14 +312,39 @@ class PdfMarking {
         .where((mark) => mark is PdfTextMark || mark is PdfInkMark && mark.highlighter).lastOrNull;
     final canvas = top(canvasMarksOn);
     final mark = canvas ?? top(_pdfMarksOn);
-    if (mark == null || canvas == null && !mark.ours) return;
-    _edit = (index: place.index, mark: mark, inCanvas: canvas != null);
+    if (mark == null) return;
+    if (canvas == null && (!mark.ours || _reading.pdf.contents!.readOnly)) {
+      if (mark is PdfTextMark && mark.comment.isNotEmpty) return openComment(place.index, mark, inCanvas: false);
+      if (!_canRemove(mark)) return;
+    }
+    _edit = (index: place.index, mark: mark, inCanvas: canvas != null, comment: false);
+    _reading.onPick();
+    _reading.redraw();
+  }
+
+  void editComment() => openComment(_edit!.index, _edit!.mark as PdfTextMark, inCanvas: _edit!.inCanvas);
+
+  void openComment(int index, PdfTextMark mark, {required bool inCanvas}) {
+    _reading.picker.clear();
+    keepNote();
+    typedComment = mark.comment;
+    _edit = (index: index, mark: mark, inCanvas: inCanvas, comment: true);
     _reading.onPick();
     _reading.redraw();
   }
 
   void dismiss() {
     if (_edit == null) return;
+    if (commenting) return keepNote();
+    _clearEdit();
+  }
+
+  void closePopups() {
+    keepNote();
+    dismiss();
+  }
+
+  void _clearEdit() {
     _edit = null;
     _reading.redraw();
   }
@@ -304,7 +355,7 @@ class PdfMarking {
     final ink = kind == PdfTextMarkKind.highlight ? color : pdfLineColor.toARGB32();
     if (old.color == ink && (old is! PdfTextMark || old.kind == kind)) return dismiss();
     replaceMark(switch (old) {
-      PdfTextMark() => PdfTextMark(id: old.id, color: ink, kind: kind, lines: old.lines, words: old.words),
+      PdfTextMark() => PdfTextMark(id: old.id, color: ink, kind: kind, lines: old.lines, words: old.words, comment: old.comment),
       PdfInkMark() => PdfInkMark(id: old.id, color: ink, width: old.width, strokes: old.strokes, highlighter: true),
       PdfNoteMark() => throw StateError('Notes have their own editor'),
     });
@@ -312,8 +363,8 @@ class PdfMarking {
 
   void replaceMark([PdfMark? replacement]) {
     final target = _edit;
-    if (target == null) return;
-    dismiss();
+    if (target == null || commentReadOnly && (replacement != null || !canRemoveComment)) return;
+    _clearEdit();
     final page = _pageAt(target.index);
     _change([
       RemovePdfMark(page, target.mark),
@@ -321,7 +372,7 @@ class PdfMarking {
     ], inCanvas: target.inCanvas);
   }
 
-  bool _same(PdfNote a, PdfNote? b) => a.inCanvas == b?.inCanvas && a.existing?.id == b?.existing?.id;
+  bool _same(PdfNote a, PdfNote? b) => a.inCanvas == b?.inCanvas && a.existing?.key == b?.existing?.key;
 
   bool pressesOpenNote(Offset at) {
     final note = _noteAt(at);
@@ -408,10 +459,19 @@ class PdfMarking {
   }
 
   void keepNote() {
+    if (commenting) return closeNote(typedComment);
     if (_note case final note?) closeNote(note.typed);
   }
 
   void closeNote(String typed) {
+    if (commenting) {
+      final mark = edit as PdfTextMark;
+      final comment = typed.trim();
+      _reading.focus.requestFocus();
+      if (commentReadOnly || typed == mark.comment || comment == mark.comment) return _clearEdit();
+      return replaceMark(PdfTextMark(id: mark.id, color: mark.color, kind: mark.kind, lines: mark.lines,
+          words: mark.words, comment: comment));
+    }
     final note = _note;
     if (note == null) return;
     _openNote(null);

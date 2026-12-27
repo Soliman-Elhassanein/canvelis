@@ -619,10 +619,16 @@ impl Session {
                         self.scene_by_id_mut(pid).unwrap().start_fresh_tile();
                     }
                 }
+                Clip::FloatingWeb { name, address, size: [width, height] } => {
+                    self.add_web(name, address, [at[0], at[1], *width, *height]);
+                    return;
+                }
                 Clip::Ink(ink) => {
                     let scene = self.scene_by_id_mut(pid).unwrap();
                     let group = *groups.entry(ink.group).or_insert_with(|| scene.new_group());
-                    let change = scene.insert_shared(&anchor, ink.style, group, zoom, ink.pasted_at(zoom), &mut scratch);
+                    let change = scene.insert_with(&anchor, |offset| {
+                        TileStroke::shared(ink.style, group, ink.pasted_at(zoom), offset, zoom, &mut scratch).timed(ink.time)
+                    });
                     sel.push(change.tile_index());
                     changes.push((pid, change));
                 }

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
-import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/page_presses.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
@@ -15,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/memory_store.dart';
+import '../../support/pills.dart';
 import '../../support/pump.dart';
 import '../../support/web_pages.dart';
 
@@ -68,7 +68,7 @@ Future<void> main() async {
         await canvas.press(_onPage);
         final page = canvas.pages.single..loaded();
         await tester.pump();
-        expect(_ring, findsOneWidget);
+        expect(_ring, findsNothing);
         page.helper.told.clear();
         await canvas.stroke([_outside, const Offset(600, 330), const Offset(1000, 200)]);
         expect(strokes(), 1, reason: 'the first stroke after using a page is not swallowed');
@@ -145,7 +145,7 @@ Future<void> main() async {
       await canvas.wheel(before.center);
       expect(page.all('key'), isNotEmpty, reason: leave);
       expect(page.all('wheel'), hasLength(1), reason: leave);
-      expect(_ring, findsOneWidget);
+      expect(_ring, findsNothing);
       if (leave == 'escape') {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       } else {
@@ -365,7 +365,8 @@ Future<void> main() async {
       await tester.pump();
       core.EmbedFrame card() => canvas.frame.pinned.firstWhere((embed) => embed.id == id);
       final before = card().pictureRect;
-      final title = tester.getCenter(find.byType(EmbedTitle)) / scale;
+      await openPill(tester, id);
+      final title = tester.getCenter(gripOf(id)) / scale;
       await canvas.stroke([title, title + const Offset(20, 10), title + const Offset(70, 50)]);
       expect(card().selected, isTrue);
       expect(card().pictureRect.topLeft - before.topLeft, within(distance: 1, from: const Offset(70, 50)));
@@ -376,10 +377,12 @@ Future<void> main() async {
       expect(card().pictureRect.topLeft, within(distance: 1, from: before.topLeft), reason: 'a move is one undo step');
       await canvas.tool('Select');
       core.clearSelection();
-      final outer = card().card(canvas.viewport).outerRect.inflate(20);
+      final outer = card().card.outerRect.inflate(20);
       await canvas.stroke([outer.topLeft, outer.topRight, outer.bottomRight, outer.bottomLeft, outer.topLeft]);
       expect(card().selected, isTrue, reason: 'a lasso that starts outside picks the website');
-      await canvas.stroke([before.center, before.center + const Offset(0, 20), before.center + const Offset(0, 60)]);
+      await openPill(tester, id);
+      final grip = tester.getCenter(gripOf(id)) / scale;
+      await canvas.stroke([grip, grip + const Offset(0, 20), grip + const Offset(0, 60)]);
       expect(card().pictureRect.topLeft - before.topLeft, within(distance: 1, from: const Offset(0, 60)),
           reason: 'its move handle moves it');
       expect(canvas.pages.single.playing, isTrue);
@@ -484,7 +487,7 @@ Future<void> main() async {
     await canvas.press(const Offset(200, 420), kind: PointerDeviceKind.touch);
     canvas.pages.single.loaded();
     await tester.pump();
-    expect(_ring, findsOneWidget);
+    expect(_ring, findsNothing);
     expect(pen, findsOneWidget);
     expect(find.byType(DepthGauge), findsNothing);
     await canvas.press(const Offset(200, 600), kind: PointerDeviceKind.touch);
@@ -558,6 +561,36 @@ Future<void> main() async {
     expect(core.webAddress(id: copy), 'https://a.example/second');
     await canvas.close();
   }, variant: onLinux);
+
+  for (final quit in [false, true]) {
+    testWidgets('an unfinished resize cannot hold a website snapshot open on ${quit ? 'quit' : 'Back'}', (tester) async {
+      final store = MemoryStore();
+      final autosave = Autosave(store);
+      final canvas = WebCanvas(tester);
+      var left = false;
+      await canvas.show(autosave: autosave, onBack: () => left = true);
+      final id = await canvas.pin('a.example', _place);
+      await canvas.press(_onPage);
+      canvas.pages.single.loaded();
+      await canvas.press(_outside);
+      await tester.pump();
+      expect(core.resizePinnedEmbed(id: id, rect: [400, 150, 500, 300], width: 500, commit: false), isTrue);
+      expect(core.gestureActive(), isTrue);
+      autosave.edited();
+      if (quit) {
+        unawaited(tester.binding.handleRequestAppExit().then((_) => left = true));
+      } else {
+        await tester.tap(find.descendant(of: find.byType(CanvasTopBar), matching: find.byTooltip('Back')));
+      }
+      for (var i = 0; i < 20 && !left; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(left, isTrue);
+      expect(autosave.dirty, isFalse);
+      expect(store.saved, greaterThan(0));
+      await canvas.close();
+    }, variant: onLinux);
+  }
 
   for (final way in ['Back', 'quitting', 'exporting', 'resting']) {
     testWidgets('$way renews the picture of a page', (tester) async {

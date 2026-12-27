@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'pdf_marks.dart';
+
 typedef ReadBytes = Uint8List Function(int start, int end);
 typedef Inflate = List<int> Function(Uint8List packed);
 
@@ -19,9 +21,21 @@ Uint8List pdfAppendix({
   required Inflate inflate,
   required Uint8List before,
   required Uint8List after,
+  required List<PdfChange> changes,
 }) {
   final old = _Revision.parse(before, originalLength);
   final fresh = _Revision.parse(after, originalLength);
+  final detached = <int>{};
+  for (final change in changes) {
+    if (change.mark.origin case final origin?) {
+      final annots = fresh.fields(origin.page)['/Annots'];
+      if (annots != null && annots.first != 0x5B) detached.add(_Lexer(annots, 0).number());
+      fresh.changeReferences(change);
+    }
+  }
+  for (final number in detached) {
+    if (old.objects[number] case final array?) fresh.objects[number] = array;
+  }
   final same = fresh.trailer.containsKey('/Encrypt') ? _sameShape : _sameBytes;
   final changed = [
     for (final number in fresh.objects.keys.toList()..sort())
@@ -297,6 +311,48 @@ final _predictor = RegExp(r'/Predictor\s+(\d+)');
 List<int> _numbers(Map<String, Uint8List> trailer, String key) =>
     _Lexer(trailer[key] ?? (throw PdfCannotAppend('no $key')), 0).numbers();
 
+class PdfReferences {
+  PdfReferences(Uint8List bytes, int base) : _revision = _Revision.parse(bytes, base);
+
+  final _Revision _revision;
+
+  bool contains(int page, int ref) => _revision.annotations(page).contains(ref);
+
+  List<PdfOrigin> origins(int page) {
+    final number = _revision.page(page);
+    final order = _revision.annotations(number);
+    final related = <int, int>{};
+    for (final item in order) {
+      final fields = _revision.fields(item);
+      final type = String.fromCharCodes(fields['/Subtype'] ?? []).trim();
+      if (const {'/Popup', '/Text', '/Highlight', '/Underline', '/StrikeOut', '/Squiggly', '/Ink'}.contains(type)) {
+        final parent = fields[type == '/Popup' ? '/Parent' : '/IRT'];
+        if (parent != null) related[item] = _Lexer(parent, 0).number();
+      }
+      if (fields['/Popup'] case final popup?) {
+        final child = _Lexer(popup, 0).number();
+        if (order.contains(child) && String.fromCharCodes(_revision.fields(child)['/Subtype'] ?? []).trim() == '/Popup') {
+          related[child] = item;
+        }
+      }
+    }
+    final children = <int, List<int>>{};
+    for (final MapEntry(key: child, value: parent) in related.entries) {
+      (children[parent] ??= []).add(child);
+    }
+    Set<int> thread(int root) {
+      final group = <int>{};
+      final waiting = [root];
+      while (waiting.isNotEmpty) {
+        final item = waiting.removeLast();
+        if (group.add(item)) waiting.addAll(children[item] ?? const []);
+      }
+      return group;
+    }
+    return [for (final item in order) (page: number, order: order, group: thread(item))];
+  }
+}
+
 class _Revision {
   _Revision(this.objects, this.trailer);
 
@@ -322,6 +378,74 @@ class _Revision {
       objects[object.number] = Uint8List.sublistView(tail, object.start, end);
     }
     return _Revision(objects, trailer);
+  }
+
+  _Lexer body(int number) {
+    final bytes = objects[number] ?? (throw PdfCannotAppend('missing object $number'));
+    final reader = _Lexer(bytes, 0)..number()..number();
+    if (!reader.skipWord('obj')) throw const PdfCannotAppend('expected an object');
+    reader._space();
+    return reader;
+  }
+
+  Map<String, Uint8List> fields(int number) => body(number).dictionary();
+
+  List<int> array(Uint8List bytes) {
+    var lexer = _Lexer(bytes, 0).._space();
+    if (lexer._here != 0x5B) lexer = body(lexer.number());
+    if (lexer._here != 0x5B) throw const PdfCannotAppend('expected an array');
+    lexer.at++;
+    final refs = <int>[];
+    for (lexer._space(); lexer._here != 0x5D; lexer._space()) {
+      refs.add(lexer.number());
+      if (lexer.number() != 0 || !lexer.skipWord('R')) throw const PdfCannotAppend('expected a reference');
+    }
+    return refs;
+  }
+
+  int page(int index) {
+    var node = _int(fields(_int(trailer, '/Root')), '/Pages');
+    final seen = <int>{};
+    while (seen.add(node)) {
+      final kids = fields(node)['/Kids'];
+      if (kids == null && index == 0) return node;
+      if (kids == null) break;
+      for (final child in array(kids)) {
+        final count = objects.containsKey(child) ? fields(child)['/Count'] : null;
+        final pages = count == null ? 1 : _Lexer(count, 0).number();
+        if (index < pages) {
+          node = child;
+          break;
+        }
+        index -= pages;
+      }
+    }
+    throw const PdfCannotAppend('missing page');
+  }
+
+  List<int> annotations(int page) => array(fields(page)['/Annots'] ?? _ascii('[]'));
+
+  void changeReferences(PdfChange change) {
+    final origin = change.mark.origin!;
+    final number = origin.page;
+    final page = fields(number);
+    final refs = annotations(number);
+    if (change is RemovePdfMark) {
+      refs.removeWhere(origin.group.contains);
+    } else {
+      var insert = refs.length;
+      for (final ref in origin.order.reversed) {
+        final index = refs.indexOf(ref);
+        if (index >= 0) {
+          insert = index;
+        } else if (origin.group.contains(ref)) {
+          refs.insert(insert, ref);
+        }
+      }
+    }
+    page['/Annots'] = _ascii('[${refs.map((ref) => '$ref 0 R').join(' ')}]');
+    final entries = page.entries.map((e) => '${e.key} ${String.fromCharCodes(e.value)}').join(' ');
+    objects[number] = _ascii('$number 0 obj\n<<$entries>>\nendobj');
   }
 
   final Map<int, Uint8List> objects;

@@ -8,6 +8,7 @@
 #include <flutter/plugin_registrar.h>
 
 #include <memory>
+#include <optional>
 
 #include "speech.h"
 #include "vello_texture.h"
@@ -26,6 +27,8 @@ class FlutterWindow : public Win32Window {
 
  private:
   void RegisterCursorChannel();
+  void RegisterWindowChannel();
+  void ReportMaximized();
   void ClearCustomCursor();
   bool ApplyImageCursor(const flutter::EncodableMap& args);
   static LRESULT CALLBACK FlutterViewCursorProc(HWND hwnd, UINT message,
@@ -39,6 +42,11 @@ class FlutterWindow : public Win32Window {
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       cursor_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      window_channel_;
+  HICON window_icon_ = nullptr;
+  bool integrated_ = false;
+  std::optional<bool> maximized_;
   std::unique_ptr<VelloTextureChannel> vello_texture_channel_;
   std::unique_ptr<Speech> speech_;
   HCURSOR custom_cursor_ = nullptr;

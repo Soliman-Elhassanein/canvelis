@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/material.dart' show Brightness, Colors, Theme;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -10,14 +12,26 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
+import '../canvas/render/text_marks.dart' show referencedAssetIds;
+import '../canvas/render/typed_page_layout.dart';
 import '../embeds/floating_layer.dart';
 import '../embeds/text_typing.dart';
 import '../src/rust/api.dart' show PageFrameOut, Tool;
-import '../theme/brand.dart' show darkTextColor, lightTextColor;
+import '../theme/brand.dart' show BrandTokens, darkTextColor, lightTextColor;
 import 'canvas_host.dart';
 
 class CanvasTexts {
-  CanvasTexts(this._host, {required this.activateSelect, required this.onSignal, required this.onTouchpad});
+  CanvasTexts(
+    this._host, {
+    required this.activateSelect,
+    required this.onSignal,
+    required this.onTouchpad,
+    required this.isPageMode,
+    required this.pagePaperMm,
+    required this.isWide,
+    required this.imageInfo,
+    required this.imageOf,
+  });
 
   static const _pressLift = 16.0;
   static const _widthDrag = 30.0;
@@ -28,15 +42,23 @@ class CanvasTexts {
   final VoidCallback activateSelect;
   final void Function(PointerSignalEvent event) onSignal;
   final void Function(PointerEvent event) onTouchpad;
+  final bool Function() isPageMode;
+  final (double, double)? Function() pagePaperMm;
+  final bool Function(int id) isWide;
+  final PageImageInfo Function(int assetId) imageInfo;
+  final ui.Image? Function(int assetId, double side) imageOf;
 
   TypedText? _typed;
-  ({int pointer, Offset at, int? on})? _press;
+  ({int pointer, Offset at, int? on, bool page})? _press;
   (TextEditingValue, Size)? _followed;
   Rect _area = Rect.zero;
 
-  int? get floatingId => _floating ? _typed?.id : null;
+  int? get activePageId => _typed?.isPage == true ? _typed?.id : null;
+  int? get floatingId => _floating && !typingPage ? _typed?.id : null;
+  TypedText? get typingPageWindow => (_floating || (_typed?.id != null && isWide(_typed!.id!))) && typingPage ? _typed : null;
   bool _floating = false;
   bool get typing => _typed != null;
+  bool get typingPage => _typed?.isPage ?? false;
   bool get chosen => !_host.controller.handSelected && _host.controller.tool.bridge == Tool.text;
   bool get _drawing => !_host.controller.handSelected &&
       _host.controller.tool != CanvasTool.select && _host.controller.tool != CanvasTool.text;
@@ -46,14 +68,23 @@ class CanvasTexts {
   void undo() => _typed!.undo.undo();
   void redo() => _typed!.undo.redo();
 
+  (int id, bool page)? _itemAt(Offset at) {
+    final hit = _host.feed.lastFrame?.pinned
+        .where((embed) => (embed.text || embed.page) && embed.pictureRect.contains(at))
+        .lastOrNull;
+    return hit == null ? null : (hit.id, hit.page);
+  }
+
   int? _textAt(Offset at) => _host.feed.lastFrame?.pinned
       .where((embed) => embed.text && embed.pictureRect.contains(at)).lastOrNull?.id;
 
   bool pressTaken(PointerDownEvent event) {
     if (!typing || event.buttons & kPrimaryButton == 0) return false;
-    final next = chosen ? _textAt(event.localPosition) : null;
+    final stylus = event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus;
+    final next = chosen ? _itemAt(event.localPosition) : null;
     finish();
     _host.frames.changed(FrameReason.text);
+    if (stylus && _drawing) return typing;
     return typing || _drawing || chosen && next == null;
   }
 
@@ -61,14 +92,40 @@ class CanvasTexts {
 
   void down(PointerSample sample) {
     final at = Offset(sample.x, sample.y);
-    final on = _textAt(at);
-    if (on == null && !_place(at)) return;
-    _press = (pointer: sample.pointer, at: at, on: on);
-    if (on != null) return;
+    final hit = _itemAt(at);
+    if (hit != null) {
+      _press = (pointer: sample.pointer, at: at, on: hit.$1, page: hit.$2);
+      return;
+    }
+    if (isPageMode()) {
+      final paper = pagePaperMm();
+      final width = paper != null
+          ? paper.$1 * typedPagePxPerMm + 2 * typedPageTrayInset
+          : math.min(typedPageDefaultWidth, math.max(240.0, _area.width - 28));
+      final height = paper != null
+          ? paper.$2 * typedPagePxPerMm + 2 * typedPageTrayInset
+          : typedPageMinHeight;
+      final id = _host.controller.addTypedPage(
+        '',
+        '',
+        const [],
+        paperWidthMm: paper?.$1,
+        paperHeightMm: paper?.$2,
+        x: at.dx,
+        y: at.dy,
+        width: width,
+        height: height,
+      );
+      if (id == null) return;
+      _press = (pointer: sample.pointer, at: at, on: id, page: true);
+      return;
+    }
+    if (!_place(at)) return;
+    _press = (pointer: sample.pointer, at: at, on: null, page: false);
     _open(_newBox(at, ''));
   }
 
-  void _full() => _host.toasts.show('This text box is full. Go on in a new one.');
+  void _full() => _host.toasts.show(typingPage ? 'This page is full. Go on in a new one.' : 'This text box is full. Go on in a new one.');
 
   void drop(Offset at, String value) {
     final id = _textAt(at);
@@ -157,7 +214,11 @@ class CanvasTexts {
     _press = null;
     if (press == null) return;
     if (press.on case final on?) {
-      edit(on, at: press.at);
+      if (press.page) {
+        editPage(on, at: press.at);
+      } else {
+        edit(on, at: press.at);
+      }
     } else {
       _typed?.focus.requestFocus();
     }
@@ -180,7 +241,7 @@ class CanvasTexts {
         background: content.background == null ? paper : Color(content.background!));
   }
 
-  void edit(int id, {Offset? at, Offset? local, Color? paper}) {
+  void edit(int id, {TextSelection? selection, Offset? at, Offset? local, Color? paper}) {
     finish();
     final typed = typing ? null : _boxOf(id, paper: paper);
     if (typed == null) return;
@@ -194,6 +255,7 @@ class CanvasTexts {
       layout.dispose();
       if (place != null) typed.typing.selection = TextSelection.collapsed(offset: place);
     }
+    if (selection != null) typed.typing.selection = selection;
     _host.controller.clearSelection();
     _open(typed);
     _host.pictures?.texts.typed = id;
@@ -221,21 +283,231 @@ class CanvasTexts {
     });
   }
 
+  void editPage(int id, {Offset? at, Offset? local, bool wide = false, TextSelection? selection}) {
+    finish();
+    final content = _host.engine.typedPage(id);
+    final frame = _host.feed.lastFrame;
+    if (content == null || frame == null) return;
+    final isFloating = frame.floatingEmbeds.any((embed) => embed.id == id);
+    final embedWidth = frame.floatingEmbeds.where((embed) => embed.id == id).firstOrNull?.pageWidth ??
+        frame.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
+    if (embedWidth == null) return;
+    final wideWidth = math.min(math.max(160.0, _area.width - 56), math.max(200.0, (_area.width * 0.75).floorToDouble()));
+    final width = wide ? wideWidth : embedWidth;
+    final context = _host.context();
+    final t = BrandTokens.of(context);
+    final paper = Theme.of(context).brightness == Brightness.dark ? t.desk : Colors.white;
+    final typed = TypedText(
+      id: id,
+      isPage: true,
+      images: content.images,
+      paperWidthMm: content.paperWidthMm,
+      paperHeightMm: content.paperHeightMm,
+      minHeight: typedPageMinHeight,
+      storedWidth: wide ? embedWidth : null,
+      imageInfo: imageInfo,
+      text: content.text,
+      color: t.ink.toARGB32(),
+      background: paper,
+      size: typedPageSize,
+      wrap: 0,
+      width: width,
+    );
+    if (selection != null && selection.isValid && selection.end <= content.text.length) {
+      typed.typing.selection = selection;
+    } else {
+      final shown = frame.pinned.where((embed) => embed.id == id).firstOrNull;
+      final point = wide ? local : (at == null || shown == null ? local : (at - shown.pictureRect.topLeft) / shown.pageZoom);
+      if (point != null) {
+        final layout = TypedPageLayout.fromPage(
+          content,
+          width,
+          ink: t.ink,
+          paper: paper,
+          sheetColor: Theme.of(context).brightness == Brightness.dark ? t.surface : (content.paperWidthMm != null ? t.sheetPlain : paper),
+          lineColor: t.line,
+          subtleInk: t.graphite,
+          imageInfo: imageInfo,
+        );
+        final place = layout.sourceAt(point);
+        layout.dispose();
+        if (place != null) typed.typing.selection = TextSelection.collapsed(offset: place);
+      }
+    }
+    _floating = isFloating;
+    _host.controller.clearSelection();
+    _open(typed);
+    if (!isFloating && !wide) _host.pictures?.texts.typed = id;
+    _typed!.focus.requestFocus();
+  }
+
+  void reopenIfTyping(int id, {required bool wide}) {
+    final typed = _typed;
+    if (typed == null || !typed.isPage || typed.id != id) return;
+    final selection = typed.typing.selection;
+    editPage(id, wide: wide, selection: selection);
+  }
+
+  void convertToPage(int id) {
+    finish();
+    final content = _host.engine.textEmbed(id);
+    final frame = _host.feed.lastFrame;
+    if (content == null || frame == null) return;
+    final currentWidth = frame.floatingEmbeds.where((embed) => embed.id == id).firstOrNull?.pageWidth ??
+        frame.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
+    if (currentWidth == null) return;
+    final width = math.max(currentWidth, math.min(embedWindowMin.width, math.max(240.0, _area.width - 28)));
+    final context = _host.context();
+    final t = BrandTokens.of(context);
+    final paper = Theme.of(context).brightness == Brightness.dark ? t.desk : Colors.white;
+    final layout = TextBoxLayout(
+      content.text,
+      color: t.ink,
+      size: typedPageSize,
+      width: width,
+      background: paper,
+      padding: typedPagePadding,
+      minHeight: typedPageMinHeight,
+    );
+    final height = layout.box.height;
+    layout.dispose();
+    if (_host.controller.convertTextToPage(id, width: width, height: height) != true) {
+      _host.toasts.show("Canvelis couldn't convert this text box.");
+      return;
+    }
+    _host.frames.changed(FrameReason.text);
+  }
+
+  void insertImageRefs(int id, List<(String name, int assetId)> inserted) {
+    if (inserted.isEmpty) return;
+    final snippet = [
+      for (final (name, assetId) in inserted)
+        '![${name.replaceAll(RegExp(r'[\[\]\r\n]'), '')}](asset:$assetId)',
+    ].join('\n');
+    final typed = _typed;
+    if (typed != null && typed.isPage && typed.id == id) {
+      final old = typed.typing.value;
+      final at = old.selection.isValid ? old.selection.start : old.text.length;
+      final end = old.selection.isValid ? old.selection.end : old.text.length;
+      final before = old.text.substring(0, at);
+      final after = old.text.substring(end);
+      final lead = before.isEmpty || before.endsWith('\n') ? '' : '\n';
+      final trail = after.isEmpty || after.startsWith('\n') ? '\n' : '\n';
+      final replacement = '$lead$snippet$trail';
+      if (before.length + replacement.length + after.length > mostTypedLetters) {
+        _full();
+        return;
+      }
+      typed.typing.value = TextEditingValue(
+        text: '$before$replacement$after',
+        selection: TextSelection.collapsed(offset: before.length + replacement.length),
+      );
+      typed.typing.clearLineCache();
+      _host.frames.changed(FrameReason.text);
+      return;
+    }
+    final content = _host.engine.typedPage(id);
+    final frame = _host.feed.lastFrame;
+    if (content == null || frame == null) return;
+    final width = frame.floatingEmbeds.where((embed) => embed.id == id).firstOrNull?.pageWidth ??
+        frame.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
+    if (width == null) return;
+    final lead = content.text.isEmpty || content.text.endsWith('\n') ? '' : '\n';
+    final nextText = '${content.text}$lead$snippet\n';
+    if (nextText.length > mostTypedLetters) {
+      _full();
+      return;
+    }
+    final context = _host.context();
+    final t = BrandTokens.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final paginated = content.paperWidthMm != null && content.paperHeightMm != null;
+    final layout = TypedPageLayout()
+      ..update(
+        nextText,
+        width: width,
+        ink: t.ink,
+        paper: paginated ? t.desk : (dark ? t.desk : Colors.white),
+        sheetColor: dark ? t.surface : (paginated ? t.sheetPlain : Colors.white),
+        lineColor: t.line,
+        subtleInk: t.graphite,
+        paperWidthMm: content.paperWidthMm,
+        paperHeightMm: content.paperHeightMm,
+        imageInfo: imageInfo,
+      );
+    final height = layout.box.height;
+    layout.dispose();
+    _host.controller.changeTypedPage(id, nextText, referencedAssetIds(nextText), width: width, height: height);
+    _host.frames.changed(FrameReason.text);
+  }
+
+  int? addImportedPage({required String name, required String text, required List<int> images}) {
+    finish();
+    final room = _area.isEmpty ? 720.0 : _area.width;
+    final width = math.min(typedPageDefaultWidth, math.max(240.0, room - 28));
+    final context = _host.context();
+    final t = BrandTokens.of(context);
+    final paper = Theme.of(context).brightness == Brightness.dark ? t.desk : Colors.white;
+    final layout = TypedPageLayout()
+      ..update(
+        text,
+        width: width,
+        ink: t.ink,
+        paper: paper,
+        sheetColor: paper,
+        lineColor: t.line,
+        subtleInk: t.graphite,
+        minHeight: typedPageMinHeight,
+        imageInfo: imageInfo,
+      );
+    final height = layout.box.height;
+    layout.dispose();
+    final x = _area.isEmpty ? 24.0 : _area.left + math.max(12.0, (_area.width - width) / 2);
+    final y = _area.isEmpty ? 80.0 : _area.top + 16.0;
+    final id = _host.controller.addTypedPage(name, text, images, x: x, y: y, width: width, height: height);
+    if (id == null) {
+      final full = _host.engine.embedsLeft() == 0;
+      _host.toasts.show(full ? 'This canvas already has 200 embeds.' : "Canvelis couldn't add this page.");
+      return null;
+    }
+    _host.frames.changed(FrameReason.text);
+    return id;
+  }
+
   void keep() {
     final typed = _typed;
     if (typed == null) return;
     final Size(:width, :height) = typed.box;
+    if (typed.isPage) {
+      if (typed.id case final id?) {
+        _host.controller.keepTypedPage(id, typed.typing.text, typed.referencedImages, width: width, height: height);
+      }
+      return;
+    }
     _host.controller.keepTyped(typed.id, typed.content, width: width, height: height);
   }
 
   ({int? id})? _store(TypedText typed) {
     final controller = _host.controller;
     final id = typed.id;
-    if (typed.empty) return id == null || controller.deleteImage(id) ? (id: null) : null;
     final Size(:width, :height) = typed.box;
+    if (typed.isPage) {
+      if (id == null) return null;
+      return controller.changeTypedPage(id, typed.typing.text, typed.referencedImages, width: width, height: height) == null
+          ? null
+          : (id: id);
+    }
+    if (typed.empty) return id == null || controller.deleteImage(id) ? (id: null) : null;
     if (id != null) return controller.changeText(id, typed.content, width: width, height: height) == null ? null : (id: id);
     final added = controller.addText(typed.content, width: width, height: height);
     return added == null ? null : (id: added);
+  }
+
+  bool finishForWindow(int id) {
+    if (_typed?.id != id) return true;
+    finish();
+    _host.frames.changed(FrameReason.text);
+    return !typing;
   }
 
   int? finish() {
@@ -245,7 +517,8 @@ class CanvasTexts {
     keep();
     final stored = _store(typed);
     if (stored == null) {
-      _host.toasts.show("Canvelis couldn't ${typed.id == null ? 'add' : 'change'} this text box.");
+      final noun = typed.isPage ? 'page' : 'text box';
+      _host.toasts.show("Canvelis couldn't ${typed.id == null ? 'add' : 'change'} this $noun.");
       return null;
     }
     final focused = typed.focus.hasFocus;
@@ -258,7 +531,8 @@ class CanvasTexts {
   }
 
   void _done() {
-    final stays = _floating || _drawing;
+    final isPage = typingPage;
+    final stays = _floating || _drawing || isPage;
     final id = finish();
     if (typing) return;
     if (stays) {
@@ -269,6 +543,10 @@ class CanvasTexts {
     if (id != null) _host.controller.selectImages([id]);
     _host.frames.changed(FrameReason.text);
   }
+
+  void finishDone() => _done();
+
+  void showFull() => _full();
 
   void _follow(Size viewport) {
     final typed = _typed!;
@@ -294,8 +572,8 @@ class CanvasTexts {
   Widget? field(Size viewport, Rect area) {
     _area = area;
     final typed = _typed;
-    if (typed == null || _floating) return null;
-    final place = _host.engine.textPlace(typed.id);
+    if (typed == null || _floating || (typed.isPage && typed.id != null && isWide(typed.id!))) return null;
+    final place = typed.isPage ? _host.engine.typedPagePlace(typed.id!) : _host.engine.textPlace(typed.id);
     if (place == null) return null;
     _follow(viewport);
     final (x, y, scale) = place;
@@ -320,6 +598,7 @@ class CanvasTexts {
     scale: scale,
     onDone: _done,
     onFull: _full,
+    imageOf: typed.isPage ? imageOf : null,
   );
 
   void dispose() => _typed?.dispose();

@@ -42,7 +42,7 @@ class CanvasMinimap {
 
   void _begin() {
     _host.settle();
-    if (!_host.settings.compact) _host.closePopovers();
+    if (!_host.compact) _host.closePopovers();
     _host.controller.beginMinimap(_aspect);
   }
 
@@ -58,7 +58,7 @@ class CanvasMinimap {
 
   MinimapSnapshot? take(Size viewport) {
     _aspect = CanvasMinimapOverlay.aspectForViewport(viewport.width, viewport.height, expanded: _expanded);
-    if (!_host.settings.compact && !_host.settings.minimapVisible) return null;
+    if (!_host.compact && !_host.settings.minimapVisible) return null;
     return _snapshots.takeUpdate(
       (_host.controller.navigationRevision, _aspect, viewport.width, viewport.height),
       (knownInkRev) => _host.engine.minimapUpdate(_aspect, knownInkRev),
@@ -94,7 +94,7 @@ class CanvasMinimap {
     onJumpNormalized: _jump,
     onEndNavigation: _end,
     onExpand: () {
-      if (!_host.settings.compact) _host.closePopovers();
+      if (!_host.compact) _host.closePopovers();
       _expanded = true;
       _host.frames.changed(FrameReason.tools);
     },

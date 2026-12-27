@@ -9,11 +9,13 @@ import 'package:canvelis/canvas/adapters/windows_web_page.dart';
 import 'package:canvelis/canvas/app/canvas_controller.dart';
 import 'package:canvelis/canvas/app/web_address.dart';
 import 'package:canvelis/embeds/embed_bar.dart';
+import 'package:canvelis/embeds/embed_pill.dart';
 import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/web_tab.dart';
 import 'package:canvelis/embeds/web_window.dart';
 import 'package:canvelis/embeds/web_windows.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
+import 'package:canvelis/screens/canvas_shortcuts.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -27,6 +29,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_windows/webview_windows.dart';
 
 import '../../support/frames.dart';
+import '../../support/pills.dart';
 import '../../support/pump.dart';
 
 class _Page extends WebPage {
@@ -285,7 +288,58 @@ void main() {
       saved = [];
       tab = WebTab(address: 'https://a.example/', start: (address) => page = _Page(address), sites: sites, onSettled: saved.add);
       addTearDown(tab.dispose);
-      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example'))));
+      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Material(child: Column(children: [
+        PillTools(extra: false, child: WebBar(tab: tab, title: _title('a.example'))),
+        PillTools(extra: true, child: WebBar(tab: tab, title: _title('a.example'))),
+        Expanded(child: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example'))),
+      ]))));
+    }
+
+    for (final microphone in [false, true]) {
+      testWidgets('pinned website ${microphone ? 'microphone' : 'blocking'} menu follows bar zoom', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await show(tester);
+        if (microphone) {
+          sites.allowed.add('https://a.example');
+          tab.open();
+        } else {
+          webBlocking.toggle(1);
+          addTearDown(() {
+            if (webBlocking.allows('a.example')) webBlocking.toggleHost('a.example');
+            webBlocking.toggle(1);
+          });
+        }
+        final button = microphone ? find.byIcon(Icons.mic_none) : find.byTooltip('Website blocking');
+        final label = microphone ? 'Stop allowing the microphone' : 'Turn off blocking for a.example';
+        late double normalWidth;
+        for (final (zoom, width) in [(1.0, 1280.0), (.5, 820.0), (.25, 375.0)]) {
+          tester.view.physicalSize = Size(width, 700);
+          final bar = Rect.fromLTWH(50, 140, 300, 48);
+          await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Scaffold(
+            body: Stack(children: [
+              Positioned.fromRect(rect: bar, child: PillTools(extra: true, child: WebBar(tab: tab, title: _title('a.example'), start: ([address]) {}))),
+            ]),
+          )));
+          await tester.pumpAndSettle();
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+          final item = find.byType(MenuItemButton);
+          expect(find.text(label), findsOneWidget);
+          if (zoom == 1) normalWidth = tester.getRect(item).width;
+          expect(tester.getRect(item).width, closeTo(normalWidth, .01));
+          expect(tester.getRect(item).height / tester.getSize(item).height, closeTo(1, .001));
+          final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+          await mouse.addPointer(location: Offset.zero);
+          await mouse.moveTo(tester.getCenter(item));
+          await tester.pumpAndSettle();
+          await mouse.removePointer();
+          await tester.sendKeyEvent(zoom == .25 ? LogicalKeyboardKey.enter : LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(item, findsNothing);
+          expect(microphone ? sites.allowed.isEmpty : webBlocking.allows('a.example'), zoom == .25);
+        }
+      }, skip: !microphone && !includesBlocking);
     }
 
     testWidgets('the shield gives the address its room back when all switches are off', (tester) async {
@@ -302,7 +356,7 @@ void main() {
           webBlocking.toggle(1);
           await tester.pump();
           expect(find.byTooltip('Website blocking'), includesBlocking ? findsOneWidget : findsNothing);
-          if (includesBlocking && width == 410) expect(tester.getSize(address).width, lessThan(room));
+          if (includesBlocking && width == 410) expect(tester.getSize(address).width, room);
           webBlocking.toggle(1);
           await tester.pump();
           expect(find.byTooltip('Website blocking'), findsNothing);
@@ -335,23 +389,27 @@ void main() {
       }
     }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android, TargetPlatform.windows, TargetPlatform.macOS, TargetPlatform.iOS}), skip: !includesBlocking);
 
-    testWidgets('the address shrinks to a button first, then Back and Forward go, and the name stays', (tester) async {
+    testWidgets('the address button, Back, Forward and title stay visible at every width', (tester) async {
       await show(tester);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      for (final (width, address, steps) in [(820.0, true, true), (560.0, true, true), (375.0, false, true), (300.0, false, false)]) {
+      for (final width in [820.0, 560.0, 375.0, 300.0]) {
         tester.view.physicalSize = Size(width, 600);
-        await tester.pump();
-        await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Material(child: Column(children: [
-          WebBar(tab: tab, title: _title('A very long name that has to end in dots before it reaches the buttons of the bar')),
-        ]))));
-        expect(tester.getSize(find.byType(EmbedTitle)).width, greaterThan(100), reason: '$width');
-        expect(tester.getSize(find.byKey(const ValueKey('web-address'))).width, address ? greaterThan(100) : 48, reason: '$width');
-        expect(find.byTooltip('Back'), steps ? findsOneWidget : findsNothing, reason: '$width');
+        await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Material(child: EmbedPill(
+          id: 1, title: _title('A very long name that has to end in dots before it reaches the buttons of the bar'),
+          rect: Rect.fromLTWH(10, 100, width - 20, 400), area: Rect.fromLTWH(0, 0, width, 600),
+          open: true, toggle: () {}, drag: (child) => child, pin: (pinned: false, press: () {}),
+          actions: (_) => [], pen: (_) {}, kind: core.EmbedKind.web, tools: WebBar(tab: tab, title: _title('Site')),
+        ))));
+        await settlePill(tester);
+        expect(tester.getSize(find.byType(EmbedTitle)).width, greaterThan(88), reason: '$width');
+        expect(find.byKey(const ValueKey('web-address')), findsOneWidget);
+        expect(find.byTooltip('Back'), findsOneWidget, reason: '$width');
+        expect(find.byTooltip('Forward'), findsOneWidget, reason: '$width');
       }
       await tester.tap(find.byKey(const ValueKey('web-address')));
       await tester.pump();
-      expect(find.byType(EmbedTitle), findsNothing, reason: 'the address needs the room while it is typed');
+      expect(find.byType(EmbedTitle), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
@@ -433,17 +491,29 @@ void main() {
     tab.open();
     var image = true;
     var pastes = 0;
+    var areas = 0;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('canvelis/clipboard'),
         (_) async => [image ? 'image/png' : 'text/plain']);
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,
         (call) async => call.method == 'Clipboard.getData' && !image ? {'text': 'words'} : null);
     await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Actions(
       actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => pastes++)},
-      child: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example')),
+      child: CanvasShortcuts(
+        bindings: const {},
+        areaKeys: const [SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true)],
+        onAreaKey: () => areas++,
+        child: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example')),
+      ),
     )));
     tab.focus.requestFocus();
     await tester.pump();
     expect(tab.focus.hasPrimaryFocus, isTrue);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(areas, 1);
     for (final png in [true, false]) {
       image = png;
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -465,9 +535,10 @@ void main() {
     addTearDown(tab.dispose);
     tab.open();
     Future<void> show(double zoom) => tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Builder(builder: (context) => Stack(children: [
+      Positioned(left: 260, top: 338, width: 220, height: 48, child: Material(child: PillTools(extra: false, child: WebBar(tab: tab, title: _title('Site'))))),
       Positioned.fromRect(
-        rect: const Offset(20, 30) & const Size(300, 240.5) * zoom,
-        child: scaledWindow(context, shown: const Size(300, 240.5) * zoom, width: 300, pixelRatio: 2, pdf: false,
+        rect: const Offset(20, 30) & const Size(300, 191.5) * zoom,
+        child: scaledWindow(context, shown: const Size(300, 191.5) * zoom, width: 300, pixelRatio: 2, pdf: false,
             child: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example'), zoom: zoom)),
       ),
     ]))));
@@ -479,7 +550,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 10));
       }
       expect(helper.told('size').last, {'width': 300, 'height': 192, 'scale': closeTo(2 * zoom, 1e-9)});
-      final at = const Offset(20, 30) + const Offset(120, 49 + 60) * zoom;
+      final at = const Offset(20, 30) + const Offset(120, 60) * zoom;
       final mouse = TestPointer(3, PointerDeviceKind.mouse);
       await tester.sendEventToBinding(mouse.hover(at));
       expect(helper.told('move').last, containsPair('x', 120));
@@ -495,7 +566,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('web-address')));
     await tester.pump();
     final field = tester.getRect(find.byType(EditableText));
-    expect(tester.getRect(find.byType(EmbedBar)).contains(field.center), isTrue, reason: 'the caret and the keyboard follow the bar');
+    expect(tester.getRect(find.byType(WebBar)).contains(field.center), isTrue, reason: 'the caret and the keyboard follow the bar');
     await tester.pumpWidget(const SizedBox());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
@@ -566,11 +637,11 @@ void main() {
           home: const CanvasScreen(inkLayer: false, settings: DeviceSettings())));
       await tester.pump();
       final page = tester.getSize(find.byType(WebWindow));
-      expect(page, const Size(560, 420.5));
+      expect(page, const Size(560, 371.5));
+      await openPill(tester, id);
       final corner = find.byKey(const ValueKey('floating-scale'));
-      final grip = find.byKey(ValueKey('floating-grip-$id'));
       final before = tester.getRect(find.byType(WebWindow));
-      final (cornerSize, gripSize) = (tester.getRect(corner).size, tester.getRect(grip).size);
+      final cornerSize = tester.getRect(corner).size;
       final hold = await tester.startGesture(tester.getCenter(corner), kind: PointerDeviceKind.mouse);
       for (var step = 1; step <= 7; step++) {
         final from = tester.getCenter(corner);
@@ -578,7 +649,7 @@ void main() {
         await tester.pump();
         expect(tester.getCenter(corner) - from, within(distance: .01, from: Offset(before.width, -before.height) / 20));
         expect(tester.getSize(find.byType(WebWindow)), page);
-        expect(tester.getRect(find.byType(EmbedBar)).height, closeTo(49 * uiScale * (1 - step / 20), .01));
+        expect(tester.getRect(faceOf(id)).height, closeTo(38 * uiScale, .01));
       }
       await hold.up();
       await tester.pump();
@@ -588,7 +659,7 @@ void main() {
       expect(tester.getSize(find.byType(WebWindow)), page);
       expect(tester.widget<WebWindow>(find.byType(WebWindow)).zoom, closeTo(.65, 1e-4), reason: 'the page is told the scale it is drawn at');
       expect(tester.getRect(corner).size, within(distance: .01, from: cornerSize));
-      expect(tester.getRect(grip).size, within(distance: .01, from: gripSize));
+      expect(gripOf(id), findsOneWidget);
       core.undo();
       coreChanged(tester);
       await tester.pump();
@@ -613,14 +684,10 @@ void main() {
     await tester.pump();
     expect(find.text('Open a.example'), findsOneWidget);
     expect(find.byType(DepthGauge), findsNothing);
-    final grip = find.byKey(ValueKey('floating-grip-$id'));
-    await tester.tap(grip);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(grip);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byTooltip('Clone (Ctrl+D)'), findsOneWidget);
-    await tester.tap(find.byTooltip('Pin to canvas'));
-    await tester.pump();
+    await openSettings(tester, id);
+    expect(find.text('Clone'), findsOneWidget);
+    await tester.tap(find.text('Pin to canvas'));
+    await settlePill(tester);
     expect(find.text('Open a.example first, then pin it.'), findsOneWidget);
     expect(core.listEmbeds().single.floating, isTrue);
     await tester.pumpWidget(const SizedBox());
@@ -641,7 +708,10 @@ void main() {
       });
       await tester.pumpWidget(MaterialApp(
         theme: CanvelisTheme.light(),
-        home: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example')),
+        home: Material(child: Column(children: [
+          PillTools(extra: false, child: WebBar(tab: tab, title: _title('a.example'))),
+          Expanded(child: WebWindow(tab: tab, accepts: (_) => true, title: _title('a.example'))),
+        ])),
       ));
     }
 

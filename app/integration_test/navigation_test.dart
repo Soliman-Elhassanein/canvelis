@@ -106,14 +106,19 @@ void main() {
     await settle(tester);
     expect(core.canViewBack(), isFalse);
 
-    await tester.tap(find.byTooltip('Add bookmark'));
+    await tester.tap(find.byKey(const ValueKey('header-bookmarks')));
+    await pumpUntilFound(tester, find.byTooltip('Bookmark this view'));
+    await tester.tap(find.byTooltip('Bookmark this view'));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Rename Bookmark 1'));
+    await tester.tapAt(tester.getCenter(find.byType(CanvasScreen)));
     await pumpUntilFound(tester, find.byKey(const ValueKey('bookmark-name-field')));
     await tester.enterText(find.byKey(const ValueKey('bookmark-name-field')), 'Lecture 1');
     await tester.tap(find.byKey(const ValueKey('bookmark-save-button')));
-    await pumpUntilFound(tester, find.text('Lecture 1'));
-    await tester.tap(find.byTooltip('Close'));
     await pumpUntilGone(tester, find.byKey(const ValueKey('bookmark-name-field')));
 
+    await tester.tap(find.byTooltip('Close'));
+    await settle(tester);
     await tester.tap(find.byKey(const ValueKey('minimap-expand')));
     await pumpUntilFound(tester, find.byKey(const ValueKey('minimap-expanded-card')));
     expect(find.text('Lecture 1'), findsOneWidget);
@@ -166,13 +171,9 @@ void main() {
     await pumpUntilGone(tester, find.byKey(const ValueKey('inspector')));
 
     expect(find.text('View locked'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
-    await pumpUntilFound(tester, find.text('Zoom in'));
-    expect(tester.widget<PopupMenuItem<GaugeAction>>(
-      find.widgetWithText(PopupMenuItem<GaugeAction>, 'Zoom in'),
-    ).enabled, isFalse);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await settle(tester);
+    expect(tester.widgetList<IconButton>(find.descendant(
+      of: find.byType(DepthGauge), matching: find.byType(IconButton),
+    )).singleWhere((button) => button.tooltip == 'Zoom in').onPressed, isNull);
     await tester.tap(find.text('Unlock'));
     await pumpUntilGone(tester, find.byKey(const ValueKey('view-lock-pill')));
 

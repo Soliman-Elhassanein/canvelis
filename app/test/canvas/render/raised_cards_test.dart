@@ -18,7 +18,7 @@ import '../../support/text_boxes.dart' show loadTextFonts;
 class _Photos extends EmbedImages {
   _Photos() : super((_) => null);
   @override
-  void paint(ui.Canvas canvas, ui.Rect rect, int id, {required bool damaged, required double pixelRatio}) {
+  void paint(ui.Canvas canvas, ui.Rect rect, int id, {required bool damaged, double? pageWidth, required double pixelRatio}) {
     canvas.drawRect(rect, ui.Paint()..color = ui.Color(id == 1 ? 0x80000000 : 0xff903010));
   }
 }
@@ -176,13 +176,13 @@ void main() {
                   1,
                   [1, 1, 120, 120],
                   tiles,
-                  images: [card(from: from, alpha: false)],
+                  images: [card(from: from, alpha: false, left: 6, top: 6, side: 44)],
                   paper: paper,
                 ),
               ])
             : infinite(
                 tiles,
-                images: [card(from: from, alpha: false)],
+                images: [card(from: from, alpha: false, left: 6, top: 6, side: 44)],
                 paper: paper,
               );
         final expected = await shot(scene(later, null));
@@ -214,7 +214,7 @@ void main() {
             paper: paper,
           ),
         );
-        final inner = card(text: id).card(size).deflate(1);
+        final inner = card(text: id).card.deflate(1);
         for (var y = 9; y < 47; y++) {
           for (var x = 9; x < 47; x++) {
             if (!words && !inner.contains(ui.Offset(x + 0.5, y + 0.5))) continue;

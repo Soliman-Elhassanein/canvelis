@@ -23,6 +23,7 @@ import 'previews.dart';
 import 'screens/canvas_toast.dart';
 import 'screens/canvases.dart';
 import 'screens/first_run.dart';
+import 'screens/desktop_window.dart';
 import 'screens/new_canvas_screen.dart';
 import 'settings.dart';
 import 'src/rust/api.dart' as core;
@@ -219,6 +220,13 @@ class _CanvelisAppState extends State<CanvelisApp> {
 
   Rect? _zoomOrigin;
 
+  LibrarySearch? _index;
+
+  void _watchLibrary(String? folder) {
+    _index?.dispose();
+    _index = folder == null || folder.isEmpty ? null : (LibrarySearch(folder)..start());
+  }
+
   AppLifecycleListener? _exitListener;
   bool _confirmingExit = false;
   Future<void> Function()? _activeCanvasFlush;
@@ -230,7 +238,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (folder != null && folder.isNotEmpty) {
       _rootMissing = !_isFolderReadable(folder);
     }
-    _exitListener = AppLifecycleListener(onExitRequested: _handleExitRequest);
+    _watchLibrary(folder);
+    _exitListener = AppLifecycleListener(onResume: () => _index?.refresh(), onExitRequested: _handleExitRequest);
     final updates = widget.updates;
     if (updates != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => updates.onFirstFrame());
@@ -248,7 +257,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       if (mounted && navContext != null) {
         _confirmingExit = true;
         try {
-          final confirmed = await showDialog<bool>(
+          final choice = showDialog<bool>(
             context: navContext,
             builder: (context) => AlertDialog(
               key: const ValueKey('exit-confirm-dialog'),
@@ -272,7 +281,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
               ],
             ),
           );
-          if (confirmed != true) return ui.AppExitResponse.cancel;
+          if (await _exitChoice(choice) != true) return ui.AppExitResponse.cancel;
           return await _finishExit();
         } finally {
           _confirmingExit = false;
@@ -282,7 +291,41 @@ class _CanvelisAppState extends State<CanvelisApp> {
     return _finishExit();
   }
 
+  Future<bool?> _exitChoice(Future<bool?> choice) async {
+    if (kIsWeb || !Platform.isLinux || _activeSession == null) return choice;
+    final binding = WidgetsBinding.instance;
+    final stalled = Completer<bool>();
+    final timer = Timer(const Duration(seconds: 3), () {
+      logFailure('No frame rendered for the close dialog. Saving the canvas and exiting.');
+      stalled.complete(true);
+    });
+    int? dialogFrame;
+    binding.addPostFrameCallback((_) {
+      dialogFrame = binding.platformDispatcher.frameData.frameNumber;
+    });
+    void rendered(List<ui.FrameTiming> frames) {
+      final first = dialogFrame;
+      if (first != null && frames.any((frame) => frame.frameNumber >= first)) timer.cancel();
+    }
+    binding.addTimingsCallback(rendered);
+    try {
+      return await Future.any([choice, stalled.future]);
+    } finally {
+      timer.cancel();
+      binding.removeTimingsCallback(rendered);
+    }
+  }
+
   Future<ui.AppExitResponse> _finishExit() async {
+    try {
+      await _saveBeforeExit().timeout(const Duration(seconds: 8));
+    } catch (error, stack) {
+      logFailure('Finishing a confirmed exit failed', error, stack);
+    }
+    return ui.AppExitResponse.exit;
+  }
+
+  Future<void> _saveBeforeExit() async {
     await _activeCanvasFlush?.call();
     if (!kIsWeb && Platform.isLinux) {
       await widget.settingsStore.pendingSaves.timeout(const Duration(seconds: 1), onTimeout: () {
@@ -291,12 +334,12 @@ class _CanvelisAppState extends State<CanvelisApp> {
       await failuresWritten();
     }
     await widget.updates?.onExit();
-    return ui.AppExitResponse.exit;
   }
 
   @override
   void dispose() {
     _toasts.dispose();
+    _index?.dispose();
     _exitListener?.dispose();
     super.dispose();
   }
@@ -347,6 +390,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     _lastSavedSettings = next;
     if (!mounted) return;
     setState(() {
+      _watchLibrary(next.canvasFolder);
       _settings = next;
       _currentFolder = picked;
       _folderError = null;
@@ -390,6 +434,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
           _settings = updated;
           widget.updates?.autoUpdate = updated.autoUpdate;
           if (rootChanged) {
+            _watchLibrary(updated.canvasFolder);
             _currentFolder = updated.canvasFolder;
             _rootMissing = false;
             _refreshToken++;
@@ -419,6 +464,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
         _rememberRecent(path, _activeCanvasIdHex);
       },
       onSaveOutcome: (status) {
+        if (status == core.SaveStatus.saved) _index?.refresh();
         if (session == _activeSession && status == core.SaveStatus.saved) _toasts.clearSaveFailure();
       },
       onSaveFailure: (error, stack) {
@@ -450,7 +496,18 @@ class _CanvelisAppState extends State<CanvelisApp> {
     }
   }
 
-  Future<void> _openCanvasPath(String path, {Rect? origin}) async {
+  LibraryHit? _hit;
+
+  void _openHit(LibraryHit hit) {
+    if (hit.entry.isFolder) {
+      setState(() => _currentFolder = hit.entry.path);
+      _closeActiveCanvas();
+    } else {
+      unawaited(_openCanvasPath(hit.entry.path, hit: hit));
+    }
+  }
+
+  Future<void> _openCanvasPath(String path, {Rect? origin, LibraryHit? hit}) async {
     if (_openingCanvas) return;
     _openingCanvas = true;
     try {
@@ -468,6 +525,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       final root = _settings.canvasFolder;
       setState(() {
         _activeSession = session;
+        _hit = hit;
         _zoomOrigin = origin;
         _activeTitle = CanvasFolder.titleFromPath(path);
         _activeCanvasIdHex =
@@ -502,7 +560,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     );
     if (result == null || !mounted) return;
     try {
-      await _updateSettings(_settings.copyWith(setupDefaults: result.updatedDefaults));
+      await _updateSettings(_settings.copyWith(setupDefaults: result.updatedDefaults, paperColors: result.paperColors));
     } catch (error, stack) {
       logFailure('Saving setup defaults failed', error, stack);
     }
@@ -592,6 +650,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   void _closeActiveCanvas() {
     _toasts.clearSaveFailure();
     setState(() {
+      _hit = null;
       _activeSession = null;
       _activeTitle = null;
       _activeCanvasIdHex = null;
@@ -623,6 +682,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
         onEnqueueSettings: _updateSettings,
         onPickFolder: _pickFolder,
         updates: widget.updates,
+        initialHit: _hit,
+        onHit: _openHit,
         onOpenPath: _openCanvasPath,
         pickImageFile: widget.pickImageFile,
         onRegisterQuitFlush: (flush) {
@@ -647,8 +708,12 @@ class _CanvelisAppState extends State<CanvelisApp> {
       previewCache: widget.previewCache,
       trashStore: widget.trashStore,
       refreshToken: _refreshToken,
+      onHit: _openHit,
       onOpenCanvas: _openCanvasPath,
       onNewCanvas: _createNewCanvas,
+      onPaperShortcut: (folder, paper) => _createConfiguredCanvas(
+        folder, title: null, config: paper.toNewCanvasConfig(),
+      ),
       onSetupNewCanvas: _openNewCanvasSetup,
       onOpenFile: _openExternalFile,
       onSettingsChanged: _updateSettings,
@@ -675,8 +740,9 @@ class _CanvelisAppState extends State<CanvelisApp> {
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: 'Canvelis',
-      theme: CanvelisTheme.light(),
-      darkTheme: CanvelisTheme.dark(),
+      theme: CanvelisTheme.forPalette(_settings.themes.current, Brightness.light),
+      darkTheme: CanvelisTheme.forPalette(_settings.themes.current, Brightness.dark),
+      themeAnimationDuration: Duration.zero,
       themeMode: switch (_settings.themeChoice) {
         ThemeChoice.system => ThemeMode.system,
         ThemeChoice.light => ThemeMode.light,
@@ -685,7 +751,16 @@ class _CanvelisAppState extends State<CanvelisApp> {
       builder: (context, child) => VelloGlCollector(
         child: AppScaleWrapper(
           scale: _settings.uiScale,
-          child: child ?? const SizedBox.shrink(),
+          child: CallbackShortcuts(
+            bindings: CanvelisTheme.recovery(() async {
+              try {
+                await _updateSettings(_settings.restoreTheme());
+              } catch (error, stack) {
+                logFailure('Restoring the theme failed', error, stack);
+              }
+            }),
+            child: DesktopWindow.wrap(child ?? const SizedBox.shrink()),
+          ),
         ),
       ),
       home: ZoomSwitcher(
@@ -717,7 +792,7 @@ class SpikeApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     theme: CanvelisTheme.light(),
     darkTheme: CanvelisTheme.dark(),
-    builder: (context, child) => VelloGlCollector(child: child ?? const SizedBox.shrink()),
+    builder: (context, child) => VelloGlCollector(child: DesktopWindow.wrap(child ?? const SizedBox.shrink())),
     home: CanvasScreen(
       toasts: toasts,
       autosave: autosave,

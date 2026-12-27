@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../canvas/adapters/helper_page.dart';
 import '../canvas/adapters/web_keys.dart';
+import '../screens/canvas_shortcuts.dart';
 import 'embed_clipboard.dart';
 
 class HelperPageView extends StatefulWidget {
@@ -128,12 +129,16 @@ class _HelperPageViewState extends State<HelperPageView> {
 
   Future<void> _paste() async {
     if (await _page.paste()) return;
-    if (await EmbedClipboard.system.canPaste(internal: false) && mounted && widget.focus.hasPrimaryFocus) {
+    if (await EmbedClipboard.system.canPaste(internal: false, text: false) && mounted && widget.focus.hasPrimaryFocus) {
       Actions.maybeInvoke(context, const PasteTextIntent(SelectionChangedCause.keyboard));
     }
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
+    final areaKeys = context.findAncestorWidgetOfExactType<CanvasShortcuts>()?.areaKeys;
+    if (areaKeys != null && areaKeys.any((key) => key.accepts(event, HardwareKeyboard.instance))) {
+      return KeyEventResult.ignored;
+    }
     final code = windowsKeyCode(event);
     final down = event is! KeyUpEvent;
     final held = heldKeys();
@@ -216,7 +221,11 @@ class _PagePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final image = picture.value;
     if (image == null) return;
-    final other = stretched && (image.width - size.width * scale).abs() > 1;
+    final other = stretched && (image.width - size.width * scale).abs() > 1 &&
+        (image.width * size.height - image.height * size.width).abs() <= size.longestSide;
+    if (image.width < size.width * scale || image.height < size.height * scale) {
+      canvas.drawImageRect(image, const Rect.fromLTWH(0, 0, 1, 1), Offset.zero & size, Paint());
+    }
     canvas
       ..clipRect(Offset.zero & size)
       ..scale(other ? size.width / image.width : 1 / scale)

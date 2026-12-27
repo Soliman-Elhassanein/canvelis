@@ -1,0 +1,518 @@
+import 'dart:io';
+
+import 'package:canvelis/main.dart' show CanvasScreen;
+import 'package:canvelis/settings.dart';
+import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
+import 'package:canvelis/theme/palette.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show loadExternalLibrary;
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show ExternalLibraryLoaderConfig;
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/pills.dart';
+import '../support/pump.dart';
+import '../support/text_boxes.dart';
+
+Future<void> settleAudio(WidgetTester tester, core.AudioMode mode) async {
+  for (var i = 0; i < 60; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 40));
+    if (core.audioState().mode == mode) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await frames(tester);
+      return;
+    }
+  }
+  expect(core.audioState().mode, mode);
+}
+
+bool skipCapture({bool linuxOnly = true}) {
+  if (linuxOnly && !Platform.isLinux) {
+    markTestSkipped('Requires Linux');
+    return true;
+  }
+  if (core.silentAudio()) return false;
+  markTestSkipped('Requires the silent-audio test library');
+  return true;
+}
+
+void main() {
+  setUpAll(() async {
+    const recorderTest = bool.fromEnvironment('RECORDER_TEST');
+    const library = ExternalLibraryLoaderConfig(stem: 'canvelis_core', ioDirectory: 'rust/target/recorder/release/', webPrefix: null);
+    await RustLib.init(externalLibrary: recorderTest ? await loadExternalLibrary(library) : null);
+    if (recorderTest) expect(core.silentAudio(), isTrue);
+    await loadTextFonts();
+    await (FontLoader('InstrumentSerif')..addFont(rootBundle.load('assets/fonts/InstrumentSerif-Regular.ttf'))).load();
+  });
+
+  testWidgets('recorder controls leave the pill alone and capture survives grip, zoom and pan', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('recorder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    await openCanvas(tester, settings: DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true));
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await frames(tester);
+    Rect box() => tester.getRect(find.byKey(ValueKey('pinned-recorder-$id')));
+    final start = box();
+    expect(start.size, const Size(260, 44));
+    expect(find.text('Record'), findsOneWidget);
+    expect(find.text('Import'), findsOneWidget);
+    expect(find.byKey(ValueKey('recorder-play-$id')), findsNothing);
+    expect(tester.getSize(faceOf(id)), const Size(23, 3));
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await settleAudio(tester, core.AudioMode.recording);
+    expect(box(), start);
+    expect(gripOf(id), findsNothing);
+    await openPill(tester, id);
+    expect(pillButton(id, 'Float on screen'), findsNothing);
+    expect(pillButton(id, 'More'), findsOneWidget);
+    expect(tester.getCenter(find.byKey(ValueKey('pinned-resize-$id'))), start.bottomRight);
+    expect(tester.getCenter(find.byKey(ValueKey('pinned-scale-$id'))), start.bottomLeft);
+    await tester.tap(gripOf(id));
+    await settlePill(tester);
+    expect(core.audioState().mode, core.AudioMode.recording);
+    await openPill(tester, id);
+    core.zoomAt(x: start.center.dx, y: start.center.dy, factor: 1.1);
+    coreChanged(tester);
+    await frames(tester);
+    expect(gripOf(id), findsNothing);
+    expect(core.audioState().mode, core.AudioMode.recording);
+    core.pan(dx: 25, dy: 20);
+    coreChanged(tester);
+    await frames(tester);
+    expect(core.audioState().mode, core.AudioMode.recording);
+    await tester.tap(find.byKey(ValueKey('recorder-stop-$id')));
+    await settleAudio(tester, core.AudioMode.idle);
+    final beforePlay = box();
+    expect(find.text('Import'), findsNothing);
+    expect(find.byKey(ValueKey('recorder-seek-$id')), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('recorder-play-$id')));
+    await settleAudio(tester, core.AudioMode.playing);
+    expect(box(), beforePlay);
+    expect(gripOf(id), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await settleAudio(tester, core.AudioMode.idle);
+  });
+
+  testWidgets('import rejects invalid audio and copies a playable take under a fresh name', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('import-audio-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    await openCanvas(tester, settings: DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true));
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await frames(tester);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const picker = MethodChannel('plugins.flutter.io/file_selector');
+    var source = File('${folder.path}/bad.opus')..writeAsStringSync('invalid');
+    messenger.setMockMethodCallHandler(picker, (_) async => [source.path]);
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    await tester.tap(find.text('Import'));
+    await pumpUntilFound(tester, find.text('Choose a Canvelis recording (.opus).'));
+    expect(core.recorderSound(id: id), isNull);
+    expect(Directory('${folder.path}/Sounds').listSync(), isEmpty);
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await settleAudio(tester, core.AudioMode.recording);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.tap(find.byKey(ValueKey('recorder-stop-$id')));
+    await settleAudio(tester, core.AudioMode.idle);
+    final original = core.recorderSound(id: id)!;
+    source = File('${folder.path}/Sounds/${original.$1}');
+    core.undo();
+    coreChanged(tester);
+    await frames(tester);
+    await tester.tap(find.text('Import'));
+    await pumpUntil(tester, () => core.recorderSound(id: id) != null);
+    final copy = core.recorderSound(id: id)!;
+    expect(copy.$1, isNot(original.$1));
+    expect(copy.$2, original.$2);
+    expect(File('${folder.path}/Sounds/${copy.$1}').readAsBytesSync(), source.readAsBytesSync());
+    await frames(tester);
+    await tester.tap(find.byKey(ValueKey('recorder-play-$id')));
+    await settleAudio(tester, core.AudioMode.playing);
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await settleAudio(tester, core.AudioMode.idle);
+    expect(find.byType(Dialog), findsNothing);
+    await tester.tap(find.text('Keep original'));
+    await settleAudio(tester, core.AudioMode.idle);
+    expect(core.recorderSound(id: id), copy);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the recorder menu and consent gate handle refusal on every target', (tester) async {
+    if (skipCapture(linuxOnly: false)) return;
+    final folder = Directory.systemTemp.createTempSync('recorder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const microphone = MethodChannel('canvelis/microphone');
+    addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
+    var requests = 0;
+    messenger.setMockMethodCallHandler(microphone, (call) async {
+      expect(call.method, 'request');
+      requests++;
+      return false;
+    });
+    for (final platform in [TargetPlatform.linux, TargetPlatform.windows, TargetPlatform.macOS, TargetPlatform.iOS, TargetPlatform.android]) {
+      debugDefaultTargetPlatformOverride = platform;
+      try {
+        requests = 0;
+        final width = switch (platform) {
+          TargetPlatform.iOS => 375.0,
+          TargetPlatform.android => 820.0,
+          _ => 1280.0,
+        };
+        await openCanvas(tester, size: Size(width, 812), settings: DeviceSettings(canvasFolder: folder.path, penPopupShown: true));
+        await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+        await frames(tester);
+        expect(find.text('Audio recorder'), findsOneWidget);
+        await tester.ensureVisible(find.byKey(const ValueKey('dock-add-recorder')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('dock-add-recorder')));
+        await frames(tester);
+        final id = core.listEmbeds().single.id;
+        await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+        await settleAudio(tester, core.AudioMode.asking);
+        expect(requests, 0);
+        final system = platform != TargetPlatform.linux && platform != TargetPlatform.windows;
+        await tester.tap(find.text(system ? 'Allow' : 'Cancel'));
+        await frames(tester);
+        await settleAudio(tester, core.AudioMode.idle);
+        expect(requests, system ? 1 : 0);
+        expect(core.audioState().error, 'Microphone access declined');
+        expect(core.recorderSound(id: id), isNull);
+        expect(folder.listSync(), isEmpty);
+        if (system) {
+          await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+          await frames(tester);
+          await settleAudio(tester, core.AudioMode.idle);
+          expect(requests, 2);
+          expect(core.recorderSound(id: id), isNull);
+          expect(folder.listSync(), isEmpty);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    }
+  });
+
+  testWidgets('recorder, consent and stop sign follow theme changes while open', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('recorder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    core.newCanvas();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
+    const colors = (bars: 0x00ff00, desk: 0x66ff66, text: 0xff00cc, accent: 0xff00ff);
+    const palette = AppPalette('Test', colors, colors);
+    final settings = DeviceSettings(canvasFolder: folder.path, penPopupShown: true);
+    Future<BrandTokens> show(Brightness mode) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: CanvelisTheme.forPalette(palette, mode),
+        themeAnimationDuration: Duration.zero,
+        home: CanvasScreen(inkLayer: false, settings: settings),
+      ));
+      await frames(tester);
+      return BrandTokens.resolve(palette, mode);
+    }
+
+    await show(Brightness.light);
+    for (final button in ['dock-more-options', 'dock-add-recorder']) {
+      await tester.tap(find.byKey(ValueKey(button)));
+      await frames(tester);
+    }
+    final id = core.listEmbeds().single.id;
+    final dark = await show(Brightness.dark);
+    expect(tester.widget<Icon>(find.byIcon(Icons.mic_none).first).color, dark.onDanger);
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await settleAudio(tester, core.AudioMode.asking);
+    final light = await show(Brightness.light);
+    final title = find.text('Use the microphone?');
+    expect(tester.widget<Material>(find.ancestor(of: title, matching: find.byType(Material)).first).color, light.surface);
+    final rich = tester.widget<RichText>(find.descendant(of: title, matching: find.byType(RichText)));
+    expect(rich.text.style!.color, light.ink);
+    await tester.tap(find.text('Allow'));
+    await settleAudio(tester, core.AudioMode.recording);
+    core.pan(dx: -1800, dy: 0);
+    await frames(tester);
+    final stop = find.byKey(const ValueKey('recorder-stop-away'));
+    expect(stop, findsOneWidget);
+    await show(Brightness.dark);
+    expect(tester.widget<FilledButton>(stop).style!.backgroundColor!.resolve({}), dark.danger);
+    await tester.tap(stop);
+    await settleAudio(tester, core.AudioMode.idle);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('seeking while paused restores ink at the end and after deletion', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('recorder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    await openCanvas(tester, settings: DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true));
+    for (final button in ['dock-more-options', 'dock-add-recorder']) {
+      await tester.tap(find.byKey(ValueKey(button)));
+      await frames(tester);
+    }
+    final id = core.listEmbeds().single.id;
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await settleAudio(tester, core.AudioMode.recording);
+    final pen = await tester.startGesture(const Offset(220, 220), kind: PointerDeviceKind.stylus);
+    await pen.moveBy(const Offset(100, 30));
+    await frames(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 90)));
+    await pen.up();
+    await tester.tap(find.byKey(ValueKey('recorder-stop-$id')));
+    await settleAudio(tester, core.AudioMode.idle);
+    final seek = find.byKey(ValueKey('recorder-seek-$id'));
+    final replay = find.byKey(const ValueKey('ink-replay'));
+    expect(replay, findsNothing);
+    await tester.tap(seek);
+    await frames(tester);
+    expect(replay, findsOneWidget);
+    await tester.drag(seek, const Offset(90, 0));
+    await frames(tester);
+    expect(replay, findsNothing);
+    await tester.tap(seek);
+    await frames(tester);
+    expect(replay, findsOneWidget);
+    core.deleteEmbed(id: id);
+    await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+    await frames(tester);
+    expect(replay, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('closing while recording commits the stroke under the pen and its time', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('recorder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    await openCanvas(tester, settings: DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true));
+    for (final button in ['dock-more-options', 'dock-add-recorder']) {
+      await tester.tap(find.byKey(ValueKey(button)));
+      await frames(tester);
+    }
+    final id = core.listEmbeds().single.id;
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await settleAudio(tester, core.AudioMode.recording);
+    final pen = await tester.startGesture(const Offset(220, 220), kind: PointerDeviceKind.stylus);
+    await pen.moveBy(const Offset(100, 30));
+    await frames(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 90)));
+    final screen = tester.state(find.byType(CanvasScreen)) as WidgetsBindingObserver;
+    await tester.runAsync(screen.didRequestAppExit);
+    await settleAudio(tester, core.AudioMode.idle);
+    await pen.up();
+    final (name, length) = core.recorderSound(id: id)!;
+    final key = BigInt.parse(name.split(' ').last.split('.').first, radix: 16);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() async {
+      final bytes = await core.saveDocument(canvasId: List.filled(16, 1));
+      await core.openDocument(bytes: bytes);
+    });
+    final frame = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
+    final stroke = core.replayStrokes(group: frame.replay!.single.index).single;
+    expect(stroke.end, greaterThan(stroke.start));
+    expect(stroke.end, lessThanOrEqualTo(length));
+  });
+
+  testWidgets('desktop focus loss keeps recording and hidden stop saves without frames', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('recorder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    await openCanvas(tester, settings: DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true));
+    await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+    await frames(tester);
+    await tester.tap(find.byKey(const ValueKey('dock-add-recorder')));
+    await frames(tester);
+    final id = core.listEmbeds().single.id;
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await frames(tester);
+    await settleAudio(tester, core.AudioMode.recording);
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    expect(core.audioState().mode, core.AudioMode.recording);
+    final end = await tester.runAsync(core.stopAudio);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(core.recorderSound(id: id)!.$2, end!.samples);
+    expect(end.samples, greaterThan(BigInt.zero));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await frames(tester);
+  });
+
+  testWidgets('pen writes over controls and lock saves the take', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('recorder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    await openCanvas(tester, settings: DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true));
+    await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+    await frames(tester);
+    await tester.tap(find.byKey(const ValueKey('dock-add-recorder')));
+    await frames(tester);
+    final id = core.listEmbeds().single.id;
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await frames(tester);
+    await settleAudio(tester, core.AudioMode.recording);
+    final point = tester.getCenter(find.byKey(ValueKey('recorder-stop-$id')));
+    final pen = await tester.startGesture(point, kind: PointerDeviceKind.stylus);
+    await pen.moveBy(const Offset(90, 10));
+    await pen.up();
+    await frames(tester);
+    expect(core.debugSessionStats().strokeCount, greaterThan(BigInt.zero));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await frames(tester);
+    expect(core.debugSessionStats().strokeCount, BigInt.zero);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    expect(core.audioState().mode, core.AudioMode.recording);
+    core.redo();
+    await frames(tester);
+    expect(core.audioState().mode, core.AudioMode.recording);
+    await tester.runAsync(() async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'canvelis/recorder', const StandardMethodCodec().encodeMethodCall(const MethodCall('stop')), (_) {});
+    });
+    await settleAudio(tester, core.AudioMode.idle);
+    expect(core.recorderSound(id: id)!.$2, greaterThan(BigInt.zero));
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await frames(tester);
+    expect(find.byType(Dialog), findsNothing);
+    await tester.tap(find.text('Keep original'));
+    await frames(tester);
+    expect(core.audioState().mode, core.AudioMode.idle);
+  });
+
+  testWidgets('undo during replacement keeps both takes', (tester) async {
+    expect(DeviceSettings.fromJson({}).microphoneAllowed, isFalse);
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('recorder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final settings = DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true);
+    await openCanvas(tester, settings: DeviceSettings.fromJson(settings.toJson()));
+    Future<void> tap(String key) async {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await frames(tester);
+    }
+    await tap('dock-more-options');
+    await tap('dock-add-recorder');
+    final id = core.listEmbeds().single.id;
+    await tap('recorder-record-$id');
+    await settleAudio(tester, core.AudioMode.recording);
+    await tap('recorder-stop-$id');
+    await settleAudio(tester, core.AudioMode.idle);
+    final old = core.recorderSound(id: id)!;
+    await tap('recorder-record-$id');
+    final embed = find.byKey(ValueKey('recorder-$id'));
+    expect(find.descendant(of: embed, matching: find.text('Keep original')), findsOneWidget);
+    expect(find.descendant(of: embed, matching: find.text('Replace audio')), findsOneWidget);
+    expect(find.byKey(ValueKey('recorder-play-$id')), findsNothing);
+    expect(find.byKey(ValueKey('recorder-record-$id')), findsNothing);
+    expect(find.byKey(ValueKey('recorder-seek-$id')), findsNothing);
+    await tester.tap(find.text('Keep original'));
+    await frames(tester);
+    expect(core.recorderSound(id: id), old);
+    await tap('recorder-record-$id');
+    expect(core.audioState().mode, core.AudioMode.idle);
+    await tester.tap(find.text('Replace audio'));
+    await frames(tester);
+    await settleAudio(tester, core.AudioMode.recording);
+    final name = core.recorderSound(id: id)!.$1;
+    expect(name, isNot(old.$1));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await frames(tester);
+    await settleAudio(tester, core.AudioMode.idle);
+    expect(core.recorderSound(id: id), old);
+    core.redo();
+    final restored = core.recorderSound(id: id)!;
+    expect(restored.$1, name);
+    expect(restored.$2, greaterThan(BigInt.zero));
+  });
+
+  for (final width in [375, 820, 1280]) {
+    for (final dark in [false, true]) {
+      final label = '$width-${dark ? 'dark' : 'light'}';
+      testWidgets('recorder $label', (tester) async {
+        final folder = Directory.systemTemp.createTempSync('recorder-');
+        addTearDown(() => folder.deleteSync(recursive: true));
+        final size = Size(width.toDouble(), 812);
+        final settings = DeviceSettings(canvasFolder: folder.path, zoomGaugePosition: ZoomGaugePosition.off, penPopupShown: true);
+        await openCanvas(tester, size: size, dark: dark, settings: settings);
+        Future<void> tap(String key) async {
+          final button = find.byKey(ValueKey(key));
+          await tester.ensureVisible(button);
+          await tester.pump();
+          await tester.tap(button);
+          await frames(tester);
+        }
+        await tap('dock-more-options');
+        await tap('dock-add-recorder');
+        final id = core.listEmbeds().single.id;
+        expect(core.listEmbeds().single.kind, core.EmbedKind.sound);
+        await keep(tester, '$label-idle');
+        await tap('recorder-record-$id');
+        await settleAudio(tester, core.AudioMode.asking);
+        expect(find.text('Use the microphone?'), findsOneWidget);
+        expect(folder.listSync(), isEmpty);
+        await keep(tester, '$label-consent');
+        if (!core.silentAudio()) {
+          await tester.tap(find.text('Cancel'));
+          await frames(tester);
+          await settleAudio(tester, core.AudioMode.idle);
+          expect(folder.listSync(), isEmpty);
+          return;
+        }
+        await tester.tap(find.text('Allow'));
+        await frames(tester);
+        await settleAudio(tester, core.AudioMode.recording);
+        await keep(tester, '$label-recording');
+        core.pan(dx: -1800, dy: 0);
+        await frames(tester);
+        expect(find.byKey(const ValueKey('recorder-stop-away')), findsOneWidget);
+        await keep(tester, '$label-away');
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
+        await tap('recorder-stop-away');
+        await settleAudio(tester, core.AudioMode.idle);
+        final (name, length) = core.recorderSound(id: id)!;
+        expect(length, greaterThan(BigInt.from(48000)));
+        core.pan(dx: 1800, dy: 0);
+        tester.binding.handleMetricsChanged();
+        await frames(tester);
+        await tap('recorder-play-$id');
+        await settleAudio(tester, core.AudioMode.playing);
+        await keep(tester, '$label-playing');
+        await tap('recorder-pause-$id');
+        await settleAudio(tester, core.AudioMode.paused);
+        await tester.drag(find.byKey(ValueKey('recorder-seek-$id')), const Offset(30, 0));
+        await settleAudio(tester, core.AudioMode.paused);
+        expect(core.audioState().samples, greaterThan(length ~/ BigInt.two));
+        await keep(tester, '$label-paused');
+        await tap('recorder-record-$id');
+        await settleAudio(tester, core.AudioMode.idle);
+        final recorder = find.byKey(ValueKey('pinned-recorder-$id'));
+        expect(tester.getCenter(faceOf(id)).dx, closeTo(tester.getCenter(recorder).dx, .01));
+        expect(pillOf(id).hitTestable(), findsOneWidget);
+        await keep(tester, '$label-replace');
+        await tester.tap(find.text('Keep original'));
+        await frames(tester);
+        expect(find.byKey(ValueKey('recorder-play-$id')), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await settleAudio(tester, core.AudioMode.idle);
+        File('${folder.path}/Sounds/$name').deleteSync();
+        await openCanvas(tester, blank: false, size: size, dark: dark, settings: settings);
+        await settleAudio(tester, core.AudioMode.idle);
+        expect(find.text('Sound file missing'), findsOneWidget);
+        await keep(tester, '$label-missing');
+      });
+    }
+  }
+}

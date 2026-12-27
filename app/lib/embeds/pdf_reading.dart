@@ -10,6 +10,7 @@ import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/app/pdf_selection.dart';
 import '../canvas/app/pdf_text.dart';
+import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
 import '../theme/brand.dart';
 import '../updates/update_platform.dart' show openUpdateTarget;
 import 'embed_clipboard.dart';
@@ -157,7 +158,7 @@ class PdfReading extends ChangeNotifier {
     final place = placeOn(at);
     if (place == null) return;
     final word = await picker.hasTextAt(place);
-    if (_disposed || picker.picking || marking.note != null) return;
+    if (_disposed || picker.picking || marking.note != null || marking.commenting) return;
     if (!word) return marking.addNoteAt(place);
     onPick();
     picker
@@ -243,7 +244,9 @@ class PdfReading extends ChangeNotifier {
     final spot = note == null ? null : spotOf(note.at.index);
     if (spot == null) return null;
     final side = pdfNoteSide * spot.width / pdf.contents!.sizes[_scroll!.layout.pages[spot.index]].width;
-    return Rect.fromLTWH(spot.left + note!.at.x * spot.width, spot.top + note.at.y * spot.height, side, side);
+    final rect = Rect.fromLTWH(spot.left + note!.at.x * spot.width, spot.top + note.at.y * spot.height, side, side);
+    final view = Offset.zero & _size;
+    return rect.overlaps(view) ? rect.intersect(view) : null;
   }
 
   Rect? get editRect {
@@ -283,12 +286,15 @@ class PdfReading extends ChangeNotifier {
       pdf.rasters!.addListener(redraw);
       _placeColumn();
     }
-    if (_early != Offset.zero) _unsaved = _scroll!.scrollBy(_early.dx, _early.dy);
+    for (final move in _early) {
+      _unsaved = move(_scroll!) || _unsaved;
+    }
+    _early.clear();
     _drawnScale = _scale;
     _follow();
   }
 
-  Offset _early = Offset.zero;
+  final _early = <bool Function(PdfScroll)>[];
 
   bool get drawn => _scroll?.visible.every((spot) => pdf.rasters!.whole(_scroll!.layout.pages[spot.index], 1) != null) ?? false;
 
@@ -362,19 +368,36 @@ class PdfReading extends ChangeNotifier {
   }
 
   void wheel(PointerScrollEvent event) {
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed || keys.isMetaPressed) {
+      return zoomAt(event.localPosition, math.exp(-event.scrollDelta.dy / 200));
+    }
     final by = event.scrollDelta;
-    HardwareKeyboard.instance.isShiftPressed && by.dx == 0 ? scrollBy(by.dy, 0) : scrollBy(by.dx, by.dy);
+    keys.isShiftPressed && by.dx == 0 ? scrollBy(by.dy, 0) : scrollBy(by.dx, by.dy);
   }
 
   void scrollBy(double dx, double dy) {
     if (column || marking.notePointer != null) return;
-    if (_scroll == null) _early += Offset(dx, dy);
+    if (_scroll == null) return _early.add((scroll) => scroll.scrollBy(dx, dy));
     if (_scroll?.scrollBy(dx, dy) ?? false) _moved();
+  }
+
+  void closeOffscreenPopups() {
+    if (marking.note != null && noteRect == null) marking.keepNote();
+    if (marking.edit != null && editRect == null) marking.dismiss();
+  }
+
+  void closePopups() {
+    marking.closePopups();
+    picker.clear();
   }
 
   void zoomAt(Offset at, double factor) {
     if (column || marking.notePointer != null) return;
-    if (_scroll?.zoomAt(at.dx, at.dy, factor) ?? false) _moved();
+    if (_scroll == null) return _early.add((scroll) => scroll.zoomAt(at.dx, at.dy, factor));
+    final zoomed = _scroll!.zoomAt(at.dx, at.dy, factor);
+    if (zoomed || (factor - 1).abs() > 1e-9) closePopups();
+    if (zoomed) _moved();
   }
 
   void goTo(int page, {double down = 0}) {
@@ -396,7 +419,7 @@ class PdfReading extends ChangeNotifier {
   bool _disposed = false;
 
   void _moved() {
-    if (editRect == null) marking.dismiss();
+    closeOffscreenPopups();
     _unsaved = true;
     _follow();
     notifyListeners();

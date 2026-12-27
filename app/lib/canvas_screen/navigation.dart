@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../canvas/render/frame_owner.dart';
+import '../embeds/embed_bar.dart' show EmbedControls;
 import '../input.dart';
 import '../screens/canvas_controls.dart' show OneTimeHint, ViewLockPill;
 import '../screens/canvas_layout.dart';
@@ -89,10 +90,9 @@ class CanvasNavigation {
   Widget gauge(
     CanvasChromeLayout layout,
     ZoomGaugeOut gauge, {
+    required EmbedControls avoid,
     required List<String> bookmarkNames,
     required ValueChanged<int> onJumpBookmark,
-    required VoidCallback onAddBookmark,
-    required VoidCallback onBookmarks,
     required VoidCallback onPageMarker,
     required VoidCallback onToggleMinimap,
   }) => GaugeSlot(
@@ -100,6 +100,7 @@ class CanvasNavigation {
     child: _host.quiet(DepthGauge(
       key: layout.compact ? _host.compactPanelKey : null,
       height: layout.gaugeHeight,
+      avoid: avoid,
       readout: _host.engine.zoomReadout(),
       gauge: gauge,
       bookmarkNames: bookmarkNames,
@@ -112,18 +113,15 @@ class CanvasNavigation {
       onJumpBookmark: onJumpBookmark,
       onPage: (page) => _host.navigate(() => _host.controller.jumpToPage(page)),
       onPageMarker: onPageMarker,
-      onAddBookmark: onAddBookmark,
       onToggleMinimap: onToggleMinimap,
       onZoomToLog10: _zoomTo,
       onAction: (action) => switch (action) {
         GaugeAction.zoomIn => _zoomStep(1.5),
         GaugeAction.zoomOut => _zoomStep(1 / 1.5),
-        GaugeAction.home => home(),
         GaugeAction.fitAll => fitAll(),
         GaugeAction.viewBack => viewBack(),
         GaugeAction.fitPage => fitPage(),
         GaugeAction.fitWidth => fitWidth(),
-        GaugeAction.bookmarks => onBookmarks(),
       },
     )),
   );
@@ -133,7 +131,7 @@ class CanvasNavigation {
       Positioned.fill(
         child: Center(
           child: PullToAddPageIndicator(
-            overscrollPx: _pinchExit.indicatorPx,
+            progress: _pinchExit.progress,
             reducedMotion: MediaQuery.disableAnimationsOf(context),
             pullLabel: 'Keep pinching to return to the Desk',
             readyLabel: 'Let go to return to the Desk',

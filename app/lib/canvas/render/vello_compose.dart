@@ -19,6 +19,7 @@ class VelloScene {
 
   final int width;
   final int height;
+  int get outputBytes => width * height * 4;
   final Uint32List words;
   final Float64List values;
   final Float32List points;
@@ -56,7 +57,7 @@ class VelloScene {
 const _fill = 0, _image = 1, _clip = 2, _opacity = 3, _darken = 4, _multiply = 5, _pop = 6, _roundClip = 8, _shadow = 9;
 
 class VelloCanvas implements ui.Canvas {
-  VelloCanvas(ui.Size size, double pixelRatio, this._idOf, {this.completeFrame = false})
+  VelloCanvas(ui.Size size, this.pixelRatio, this._idOf, {this.completeFrame = false})
       : width = (size.width * pixelRatio).ceil(),
         height = (size.height * pixelRatio).ceil(),
         _matrix = [pixelRatio, 0, 0, pixelRatio, 0, 0];
@@ -64,6 +65,7 @@ class VelloCanvas implements ui.Canvas {
   final int width;
   final int height;
   final bool completeFrame;
+  final double pixelRatio;
   final int Function(ui.Image) _idOf;
   List<double> _matrix;
   final _saves = <(List<double>, int)>[];
@@ -522,12 +524,6 @@ class _View {
   bool shownGpu = false;
 
   bool get needed => wanted != null && !wanted!.same(shownScene) && !wanted!.same(failed);
-
-  void dispose() {
-    shown?.dispose();
-    shown = null;
-    shownScene = null;
-  }
 }
 
 class _Screen {
@@ -553,6 +549,7 @@ class VelloComposer implements PictureHolder {
   final _held = <int, ({int bytes, int used})>{};
   int _heldBytes = 0;
   int _making = 0;
+  int _shownBytes = 0;
 
   final _views = <Object, _View>{screen: _View()};
   (Object, VelloScene)? _busy;
@@ -576,7 +573,7 @@ class VelloComposer implements PictureHolder {
   int get heldBytes => _heldBytes;
 
   @override
-  int get bytes => _heldBytes + _making;
+  int get bytes => _heldBytes + _making + _shownBytes;
 
   @override
   void letGo(Kept rank, int bytes) => _forget(
@@ -639,10 +636,17 @@ class VelloComposer implements PictureHolder {
     _views[slot]?.wanted = null;
   }
 
+  void _clear(_View view) {
+    _shownBytes -= view.shownScene?.outputBytes ?? 0;
+    view.shown?.dispose();
+    view.shown = null;
+    view.shownScene = null;
+  }
+
   void keepOnly(Set<Object> slots) {
     _views.removeWhere((slot, view) {
       if (slot == screen || slots.contains(slot)) return false;
-      view.dispose();
+      _clear(view);
       return true;
     });
   }
@@ -673,7 +677,7 @@ class VelloComposer implements PictureHolder {
     final copies = <int, ui.Image>{};
     try {
       _clock++;
-      var need = 0;
+      var need = scene.outputBytes;
       for (final MapEntry(key: id, value: image) in scene.images.entries) {
         if (_held.containsKey(id)) continue;
         need += image.width * image.height * 4;
@@ -731,7 +735,8 @@ class VelloComposer implements PictureHolder {
     } else if (result == null) {
       if (current) view.failed = scene;
     } else if (current) {
-      view.dispose();
+      _clear(view);
+      _shownBytes += scene.outputBytes;
       view
         ..shown = result.image
         ..shownGpu = result.gpu
@@ -759,7 +764,7 @@ class VelloComposer implements PictureHolder {
     if (_disposed) return;
     for (final MapEntry(key: slot, value: view) in _views.entries) {
       if (memory.hidden) view.wanted = null;
-      if (memory.hidden || slot != screen) view.dispose();
+      if (memory.hidden || slot != screen) _clear(view);
     }
     _forget(keep: {...?_views[screen]?.wanted?.images.keys, ...?_busy?.$2.images.keys}, limit: 0);
     unawaited(compositor.trim().catchError((Object _) {}));
@@ -770,7 +775,7 @@ class VelloComposer implements PictureHolder {
     if (_disposed) return;
     _disposed = true;
     for (final view in _views.values) {
-      view.dispose();
+      _clear(view);
     }
     _views.clear();
     if (_busy == null) _leave();

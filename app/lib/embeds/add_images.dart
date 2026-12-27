@@ -118,6 +118,36 @@ class AddImages {
 
   Future<void> runTransfer(Future<List<ImageInput>> Function() read) => _run(read);
 
+  Future<List<(String, int)>> takeForPage(List<ImageInput> inputs) async {
+    if (inputs.isEmpty) return const [];
+    var budget = core.pageImageBudget();
+    final items = <core.IntakeItem>[];
+    final names = <String>[];
+    for (final input in inputs.take(maxImages)) {
+      final core.IntakeResult? result;
+      try {
+        result = await _take(input, budget);
+      } catch (_) {
+        continue;
+      }
+      final item = result?.item;
+      if (item == null || result == null) continue;
+      items.add(item);
+      names.add(switch (input) {
+        ImagePath(:final path) => path.split(RegExp(r'[/\\]')).last,
+        _ => 'image',
+      });
+      budget = core.AddBudget(
+        embedsLeft: budget.embedsLeft,
+        bytesLeft: math.max(0, budget.bytesLeft - result.cost),
+        hashes: [...budget.hashes, result.sha256],
+      );
+    }
+    if (items.isEmpty) return const [];
+    final ids = core.registerPageImages(items: items);
+    return [for (var i = 0; i < ids.length && i < names.length; i++) (names[i], ids[i])];
+  }
+
   Future<void> _run(FutureOr<List<ImageInput>> Function() load) async {
     if (_running || _cancelled) return;
     _running = true;

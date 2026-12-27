@@ -4,9 +4,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import '../canvas/app/values.dart';
 import '../canvas/render/frame_owner.dart';
+import '../settings.dart' show PdfTool;
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
+import 'pdf_pages_view.dart' show PdfPress;
 import 'pdf_reading.dart';
 import 'pinned_in_use.dart';
 
@@ -25,8 +26,7 @@ class PagePresses {
   ({void Function(PointerSignalEvent event)? to, bool zooms, Duration time, Offset at})? _scroll;
   bool _maybePinch = false;
 
-  int? _selecting;
-  bool owns(PointerEvent event) => inUse.visuals?.pad == event.pointer || _selecting == event.pointer || _held.containsKey(event.pointer);
+  bool owns(PointerEvent event) => inUse.visuals?.pad == event.pointer || _held.containsKey(event.pointer);
 
   EmbedFrame? _pressedAt(Offset at) => switch (pageAt(at)) {
     final page? when inUse.takesPresses(page) => page,
@@ -81,21 +81,26 @@ class PagePresses {
       return;
     }
     final end = event is PointerUpEvent || event is PointerCancelEvent;
-    final selecting = _selecting == event.pointer;
-    if (end && selecting) _selecting = null;
+    final captured = owns(event);
+    if (end) _held.remove(event.pointer);
     if (reading == null || reading.scroll == null || reading.columnView == null) return;
     final local = at - reading.columnView!.topLeft;
     if (event is PointerDownEvent) {
       _scroll = null;
-      if (event.buttons != kPrimaryButton || !accepts(event) || _selecting != null) return;
+      if (event.buttons != kPrimaryButton || _held.isNotEmpty) return;
       final tool = pdfs.controller;
-      final hand = tool.handSelected;
-      if (!hand && (tool.tool != CanvasTool.select || event.kind == PointerDeviceKind.touch)) return;
+      final canvas = pdfs.tool(id) == PdfTool.canvas;
+      final hand = canvas && tool.handSelected;
+      final press = pdfs.press(id, event);
+      if (press == PdfPress.ignore) return;
+      if (canvas && !hand && (press != PdfPress.select || event.kind == PointerDeviceKind.touch)) return;
+      if (!canvas && (press == PdfPress.scroll || reading.placeOn(local) == null)) return;
+      if ((press == PdfPress.draw || press == PdfPress.erase) && reading.pdf.contents!.readOnly) return;
       if (pdfs.engine.inkAboveEmbed(at.dx, at.dy)) return;
       pdfs.lastTouched = id;
       hit.reading = reading;
       if (hand) return;
-      _selecting = event.pointer;
+      _held[event.pointer] = (hit: hit, last: event);
       inUse.release();
       inUse.focusCanvas();
       pdfs.unpick();
@@ -103,16 +108,20 @@ class PagePresses {
         tool.clearSelection();
         pdfs.frames.changed(FrameReason.selection);
       }
-      reading.pressNote(local, event.pointer);
+      if (reading.pressNote(local, event.pointer)) return;
+      if (press == PdfPress.draw) reading.marking.startStroke(local, pdfs.pen(id));
+      if (press == PdfPress.erase) reading.marking.erase(local, local);
+      hit.press = press;
       return;
     }
     if (hit.reading != reading) return;
     final distance = (at - hit.localPosition).distance;
-    if (!selecting) {
+    if (!captured) {
       if (distance > 8) hit.reading = null;
       if (event is PointerUpEvent && hit.reading != null) reading.followLink(local);
       return;
     }
+    if (!end) _held[event.pointer] = (hit: hit, last: event);
     final marking = reading.marking;
     if (event.pointer == marking.notePointer) {
       if (end) {
@@ -120,6 +129,13 @@ class PagePresses {
       } else if (marking.dragging || distance > 8) {
         marking.dragNote(local);
       }
+    } else if (hit.press == PdfPress.draw) {
+      if (event is PointerCancelEvent) return marking.dropStroke();
+      if (end) return marking.endStroke();
+      marking.moveStroke(local);
+    } else if (hit.press == PdfPress.erase) {
+      if (end) return marking.endErasing();
+      marking.erase(local - event.localDelta, local);
     } else if (event is PointerMoveEvent) {
       reading.dragPick(hit.localPosition - reading.columnView!.topLeft, local,
           viewportHeight: hit.target.size.height, pan: (dy) => _pan(0, dy));
@@ -142,7 +158,7 @@ class PagePresses {
       if (event is PointerDownEvent && inUse.visuals?.id != page.id && inUse.visuals?.editing != page.id &&
           (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus ||
           event.kind == PointerDeviceKind.touch && !inUse.pdfs.controller.handSelected &&
-          inUse.visuals?.prefs.settings.fingerToPan == false)) {
+          inUse.visuals?.prefs.settings.fingerToPan == false && inUse.visuals?.hasEntry(page.id) != true)) {
         return;
       }
     }
@@ -172,7 +188,8 @@ class PagePresses {
         if (page != null && inUse.takesPresses(page)) hit.send(event);
         return;
       case PointerSignalEvent():
-        final scrolls = _scrolls(page) && (inUse.id == page!.id || !_zooms(event));
+        final scrolls = _scrolls(page) && (inUse.id == page!.id || !_zooms(event) ||
+            page.kind == EmbedKind.pdf && event is PointerScrollEvent);
         takesSignal(event, scrolls ? (event) => _scrollPage(page, hit, event) : null);
         return;
       default:
@@ -190,11 +207,11 @@ class PagePresses {
     if (second.kind != PointerDeviceKind.touch || !accepts(second)) return null;
     final touch = _touch;
     if (touch == null) return null;
-    _held.remove(touch.key);
     final (:hit, :last) = touch.value;
     final cancel = PointerCancelEvent(
         timeStamp: last.timeStamp, pointer: last.pointer, kind: last.kind, device: last.device, position: last.position);
-    hit.send(cancel.transformed(last.transform));
+    _handle(cancel.transformed(last.transform), hit);
+    hit.reading = null;
     if (defaultTargetPlatform == TargetPlatform.windows) {
       hit.send(PointerUpEvent(timeStamp: last.timeStamp, pointer: last.pointer, kind: last.kind, device: last.device,
           position: const Offset(-1e5, -1e5)).transformed(last.transform));
@@ -252,6 +269,7 @@ class _PageHit extends BoxHitTestEntry {
   _PageHit(super.target, super.localPosition, this.page, this.path);
 
   PdfReading? reading;
+  PdfPress? press;
   final EmbedFrame? page;
   final List<HitTestEntry> path;
 

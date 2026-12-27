@@ -46,13 +46,18 @@ class _Dropper extends CustomPainter {
 }
 
 class ColorPickerPanel extends StatefulWidget {
-  const ColorPickerPanel({super.key, required this.initial, required this.onAdd, required this.onCancel, required this.onPick, required this.full});
+  const ColorPickerPanel({super.key, required this.initial, required ValueChanged<Color> this.onAdd, required VoidCallback this.onCancel, required this.onPick, required this.full})
+      : onChanged = null;
 
+  const ColorPickerPanel.live({super.key, required this.initial, required ValueChanged<Color> this.onChanged})
+      : onAdd = null, onCancel = null, onPick = null, full = false;
+
+  final ValueChanged<Color>? onChanged;
   final Color initial;
   final Future<int?> Function()? onPick;
   final bool full;
-  final ValueChanged<Color> onAdd;
-  final VoidCallback onCancel;
+  final ValueChanged<Color>? onAdd;
+  final VoidCallback? onCancel;
 
   @override
   State<ColorPickerPanel> createState() => _ColorPickerPanelState();
@@ -66,6 +71,15 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
   static String _hexOf(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.onAdd == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Scrollable.ensureVisible(context);
+    });
+  }
+
+  @override
   void dispose() {
     _hex.dispose();
     super.dispose();
@@ -75,6 +89,7 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
     _hsv = next;
     _color = next.toColor();
     _hex.text = _hexOf(_color);
+    widget.onChanged?.call(_color);
   });
 
   void _typed(String text) {
@@ -85,6 +100,7 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
 
   void _rgb(int value) => setState(() {
     _color = Color(value);
+    widget.onChanged?.call(_color);
     _hsv = HSVColor.fromColor(_color);
   });
 
@@ -106,7 +122,7 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
         color: fill,
         shape: BoxShape.circle,
         border: Border.all(color: Colors.white, width: 2),
-        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 1, spreadRadius: 0.5)],
+        boxShadow: const [BoxShadow(color: Colors.black, spreadRadius: 1.5)],
       ),
     );
     return Column(key: const ValueKey('color-picker'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -152,7 +168,7 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
             onPanDown: (d) => pick(d.localPosition),
             onPanUpdate: (d) => pick(d.localPosition),
             child: SizedBox(
-              height: 32,
+              height: widget.onChanged == null ? 32 : 48,
               child: Stack(alignment: Alignment.centerLeft, clipBehavior: Clip.none, children: [
                 Container(height: 14, decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(7),
@@ -173,7 +189,7 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
           decoration: BoxDecoration(
             color: color,
             shape: BoxShape.circle,
-            border: Border.all(color: t.graphite.withValues(alpha: 0.6), width: 1.5),
+            border: Border.all(color: t.graphite, width: 1.5),
           ),
         ),
         if (widget.onPick != null)
@@ -190,7 +206,7 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
           onChanged: _typed,
           style: TextStyle(fontSize: 13, color: t.ink, fontFamily: 'monospace'),
           decoration: InputDecoration(
-            isDense: true,
+            isDense: widget.onChanged == null,
             labelText: 'Hex',
             filled: true,
             fillColor: t.desk,
@@ -198,23 +214,24 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
           ),
         )),
       ]),
-      const SizedBox(height: 6),
-      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-        OutlinedButton(
-          onPressed: widget.onCancel,
-          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 10),
-            foregroundColor: t.ink, side: BorderSide(color: t.line)),
-          child: const Text('Cancel'),
-        ),
-        const SizedBox(width: 6),
-        FilledButton(
-          key: const ValueKey('color-picker-add'),
-          onPressed: () => widget.onAdd(_color),
-          style: FilledButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12),
-            backgroundColor: t.ink, foregroundColor: t.onInk),
-          child: Text(widget.full ? 'Use' : 'Add'),
-        ),
-      ]),
+      if (widget.onAdd case final add?) ...[
+        const SizedBox(height: 6),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          OutlinedButton(
+            onPressed: widget.onCancel,
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 10),
+              foregroundColor: t.ink),
+            child: const Text('Cancel'),
+          ),
+          const SizedBox(width: 6),
+          FilledButton(
+            key: const ValueKey('color-picker-add'),
+            onPressed: () => add(_color),
+            style: FilledButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12)),
+            child: Text(widget.full ? 'Use' : 'Add'),
+          ),
+        ]),
+      ],
     ]);
   }
 }

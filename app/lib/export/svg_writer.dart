@@ -221,7 +221,7 @@ class _SvgWriter {
     final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
     final clip = rect.intersect(visible);
     if (clip.isEmpty) return;
-    if (embed.text != null) {
+    if (embed.text != null || embed.page != null || embed.sound != null) {
       if (texts.of(embed) case final box?) _writeText(box, rect.topLeft, rect.width / embed.pageWidth);
       return;
     }
@@ -251,6 +251,12 @@ class _SvgWriter {
       ].join(' ');
       body.writeln('<path${shape.stroke > 0 ? '${_strokeAttrs(color, shape.stroke * scale, cap: ui.StrokeCap.round)} '
           'stroke-linejoin="round"' : _fillAttrs(color)} d="$steps"/>');
+    }
+    for (final (:assetId, place: area) in box.images) {
+      if (images[assetId] case final image?) {
+        final whole = place(area.topLeft) & area.size * scale;
+        _drawImage(image, whole, whole);
+      }
     }
     for (final word in box.words) {
       if (word.picture case (:final id, place: final area)) {

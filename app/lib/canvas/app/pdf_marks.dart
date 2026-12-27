@@ -14,8 +14,10 @@ const pdfNoteShape = [
 
 enum PdfTextMarkKind { highlight, underline, strikeOut }
 
+typedef PdfOrigin = ({int page, List<int> order, Set<int> group});
+
 sealed class PdfMark {
-  const PdfMark({required this.id, required this.color});
+  const PdfMark({required this.id, required this.color, this.origin});
 
   static const _ownStart = 'canvelis-';
 
@@ -24,10 +26,13 @@ sealed class PdfMark {
     return '$_ownStart${[for (var i = 0; i < 16; i++) random.nextInt(256).toRadixString(16).padLeft(2, '0')].join()}';
   }
 
+  final PdfOrigin? origin;
   final String id;
   final int color;
 
   static bool owns(String id) => id.startsWith(_ownStart);
+
+  String get key => origin == null ? id : 'pdf-${origin!.page}-${origin!.group.first}';
 
   bool get ours => owns(id);
 
@@ -35,11 +40,12 @@ sealed class PdfMark {
 }
 
 class PdfTextMark extends PdfMark {
-  const PdfTextMark({required super.id, required super.color, required this.kind, required this.lines, this.words = ''});
+  const PdfTextMark({required super.id, super.origin, required super.color, required this.kind, required this.lines, this.words = '', this.comment = ''});
 
   final PdfTextMarkKind kind;
   final List<PdfPart> lines;
   final String words;
+  final String comment;
 
   @override
   PdfPart boundsOn(PdfPageSize page) => _around([
@@ -48,7 +54,7 @@ class PdfTextMark extends PdfMark {
 }
 
 class PdfInkMark extends PdfMark {
-  const PdfInkMark({required super.id, required super.color, required this.width, required this.strokes, this.highlighter = false});
+  const PdfInkMark({required super.id, super.origin, required super.color, required this.width, required this.strokes, this.highlighter = false});
 
   final double width;
   final bool highlighter;
@@ -59,7 +65,7 @@ class PdfInkMark extends PdfMark {
 }
 
 class PdfNoteMark extends PdfMark {
-  const PdfNoteMark({required super.id, required super.color, required this.at, required this.text});
+  const PdfNoteMark({required super.id, super.origin, required super.color, required this.at, required this.text});
 
   final PdfPoint at;
   final String text;
@@ -109,7 +115,7 @@ List<PdfChange> netChanges(List<PdfChange> changes) {
   final kept = <PdfChange>[];
   for (final change in changes) {
     if (change is RemovePdfMark) {
-      final added = kept.lastIndexWhere((other) => other.page == change.page && other.mark.id == change.mark.id);
+      final added = kept.lastIndexWhere((other) => other.page == change.page && other.mark.key == change.mark.key);
       if (added >= 0 && kept[added] is AddPdfMark) {
         kept.removeAt(added);
         continue;

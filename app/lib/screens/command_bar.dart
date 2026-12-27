@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../canvas_folder.dart';
+import 'library_results.dart';
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
 
@@ -58,24 +61,39 @@ List<CommandItem> rankCommands(String query, Iterable<CommandItem> items) {
 Future<void> showCommandBar({
   required BuildContext context,
   required List<CommandItem> items,
-  Future<List<CommandItem>> Function(String query)? search,
+  bool canvasOnly = false,
+  Rect? area,
+  bool Function()? searchPdf,
+  LibraryQuery? search,
+  Set<String> excluded = const {},
+  ValueChanged<Set<String>>? change,
+  ValueChanged<LibraryHit>? open,
 }) {
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
-    barrierLabel: 'Close command bar',
-    barrierColor: Colors.black.withValues(alpha: 0.12),
+    barrierLabel: canvasOnly ? 'Close canvas search' : 'Close command bar',
+    barrierColor: canvasOnly ? Colors.transparent : BrandTokens.of(context).shadow.withValues(alpha: 0.12),
     transitionDuration: Duration.zero,
-    pageBuilder: (context, _, _) => _CommandBar(items: items, search: search),
+    pageBuilder: (context, _, _) => _CommandBar(
+      area: area, searchPdf: searchPdf,
+      canvasOnly: canvasOnly, items: items, search: search, excluded: excluded, change: change, open: open,
+    ),
     transitionBuilder: (_, _, _, child) => child,
   );
 }
 
 class _CommandBar extends StatefulWidget {
-  const _CommandBar({required this.items, this.search});
+  const _CommandBar({this.area, this.searchPdf, required this.canvasOnly, required this.items, this.search, required this.excluded, this.change, this.open});
 
   final List<CommandItem> items;
-  final Future<List<CommandItem>> Function(String query)? search;
+  final Rect? area;
+  final bool Function()? searchPdf;
+  final bool canvasOnly;
+  final LibraryQuery? search;
+  final Set<String> excluded;
+  final ValueChanged<Set<String>>? change;
+  final ValueChanged<LibraryHit>? open;
 
   @override
   State<_CommandBar> createState() => _CommandBarState();
@@ -84,8 +102,11 @@ class _CommandBar extends StatefulWidget {
 class _CommandBarState extends State<_CommandBar> {
   final _controller = TextEditingController();
   final _focus = FocusNode();
-  List<CommandItem> _found = const [];
+  late Set<String> _excluded = widget.excluded;
   List<CommandItem> _results = const [];
+  final _hits = <LibraryHit>[];
+  final _scroll = ScrollController();
+  int get _count => _hits.length + _results.length;
   int _selected = 0;
   int _generation = 0;
 
@@ -97,6 +118,7 @@ class _CommandBarState extends State<_CommandBar> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     _controller.dispose();
     _focus.dispose();
     super.dispose();
@@ -104,38 +126,68 @@ class _CommandBarState extends State<_CommandBar> {
 
   Future<void> _onQuery(String query) async {
     final gen = ++_generation;
+    final commands = rankCommands(query, widget.items);
     setState(() {
-      _results = rankCommands(query, [..._found, ...widget.items]);
+      _hits.clear();
+      _results = commands;
       _selected = 0;
     });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     final search = widget.search;
     if (search == null || query.trim().isEmpty) return;
-    final found = await search(query);
-    if (!mounted || gen != _generation) return;
-    setState(() {
-      _found = found;
-      _results = rankCommands(query, [...found, ...widget.items]);
-      _selected = _selected.clamp(0, _results.isEmpty ? 0 : _results.length - 1);
-    });
+    bool wanted() => mounted && gen == _generation;
+    try {
+      await for (final batch in search(query, includedKinds(_excluded), wanted)) {
+        if (!wanted()) return;
+        setState(() => _hits.addAll(batch));
+      }
+    } on FileSystemException {
+      return;
+    }
   }
 
-  void _run(CommandItem item) {
+  void _run(int index) {
     Navigator.of(context).pop();
-    item.run();
+    if (index < _hits.length) {
+      widget.open!(_hits[index]);
+    } else {
+      _results[index - _hits.length].run();
+    }
+  }
+
+  void _step(int by) {
+    if (_count == 0) return;
+    setState(() => _selected = (_selected + by) % _count);
+    if (!_scroll.hasClients) return;
+    final top = _selected < _hits.length ? _selected * 64.0 : _hits.length * 64.0 + (_selected - _hits.length) * 32.0;
+    final position = _scroll.position;
+    if (top < position.pixels || top + 64 > position.pixels + position.viewportDimension) {
+      _scroll.jumpTo(top.clamp(0.0, position.maxScrollExtent));
+    }
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    if (widget.canvasOnly && event.logicalKey == LogicalKeyboardKey.keyF &&
+        (HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed)) {
+      if (widget.searchPdf?.call() == true) {
+        Navigator.of(context).pop();
+      } else {
+        _focus.requestFocus();
+        _controller.selection = TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
+      }
+      return KeyEventResult.handled;
+    }
     if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-      setState(() => _selected = _results.isEmpty ? 0 : (_selected + 1) % _results.length);
+      _step(1);
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-      setState(() => _selected = _results.isEmpty ? 0 : (_selected - 1 + _results.length) % _results.length);
+      _step(-1);
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.enter && _results.isNotEmpty) {
-      _run(_results[_selected]);
+    if (event.logicalKey == LogicalKeyboardKey.enter && _count > 0) {
+      _run(_selected);
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.escape) {
@@ -165,8 +217,8 @@ class _CommandBarState extends State<_CommandBar> {
     final width = MediaQuery.sizeOf(context).width;
     final rows = <Widget>[];
     CommandKind? lastKind;
-    for (var i = 0; i < _results.length; i++) {
-      final item = _results[i];
+    for (final (index, item) in _results.indexed) {
+      final i = _hits.length + index;
       if (item.kind != lastKind) {
         lastKind = item.kind;
         rows.add(Padding(
@@ -185,16 +237,16 @@ class _CommandBarState extends State<_CommandBar> {
         excludeSemantics: true,
         child: InkWell(
           key: ValueKey('command-result-$i'),
-          onTap: () => _run(item),
+          onTap: () => _run(i),
           onHover: (inside) {
             if (inside) setState(() => _selected = i);
           },
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
+          child: FocusRing(child: Container(
+            constraints: const BoxConstraints(minHeight: 32),
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            color: selected ? t.desk : null,
+            color: selected ? t.selected : null,
             child: Row(children: [
-              Icon(_icon(item.kind), size: 18, color: selected ? t.ink : t.graphite),
+              Icon(_icon(item.kind), size: 18, color: selected ? t.accent : t.graphite),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(item.label, maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -208,21 +260,24 @@ class _CommandBarState extends State<_CommandBar> {
                           style: TextStyle(fontSize: 12, color: t.graphite)),
                 ),
             ]),
-          ),
+          )),
         ),
       ));
     }
+    final area = widget.area;
     return Align(
-      alignment: Alignment.topCenter,
+      alignment: area == null ? Alignment.topCenter : AlignmentDirectional.topEnd,
       child: Padding(
-        padding: EdgeInsets.only(top: width < 720 ? 16 : 80, left: 16, right: 16),
+        padding: area == null
+            ? EdgeInsets.only(top: width < 720 ? 16 : 80, left: 16, right: 16)
+            : EdgeInsets.fromLTRB(area.left, area.top, width - area.right, MediaQuery.sizeOf(context).height - area.bottom),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600, maxHeight: 520),
           child: Material(
             key: const ValueKey('command-bar'),
             color: t.surface,
             elevation: 12,
-            shadowColor: Colors.black.withValues(alpha: 0.4),
+            shadowColor: t.shadow.withValues(alpha: 0.4),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: t.line)),
             clipBehavior: Clip.antiAlias,
             child: Focus(
@@ -236,19 +291,44 @@ class _CommandBarState extends State<_CommandBar> {
                     autofocus: true,
                     onChanged: (q) => unawaited(_onQuery(q)),
                     decoration: InputDecoration(
-                      hintText: 'Search canvases, bookmarks, or type a command',
+                      hintText: widget.canvasOnly ? 'Search this canvas' : 'Search canvases, bookmarks, or type a command',
+                      suffixIcon: widget.change == null ? null : SearchFilters(
+                        canvasOnly: widget.canvasOnly,
+                        excluded: _excluded,
+                        change: (next) {
+                          _excluded = next;
+                          widget.change!(next);
+                          unawaited(_onQuery(_controller.text));
+                          _focus.requestFocus();
+                        },
+                      ),
                       prefixIcon: Icon(Icons.search, color: t.graphite),
                     ),
                   ),
                 ),
-                Divider(height: 1, color: t.line),
+                Divider(height: 1, color: t.divider),
                 Flexible(
-                  child: rows.isEmpty
+                  child: _count == 0
                       ? Padding(
                           padding: const EdgeInsets.all(20),
                           child: Text('No matches', style: TextStyle(color: t.graphite)),
                         )
-                      : ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 8), children: rows),
+                      : ListView.builder(
+                          controller: _scroll,
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.only(bottom: 8),
+                          itemCount: _hits.length + rows.length,
+                          itemBuilder: (context, i) {
+                            if (i >= _hits.length) return rows[i - _hits.length];
+                            return LibraryRow(
+                              canvasOnly: widget.canvasOnly,
+                              key: ValueKey('command-result-$i'), hit: _hits[i], selected: i == _selected,
+                              open: () => _run(i), hover: (inside) {
+                                if (inside) setState(() => _selected = i);
+                              },
+                            );
+                          },
+                        ),
                 ),
               ]),
             ),

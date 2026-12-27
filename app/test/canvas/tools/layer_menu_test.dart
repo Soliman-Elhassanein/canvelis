@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/embed_access.dart' show announcements, command, press;
 import '../../support/floating_embeds.dart' as fixture;
+import '../../support/pills.dart';
 import '../../support/pump.dart';
 import '../../support/text_boxes.dart' show loadTextFonts;
 
@@ -107,7 +108,7 @@ void main() {
           core.selectEmbeds(ids: [id]);
           coreChanged(tester);
           await tester.pump();
-          await tester.tap(find.byTooltip('Layer: move up or down'));
+          await pillAction(tester, id, 'Layer');
           await tester.pump();
         }
 

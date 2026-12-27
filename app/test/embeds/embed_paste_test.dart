@@ -36,15 +36,18 @@ class _ImageFile extends Fake implements DataReaderFile {
 }
 
 class _ClipboardItem extends Fake implements ClipboardDataReader {
-  _ClipboardItem({this.token, this.image, this.text});
+  _ClipboardItem({this.token, this.image, this.text, this.files});
 
   final String? text;
+  final String? files;
 
   final Uint8List? token;
   final _ImageFile? image;
 
   @override
   bool canProvide(DataFormat format) =>
+      (format is ValueFormat<Uint8List> && files != null &&
+          format.codec.decodingFormats.contains('x-special/gnome-copied-files')) ||
       (format == Formats.plainText && text != null) ||
       (format == Formats.png && image != null) ||
       (format is CustomValueFormat<Uint8List> && token != null);
@@ -53,6 +56,8 @@ class _ClipboardItem extends Fake implements ClipboardDataReader {
   Future<T?> readValue<T extends Object>(ValueFormat<T> format) async =>
       identical(format, Formats.plainText)
       ? text as T?
+      : files != null && canProvide(format)
+      ? utf8.encode(files!) as T
       : token is T && canProvide(format)
       ? token as T
       : null;
@@ -80,6 +85,45 @@ void main() {
   setUp(() {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  });
+
+  test('GNOME file copies replace an older canvas selection', () async {
+    final item = _ClipboardItem(files: 'copy\nfile:///tmp/a%20b.png\nfile:///tmp/c.jpg');
+    final clipboard = EmbedClipboard(
+      findFormats: () async => ['x-special/gnome-copied-files'],
+      read: () async => ClipboardReader([item]),
+      write: (_) async {},
+    );
+    await clipboard.copied();
+    expect(await clipboard.canPaste(internal: false), isTrue);
+    final files = await clipboard.readPaste(internal: true);
+    expect(files!.cast<ImagePath>().map((file) => file.path), ['/tmp/a b.png', '/tmp/c.jpg']);
+  });
+
+  test('area copy writes only PNG, preserving the clipboard on cancellation or failure', () async {
+    final previous = Uint8List.fromList([9]);
+    var held = previous;
+    var fail = true;
+    final clipboard = EmbedClipboard(
+      findFormats: () async => ['image/png'],
+      read: () async => ClipboardReader([_ClipboardItem(image: _ImageFile(held))]),
+      write: (items) async {
+        final data = await items.single.data.single;
+        final representation = data.representations.single as DataRepresentationSimple;
+        expect(representation.format, 'image/png');
+        if (fail) throw StateError('busy');
+        held = representation.data as Uint8List;
+      },
+    );
+    final png = File('test/fixtures/embeds/intake/device.png').readAsBytesSync();
+    await clipboard.copyPng(png, () => false);
+    await expectLater(clipboard.copyPng(png, () => true), throwsStateError);
+    await expectLater(clipboard.copyPng(Uint8List(0), () => true), throwsArgumentError);
+    expect(held, same(previous));
+    fail = false;
+    await clipboard.copyPng(png, () => true);
+    expect(held, orderedEquals(png));
+    expect((await clipboard.readPaste(internal: true))!.single, isA<ImageBytes>());
   });
 
   group('Android picture without text', () {

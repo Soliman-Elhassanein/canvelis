@@ -119,6 +119,35 @@ void main() {
     await RustLib.init();
   });
 
+  test('area PNG preserves mixed layers at fractional zoom against a screen crop', () async {
+    core.newConfiguredCanvas(config: CanvasSetupDefaults(spaceKind: core.SpaceKind.infinite).toNewCanvasConfig());
+    core.frame(width: _viewW, height: _viewH, frameIntervalUs: BigInt.zero);
+    _stroke(1, 200, 520, 800, 520, color: _red, width: 44);
+    await _addSolidCard(340, 420, 320, 360);
+    _stroke(2, 200, 680, 800, 680, color: _red, width: 44);
+    core.zoomAt(x: 500, y: 600, factor: 1.25);
+    final snapshot = core.exportSnapshot(viewportW: _viewW, viewportH: _viewH);
+    final full = await CanvasExport(snapshot: snapshot, pages: false, overlap: HighlighterOverlap.blend,
+        screenPng: null).bytes(const ExportChoice(ExportFormat.png, ExportRange.screen));
+    const area = Rect.fromLTWH(260, 451, 470, 300);
+    final crop = await areaPng(snapshot, area, HighlighterOverlap.blend, (_, _, _, _, _) => const Stream.empty(), {});
+    Future<ByteData> pixels(Uint8List data) async {
+      final image = (await decodeUiImage(data))!;
+      final rgba = await image.toByteData();
+      image.dispose();
+      return rgba!;
+    }
+    final reference = await pixels(full);
+    final actual = await pixels(crop);
+    for (var y = 0; y < 600; y += 9) {
+      for (var x = 0; x < 940; x += 9) {
+        expect(_rgbAtRgba(actual, 940, x, y), _rgbAtRgba(reference, 2000, x + 520, y + 902));
+      }
+    }
+    expect(_rgbAtRgba(actual, 940, 480, 98), _cardBlue & 0xFFFFFF);
+    expect(_rgbAtRgba(actual, 940, 480, 498), _red & 0xFFFFFF);
+  });
+
   test('endless canvas draws old ink, raised card, and new ink in key order across SVG, PDF, PNG, and preview', () async {
     core.newConfiguredCanvas(config: CanvasSetupDefaults(spaceKind: core.SpaceKind.infinite).toNewCanvasConfig());
     core.frame(width: _viewW, height: _viewH, frameIntervalUs: BigInt.zero);

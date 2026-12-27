@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <flutter/standard_method_codec.h>
+#include <wtsapi32.h>
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,74 @@
 #include "flutter/generated_plugin_registrant.h"
 
 namespace {
+
+HICON RgbaIcon(const std::vector<uint8_t>* bytes, int64_t width, int64_t height,
+               bool icon, DWORD hot_x = 0, DWORD hot_y = 0) {
+  const size_t px_count =
+      static_cast<size_t>(width) * static_cast<size_t>(height);
+  if (bytes == nullptr || bytes->size() != px_count * 4) {
+    return nullptr;
+  }
+  BITMAPV5HEADER bi = {};
+  bi.bV5Size = sizeof(BITMAPV5HEADER);
+  bi.bV5Width = static_cast<LONG>(width);
+  bi.bV5Height = -static_cast<LONG>(height);
+  bi.bV5Planes = 1;
+  bi.bV5BitCount = 32;
+  bi.bV5Compression = BI_BITFIELDS;
+  bi.bV5RedMask = 0x00FF0000;
+  bi.bV5GreenMask = 0x0000FF00;
+  bi.bV5BlueMask = 0x000000FF;
+  bi.bV5AlphaMask = 0xFF000000;
+
+  HDC hdc = ::GetDC(nullptr);
+  void* bits = nullptr;
+  HBITMAP color = ::CreateDIBSection(
+      hdc, reinterpret_cast<const BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits,
+      nullptr, 0);
+  if (hdc != nullptr) {
+    ::ReleaseDC(nullptr, hdc);
+  }
+  if (color == nullptr || bits == nullptr) {
+    if (color != nullptr) {
+      ::DeleteObject(color);
+    }
+    return nullptr;
+  }
+
+  auto* dst = static_cast<uint8_t*>(bits);
+  for (size_t i = 0; i < px_count; ++i) {
+    const uint32_t r = (*bytes)[i * 4 + 0];
+    const uint32_t g = (*bytes)[i * 4 + 1];
+    const uint32_t b = (*bytes)[i * 4 + 2];
+    const uint32_t a = (*bytes)[i * 4 + 3];
+    dst[i * 4 + 0] = static_cast<uint8_t>((b * a + 127) / 255);
+    dst[i * 4 + 1] = static_cast<uint8_t>((g * a + 127) / 255);
+    dst[i * 4 + 2] = static_cast<uint8_t>((r * a + 127) / 255);
+    dst[i * 4 + 3] = static_cast<uint8_t>(a);
+  }
+
+  const size_t mask_stride = ((static_cast<size_t>(width) + 15) / 16) * 2;
+  std::vector<uint8_t> mask_bits(mask_stride * static_cast<size_t>(height), 0);
+  HBITMAP mask = ::CreateBitmap(static_cast<int>(width), static_cast<int>(height),
+                                1, 1, mask_bits.data());
+  if (mask == nullptr) {
+    ::DeleteObject(color);
+    return nullptr;
+  }
+
+  ICONINFO ii = {};
+  ii.fIcon = icon ? TRUE : FALSE;
+  ii.xHotspot = hot_x;
+  ii.yHotspot = hot_y;
+  ii.hbmMask = mask;
+  ii.hbmColor = color;
+
+  HICON handle = ::CreateIconIndirect(&ii);
+  ::DeleteObject(color);
+  ::DeleteObject(mask);
+  return handle;
+}
 
 constexpr wchar_t kCursorWindowProp[] = L"CanvelisCursorWindow";
 
@@ -73,6 +142,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  WTSRegisterSessionNotification(GetHandle(), NOTIFY_FOR_THIS_SESSION);
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_view_hwnd_ = flutter_controller_->view()->GetNativeWindow();
@@ -84,6 +154,7 @@ bool FlutterWindow::OnCreate() {
             reinterpret_cast<LONG_PTR>(&FlutterWindow::FlutterViewCursorProc)));
   }
   RegisterCursorChannel();
+  RegisterWindowChannel();
   speech_ = std::make_unique<Speech>(
       flutter_controller_->engine()->messenger(), GetHandle());
   FlutterDesktopPluginRegistrarRef plugin_registrar =
@@ -109,6 +180,14 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (window_channel_) {
+    window_channel_->SetMethodCallHandler(nullptr);
+    window_channel_.reset();
+  }
+  if (window_icon_) {
+    ::DestroyIcon(window_icon_);
+    window_icon_ = nullptr;
+  }
   if (cursor_channel_) {
     cursor_channel_->SetMethodCallHandler(nullptr);
     cursor_channel_.reset();
@@ -161,61 +240,8 @@ bool FlutterWindow::ApplyImageCursor(const flutter::EncodableMap& args) {
   if (width < 1 || width > 256 || height < 1 || height > 256) {
     return false;
   }
-  const size_t px_count =
-      static_cast<size_t>(width) * static_cast<size_t>(height);
-  if (bytes->size() != px_count * 4) {
-    return false;
-  }
   if (!std::isfinite(hot_x) || !std::isfinite(hot_y) ||
       !std::isfinite(scale) || !(scale >= 1.0 && scale <= 8.0)) {
-    return false;
-  }
-
-  BITMAPV5HEADER bi = {};
-  bi.bV5Size = sizeof(BITMAPV5HEADER);
-  bi.bV5Width = static_cast<LONG>(width);
-  bi.bV5Height = -static_cast<LONG>(height);
-  bi.bV5Planes = 1;
-  bi.bV5BitCount = 32;
-  bi.bV5Compression = BI_BITFIELDS;
-  bi.bV5RedMask = 0x00FF0000;
-  bi.bV5GreenMask = 0x0000FF00;
-  bi.bV5BlueMask = 0x000000FF;
-  bi.bV5AlphaMask = 0xFF000000;
-
-  HDC hdc = ::GetDC(nullptr);
-  void* bits = nullptr;
-  HBITMAP color = ::CreateDIBSection(
-      hdc, reinterpret_cast<const BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits,
-      nullptr, 0);
-  if (hdc != nullptr) {
-    ::ReleaseDC(nullptr, hdc);
-  }
-  if (color == nullptr || bits == nullptr) {
-    if (color != nullptr) {
-      ::DeleteObject(color);
-    }
-    return false;
-  }
-
-  auto* dst = static_cast<uint8_t*>(bits);
-  for (size_t i = 0; i < px_count; ++i) {
-    const uint32_t r = (*bytes)[i * 4 + 0];
-    const uint32_t g = (*bytes)[i * 4 + 1];
-    const uint32_t b = (*bytes)[i * 4 + 2];
-    const uint32_t a = (*bytes)[i * 4 + 3];
-    dst[i * 4 + 0] = static_cast<uint8_t>((b * a + 127) / 255);
-    dst[i * 4 + 1] = static_cast<uint8_t>((g * a + 127) / 255);
-    dst[i * 4 + 2] = static_cast<uint8_t>((r * a + 127) / 255);
-    dst[i * 4 + 3] = static_cast<uint8_t>(a);
-  }
-
-  const size_t mask_stride = ((static_cast<size_t>(width) + 15) / 16) * 2;
-  std::vector<uint8_t> mask_bits(mask_stride * static_cast<size_t>(height), 0);
-  HBITMAP mask = ::CreateBitmap(static_cast<int>(width), static_cast<int>(height),
-                                1, 1, mask_bits.data());
-  if (mask == nullptr) {
-    ::DeleteObject(color);
     return false;
   }
 
@@ -224,16 +250,9 @@ bool FlutterWindow::ApplyImageCursor(const flutter::EncodableMap& args) {
   const long hot_y_px =
       std::clamp(std::lround(hot_y * scale), 0L, static_cast<long>(height - 1));
 
-  ICONINFO ii = {};
-  ii.fIcon = FALSE;
-  ii.xHotspot = static_cast<DWORD>(hot_x_px);
-  ii.yHotspot = static_cast<DWORD>(hot_y_px);
-  ii.hbmMask = mask;
-  ii.hbmColor = color;
-
-  HCURSOR cursor = ::CreateIconIndirect(&ii);
-  ::DeleteObject(color);
-  ::DeleteObject(mask);
+  HCURSOR cursor = RgbaIcon(bytes, width, height, false,
+                             static_cast<DWORD>(hot_x_px),
+                             static_cast<DWORD>(hot_y_px));
   if (cursor == nullptr) {
     return false;
   }
@@ -242,6 +261,63 @@ bool FlutterWindow::ApplyImageCursor(const flutter::EncodableMap& args) {
   custom_cursor_ = cursor;
   ::SetCursor(custom_cursor_);
   return true;
+}
+
+void FlutterWindow::ReportMaximized() {
+  if (!integrated_ || !window_channel_) return;
+  const bool zoomed = ::IsZoomed(GetHandle()) != FALSE;
+  if (maximized_ == zoomed) return;
+  maximized_ = zoomed;
+  window_channel_->InvokeMethod("maximized",
+      std::make_unique<flutter::EncodableValue>(zoomed));
+}
+
+void FlutterWindow::RegisterWindowChannel() {
+  window_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "canvelis/window",
+          &flutter::StandardMethodCodec::GetInstance());
+  window_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        HWND hwnd = GetHandle();
+        const auto& method = call.method_name();
+        const auto* args = call.arguments();
+        if (method == "integrate") {
+          const bool* enabled = args ? std::get_if<bool>(args) : nullptr;
+          integrated_ = enabled && *enabled;
+          maximized_.reset();
+          const LONG_PTR style = ::GetWindowLongPtrW(hwnd, GWL_STYLE);
+          ::SetWindowLongPtrW(hwnd, GWL_STYLE,
+                              integrated_ ? style & ~WS_CAPTION : style | WS_CAPTION);
+          ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED |
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+          ReportMaximized();
+        } else if (method == "minimize") {
+          ::ShowWindow(hwnd, SW_MINIMIZE);
+        } else if (method == "maximize") {
+          ::ShowWindow(hwnd, ::IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+        } else if (method == "close") {
+          ::PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        } else if (method == "move") {
+          ::ReleaseCapture();
+          ::PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, static_cast<LPARAM>(::GetMessagePos()));
+        } else if (method == "icon" && args) {
+          auto icon = RgbaIcon(std::get_if<std::vector<uint8_t>>(args),
+                               128, 128, true);
+          if (icon) {
+            ::SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+            ::SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
+            if (window_icon_) ::DestroyIcon(window_icon_);
+            window_icon_ = icon;
+          }
+        } else {
+          result->NotImplemented();
+          return;
+        }
+        result->Success();
+      });
 }
 
 void FlutterWindow::RegisterCursorChannel() {
@@ -303,6 +379,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       custom_cursor_ != nullptr) {
     ::SetCursor(custom_cursor_);
     return TRUE;
+  }
+
+  if (message == WM_SIZE && wparam != SIZE_MINIMIZED) ReportMaximized();
+  if (message == WM_DESTROY) WTSUnRegisterSessionNotification(hwnd);
+  if (flutter_controller_ &&
+      ((message == WM_WTSSESSION_CHANGE && wparam == WTS_SESSION_LOCK) ||
+       (message == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND))) {
+    flutter::MethodChannel<flutter::EncodableValue>(
+        flutter_controller_->engine()->messenger(), "canvelis/recorder",
+        &flutter::StandardMethodCodec::GetInstance()).InvokeMethod("stop", nullptr);
   }
 
   if (message == kSpeechMessage && speech_) {

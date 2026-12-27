@@ -1,3 +1,4 @@
+import AVFoundation
 import Cocoa
 import FlutterMacOS
 import webview_flutter_wkwebview
@@ -39,6 +40,24 @@ class MainFlutterWindow: NSWindow {
     self.cursorChannel = channel
     self.velloTextureChannel = VelloTextureChannel(engine: flutterViewController.engine)
     self.speech = Speech(messenger: flutterViewController.engine.binaryMessenger)
+    let messenger = flutterViewController.engine.binaryMessenger
+    FlutterMethodChannel(name: "canvelis/microphone", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "request" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        AVCaptureDevice.requestAccess(for: .audio) { allowed in
+          DispatchQueue.main.async { result(allowed) }
+        }
+      }
+    let recorder = FlutterMethodChannel(name: "canvelis/recorder", binaryMessenger: messenger)
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+    ) { _ in recorder.invokeMethod("stop", arguments: nil) }
+    DistributedNotificationCenter.default().addObserver(
+      forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
+    ) { _ in recorder.invokeMethod("stop", arguments: nil) }
     FlutterMethodChannel(
       name: "canvelis/web_page",
       binaryMessenger: flutterViewController.engine.binaryMessenger

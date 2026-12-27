@@ -1,6 +1,7 @@
-import 'package:flutter/foundation.dart';
+import 'dart:ui';
 
 import '../canvas/render/embed_images.dart' show PinnedPicture, EmbedKindName;
+import '../canvas/render/pinned_card.dart';
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
 import 'pdf_windows.dart';
 import 'visual_windows.dart';
@@ -18,15 +19,19 @@ class PinnedInUse {
 
   int? get id => visuals?.pinned ?? websites.used ?? pdfs.focused;
 
+  Rect shownRect(EmbedFrame embed) => embed.kind == EmbedKind.visual && visuals != null
+      ? visuals!.draftRect(embed.id, embed.pictureRect, embed.pageZoom)
+      : embed.pictureRect;
+
   bool takesPresses(EmbedFrame embed) => switch (embed.kind) {
-    EmbedKind.image || EmbedKind.text => false,
+    EmbedKind.image || EmbedKind.text || EmbedKind.page || EmbedKind.sound => false,
     EmbedKind.visual => true,
     EmbedKind.pdf => pdfs.inUse(embed.id),
     EmbedKind.web => true,
   };
 
   bool scrolls(EmbedFrame embed) => switch (embed.kind) {
-    EmbedKind.image || EmbedKind.text => false,
+    EmbedKind.image || EmbedKind.text || EmbedKind.page || EmbedKind.sound => false,
     EmbedKind.visual => visuals?.pinned == embed.id,
     EmbedKind.pdf => pdfs.scrolls(embed.id),
     EmbedKind.web => websites.scrolls(embed.id),
@@ -66,7 +71,7 @@ class PinnedInUse {
 
   void follow(List<EmbedFrame> shown) {
     _cards
-      ..addAll({for (final embed in shown) if (embed.kind.windowed && live(embed.id)) embed.id: embed})
+      ..addAll({for (final embed in shown) if (embed.kind.windowed && embed.kind != EmbedKind.page && live(embed.id)) embed.id: embed})
       ..removeWhere((id, _) => !live(id));
   }
 

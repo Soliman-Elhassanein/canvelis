@@ -73,7 +73,9 @@ void main() {
         expect(calls.map((call) => call.arguments), [true, true, null, false, false]);
       });
 
-      test('compact regions change once and clear on exit', () {
+      test('compact regions change once and clear on exit', () async {
+        await ink.setEnabled(true);
+        calls.clear();
         const dock = Rect.fromLTWH(56, 760, 264, 44);
         const panel = Rect.fromLTWH(20, 300, 320, 452);
         ink.followCompactControls([dock]);
@@ -86,6 +88,8 @@ void main() {
       });
 
       test('the native preview skips PDF pages until they leave the screen', () async {
+        await ink.setEnabled(true);
+        calls.clear();
         const pages = [Rect.fromLTRB(20, 40, 600, 800)];
         ink.followPdfPages(pages);
         ink.followPdfPages(pages);

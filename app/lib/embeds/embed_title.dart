@@ -4,11 +4,10 @@ import 'package:flutter/services.dart';
 import '../theme/brand.dart';
 
 class EmbedTitle extends StatefulWidget {
-  const EmbedTitle({super.key, required this.name, required this.onRename, this.onPress});
+  const EmbedTitle({super.key, required this.name, required this.onRename});
 
   final String name;
   final ValueChanged<String> onRename;
-  final ValueChanged<PointerDownEvent>? onPress;
 
   @override
   State<EmbedTitle> createState() => _EmbedTitleState();
@@ -32,10 +31,10 @@ class _EmbedTitleState extends State<EmbedTitle> {
 
   @override
   Widget build(BuildContext context) {
-    final style = TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: BrandTokens.of(context).ink);
+    final style = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink);
     if (_typing) {
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         child: CallbackShortcuts(
           bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => _close(refocus: true)},
           child: EmbedNameField(
@@ -63,22 +62,25 @@ class _EmbedTitleState extends State<EmbedTitle> {
       );
     }
     return Tooltip(
-      message: '${widget.name}\nDouble-click to rename',
+      message: 'Rename ${widget.name}',
       excludeFromSemantics: true,
       waitDuration: const Duration(milliseconds: 800),
       child: Semantics(
         onTapHint: 'rename',
         onTap: _type,
-        child: Listener(
-          onPointerDown: widget.onPress,
+        child: FocusableActionDetector(
+          actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
+            _type();
+            return null;
+          })},
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             excludeFromSemantics: true,
-            onDoubleTap: _type,
+            onTap: _type,
             child: Container(
               height: double.infinity,
               alignment: AlignmentDirectional.centerStart,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
             ),
           ),
@@ -136,37 +138,6 @@ class EmbedNameFieldState extends State<EmbedNameField> {
       decoration: widget.decoration,
       onTapOutside: widget.onLeave == null ? null : (_) => _focus.unfocus(),
       onSubmitted: (_) => submit(),
-    ),
-  );
-}
-
-Future<String?> askEmbedName(BuildContext context, String name) {
-  final field = GlobalKey<EmbedNameFieldState>();
-  return showDialog<String>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Rename'),
-      content: SizedBox(
-        width: 360,
-        child: EmbedNameField(
-          key: field,
-          name: name,
-          decoration: const InputDecoration(labelText: 'Name'),
-          onName: (name) => Navigator.of(context).pop(name),
-        ),
-      ),
-      actions: [
-        TextButton(
-          style: TextButton.styleFrom(minimumSize: const Size(80, 48)),
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(minimumSize: const Size(80, 48)),
-          onPressed: () => field.currentState!.submit(),
-          child: const Text('Rename'),
-        ),
-      ],
     ),
   );
 }

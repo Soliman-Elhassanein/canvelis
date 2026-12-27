@@ -11,6 +11,8 @@ import 'canvas_controls.dart';
 
 enum CompactPanel { tools, map, gauge }
 
+enum TextInsertKind { box, continuousPage, a4Page, letterPage }
+
 bool isEraserTool(Tool tool) => tool == Tool.erasePart || tool == Tool.eraseStroke;
 
 class ToolControls extends ChangeNotifier {
@@ -52,6 +54,8 @@ class ToolControls extends ChangeNotifier {
   bool selectModeOpen = false;
   bool shapesOpen = false;
   bool eraserModeOpen = false;
+  bool textMenuOpen = false;
+  TextInsertKind textKind = TextInsertKind.box;
   bool moreOpen = false;
   bool addingColor = false;
 
@@ -61,11 +65,11 @@ class ToolControls extends ChangeNotifier {
   Rect? moreButton;
   Rect? dock;
 
-  bool get anyOpen => panel != null || styleOpen || selectModeOpen || shapesOpen || eraserModeOpen || moreOpen || restyleTool != null;
+  bool get anyOpen => panel != null || styleOpen || selectModeOpen || shapesOpen || eraserModeOpen || textMenuOpen || moreOpen || restyleTool != null;
 
   void clear() {
     panel = null;
-    styleOpen = selectModeOpen = shapesOpen = eraserModeOpen = moreOpen = addingColor = false;
+    styleOpen = selectModeOpen = shapesOpen = eraserModeOpen = textMenuOpen = moreOpen = addingColor = false;
     moreButton = null;
     dock = null;
   }
@@ -78,6 +82,20 @@ class ToolControls extends ChangeNotifier {
   }
 
   void select(Tool tool) {
+    if (tool == Tool.text) {
+      if (!handSelected() && this.tool() == Tool.text) {
+        moreOpen = false;
+        moreButton = null;
+        dock = null;
+        textMenuOpen = !textMenuOpen;
+      } else {
+        textKind = TextInsertKind.box;
+        activate(Tool.text);
+        textMenuOpen = true;
+      }
+      notifyListeners();
+      return;
+    }
     final brush = tool == Tool.draw || tool == Tool.highlight;
     if (brush && inkSelected()) {
       _restyle(restyleTool == tool ? null : tool, tool);
@@ -156,6 +174,12 @@ class ToolControls extends ChangeNotifier {
   void restyle({int? color, double? width}) {
     controller.restyleSelection(highlighter: restyleTool == Tool.highlight, color: color, widthPx: width);
     restyleStyle = (color ?? restyleStyle.$1, width ?? restyleStyle.$2);
+    notifyListeners();
+  }
+
+  void setTextKind(TextInsertKind kind) {
+    textKind = kind;
+    textMenuOpen = false;
     notifyListeners();
   }
 
@@ -243,23 +267,53 @@ class ToolControls extends ChangeNotifier {
 }
 
 class ToolControlsPopover extends StatelessWidget {
-  const ToolControlsPopover({super.key, required this.controls, required this.tool, required this.paperColor, required this.onPickColor});
+  const ToolControlsPopover({
+    super.key,
+    required this.controls,
+    required this.tool,
+    required this.paperColor,
+    required this.onPickColor,
+    this.onOpenMarkdown,
+  });
 
   final ToolControls controls;
   final Tool tool;
   final int paperColor;
   final Future<int?> Function() onPickColor;
+  final VoidCallback? onOpenMarkdown;
 
   @override
   Widget build(BuildContext context) {
     final prefs = controls.prefs;
     final settings = prefs.settings;
-    if (controls.selectModeOpen) return SelectModePopover(mode: settings.selectMode, onChanged: controls.setSelectMode);
+    if (controls.selectModeOpen) return SelectModePopover(onClose: controls.close, mode: settings.selectMode, onChanged: controls.setSelectMode);
     if (controls.shapesOpen) {
-      return ShapePopover(shape: settings.shapeKind, onChanged: controls.setShape,
+      return ShapePopover(onClose: controls.close, shape: settings.shapeKind, onChanged: controls.setShape,
         dashed: settings.shapeDashed, onDashed: controls.setShapeDashed);
     }
-    if (controls.eraserModeOpen) return EraserModePopover(mode: settings.eraserMode, onChanged: controls.setEraserMode);
+    if (controls.eraserModeOpen) return EraserModePopover(onClose: controls.close, mode: settings.eraserMode, onChanged: controls.setEraserMode);
+    if (controls.textMenuOpen) {
+      return TextChoicePopover(onClose: controls.close,
+        selectedKind: switch (controls.textKind) {
+          TextInsertKind.box => 0,
+          TextInsertKind.continuousPage => 1,
+          TextInsertKind.a4Page => 2,
+          TextInsertKind.letterPage => 3,
+        },
+        onSelect: (index) => controls.setTextKind(switch (index) {
+          1 => TextInsertKind.continuousPage,
+          2 => TextInsertKind.a4Page,
+          3 => TextInsertKind.letterPage,
+          _ => TextInsertKind.box,
+        }),
+        onOpenMarkdown: onOpenMarkdown == null
+            ? null
+            : () {
+                controls.close();
+                onOpenMarkdown!();
+              },
+      );
+    }
     final restyling = controls.restyleTool != null;
     final highlighting = (controls.restyleTool ?? tool) == Tool.highlight;
     return DrawingStylePopover(

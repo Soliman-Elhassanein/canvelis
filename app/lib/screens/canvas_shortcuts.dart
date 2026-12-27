@@ -5,6 +5,23 @@ import '../canvas/app/values.dart';
 import '../keyboard_shortcuts.dart';
 import '../src/rust/api.dart' show Tool;
 
+class CanvasShortcuts extends CallbackShortcuts {
+  CanvasShortcuts({
+    super.key,
+    required super.child,
+    required Map<ShortcutActivator, VoidCallback> bindings,
+    required this.areaKeys,
+    required VoidCallback onAreaKey,
+  }) : super(bindings: {
+    ...bindings,
+    for (final key in areaKeys) key: () {
+      if (!_typing) onAreaKey();
+    },
+  });
+
+  final Iterable<SingleActivator> areaKeys;
+}
+
 class CanvasKeyActions {
   const CanvasKeyActions({
     required this.delete,
@@ -46,12 +63,13 @@ class CanvasKeyActions {
   final void Function(double step) resize;
 }
 
+bool get _typing => FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+
 KeyEventResult leaveTypingAlone(FocusNode node, KeyEvent event) {
-  final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
   final first = event.character?.codeUnits.firstOrNull;
   final keyboard = HardwareKeyboard.instance;
   final types = first != null && first >= 0x20 && first != 0x7F && !keyboard.isControlPressed && !keyboard.isMetaPressed;
-  return typing && types ? KeyEventResult.skipRemainingHandlers : KeyEventResult.ignored;
+  return _typing && types ? KeyEventResult.skipRemainingHandlers : KeyEventResult.ignored;
 }
 
 Map<ShortcutActivator, VoidCallback> canvasShortcuts(

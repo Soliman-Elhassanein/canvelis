@@ -56,9 +56,9 @@ class StraightenedRing extends StatelessWidget {
         opacity: math.min(t / 0.3, (1 - t) / 0.7),
         child: Transform.scale(scale: 0.4 + 0.9 * t, child: child),
       ),
-      child: const DecoratedBox(decoration: BoxDecoration(
+      child: DecoratedBox(decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: Border.fromBorderSide(BorderSide(color: selectionColor, width: 3)),
+        border: Border.fromBorderSide(BorderSide(color: BrandTokens.of(context).selection, width: 3)),
       )),
     )),
   );

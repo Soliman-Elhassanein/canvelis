@@ -178,7 +178,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(0, 48),
                         foregroundColor: BrandTokens.of(context).ink,
-                        side: BorderSide(color: BrandTokens.of(context).line),
                       ),
                       icon: const Icon(Icons.fit_screen_outlined, size: 18),
                       label: const Text('Fit page'),
@@ -192,7 +191,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(0, 48),
                         foregroundColor: BrandTokens.of(context).ink,
-                        side: BorderSide(color: BrandTokens.of(context).line),
                       ),
                       icon: const Icon(Icons.swap_horiz, size: 18),
                       label: const Text('Fit width'),
@@ -210,7 +208,7 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
             ],
           ),
         ),
-        Divider(height: 1, color: BrandTokens.of(context).line),
+        Divider(height: 1, color: BrandTokens.of(context).divider),
         ListView(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             shrinkWrap: true,
@@ -303,7 +301,7 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                 ),
             ],
           ),
-        Divider(height: 1, color: BrandTokens.of(context).line),
+        Divider(height: 1, color: BrandTokens.of(context).divider),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
           child: Row(
@@ -312,10 +310,7 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                 child: FilledButton.icon(
                   key: const ValueKey('pages-add-after-button'),
                   onPressed: () => _addPage(afterActive: true),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: BrandTokens.of(context).ink,
-                    minimumSize: const Size(0, 48),
-                  ),
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
                   icon: const Icon(Icons.add, size: 18),
                   label: const Text('Add after'),
                 ),
@@ -328,7 +323,6 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 48),
                     foregroundColor: BrandTokens.of(context).ink,
-                    side: BorderSide(color: BrandTokens.of(context).line),
                   ),
                   icon: const Icon(Icons.playlist_add, size: 18),
                   label: const Text('Add at end'),
@@ -367,18 +361,18 @@ class _PageRowTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: active ? BrandTokens.of(context).desk : BrandTokens.of(context).surface,
+      color: active ? BrandTokens.of(context).selected : BrandTokens.of(context).surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
-          color: active ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
+          color: active ? BrandTokens.of(context).accent : BrandTokens.of(context).line,
           width: active ? 1.5 : 1.0,
         ),
       ),
       child: Row(
         children: [
           Expanded(
-            child: InkWell(
+            child: Semantics(selected: active, child: InkWell(
               onTap: onTap,
               borderRadius: const BorderRadius.horizontal(left: Radius.circular(10)),
               child: ConstrainedBox(
@@ -411,7 +405,7 @@ class _PageRowTile extends StatelessWidget {
                               'Page ${page.pageNumber}',
                               style: TextStyle(
                                 fontSize: 14,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                                 color: BrandTokens.of(context).ink,
                               ),
                             ),
@@ -426,7 +420,7 @@ class _PageRowTile extends StatelessWidget {
                   ),
                 ),
               ),
-            ),
+            )),
           ),
           PopupMenuButton<_PageMenuAction>(
             key: ValueKey('page-menu-${page.pageNumber - 1}'),
@@ -435,26 +429,29 @@ class _PageRowTile extends StatelessWidget {
             icon: Icon(Icons.more_vert, color: BrandTokens.of(context).graphite),
             onSelected: onAction,
             itemBuilder: (_) => [
-              const PopupMenuItem(value: _PageMenuAction.addAfter, child: Text('Add page after')),
-              const PopupMenuItem(value: _PageMenuAction.duplicate, child: Text('Duplicate')),
+              const PopupMenuItem(height: 32, value: _PageMenuAction.addAfter, child: Text('Add page after')),
+              const PopupMenuItem(height: 32, value: _PageMenuAction.duplicate, child: Text('Duplicate')),
               PopupMenuItem(
+                height: 32,
                 value: _PageMenuAction.moveUp,
                 enabled: canMoveUp,
                 child: const Text('Move up'),
               ),
               PopupMenuItem(
+                height: 32,
                 value: _PageMenuAction.moveDown,
                 enabled: canMoveDown,
                 child: const Text('Move down'),
               ),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 7),
               PopupMenuItem(
+                height: 32,
                 value: _PageMenuAction.delete,
                 enabled: canDelete,
-                child: Text(
+                child: Builder(builder: (context) => Text(
                   canDelete ? 'Delete' : 'Delete (keep at least 1 page)',
                   style: TextStyle(color: canDelete ? BrandTokens.of(context).danger : BrandTokens.of(context).graphite),
-                ),
+                )),
               ),
             ],
           ),
@@ -467,7 +464,7 @@ class _PageRowTile extends StatelessWidget {
 class PullToAddPageIndicator extends StatelessWidget {
   const PullToAddPageIndicator({
     super.key,
-    required this.overscrollPx,
+    required this.progress,
     this.reducedMotion = false,
     this.pullLabel = 'Pull further to add page',
     this.readyLabel = 'Release to add page',
@@ -482,14 +479,11 @@ class PullToAddPageIndicator extends StatelessWidget {
   final IconData icon;
   final Key semanticsKey;
 
-  static const double triggerThresholdPx = 96.0;
-
-  final double overscrollPx;
+  final double progress;
   final bool reducedMotion;
 
   @override
   Widget build(BuildContext context) {
-    final progress = (overscrollPx / triggerThresholdPx).clamp(0.0, 1.0);
     if (progress <= 0.02) {
       return const SizedBox.shrink();
     }

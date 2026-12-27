@@ -379,7 +379,7 @@ class _PageWriter {
     final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
     final clip = rect.intersect(visible);
     if (clip.isEmpty) return;
-    if (embed.text != null) {
+    if (embed.text != null || embed.page != null || embed.sound != null) {
       if (texts.of(embed) case final box?) _text(ops, box, rect.topLeft, rect.width / embed.pageWidth, visible);
       return;
     }
@@ -410,6 +410,14 @@ class _PageWriter {
         ops.raw('$points${const {'M': 'm', 'L': 'l', 'C': 'c', 'Z': 'h'}[step]}\n');
       }
       ops.raw(stroked ? 'S\n' : 'f\n');
+    }
+    for (final (:assetId, place: area) in box.images) {
+      if (!imageRefs.containsKey(assetId)) continue;
+      final whole = place(area.topLeft) & area.size * scale;
+      final clip = whole.intersect(visible);
+      if (clip.isEmpty) continue;
+      ops.raw('/${_state()} gs\n');
+      _drawImage(ops, assetId, whole, clip);
     }
     for (final word in box.words) {
       if (word.picture case (:final id, place: final area)) {

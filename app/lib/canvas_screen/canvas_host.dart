@@ -87,6 +87,7 @@ class CanvasHost {
   final inspectorKey = GlobalKey();
 
   DeviceSettings get settings => prefs.settings;
+  bool compact = false;
 
   FlutterPresenter? get pictures => switch (presenter) {
     final FlutterPresenter pictures => pictures,

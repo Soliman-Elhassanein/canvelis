@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 
 import '../../support/controller_sequences.dart';
+import '../../support/pills.dart';
 import '../../support/pump.dart';
 import '../../support/recording_engine.dart';
 
@@ -116,9 +117,10 @@ void main() {
     await tester.tap(find.byTooltip('Select'));
     core.selectEmbeds(ids: outcome.added);
     await tester.pump();
-    expect(bar, findsOneWidget);
+    await openPill(tester, outcome.added.single);
+    expect(bar, findsNothing);
     expect(find.bySemanticsLabel('Rotate selection'), findsNothing);
-    expect(find.bySemanticsLabel('Move selection'), findsOneWidget);
+    expect(gripOf(outcome.added.single), findsOneWidget);
     await tester.tap(find.byTooltip('Pen'));
     await tester.pump();
     expect(find.byType(DrawingStylePopover), findsNothing);

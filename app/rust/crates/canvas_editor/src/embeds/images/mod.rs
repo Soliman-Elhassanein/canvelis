@@ -65,7 +65,7 @@ impl AddOutcome {
 }
 
 pub(crate) fn embed_asset_ids<'a>(embeds: impl IntoIterator<Item = &'a Embed>) -> HashSet<u32> {
-    embeds.into_iter().filter_map(|e| e.content.asset_id()).collect()
+    embeds.into_iter().flat_map(|e| e.content.asset_ids().iter().copied()).collect()
 }
 
 impl Session {

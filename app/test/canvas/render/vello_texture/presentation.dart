@@ -406,7 +406,6 @@ extension _PresentationCases on _TextureCases {
       expect(changes, 3, reason: 'once opened, once for the retry and once the frame is ready');
     });
 
-
     test('a full ring reclaims the bound image that never entered a layer tree', () async {
       final texture = await opened();
       texture.show([_ink(1)], 1);

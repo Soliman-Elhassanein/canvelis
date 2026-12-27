@@ -160,6 +160,7 @@ pub struct Scheduler<P: TileProducer> {
     retained_acks: HashMap<u64, u64>,
     producer: P,
     lift: Option<Lift<P::Content>>,
+    replay: HashMap<u64, Hidden>,
     drawn: Drawn,
 }
 
@@ -171,7 +172,7 @@ impl<P: TileProducer + Default> Default for Scheduler<P> {
 
 impl<P: TileProducer> Scheduler<P> {
     pub fn new(producer: P) -> Self {
-        Self { caches: HashMap::new(), retained_acks: HashMap::new(), producer, lift: None, drawn: Drawn::default() }
+        Self { caches: HashMap::new(), retained_acks: HashMap::new(), producer, lift: None, replay: HashMap::new(), drawn: Drawn::default() }
     }
 
     pub fn acknowledge_retained_tiles(&mut self, acks: &[(u64, u64)]) {
@@ -252,6 +253,11 @@ impl<P: TileProducer> Scheduler<P> {
         }
     }
 
+    pub fn hide_replay(&mut self, strokes: HashMap<u64, Vec<(usize, usize)>>) {
+        self.replay = strokes.into_iter().map(|(page, indices)| (page, Hidden::new(&indices))).collect();
+        self.drawn.invalidate();
+    }
+
     pub fn sync(&mut self, input: &FrameInput) {
         let interaction = input.interaction;
         let Some(drag) = &interaction.drag else {
@@ -265,7 +271,7 @@ impl<P: TileProducer> Scheduler<P> {
         let selection = &interaction.selection;
         let floating = selection_scene(input).map(|(scene, camera)| {
             let lifted = match self.caches.get(&interaction.selection_page) {
-                Some(cache) if input.document.space_kind == SpaceKind::Infinite && drag.stretch.is_none() => {
+                Some(cache) if self.replay.is_empty() && input.document.space_kind == SpaceKind::Infinite && drag.stretch.is_none() => {
                     sent_whole_tiles(&self.producer, scene, cache, &camera, viewport, selection)
                 }
                 _ => None,
@@ -372,6 +378,20 @@ impl<P: TileProducer> Scheduler<P> {
         let hidden = match &self.lift {
             Some(lift) if input.interaction.selection_page == page => &lift.hidden,
             _ => &NOTHING_HIDDEN,
+        };
+        let mut combined;
+        let hidden = match self.replay.get(&page) {
+            None => hidden,
+            Some(mask) if hidden.0.is_empty() => mask,
+            Some(mask) => {
+                combined = Hidden(mask.0.clone());
+                for (tile, flags) in &hidden.0 {
+                    let target = combined.0.entry(*tile).or_default();
+                    target.resize(target.len().max(flags.len()), false);
+                    for (a, b) in target.iter_mut().zip(flags) { *a |= *b; }
+                }
+                &combined
+            }
         };
         let prefix = composite.map_or(0, tile_prefix);
         let cache = self.caches.entry(page).or_default();

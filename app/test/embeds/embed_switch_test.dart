@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/pills.dart';
 import '../support/pump.dart';
 
 const size = Size(1440, 900);
@@ -134,6 +135,7 @@ Future<void> switchBothWays(WidgetTester tester) async {
   }
 
   await frames(pinned);
+  await openPill(tester, added);
   await tester.tap(find.byTooltip('Float on screen'));
   await tester.pump();
   await frames(pinned);
@@ -145,6 +147,7 @@ Future<void> switchBothWays(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 100));
   await tester.tapAt(floating.center);
   await tester.pump();
+  await settlePill(tester);
   await tester.tap(find.byTooltip('Pin to canvas'));
   await tester.pump();
   await frames(floating);

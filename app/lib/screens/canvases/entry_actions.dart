@@ -40,10 +40,7 @@ extension _EntryActions on _CanvasesScreenState {
         actions: [
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            style: FilledButton.styleFrom(
-              backgroundColor: BrandTokens.of(ctx).ink,
-              minimumSize: const Size(80, 48),
-            ),
+            style: FilledButton.styleFrom(minimumSize: const Size(80, 48)),
             child: const Text('OK'),
           ),
         ],
@@ -51,10 +48,14 @@ extension _EntryActions on _CanvasesScreenState {
     );
   }
 
-  Future<void> _createCanvas({bool setup = false}) async {
+  Future<void> _createCanvas({bool setup = false, CanvasSetupDefaults? paper}) async {
     if (_busyAction) return;
     _setBusy(true);
     try {
+      if (paper != null && widget.onPaperShortcut != null) {
+        await widget.onPaperShortcut!(_currentPath, paper);
+        return;
+      }
       final create = setup ? (widget.onSetupNewCanvas ?? widget.onNewCanvas) : widget.onNewCanvas;
       await create(_currentPath);
     } finally {
@@ -230,24 +231,6 @@ extension _EntryActions on _CanvasesScreenState {
     }
   }
 
-  Future<void> _openTrash() async {
-    if (_busyAction) return;
-    _toasts.hide();
-    await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (_) => TrashScreen(
-          toasts: _toasts,
-          rootPath: widget.rootPath,
-          trashStore: _trash,
-          previewCache: _previews,
-          highlighterOverlap: widget.settings.highlighterOverlap,
-        ),
-      ),
-    );
-    if (mounted) {
-      await _loadCurrentFolder();
-    }
-  }
 }
 
 enum _EntryMenuAction { open, rename, move, copy, delete }
@@ -271,21 +254,22 @@ class _EntryPopupMenu extends StatelessWidget {
       tooltip: 'More actions for $title',
       popUpAnimationStyle: AnimationStyle.noAnimation,
       icon: Icon(
-        Icons.more_vert,
+        Icons.more_horiz,
         color: BrandTokens.of(context).graphite,
         semanticLabel: 'More actions for $title',
       ),
-      constraints: const BoxConstraints(minWidth: 168),
+      constraints: const BoxConstraints(minWidth: 112),
       onSelected: onSelected,
       itemBuilder: (_) => [
-        if (showOpen) const PopupMenuItem(value: _EntryMenuAction.open, child: Text('Open')),
-        PopupMenuItem(value: _EntryMenuAction.rename, child: Text(renameLabel)),
-        const PopupMenuItem(value: _EntryMenuAction.move, child: Text('Move')),
-        const PopupMenuItem(value: _EntryMenuAction.copy, child: Text('Copy')),
-        const PopupMenuDivider(),
+        if (showOpen) const PopupMenuItem(height: 32, value: _EntryMenuAction.open, child: Text('Open')),
+        PopupMenuItem(height: 32, value: _EntryMenuAction.rename, child: Text(renameLabel)),
+        const PopupMenuItem(height: 32, value: _EntryMenuAction.move, child: Text('Move')),
+        const PopupMenuItem(height: 32, value: _EntryMenuAction.copy, child: Text('Copy')),
+        const PopupMenuDivider(height: 7),
         PopupMenuItem(
+          height: 32,
           value: _EntryMenuAction.delete,
-          child: Text('Delete', style: TextStyle(color: BrandTokens.of(context).danger)),
+          child: Builder(builder: (context) => Text('Delete', style: TextStyle(color: BrandTokens.of(context).danger))),
         ),
       ],
     );
@@ -403,10 +387,7 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
         ),
         FilledButton(
           onPressed: _saving ? null : _submit,
-          style: FilledButton.styleFrom(
-            backgroundColor: BrandTokens.of(context).ink,
-            minimumSize: const Size(76, 48),
-          ),
+          style: FilledButton.styleFrom(minimumSize: const Size(76, 48)),
           child: Text(widget.confirmLabel),
         ),
       ],

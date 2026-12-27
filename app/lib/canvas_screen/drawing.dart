@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/render/frame_owner.dart';
-import '../ink_layer.dart';
+import '../keyboard_shortcuts.dart';
 import '../screens/brush_cursor.dart';
 import '../screens/canvas_controls.dart' show DockMoreOptionsPopover, OneTimeHint;
 import '../screens/canvas_dock.dart';
@@ -70,12 +70,12 @@ class CanvasDrawing {
   )..addListener(() => _host.frames.changed(FrameReason.tools));
 
   Tool get tool => _host.controller.tool.bridge;
+  TextInsertKind get textKind => _tools.textKind;
   bool get handSelected => _host.controller.handSelected;
   bool get popoverOpen => _tools.anyOpen;
-  bool get inkWanted => _inkWanted;
   bool get _brushTool => !handSelected && (tool == Tool.draw || tool == Tool.highlight);
   bool get _shaping => !handSelected && tool == Tool.shape;
-  bool get _paletteVisible => !_host.settings.compact && (_brushTool || _shaping) && _host.settings.floatingPaletteVisible;
+  bool get _paletteVisible => !_host.compact && (_brushTool || _shaping) && _host.settings.floatingPaletteVisible;
   double get _cursorDiameter => isEraserTool(tool) ? eraserCursorDiameterPx : _host.prefs.brushWidth;
 
   void start() {
@@ -85,13 +85,12 @@ class CanvasDrawing {
     _applyStrokeFeel();
   }
 
-  void wantInk(bool wanted) {
-    _inkWanted = wanted;
-    _host.frames.changed(FrameReason.tools);
-    _syncInk();
-  }
+  static bool _supportsPen(PenKind kind) => switch (kind) {
+    PenKind.fountain || PenKind.ballpoint || PenKind.dashed => false,
+  };
 
   void wantInkAfterFirstFrame() {
+    if (!PenKind.values.any(_supportsPen)) return;
     _inkWanted = true;
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncInk());
   }
@@ -115,7 +114,7 @@ class CanvasDrawing {
   }
 
   bool get _nativeInkDrawsBrush => !handSelected && tool == Tool.draw &&
-      switch (_host.settings.penKind) { PenKind.fountain || PenKind.ballpoint || PenKind.dashed => false } &&
+      _supportsPen(_host.settings.penKind) &&
       (_uiScale - defaultUiScale).abs() < 1e-4 &&
       _host.settings.penColor == DrawingPresets.pen.defaultColor &&
       _host.settings.penWidth == DrawingPresets.pen.defaultWidth;
@@ -176,7 +175,12 @@ class CanvasDrawing {
 
   void shortcut(Tool tool) {
     final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
-    if (typing || (!handSelected && this.tool == tool)) return;
+    if (typing) return;
+    if (tool == Tool.text) {
+      _tools.select(Tool.text);
+      return;
+    }
+    if (!handSelected && this.tool == tool) return;
     activate(tool);
   }
 
@@ -206,15 +210,15 @@ class CanvasDrawing {
   }
 
   void _measureNativePalette() {
-    if (!InkLayer.supported) return;
+    if (!_host.ink.enabled) return;
     _host.ink.followCompactControls([
-      if (_host.settings.compact)
+      if (_host.compact)
         for (final key in [_dockKey, _host.compactPanelKey, _host.inspectorKey])
           if (key.currentContext?.findRenderObject() case final RenderBox box when box.hasSize)
             Rect.fromPoints(box.localToGlobal(Offset.zero), box.localToGlobal(box.size.bottomRight(Offset.zero))),
     ]);
     final box = _paletteSurface.currentContext?.findRenderObject() as RenderBox?;
-    final bounds = _host.ink.enabled && box != null && box.hasSize
+    final bounds = box != null && box.hasSize
         ? Rect.fromPoints(
             box.localToGlobal(Offset.zero),
             box.localToGlobal(box.size.bottomRight(Offset.zero)),
@@ -224,6 +228,8 @@ class CanvasDrawing {
   }
 
   Rect? paletteBounds() => _paletteVisible ? _host.rectInStack(_paletteSurface.currentContext) : null;
+
+  Future<void> setEmbedsOverTools(bool enabled) => _host.keep(_host.settings.copyWith(embedsOverTools: enabled));
 
   Future<void> _setPaletteVisible(bool visible) async {
     if (visible == _host.settings.floatingPaletteVisible) return;
@@ -245,7 +251,7 @@ class CanvasDrawing {
     final dock = CanvasDock(
       position: layout.toolPosition,
       selectedTool: tool,
-      handSelected: handSelected || !settings.compact && panning,
+      handSelected: handSelected || !layout.compact && panning,
       onSelectHand: selectHand,
       selectMode: settings.selectMode,
       shapeKind: settings.shapeKind,
@@ -264,7 +270,7 @@ class CanvasDrawing {
       onUndo: onUndo,
       onRedo: onRedo,
     );
-    if (!settings.compact) return _host.quiet(_styleRegion(dock));
+    if (!layout.compact) return _host.quiet(_styleRegion(dock));
     return _styleRegion(CompactDock(
       layout: layout, dock: dock, controls: _tools, focus: toolsFocus,
       panelKey: _host.compactPanelKey, drawing: _host.input.drawing,
@@ -333,18 +339,32 @@ class CanvasDrawing {
 
   Widget? popover(CanvasChromeLayout layout, {required Future<int?> Function() onPickColor, required bool picking,
       required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
-      required VoidCallback onAddWebsite, required VoidCallback? onAddVisual, required VoidCallback onEmbeds}) {
+      required VoidCallback onCopyArea, required VoidCallback onAddWebsite, required VoidCallback? onAddVisual, required VoidCallback? onAddRecorder,
+      required VoidCallback onSearch, required VoidCallback onEmbeds, VoidCallback? onOpenMarkdown}) {
     if (panel != null) return null;
     if (_tools.moreOpen) {
+      final inMore = !layout.headerShortcuts || _host.settings.keepHeaderHidden;
+      final copyArea = AppShortcuts.effective(AppShortcuts.copyArea, _host.settings.shortcutOverrides);
+      final apple = [TargetPlatform.macOS, TargetPlatform.iOS].contains(Theme.of(_host.context()).platform);
+      final keys = copyArea == AppShortcuts.copyArea
+          ? AppShortcuts.display(copyArea, apple: apple)
+          : copyArea.keys.map(AppShortcuts.capNames);
       final more = _styleRegion(DockMoreOptionsPopover(
+          onClose: closePopovers,
+          onCopyArea: inMore ? onCopyArea : null,
+          copyAreaKeys: keys.map((parts) => parts.join(' ')).join(' / '),
           onAddImage: onAddImage,
+          onAddRecorder: onAddRecorder,
           onAddPdf: onAddPdf,
           onAddWebsite: onAddWebsite,
           onAddVisual: onAddVisual == null ? null : () {
             selectHand();
             onAddVisual();
           },
-          onEmbeds: onEmbeds,
+          onSearch: inMore ? onSearch : null,
+          onEmbeds: inMore ? onEmbeds : null,
+          embedsOverTools: _host.settings.embedsOverTools,
+          onEmbedsOverToolsChanged: setEmbedsOverTools,
           floatingPaletteVisible: _host.settings.floatingPaletteVisible,
           onFloatingPaletteChanged: _setPaletteVisible,
       ));
@@ -354,8 +374,13 @@ class CanvasDrawing {
     if (!popoverOpen) return null;
     return ToolControlsSlot(key: const ValueKey('brush-controls'), layout: layout, child: Offstage(
       key: layout.compact ? _host.compactPanelKey : null, offstage: picking,
-      child: _styleRegion(ToolControlsPopover(onPickColor: onPickColor, controls: _tools, tool: tool, paperColor: paperColor),
-          enabled: !picking),
+      child: _styleRegion(ToolControlsPopover(
+        onPickColor: onPickColor,
+        controls: _tools,
+        tool: tool,
+        paperColor: paperColor,
+        onOpenMarkdown: onOpenMarkdown,
+      ), enabled: !picking),
     ));
   }
 

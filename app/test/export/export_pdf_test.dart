@@ -97,6 +97,15 @@ List<List<double>> _triangles(String content) => [
 double _cross(List<double> t) => (t[2] - t[0]) * (t[5] - t[1]) - (t[3] - t[1]) * (t[4] - t[0]);
 
 void main() {
+  test('page templates export as vector PDF marks', () {
+    for (final pattern in pageTemplates) {
+      final pdf = _Pdf(writePdf(_geometry([
+        _page(sheets: [exportSheet(0, 0, _a4.$1, _a4.$2, exportPaper(pattern))]),
+      ]), overlap: HighlighterOverlap.blend));
+      expect(RegExp(r' l\n').allMatches(pdf.content(pdf.pages.single)).length, greaterThan(10), reason: pattern.name);
+    }
+  });
+
   test('a page canvas becomes one valid PDF page per page at the paper size', () {
     final pdf = _Pdf(writePdf(
       _geometry([

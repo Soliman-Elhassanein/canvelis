@@ -17,6 +17,11 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   FlView* view;
+  FlMethodChannel* recorder_channel;
+  GDBusConnection* system_bus;
+  guint lock_watch;
+  guint sleep_watch;
+  FlMethodChannel* window_channel;
   FlMethodChannel* cursor_channel;
   FlMethodChannel* clipboard_channel;
   FlMethodChannel* accessibility_channel;
@@ -31,6 +36,60 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 
 static void view_destroy_cb(GtkWidget* widget, gpointer user_data) {
   MY_APPLICATION(user_data)->view = nullptr;
+}
+
+static void window_state_changed(GtkWindow* window, GParamSpec*, gpointer data) {
+  auto* self = MY_APPLICATION(data);
+  if (self->window_channel == nullptr || self->view == nullptr) return;
+  g_autoptr(FlValue) maximized = fl_value_new_bool(gtk_window_is_maximized(window));
+  fl_method_channel_invoke_method(self->window_channel, "maximized", maximized,
+                                  nullptr, nullptr, nullptr);
+}
+
+static void window_method_call_cb(FlMethodChannel*, FlMethodCall* call,
+                                  gpointer data) {
+  auto* self = MY_APPLICATION(data);
+  if (self->view == nullptr) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  auto* window = GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(self->view)));
+  const gchar* method = fl_method_call_get_name(call);
+  FlValue* args = fl_method_call_get_args(call);
+  if (g_str_equal(method, "integrate") && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+    const gboolean integrated = fl_value_get_bool(args);
+    gtk_widget_set_visible(gtk_window_get_titlebar(window), !integrated);
+    if (integrated) window_state_changed(window, nullptr, self);
+  } else if (g_str_equal(method, "icon") &&
+             fl_value_get_type(args) == FL_VALUE_TYPE_UINT8_LIST &&
+             fl_value_get_length(args) == 128 * 128 * 4) {
+    g_autoptr(GBytes) bytes = g_bytes_new(fl_value_get_uint8_list(args), fl_value_get_length(args));
+    g_autoptr(GdkPixbuf) icon = gdk_pixbuf_new_from_bytes(
+        bytes, GDK_COLORSPACE_RGB, TRUE, 8, 128, 128, 128 * 4);
+    gtk_window_set_icon(window, icon);
+  } else if (g_str_equal(method, "move")) {
+    auto* display = gtk_widget_get_display(GTK_WIDGET(window));
+    auto* pointer = gdk_seat_get_pointer(gdk_display_get_default_seat(display));
+    if (pointer != nullptr) {
+      gint x, y;
+      gdk_device_get_position(pointer, nullptr, &x, &y);
+      gtk_window_begin_move_drag(window, 1, x, y, GDK_CURRENT_TIME);
+    }
+  } else if (g_str_equal(method, "minimize")) {
+    gtk_window_iconify(window);
+  } else if (g_str_equal(method, "maximize")) {
+    if (gtk_window_is_maximized(window)) {
+      gtk_window_unmaximize(window);
+    } else {
+      gtk_window_maximize(window);
+    }
+  } else if (g_str_equal(method, "close")) {
+    gtk_window_close(window);
+  } else {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  fl_method_call_respond_success(call, nullptr, nullptr);
 }
 
 static gboolean apply_image_cursor(GdkWindow* window, FlValue* args) {
@@ -226,30 +285,48 @@ static void clipboard_method_call_cb(FlMethodChannel*, FlMethodCall* call,
                                 g_object_ref(call));
 }
 
+static void interrupt_recorder(GDBusConnection*, const gchar*, const gchar*,
+                               const gchar*, const gchar* signal, GVariant* args,
+                               gpointer data) {
+  auto* self = MY_APPLICATION(data);
+  if (g_str_equal(signal, "PrepareForSleep")) {
+    gboolean sleeping;
+    g_variant_get(args, "(b)", &sleeping);
+    if (!sleeping) return;
+  }
+  if (self->view != nullptr && self->recorder_channel != nullptr) {
+    fl_method_channel_invoke_method(self->recorder_channel, "stop", nullptr,
+                                    nullptr, nullptr, nullptr);
+  }
+}
+
+static void watch_session(GObject*, GAsyncResult* result, gpointer data) {
+  auto* self = MY_APPLICATION(data);
+  self->system_bus = g_bus_get_finish(result, nullptr);
+  if (self->system_bus != nullptr) {
+    self->lock_watch = g_dbus_connection_signal_subscribe(
+        self->system_bus, "org.freedesktop.login1", "org.freedesktop.login1.Session",
+        "Lock", nullptr, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, interrupt_recorder,
+        self, nullptr);
+    self->sleep_watch = g_dbus_connection_signal_subscribe(
+        self->system_bus, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
+        "PrepareForSleep", nullptr, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+        interrupt_recorder, self, nullptr);
+  }
+  g_object_unref(self);
+}
+
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
-  gboolean use_header_bar = TRUE;
-#ifdef GDK_WINDOWING_X11
-  GdkScreen* screen = gtk_window_get_screen(window);
-  if (GDK_IS_X11_SCREEN(screen)) {
-    const gchar* wm_name = gdk_x11_screen_get_window_manager_name(screen);
-    if (g_strcmp0(wm_name, "GNOME Shell") != 0) {
-      use_header_bar = FALSE;
-    }
-  }
-#endif
-  if (use_header_bar) {
-    GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
-    gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "Canvelis");
-    gtk_header_bar_set_show_close_button(header_bar, TRUE);
-    gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
-  } else {
-    gtk_window_set_title(window, "Canvelis");
-  }
+  gtk_window_set_title(window, "Canvelis");
+  GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
+  gtk_header_bar_set_title(header_bar, "Canvelis");
+  gtk_header_bar_set_show_close_button(header_bar, TRUE);
+  gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
+  g_signal_connect(window, "notify::is-maximized", G_CALLBACK(window_state_changed), self);
 
   gtk_window_set_default_size(window, 1280, 720);
 
@@ -281,6 +358,20 @@ static void my_application_activate(GApplication* application) {
   self->view = view;
   g_signal_connect(view, "destroy", G_CALLBACK(view_destroy_cb), self);
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  g_clear_object(&self->recorder_channel);
+  self->recorder_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "canvelis/recorder", FL_METHOD_CODEC(codec));
+  if (!self->system_bus) {
+    g_bus_get(G_BUS_TYPE_SYSTEM, nullptr, watch_session, g_object_ref(self));
+  }
+  g_clear_object(&self->window_channel);
+  self->window_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "canvelis/window", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->window_channel, window_method_call_cb, self, nullptr);
+
   g_clear_object(&self->cursor_channel);
   self->cursor_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
@@ -350,6 +441,17 @@ static void my_application_shutdown(GApplication* application) {
 
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->system_bus) {
+    g_dbus_connection_signal_unsubscribe(self->system_bus, self->lock_watch);
+    g_dbus_connection_signal_unsubscribe(self->system_bus, self->sleep_watch);
+    g_clear_object(&self->system_bus);
+  }
+  g_clear_object(&self->recorder_channel);
+  if (self->window_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->window_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->window_channel);
+  }
   if (self->cursor_channel != nullptr) {
     fl_method_channel_set_method_call_handler(self->cursor_channel, nullptr,
                                               nullptr, nullptr);

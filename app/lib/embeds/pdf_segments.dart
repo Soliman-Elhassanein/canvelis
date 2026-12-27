@@ -17,7 +17,7 @@ class PdfSegments<T> extends StatelessWidget {
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: t.desk,
-        border: Border.all(color: t.line),
+        border: Border.all(color: t.edge),
         borderRadius: BorderRadius.circular(10),
       ),
       child: IntrinsicHeight(
@@ -30,23 +30,28 @@ class PdfSegments<T> extends StatelessWidget {
                 inMutuallyExclusiveGroup: true,
                 selected: value == selected,
                 child: Material(
-                  color: value == selected ? t.ink : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
+                  color: value == selected ? t.selected : Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    side: value == selected ? BorderSide(color: t.accent, width: 1.5) : BorderSide.none,
+                  ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: switch (onChanged) { final change? => () => change(value), null => null },
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 42),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Center(
-                        widthFactor: 1,
-                        child: Text(
-                          name(value),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: value == selected ? t.onInk : t.ink,
+                    child: FocusRing(
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 42),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Center(
+                          widthFactor: 1,
+                          child: Text(
+                            name(value),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: value == selected ? FontWeight.w600 : FontWeight.w500,
+                              color: t.ink,
+                            ),
                           ),
                         ),
                       ),

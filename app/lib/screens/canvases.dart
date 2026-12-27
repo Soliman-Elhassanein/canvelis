@@ -10,19 +10,22 @@ import '../library_paths.dart';
 import '../previews.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
-import '../src/rust/api.dart' show RenameFileOut, RenameStatus;
+import '../src/rust/api.dart' show RenameFileOut, RenameStatus, PaperPattern, SpaceKind;
 import '../trash_store.dart';
 import '../updates/app_updates.dart';
 import '../updates/update_platform.dart';
 import '../updates/update_service.dart';
 import 'canvas_toast.dart';
+import 'desktop_window.dart';
 import 'canvases/breadcrumbs.dart';
 import 'canvases/preview.dart';
 import 'command_bar.dart';
+import 'library_results.dart';
+import 'package:flutter/services.dart';
 import 'folder_picker.dart';
 import 'settings_sheet.dart';
-import 'trash.dart';
 import '../theme/brand.dart';
+import 'compact_switch.dart';
 import '../theme/endless_sheet.dart';
 import '../theme/wordmark.dart';
 
@@ -30,9 +33,13 @@ export 'canvases/breadcrumbs.dart' show CanvasBreadcrumbBar;
 export 'canvases/preview.dart' show CanvasPreviewTile;
 
 part 'canvases/desk.dart';
+part 'trash.dart';
+part 'canvases/paper_shortcuts.dart';
 part 'canvases/entry_actions.dart';
 part 'canvases/search.dart';
 part 'canvases/toolbar.dart';
+
+enum _LibraryTab { all, recent, trash }
 
 class CanvasesScreen extends StatefulWidget {
   const CanvasesScreen({
@@ -40,8 +47,10 @@ class CanvasesScreen extends StatefulWidget {
     required this.rootPath,
     required this.settings,
     required this.onOpenCanvas,
+    this.onHit,
     required this.onNewCanvas,
     this.onSetupNewCanvas,
+    this.onPaperShortcut,
     required this.onOpenFile,
     required this.onSettingsChanged,
     required this.onPickFolder,
@@ -54,11 +63,13 @@ class CanvasesScreen extends StatefulWidget {
     this.refreshToken = 0,
   });
 
+  final ValueChanged<LibraryHit>? onHit;
   final String rootPath;
   final DeviceSettings settings;
   final Future<void> Function(String path, {Rect? origin}) onOpenCanvas;
   final Future<void> Function(String folderPath) onNewCanvas;
   final Future<void> Function(String folderPath)? onSetupNewCanvas;
+  final Future<void> Function(String folderPath, CanvasSetupDefaults paper)? onPaperShortcut;
   final Future<void> Function() onOpenFile;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
   final Future<String?> Function() onPickFolder;
@@ -85,16 +96,24 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   List<FolderEntry> _recent = const [];
   final Map<String, PreviewResult> _previewByPath = {};
   bool _loading = true;
+  bool _listView = false;
+  bool _byName = false;
+  _LibraryTab _tab = _LibraryTab.all;
+  List<TrashItem> _trashed = const [];
   bool _busyAction = false;
   int _generation = 0;
   int _trashCount = 0;
   bool _pdfsTidied = false;
 
   bool _searching = false;
-  bool _searchAll = false;
+  bool _searchAll = true;
   bool _searchLoading = false;
-  List<SearchMatch> _searchResults = const [];
+  List<LibraryHit> _searchResults = const [];
+  int _selectedHit = 0;
+  late Set<String> _excluded = widget.settings.excludedSearchKinds;
+  final _scrollHits = ScrollController();
   int _searchGeneration = 0;
+  LibrarySearch? _library;
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
 
@@ -115,6 +134,8 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   @override
   void dispose() {
     widget.updates?.status.removeListener(_showUpdateNotice);
+    _library?.dispose();
+    _scrollHits.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     _deskFocus.dispose();
@@ -126,7 +147,10 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   void didUpdateWidget(CanvasesScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.rootPath != widget.rootPath) {
+      _tab = _LibraryTab.all;
       _currentPath = widget.rootPath;
+      _library?.dispose();
+      _library = null;
       _searching = false;
       _searchController.clear();
       _searchResults = const [];
@@ -147,7 +171,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   Future<void> _loadCurrentFolder({bool showSpinner = false}) async {
     final gen = ++_generation;
-    if (mounted && (showSpinner || _entries.isEmpty)) {
+    if (mounted && (showSpinner || (_tab == _LibraryTab.trash ? _trashed.isEmpty : _entries.isEmpty))) {
       setState(() => _loading = true);
     }
 
@@ -156,9 +180,30 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       return;
     }
     if (!Directory(_currentPath).existsSync()) {
+      _tab = _LibraryTab.all;
       _currentPath = widget.rootPath;
     }
 
+    if (_tab == _LibraryTab.trash) {
+      try {
+        final items = await _trash.list(widget.rootPath);
+        if (!mounted || gen != _generation) return;
+        setState(() {
+          _trashed = items;
+          _trashCount = items.length;
+          _loading = false;
+        });
+        unawaited(_loadPreviews(items.where((item) => item.kind == TrashItemKind.canvas).map((item) => item.payloadPath), gen));
+      } catch (error) {
+        if (!mounted || gen != _generation) return;
+        setState(() {
+          _trashed = const [];
+          _loading = false;
+        });
+        _showMessage("Couldn't read Trash: $error");
+      }
+      return;
+    }
     try {
       final entries = await CanvasFolder.list(widget.rootPath, _currentPath);
       final recent = await _loadRecent();
@@ -207,7 +252,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   Future<void> _tidyPdfs() async {
     try {
-      await _trash.trashUnusedPdfs(widget.rootPath);
+      await _trash.trashUnusedMedia(widget.rootPath);
     } catch (error, stack) {
       developer.log('Moving unused PDFs to Trash failed', error: error, stackTrace: stack);
     }
@@ -225,10 +270,10 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     } catch (_) {}
   }
 
-  Future<void> _loadPreviews(Iterable<String> canvasPaths, int gen, {bool searchMode = false}) async {
+  Future<void> _loadPreviews(Iterable<String> canvasPaths, int gen) async {
     for (final path in canvasPaths) {
       if (!mounted) return;
-      if (searchMode ? !_searching : gen != _generation) return;
+      if (gen != _generation) return;
       final title = CanvasFolder.titleFromPath(path);
       final result = await _previews.getPreview(
         path,
@@ -236,14 +281,30 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
         title: title,
       );
       if (!mounted) return;
-      if (searchMode ? (!_searching || gen != _searchGeneration) : gen != _generation) return;
+      if (gen != _generation) return;
       setState(() => _previewByPath[path] = result);
     }
   }
 
   Future<void> _openFolder(String path) async {
+    _tab = _LibraryTab.all;
     _currentPath = path;
     await _loadCurrentFolder(showSpinner: true);
+  }
+
+  void _switchTab(_LibraryTab next) {
+    if (_busyAction || _tab == next) return;
+    _toasts.hide();
+    final reload = _tab == _LibraryTab.trash || next == _LibraryTab.trash;
+    setState(() => _tab = next);
+    if (reload) unawaited(_loadCurrentFolder(showSpinner: true));
+  }
+
+  void _setView({bool? list, bool? byName}) {
+    setState(() {
+      _listView = list ?? _listView;
+      _byName = byName ?? _byName;
+    });
   }
 
   void _setBusy(bool busy) {
@@ -275,14 +336,50 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     }
   }
 
+  Stream<List<LibraryHit>> _query(String query, Set<SearchKind> kinds, bool Function() wanted) =>
+      _library!.query(query, scope: _searchAll ? null : _currentPath, include: kinds, wanted: wanted);
+
+  void _filters(Set<String> excluded) {
+    setState(() => _excluded = excluded);
+    unawaited(widget.onSettingsChanged(widget.settings.copyWith(excludedSearchKinds: excluded)));
+    if (_searching) unawaited(_runSearch());
+  }
+
+  void _openHit(LibraryHit hit) {
+    _exitSearch();
+    if (hit.entry.isFolder) {
+      unawaited(_openFolder(hit.entry.path));
+    } else if (widget.onHit != null) {
+      widget.onHit!(hit);
+    } else {
+      unawaited(widget.onOpenCanvas(hit.entry.path));
+    }
+  }
+
+  KeyEventResult _searchKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent || _searchResults.isEmpty) return KeyEventResult.ignored;
+    final delta = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowDown => 1,
+      LogicalKeyboardKey.arrowUp => -1,
+      _ => 0,
+    };
+    if (delta == 0) return KeyEventResult.ignored;
+    setState(() => _selectedHit = (_selectedHit + delta) % _searchResults.length);
+    if (_scrollHits.hasClients) {
+      _scrollHits.jumpTo((_selectedHit * 76.0).clamp(0.0, _scrollHits.position.maxScrollExtent));
+    }
+    return KeyEventResult.handled;
+  }
+
   void _enterSearch() {
     if (_searching) {
       _searchFocusNode.requestFocus();
       return;
     }
     setState(() {
+      _library = LibrarySearch(widget.rootPath);
       _searching = true;
-      _searchAll = false;
+      _searchAll = true;
       _searchResults = const [];
       _searchLoading = false;
       _searchController.clear();
@@ -295,6 +392,8 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
   void _exitSearch() {
     if (!_searching) return;
     setState(() {
+      _library?.dispose();
+      _library = null;
       _searching = false;
       _searchController.clear();
       _searchResults = const [];
@@ -319,24 +418,21 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       }
       return;
     }
-    if (mounted) setState(() => _searchLoading = true);
+    setState(() {
+      _searchLoading = true;
+      _searchResults = [];
+      _selectedHit = 0;
+    });
+    bool wanted() => mounted && gen == _searchGeneration && _searching;
     try {
-      final results = await CanvasFolder.search(
-        widget.rootPath,
-        _currentPath,
-        query,
-        searchAll: _searchAll,
-      );
-      if (!mounted || gen != _searchGeneration || !_searching) return;
-      setState(() {
-        _searchResults = results;
-        _searchLoading = false;
-      });
-      unawaited(_loadPreviews(
-        results.where((m) => !m.isFolder).map((m) => m.path),
-        gen,
-        searchMode: true,
-      ));
+      await for (final batch in _query(query, includedKinds(_excluded), wanted)) {
+        if (!wanted()) return;
+        setState(() {
+          _searchResults.addAll(batch);
+          _searchLoading = false;
+        });
+      }
+      if (wanted()) setState(() => _searchLoading = false);
     } catch (error) {
       if (!mounted || gen != _searchGeneration) return;
       setState(() {
@@ -370,27 +466,27 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
           backgroundColor: BrandTokens.of(context).desk,
           appBar: _searching
               ? _buildSearchAppBar()
-              : _buildBrowseAppBar(width, parent, currentLabel),
+              : _buildBrowseAppBar(width, parent),
           body: SafeArea(
             top: false,
             child: Column(
               children: [
-                Divider(height: 1, color: BrandTokens.of(context).line),
+                Divider(height: 1, color: BrandTokens.of(context).divider),
                 if (_searching)
                   _buildSearchScopeBar(parent != null, currentLabel)
-                else
+                else if (parent != null)
                   CanvasBreadcrumbBar(
                     breadcrumbs: breadcrumbs,
                     onTapBreadcrumb: _openFolder,
                   ),
-                Divider(height: 1, color: BrandTokens.of(context).line),
+                if (parent != null || _searching) Divider(height: 1, color: BrandTokens.of(context).divider),
                 Expanded(
                   child: PageToastArea(
                     toasts: _toasts,
                     child: Center(
                       child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: _searching ? 960 : 1600),
-                        child: _searching ? _buildSearchBody(currentLabel, parent != null) : _buildBody(),
+                        constraints: BoxConstraints(maxWidth: _searching ? 960 : 1480),
+                        child: _searching ? _buildSearchBody(currentLabel, parent != null) : _buildBody(currentLabel),
                       ),
                     ),
                   ),
@@ -398,14 +494,6 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
               ],
             ),
           ),
-          floatingActionButton: _searching
-              ? null
-              : _SplitCreateFab(
-                  summary: widget.settings.setupDefaults.shortSummary(),
-                  disabled: _busyAction,
-                  onQuickCreate: _createCanvas,
-                  onSetup: () => _createCanvas(setup: true),
-                ),
         ),
       ),
     );

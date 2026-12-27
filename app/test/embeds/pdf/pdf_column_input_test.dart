@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../../integration_test/heavy_scene.dart';
 import '../../support/pdf_windows.dart';
+import '../../support/pills.dart';
 import '../../support/pump.dart' show tapDockTool;
 
 const stride = 516 * 842 / 595 + 12;
@@ -55,21 +56,21 @@ void main() {
       await open(tester);
       await tester.tap(find.byTooltip('Hand'));
       await wait(tester, 3);
+      await revealControl(tester, find.byTooltip('Show full length'));
       await tester.tap(find.byTooltip('Show full length'));
       await wait(tester);
       final pdfs = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
       final r = reading(tester, id);
       if (start > 0) await wheel(tester, const Offset(500, 450), start * stride);
-      final side = find.byKey(ValueKey('pdf-side-$id'));
-      final bar = start == 0 ? find.byKey(ValueKey('pdf-top-$id')) : side;
+      final bar = pillOf(id);
       final first = r.scroll!.spot(start).top;
-      final y = start == 0 ? null : tester.getTopLeft(side).dy;
+      final y = start == 0 ? null : tester.getTopLeft(bar).dy;
 
       Future<void> back() async {
         await wait(tester, 6);
         expect(r.page, 249);
         expect(pdfs.inUse(id), isFalse);
-        if (y != null) expect(tester.getTopLeft(side).dy, y);
+        if (y != null) expect(tester.getTopLeft(bar).dy, y);
         expect(core.viewBack(), isTrue);
         pdfs.frames.changed(FrameReason.view);
         await wait(tester, 8);
@@ -77,11 +78,13 @@ void main() {
         expect(bar, findsOneWidget);
       }
 
+      await revealControl(tester, find.byTooltip('Go to page'));
       await tester.tap(find.byTooltip('Go to page'));
       await tester.pump();
       await tester.enterText(find.byType(TextField), '250');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await back();
+      await revealControl(tester, find.byTooltip('Contents and marks'));
       await tester.tap(find.byTooltip('Contents and marks'));
       await wait(tester, 3);
       await tester.tap(find.text('Chapter'));
@@ -104,6 +107,7 @@ void main() {
       await tester.tap(find.byTooltip('Underline'));
       await wait(tester, 4);
       expect(core.pdfMarks(id: id).any((m) => m.kind == core.PdfMarkKind.underline), isTrue);
+      await revealControl(tester, find.byTooltip('Search'));
       await tester.tap(find.byTooltip('Search'));
       await wait(tester, 4);
       await tester.enterText(find.byKey(const ValueKey('pdf-search-field')), 'Page ');
@@ -113,10 +117,11 @@ void main() {
       await tester.tap(find.byTooltip('Next match'));
       await wait(tester, 6);
       expect(r.page, start + 1);
-      if (y != null) expect(tester.getTopLeft(side).dy, y);
+      if (y != null) expect(tester.getTopLeft(bar).dy, y);
       expect(pdfs.inUse(id), isFalse);
       await tester.tap(find.byTooltip('Close search'));
       await wait(tester, 3);
+      await revealControl(tester, find.byTooltip('Back to window'));
       await tester.tap(find.byTooltip('Back to window'));
       await wait(tester, 8);
       expect(core.pdfEmbed(id: id)!.page, start + 1);
@@ -148,9 +153,10 @@ void main() {
       await wait(tester, 5);
       await tester.tap(find.byTooltip('Read from here'));
       await wait(tester, 4);
+      await revealControl(tester, find.byTooltip('Search'));
       await tester.tap(find.byTooltip('Search'));
       await wait(tester, 4);
-      final side = tester.getRect(find.byKey(ValueKey('pdf-side-$id')));
+      final side = tester.getRect(faceOf(id));
       final player = tester.getRect(find.byType(PdfPlayer));
       final search = tester.getRect(find.byType(PdfSearchBar));
       expect(player.overlaps(side) || search.overlaps(side) || player.overlaps(search), isFalse);
@@ -282,10 +288,14 @@ void main() {
     await open(tester);
     final r = reading(tester, id);
     final zoom = core.zoomReadout();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(const Offset(395, 240));
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await wait(tester, 5);
+    await mouse.removePointer();
     await tester.enterText(find.byKey(const ValueKey('pdf-search-field')), 'Page 40');
     await wait(tester, 40);
     expect(r.page, 39);
@@ -296,7 +306,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('the same match stays still, then returns after panning the column away', (tester) async {
+  testWidgets('the same match stays still and search closes when the column leaves the screen', (tester) async {
     final id = column();
     await open(tester);
     final pdfs = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
@@ -312,10 +322,14 @@ void main() {
     pdfs.frames.changed(FrameReason.view);
     await wait(tester, 4);
     expect(r.columnView, isNull);
-    await tester.tap(find.byTooltip('Next match'));
-    await wait(tester, 6);
-    expect(r.columnView, isNotNull);
-    expect(r.page, 0);
+    expect(r.finder, isNull);
+    expect(find.byType(PdfSearchBar), findsNothing);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await wait(tester, 3);
+    expect(find.text('Search this canvas'), findsOneWidget);
+    expect(r.columnView, isNull);
     await close(tester);
   });
 

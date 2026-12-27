@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import UIKit
 import webview_flutter_wkwebview
@@ -21,6 +22,27 @@ import webview_flutter_wkwebview
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "VelloTexturePlugin") {
       VelloTexturePlugin.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "Recorder") {
+      FlutterMethodChannel(name: "canvelis/microphone", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler { call, result in
+          guard call.method == "request" else {
+            result(FlutterMethodNotImplemented)
+            return
+          }
+          AVCaptureDevice.requestAccess(for: .audio) { allowed in
+            DispatchQueue.main.async { result(allowed) }
+          }
+        }
+      let recorder = FlutterMethodChannel(name: "canvelis/recorder", binaryMessenger: registrar.messenger())
+      NotificationCenter.default.addObserver(
+        forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+      ) { notification in
+        if let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+           type == AVAudioSession.InterruptionType.began.rawValue {
+          recorder.invokeMethod("stop", arguments: nil)
+        }
+      }
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "Speech") {
       speech = Speech(messenger: registrar.messenger())
     }
@@ -41,6 +63,34 @@ import webview_flutter_wkwebview
             return
           }
           UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
+        }
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ThemeExport") {
+      FlutterMethodChannel(name: "canvelis/export", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler { call, result in
+          guard call.method == "exportTheme", let bytes = call.arguments as? FlutterStandardTypedData else {
+            result(FlutterMethodNotImplemented)
+            return
+          }
+          let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          guard var presenter = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow })?.rootViewController else {
+            result(FlutterError(code: "window", message: "No active window", details: nil))
+            return
+          }
+          while let next = presenter.presentedViewController { presenter = next }
+          let file = FileManager.default.temporaryDirectory.appendingPathComponent("Canvelis theme.json")
+          do {
+            try bytes.data.write(to: file, options: .atomic)
+            let picker: UIDocumentPickerViewController
+            if #available(iOS 14.0, *) {
+              picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+            } else {
+              picker = UIDocumentPickerViewController(url: file, in: .exportToService)
+            }
+            presenter.present(picker, animated: true) { result(nil) }
+          } catch {
+            result(FlutterError(code: "write", message: error.localizedDescription, details: nil))
+          }
         }
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WebPicture") {

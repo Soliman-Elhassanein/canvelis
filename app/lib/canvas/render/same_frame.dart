@@ -7,6 +7,7 @@ import '../../src/rust/stroke.dart';
 bool sameFrame(FrameOut last, FrameOut next) =>
     next.changed == null &&
     last.mark == next.mark &&
+    listEquals(last.replay, next.replay) &&
     last.presentationEpoch == next.presentationEpoch &&
     last.viewRevision == next.viewRevision &&
     last.rested == next.rested &&
@@ -87,6 +88,7 @@ bool _sameEmbed(EmbedFrame last, EmbedFrame next) =>
     last.name == next.name &&
     last.assetId == next.assetId &&
     last.textStamp == next.textStamp &&
+    last.sound == next.sound &&
     last.kind == next.kind &&
     last.pageWidth == next.pageWidth &&
     listEquals(last.rect, next.rect) &&
@@ -102,6 +104,7 @@ bool _sameWindow(FloatingEmbedOut last, FloatingEmbedOut next) =>
     last.assetId == next.assetId &&
     last.kind == next.kind &&
     last.name == next.name &&
+    last.textStamp == next.textStamp &&
     last.pageWidth == next.pageWidth &&
     listEquals(last.rect, next.rect) &&
     last.state == next.state &&

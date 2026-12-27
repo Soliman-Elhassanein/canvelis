@@ -33,11 +33,21 @@ class PdfTools {
       if (engine.pdfEmbed(id) != null) id: tool,
   };
 
-  PdfTool chosen(int id) => _own[id] ?? prefs.settings.defaultPdfTool;
+  final _expanded = <int, PdfTool>{};
+
+  void forgetCollapsed() => _expanded.removeWhere((id, _) => engine.pdfEmbed(id)?.fullLength != true);
+
+  PdfTool chosen(int id) => engine.pdfEmbed(id)?.fullLength == true
+      ? _expanded[id] ?? PdfTool.canvas
+      : _own[id] ?? prefs.settings.defaultPdfTool;
 
   void choose(int id, PdfTool tool) {
-    _own[id] = tool;
-    _keep();
+    if (engine.pdfEmbed(id)?.fullLength == true) {
+      _expanded[id] = tool;
+    } else {
+      _own[id] = tool;
+      _keep();
+    }
     frames.changed(FrameReason.tools);
   }
 

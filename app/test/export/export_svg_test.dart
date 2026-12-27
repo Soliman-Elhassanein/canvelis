@@ -48,6 +48,18 @@ ExportPage _page({
     mesh: mesh, strokes: strokes);
 
 void main() {
+  test('page templates export as distinct vector SVG drawings', () {
+    final drawings = <String>{};
+    for (final pattern in pageTemplates) {
+      final svg = utf8.decode(writeSvg(ExportGeometry(
+        pages: [_page(sheets: [exportSheet(0, 0, 794, 1123, exportPaper(pattern))])],
+        droppedDeepInk: 0, unitPerPx: 1, stackWidth: 794, stackHeight: 1123, images: const [],
+      ), overlap: HighlighterOverlap.blend));
+      expect(svg, anyOf(contains('<path'), contains('<line')), reason: pattern.name);
+      expect(drawings.add(svg), isTrue, reason: pattern.name);
+    }
+  });
+
   test('pinned SVG image keeps its data URI and size inside the sheet clip', () {
     final png = File('test/fixtures/embeds/clean/transparent.png').readAsBytesSync();
     final svg = utf8.decode(writeSvg(ExportGeometry(

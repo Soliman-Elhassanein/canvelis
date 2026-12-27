@@ -27,7 +27,7 @@ class PdfSearchBar extends StatelessWidget {
         return TextFieldTapRegion(child: Material(
           color: t.surface,
           elevation: 4,
-          shape: StadiumBorder(side: BorderSide(color: t.line)),
+          shape: StadiumBorder(side: BorderSide(color: t.edge)),
           child: LayoutBuilder(builder: (_, constraints) => Row(children: [
             const SizedBox(width: 14),
             Icon(Icons.search, size: 20, color: t.ink),
@@ -43,6 +43,7 @@ class PdfSearchBar extends StatelessWidget {
                   child: TextField(
                     key: const ValueKey('pdf-search-field'),
                     focusNode: focus,
+                    controller: finder.field,
                     textInputAction: TextInputAction.search,
                     style: TextStyle(fontSize: 15, color: t.ink),
                     decoration: InputDecoration(
@@ -84,32 +85,29 @@ class PdfSearchBar extends StatelessWidget {
 
 class PdfHeaderButton extends StatelessWidget {
   PdfHeaderButton(IconData icon, this.label, this.onPressed, {super.key, this.width = 48, this.selected = false})
-      : picture = Icon(icon), lit = false;
+      : picture = Icon(icon);
+
+  PdfHeaderButton.remove(BuildContext context, VoidCallback remove, {Key? key})
+      : this.picture(Icon(Icons.delete_outline, color: BrandTokens.of(context).danger), 'Remove', remove, key: key);
 
   const PdfHeaderButton.picture(this.picture, this.label, this.onPressed,
-      {super.key, this.width = 48, this.selected = false, this.lit = false});
+      {super.key, this.width = 48, this.selected = false});
 
   final Widget picture;
   final String label;
   final VoidCallback? onPressed;
   final double width;
   final bool selected;
-  final bool lit;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    icon: picture,
-    tooltip: label,
-    isSelected: selected,
-    color: lit ? Colors.white : BrandTokens.of(context).ink,
-    style: lit
-        ? IconButton.styleFrom(
-            backgroundColor: selectionColor,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(embedRadius)),
-          )
-        : null,
-    padding: EdgeInsets.zero,
-    constraints: BoxConstraints.tightFor(width: width, height: 48),
-    onPressed: onPressed,
-  );
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: picture,
+      tooltip: label,
+      isSelected: selected,
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints.tightFor(width: width, height: 48),
+      onPressed: onPressed,
+    );
+  }
 }

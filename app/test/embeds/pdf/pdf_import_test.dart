@@ -112,10 +112,12 @@ void main() {
             readable(tester.widget<Text>(find.text('Caches')).style!.color!, background);
             readable(tester.widget<Text>(find.text('62–99')).style!.color!, background);
             readable(tester.widget<Icon>(find.byIcon(Icons.chevron_right)).color!, background);
-            final tick = tester.widget<Checkbox>(find.descendant(of: list, matching: find.byType(Checkbox)).first);
-            readable(tick.side!.color, background);
-            readable(tick.activeColor!, background);
-            readable(tick.checkColor!, tick.activeColor!);
+            Icon marker(IconData icon) => tester.widget<Icon>(find.descendant(of: list, matching: find.byIcon(icon)).first);
+            readable(marker(Icons.circle_outlined).color!, background);
+            await tester.ensureVisible(find.text('Caches'));
+            await tester.pumpAndSettle();
+            await tap(tester, find.text('Caches'));
+            readable(marker(Icons.circle).color!, background);
           }
           expect(tester.takeException(), isNull);
           expect(tester.getSize(_add).height, greaterThanOrEqualTo(48));
@@ -135,7 +137,7 @@ void main() {
     expect(find.byType(PdfSheet), findsNothing);
   });
 
-  testWidgets('chapters are ticked whole or part by part', (tester) async {
+  testWidgets('chapters are selected whole or part by part', (tester) async {
     final added = await sheet(tester);
     await tap(tester, find.text('Chapters'));
     expect(find.text('Pick at least one chapter'), findsOneWidget);
@@ -146,6 +148,7 @@ void main() {
     await tap(tester, find.byTooltip('Show parts of Caches'));
     await tap(tester, find.text('Reading ahead'));
     expect(find.text('1 chapter · 25 pages'), findsOneWidget);
+    expect(find.byIcon(Icons.contrast), findsOneWidget);
     expect(
       tester.getSemantics(find.bySemanticsLabel('Caches, pages 62–99')),
       isSemantics(isCheckStateMixed: true, hasTapAction: true),

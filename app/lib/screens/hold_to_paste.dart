@@ -49,7 +49,7 @@ Future<bool> showPasteMenu(BuildContext context, RenderBox canvas, Offset at) as
     position: RelativeRect.fromSize(anchor & Size.zero, overlay.size),
     popUpAnimationStyle: AnimationStyle.noAnimation,
     items: const [
-      PopupMenuItem(value: true, height: 48, child: Row(children: [
+      PopupMenuItem(height: 32, value: true, child: Row(children: [
         Icon(Icons.content_paste), SizedBox(width: 12), Text('Paste'),
       ])),
     ],

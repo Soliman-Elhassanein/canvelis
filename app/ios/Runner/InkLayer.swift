@@ -290,9 +290,9 @@ private final class InkOverlay: UIView {
         if pdfPages.contains(where: { $0.contains(touch.location(in: self)) }) { continue }
         if let bounds = paletteBounds, bounds.count == 4 {
           let point = touch.location(in: self)
-          let dx = (Double(point.x) - bounds[0]) / bounds[2]
-          let dy = (Double(point.y) - bounds[1]) / bounds[3]
-          if dx * dx + dy * dy <= 1 { continue }
+          let dx = max(0, abs((Double(point.x) - bounds[0]) / bounds[2]) - 0.7)
+          let dy = max(0, abs((Double(point.y) - bounds[1]) / bounds[3]) - 0.7)
+          if dx * dx + dy * dy <= 0.3 * 0.3 { continue }
         }
         activeTouch = touch
         pointer += 1

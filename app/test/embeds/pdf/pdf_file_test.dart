@@ -80,7 +80,104 @@ void main() {
     expect(calls, ['openPdf', 'closePdf', 'openPdf', 'closePdf']);
   });
 
+  test('saving our ink with a foreign removal leaves a shared annotation array alone', () async {
+    final path = copy('thread');
+    await openPdf(path);
+    addTearDown(() => closePdf(path));
+    final note = (await readPdfMarks(path, [0])).single.whereType<PdfNoteMark>().first;
+    const ink = PdfInkMark(id: 'canvelis-new', color: 0xFFFF0000, width: .02, strokes: [
+      [(x: .1, y: .1), (x: .3, y: .4)],
+    ]);
+    const add = AddPdfMark(0, ink);
+    final remove = RemovePdfMark(0, note);
+    await changePdf(path, [add]);
+    await changePdf(path, [remove]);
+    await savePdf(path, [add, remove]);
+    await closePdf(path);
+    await openPdf(path);
+    final [page, other] = await readPdfMarks(path, [0, 1]);
+    expect(page.whereType<PdfNoteMark>(), isEmpty);
+    expect(page.whereType<PdfInkMark>(), hasLength(2));
+    expect(other, hasLength(4));
+  });
+
+  test('a packed page with a shared array keeps the other page intact through delete and undo', () async {
+    final path = copy('thread');
+    await openPdf(path);
+    addTearDown(() => closePdf(path));
+    final original = (await readPdfMarks(path, [1])).single;
+    final remove = RemovePdfMark(1, original.whereType<PdfNoteMark>().first);
+    expect(remove.mark.origin!.page, 4);
+    for (final change in [remove, remove.undone]) {
+      await changePdf(path, [change]);
+      await savePdf(path, [change]);
+      await closePdf(path);
+      await openPdf(path);
+      final [other, page] = await readPdfMarks(path, [0, 1]);
+      expect(other, hasLength(4));
+      expect(page.whereType<PdfNoteMark>(), hasLength(change is RemovePdfMark ? 0 : 2));
+      expect(page.whereType<PdfInkMark>().single.origin!.group, {10});
+    }
+  });
+
+  test('remove a note thread only from its page and restore the same references', () async {
+    final path = copy('thread');
+    final file = File(path);
+    final original = file.readAsBytesSync();
+    await openPdf(path);
+    addTearDown(() => closePdf(path));
+    Future<List<PdfMark>> marks(int page) async => (await readPdfMarks(path, [page])).single;
+    final note = (await marks(0)).whereType<PdfNoteMark>().first;
+    expect(note.origin!.group, {6, 7, 8});
+    const area = (page: 0, pageWidth: 300, pageHeight: 300, left: 0, top: 0, width: 300, height: 300);
+    final before = await renderPdf(path, area);
+    final remove = RemovePdfMark(0, note);
+    await changePdf(path, [remove]);
+    expect(await renderPdf(path, area, overlayNotes: true), isNot(equals(before)));
+    expect((await marks(0)).whereType<PdfNoteMark>(), isEmpty);
+    expect((await marks(1)).whereType<PdfNoteMark>(), hasLength(2));
+    await savePdf(path, [remove]);
+    final after = file.readAsBytesSync();
+    expect(after.take(original.length), original);
+    expect(String.fromCharCodes(after.skip(original.length)), contains('/Annots [9 0 R 10 0 R 11 0 R]'));
+    await closePdf(path);
+    await openPdf(path);
+    expect((await readPdfLinks(path, [0])).single.single.address.toString(), 'https://example.org/');
+    expect((await marks(0)).whereType<PdfNoteMark>(), isEmpty);
+    await changePdf(path, [remove.undone]);
+    expect(await renderPdf(path, area), before);
+    await savePdf(path, [remove.undone]);
+    final restored = file.readAsBytesSync();
+    expect(restored.take(after.length), after);
+    expect(String.fromCharCodes(restored.skip(after.length)), contains('/Annots [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R]'));
+    final appended = String.fromCharCodes(restored.skip(original.length));
+    expect(appended, isNot(contains('/Subtype')));
+    expect(RegExp(r'^6 0 obj', multiLine: true).hasMatch(appended), isFalse);
+    expect((await marks(0)).whereType<PdfNoteMark>().first.origin!.group, {6, 7, 8});
+  });
+
   for (final maker in ['poppler', 'ghost']) {
+    test('delete and restore original marks from $maker', () async {
+      final path = copy(maker);
+      await openPdf(path);
+      addTearDown(() => closePdf(path));
+      Future<List<PdfMark>> marks() async => (await readPdfMarks(path, [0])).single;
+      final original = await marks();
+      expect(original.map((m) => m.id).toSet(), hasLength(original.length));
+      final changes = [for (final mark in original) RemovePdfMark(0, mark)];
+      await changePdf(path, changes);
+      expect(await marks(), isEmpty);
+      await savePdf(path, changes);
+      await closePdf(path);
+      await openPdf(path);
+      expect(await marks(), isEmpty);
+      await changePdf(path, undoneChanges(changes));
+      await savePdf(path, undoneChanges(changes));
+      await closePdf(path);
+      await openPdf(path);
+      expect((await marks()).map((m) => m.id), original.map((m) => m.id));
+    });
+
     test('the reader shows text marks and reads the note from $maker', () async {
       final path = copy(maker);
       await openPdf(path);

@@ -23,9 +23,10 @@ class AiClient {
       try {
         ({String answer, String message})? repair;
         double? spent = 0;
+        VisualProgress? previous;
         while (controller.hasListener) {
           final response = await _open(client, request.service, key, address, request.body(repair: repair));
-          final reader = AnswerReader(request);
+          final reader = AnswerReader(request, previous: previous);
           VisualAnswer? answer;
           late final String problem;
           try {
@@ -56,6 +57,7 @@ class AiClient {
             if (repair != null || key.isNotEmpty && error.contains(key)) throw AiFault.malformed;
             problem = 'The script failed while loading: $error\nFix it and return one complete HTML page.';
           }
+          previous = reader.progress;
           spent = reader.dollars;
           repair = (answer: reader.reply, message: problem);
           controller.add(VisualFixing());

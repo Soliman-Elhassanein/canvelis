@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/pills.dart';
 import '../../support/pump.dart';
 import '../../support/text_boxes.dart';
 
@@ -287,10 +288,13 @@ void main() {
     await openCanvas(tester);
     await write(tester, 'Hello');
     expect(find.byTooltip('Float on screen'), findsOneWidget);
-    for (final action in ['Rename', 'Clone (Ctrl+D)', 'Cut (Ctrl+X)', 'Copy (Ctrl+C)', 'Delete (Del)']) {
-      expect(find.byTooltip(action), findsOneWidget);
+    final id = onlyText(tester).id;
+    await openSettings(tester, id);
+    for (final action in ['Rename', 'Clone', 'Cut', 'Copy', 'Delete']) {
+      expect(find.text(action), findsOneWidget);
     }
-    expect(tester.getSize(find.byType(SelectionActionBar)), SelectionActionBar.sizeFor(image: true, floats: true));
+    expect(find.byType(SelectionActionBar), findsNothing);
+    expect(tester.getSize(faceOf(id)).height, 38);
   });
 
   testWidgets('screen readers get the words of the box', (tester) async {

@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/pinned_card.dart';
-import 'package:canvelis/embeds/embed_bar.dart';
 import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -11,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/floating_embeds.dart' show addImage, desktop, floatImage, onLinux, openCanvas, pictureRect;
+import '../support/pills.dart';
 import '../support/pump.dart';
 
 final _field = find.byKey(const ValueKey('embed-name-field'));
@@ -47,13 +47,10 @@ Future<void> _redraw(WidgetTester tester) async {
 }
 
 Future<void> _openField(WidgetTester tester) async {
-  final title = tester.getRect(find.byType(EmbedTitle)).centerLeft + const Offset(20, 0);
-  await tester.tapAt(title);
-  await tester.pump(const Duration(milliseconds: 100));
-  await tester.tapAt(title);
+  await openPill(tester, core.listEmbeds().single.id);
+  await tester.tap(find.byType(EmbedTitle));
   await tester.pump();
   expect(_field, findsOneWidget);
-  expect(find.byTooltip('Pin to canvas'), findsNothing);
   final field = tester.widget<TextField>(_field);
   expect(field.focusNode!.hasFocus, isTrue);
   expect(field.controller!.selection, TextSelection(baseOffset: 0, extentOffset: _name().length));
@@ -72,13 +69,13 @@ void main() {
     testWidgets('drag the ${floating ? 'floating' : 'pinned'} image title with mouse, finger and pen', (tester) => onLinux(() async {
       await openCanvas(tester);
       await (floating ? floatImage : addImage)(tester, zoom: 6);
-      final title = find.byType(EmbedTitle);
+      final title = pillOf(core.listEmbeds().single.id);
       for (final kind in [ui.PointerDeviceKind.mouse, ui.PointerDeviceKind.touch, ui.PointerDeviceKind.stylus]) {
         final start = tester.getRect(title).centerLeft + const Offset(20, 0);
         const by = Offset(60, 30);
         await tester.dragFrom(start, by, kind: kind);
         await _settle(tester);
-        expect(tester.getRect(title).centerLeft + const Offset(20, 0), start + by, reason: kind.name);
+        expect(tester.getRect(title).centerLeft + const Offset(20, 0), kind == ui.PointerDeviceKind.stylus ? start : start + by, reason: kind.name);
       }
     }));
   }
@@ -90,10 +87,11 @@ void main() {
     'a floating website': (tester) => _addWeb(tester, pinned: false),
   };
   for (final MapEntry(key: kind, value: add) in kinds.entries) {
-    testWidgets('$kind shows its name and a double press renames it in place', (tester) => onLinux(() async {
+    testWidgets('$kind shows its name and a press renames it in place', (tester) => onLinux(() async {
       await openCanvas(tester);
       await add(tester);
       final old = _name();
+      await openPill(tester, core.listEmbeds().single.id);
       expect(find.descendant(of: find.byType(EmbedTitle), matching: find.text(old)), findsOneWidget);
 
       await _openField(tester);
@@ -138,7 +136,7 @@ void main() {
     }));
   }
 
-  testWidgets('Rename in the menus of floating and pinned embeds asks for the name, and the list shows it',
+  testWidgets('Tapping the floating and pinned titles edits the name, and the list shows it',
       (tester) => onLinux(() async {
     await openCanvas(tester);
     final id = await floatImage(tester);
@@ -147,10 +145,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tapAt(center);
     await tester.pump();
-    await tester.tap(find.byTooltip('Rename'));
+    await openPill(tester, id);
+    await tester.tap(find.byTooltip('Rename ${_name()}'));
     await _settle(tester);
     await tester.enterText(_field, 'Floating plan');
-    await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
+    await _enter(tester);
     await _settle(tester);
     expect(_name(), 'Floating plan');
 
@@ -158,16 +157,15 @@ void main() {
     core.selectEmbeds(ids: [id]);
     coreChanged(tester);
     await tester.pump();
-    await tester.tap(find.byTooltip('Rename'));
+    await openPill(tester, id);
+    await tester.tap(find.byTooltip('Rename ${_name()}'));
     await _settle(tester);
     await tester.enterText(_field, 'Pinned plan');
     await _enter(tester);
     await _settle(tester);
     expect(_name(), 'Pinned plan');
 
-    await tester.tap(find.byTooltip('More options'));
-    await _settle(tester);
-    await tester.tap(find.text('Embeds').last);
+    await tester.tap(find.byTooltip('Embeds'));
     await _settle(tester);
     expect(find.descendant(of: find.byKey(ValueKey('embed-list-row-$id')), matching: find.text('Pinned plan')), findsOneWidget);
   }));
@@ -177,16 +175,21 @@ void main() {
     await addImage(tester, zoom: 1);
     final world = _pinned().pictureRect;
     final center = desktop.center(Offset.zero);
-    for (final (factor, height) in [(6.0, 49.0), (0.5, 36.0), (0.2, null), (1 / 0.6, null)]) {
+    for (final factor in [6.0, 0.5, 0.2, 1 / 0.6]) {
       core.zoomAt(x: center.dx, y: center.dy, factor: factor);
       await _redraw(tester);
       final picture = _pinned().pictureRect;
-      expect(find.byType(EmbedTitle), height != null ? findsOneWidget : findsNothing, reason: '${picture.width} wide');
-      if (height == null) continue;
-      final strip = tester.getRect(find.byType(EmbedBar));
-      expect(strip.bottomLeft, offsetMoreOrLessEquals(picture.topLeft, epsilon: 0.01));
-      expect(strip.width, moreOrLessEquals(picture.width, epsilon: 0.01));
-      expect(strip.height, moreOrLessEquals(height, epsilon: 0.01));
+      final face = faceOf(_pinned().id);
+      expect(find.byType(EmbedTitle), findsNothing);
+      if (picture.width < 44 || picture.height < 20) {
+        expect(face, findsNothing);
+      } else {
+        final strip = tester.getRect(face);
+        expect(strip.center.dx, closeTo(picture.center.dx, .01));
+        expect(strip.bottom, lessThan(picture.top));
+        expect(strip.width, lessThanOrEqualTo(40));
+        expect(strip.height, lessThanOrEqualTo(5));
+      }
     }
     expect(_pinned().pictureRect.width, moreOrLessEquals(world.width, epsilon: 0.01));
     expect(_pinned().pictureRect.topLeft, offsetMoreOrLessEquals(world.topLeft, epsilon: 0.01));

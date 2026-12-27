@@ -17,6 +17,7 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/export.dart' as geo;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -81,6 +82,23 @@ void main() {
     expect(frame().pinnedEmbeds.single.rect, orderedEquals(top));
   });
 
+  testWidgets('a missing PDF stops area copy only inside its bounds', (tester) async {
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: 800, height: 600, frameIntervalUs: BigInt.zero);
+    const rect = [35.0, 10.0, 300.0, 400.0];
+    final id = core.addPdf(name: 'Book', original: false, link: 'missing.pdf', pages: [(0, 12)], rect: rect)!;
+    expect(core.pinEmbed(id: id, shown: rect), isTrue);
+    final snapshot = core.exportSnapshot(viewportW: 800, viewportH: 600);
+    final (images, windows) = openWindows();
+    addTearDown(images.dispose);
+    addTearDown(windows.dispose);
+    await tester.runAsync(() async {
+      Future<Uint8List> copy(ui.Rect area) => areaPng(snapshot, area, HighlighterOverlap.blend, windows.exportPictures, {});
+      await expectLater(copy(const ui.Rect.fromLTWH(50, 100, 150, 100)), throwsStateError);
+      expect(await copy(const ui.Rect.fromLTWH(500, 100, 150, 100)), isNotEmpty);
+    });
+  });
+
   testWidgets('a long PDF exports visible sheets separately and its reading window on the whole canvas', (tester) async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     core.frame(width: 375, height: 700, frameIntervalUs: BigInt.zero);
@@ -107,9 +125,13 @@ void main() {
       final preview = await previewHeight();
       final map = outline();
       final before = await make(ExportFormat.png, ExportRange.wholeCanvas);
+      images.theme = BrandTokens.dark;
       expect(core.setPdfLength(id: id, height: 4800), isTrue);
       expect(await previewHeight(), preview);
-      expect(outline(), orderedEquals(map));
+      final column = outline();
+      expect(column[5] - column[1], greaterThan(map[5] - map[1]));
+      expect((column[5] - column[1]) / (column[2] - column[0]), closeTo(16, .001));
+      expect(column, everyElement(inInclusiveRange(0, 1)));
       final pdf = latin1.decode(await make(ExportFormat.pdf, ExportRange.screen));
       expect('/Subtype /Image'.allMatches(pdf).length, 2);
       final svg = utf8.decode(await make(ExportFormat.svg, ExportRange.screen));

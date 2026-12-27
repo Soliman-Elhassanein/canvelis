@@ -173,17 +173,18 @@ class OpenPdf extends ChangeNotifier {
 
   void change(List<PdfChange> changes) {
     for (final PdfChange(:page, :mark) in changes) {
-      _undrawn.removeWhere((fresh, _) => fresh.mark.id == mark.id);
-      marks[page]?.removeWhere((other) => other.id == mark.id);
+      _undrawn.removeWhere((fresh, _) => fresh.mark.key == mark.key);
+      marks[page]?.removeWhere((other) => other.key == mark.key ||
+          other.origin != null && mark.origin?.group.contains(other.origin!.group.first) == true);
     }
     for (final change in changes.whereType<AddPdfMark>()) {
       marks[change.page]?.add(change.mark);
-      _undrawn[(page: change.page, mark: change.mark)] = false;
+      if (change.mark.origin == null) _undrawn[(page: change.page, mark: change.mark)] = false;
     }
     _unsaved.addAll(changes);
     _pause?.cancel();
     _pause = Timer(savePause, () => _shelf._saveLater(this));
-    unawaited(_apply(changes, unread: [for (final change in changes) if (marks[change.page] == null) change.page]));
+    unawaited(_apply(changes, unread: [for (final change in changes) if (marks[change.page] == null || change.mark.origin != null) change.page]));
     notifyListeners();
   }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -13,6 +14,9 @@ import 'add_images.dart';
 const _discoveryChannel = MethodChannel('canvelis/clipboard');
 const _tokenFormat = CustomValueFormat<Uint8List>(
   applicationId: 'com.canvelis.clipboard-token',
+);
+const _gnomeFiles = SimpleValueFormat<Uint8List>(
+  linux: SimplePlatformCodec(formats: ['x-special/gnome-copied-files']),
 );
 const _imageFormats = [Formats.png, Formats.jpeg];
 const _clipboardTimeout = Duration(seconds: 5);
@@ -53,7 +57,9 @@ class EmbedClipboard {
         [],
     read: () async => await SystemClipboard.instance?.read(),
     write: (items) async {
-      await SystemClipboard.instance?.write(items);
+      final clipboard = SystemClipboard.instance;
+      if (clipboard == null) throw MissingPluginException();
+      await clipboard.write(items);
     },
   );
 
@@ -64,30 +70,37 @@ class EmbedClipboard {
   Uint8List? _token;
   Future<void> _writing = Future.value();
 
-  Future<bool> canPaste({required bool internal}) async {
+  Future<bool> canPaste({required bool internal, bool text = true}) async {
     if (internal) return true;
     try {
       if (defaultTargetPlatform != TargetPlatform.linux) {
-        if (await Clipboard.hasStrings().timeout(_clipboardTimeout)) {
+        if (text && await Clipboard.hasStrings().timeout(_clipboardTimeout)) {
           return true;
         }
-        if (defaultTargetPlatform != TargetPlatform.android) return false;
         final reader = await read().timeout(_clipboardTimeout);
         return reader != null && _imageFormats.any(reader.canProvide);
       }
       final formats = await findFormats().timeout(_clipboardTimeout);
       return formats.any(
         (format) =>
-            format == 'UTF8_STRING' ||
-            format.startsWith('text/plain') ||
+            text && (format == 'UTF8_STRING' || format.startsWith('text/plain')) ||
             _imageFormats.any(
               (image) => image.receiverFormats.contains(format),
             ) ||
+            _gnomeFiles.codec.decodingFormats.contains(format) ||
             Formats.fileUri.codec.decodingFormats.contains(format),
       );
     } catch (_) {
       return false;
     }
+  }
+
+  Future<void> copyPng(Uint8List bytes, bool Function() active) async {
+    if (bytes.isEmpty || bytes.length > maxImageBytes) throw ArgumentError.value(bytes.length);
+    await _writing;
+    if (!active()) return;
+    await write([DataWriterItem()..add(Formats.png(bytes))]);
+    _token = null;
   }
 
   Future<void> copied() {
@@ -146,6 +159,13 @@ class EmbedClipboard {
       ]);
       if (!identical(token, _token)) return const [];
       if (files.any((file) => file is ImagePath)) return files;
+      if (images && files.isEmpty && reader.canProvide(_gnomeFiles)) {
+        final bytes = await reader.readValue(_gnomeFiles).timeout(_clipboardTimeout);
+        if (!identical(token, _token) || bytes == null) return const [];
+        final lines = const LineSplitter().convert(utf8.decode(bytes));
+        if (lines.isEmpty || !const {'copy', 'cut'}.contains(lines.first)) return const [];
+        return [for (final line in lines.skip(1)) _localImagePath(Uri.tryParse(line))];
+      }
       if (images) {
         for (final format in _imageFormats) {
           final image = await _readImage(reader, format);
@@ -184,6 +204,15 @@ Future<ImageInput> readLocalImagePath(
     final uri = timeout == null
         ? await result.future
         : await result.future.timeout(timeout);
+    return _localImagePath(uri);
+  } catch (_) {
+    progress?.cancel();
+    return const RejectedImage(SkipReason.unreadable);
+  }
+}
+
+ImageInput _localImagePath(Uri? uri) {
+  try {
     if (uri == null ||
         !uri.isScheme('file') ||
         uri.authority.isNotEmpty ||
@@ -198,7 +227,6 @@ Future<ImageInput> readLocalImagePath(
     }
     return ImagePath(path, transferred: true);
   } catch (_) {
-    progress?.cancel();
     return const RejectedImage(SkipReason.unreadable);
   }
 }

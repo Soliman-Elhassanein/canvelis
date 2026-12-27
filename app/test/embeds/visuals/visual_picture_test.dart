@@ -32,6 +32,66 @@ void main() {
     expect((await image.toByteData())!.getUint8(3), 255);
   });
 
+  for (final kind in [core.EmbedKind.visual, core.EmbedKind.web, core.EmbedKind.pdf]) {
+    test('$kind keeps a square at the same place during resize, after release and on reopen', () async {
+      core.newCanvas();
+      const size = Size(900, 680);
+      core.FrameOut frame() => core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero);
+      frame();
+      const rect = [50.0, 50.0, 400.0, 299.0];
+      const url = 'https://example.org/';
+      final recorder = PictureRecorder();
+      Canvas(recorder)
+        ..drawColor(const Color(0xff334455), BlendMode.src)
+        ..drawRect(const Rect.fromLTWH(90, 90, 20, 20), Paint()..color = const Color(0xffee2211));
+      final picture = recorder.endRecording();
+      addTearDown(picture.dispose);
+      final image = await picture.toImage(400, 250);
+      final png = (await image.toByteData(format: ImageByteFormat.png))!.buffer.asUint8List();
+      image.dispose();
+      final id = switch (kind) {
+        core.EmbedKind.visual => core.addVisual(name: 'Test', code: 'test', rect: rect),
+        core.EmbedKind.web => core.addWeb(name: 'Test', address: url, rect: rect)!,
+        _ => core.addPdf(name: 'Test', link: 'test.pdf', original: false, pages: [(0, 1)], rect: rect)!,
+      };
+      if (kind == core.EmbedKind.visual) expect(core.setVisualPicture(id: id, png: png), isTrue);
+      expect(kind == core.EmbedKind.web ? core.pinWeb(id: id, shown: rect, png: png) : core.pinEmbed(id: id, shown: rect), isTrue);
+      late FlutterPresenter presenter;
+      Future<void> load() async {
+        final ready = Completer<void>();
+        final images = EmbedImages((id) => core.imageAssetBytes(assetId: id))
+          ..drawPdf = ((_, _) => picture.toImage(400, 250))
+          ..onChanged = () { if (!ready.isCompleted) ready.complete(); };
+        addTearDown(images.dispose);
+        images.lookup(frame().pinnedEmbeds.single.picture, 600, 1);
+        await ready.future;
+        presenter = FlutterPresenter(embeds: images)..viewport = size;
+        addTearDown(presenter.dispose);
+      }
+      Future<void> check(String stage) async {
+        final shown = frame();
+        presenter.update(shown);
+        final origin = shown.pinnedEmbeds.single.pictureRect.topLeft;
+        Future<int> at(int x, int y) => pixelAt(presenter, shown, origin.dx.round() + x, origin.dy.round() + y, size: size);
+        expect(await at(99, 99), 0xffee2211, reason: stage);
+        expect(await at(113, 99), 0xff334455, reason: stage);
+        expect(await at(99, 113), 0xff334455, reason: stage);
+        if (stage != 'before') expect(await at(500, 99), 0xff334455, reason: stage);
+      }
+      await load();
+      await check('before');
+      for (final commit in [false, true]) {
+        expect(core.resizePinnedEmbed(id: id, rect: [50, 99, 560, 212], width: 560, commit: commit), isTrue);
+        await check(commit ? 'after' : 'during');
+      }
+      final bytes = await core.saveDocument(canvasId: List.filled(16, 1));
+      core.newCanvas();
+      await core.openDocument(bytes: bytes);
+      await load();
+      await check('reopened');
+    });
+  }
+
   test('a reopened visual paints its saved picture', () async {
     final png = File('test/fixtures/embeds/clean/opaque.png').readAsBytesSync();
     for (final width in [375.0, 820.0, 1280.0]) {

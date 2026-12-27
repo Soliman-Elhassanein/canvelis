@@ -66,6 +66,7 @@ class MainActivity : FlutterActivity() {
     private val pickedPdf = PickedPdf(this)
     private var pendingPdf: MethodChannel.Result? = null
     private var pendingMicrophone: MethodChannel.Result? = null
+    private var recorderAudio: RecorderAudio? = null
     private val exportExecutor = Executors.newSingleThreadExecutor()
     private lateinit var surface: SurfaceView
     private var renderer: CanvasFrontBufferedRenderer<Batch>? = null
@@ -202,6 +203,7 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        recorderAudio = RecorderAudio(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/microphone")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -225,12 +227,13 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "setEnabled" -> {
                     enabled = call.arguments as Boolean
+                    if (enabled && !::surface.isInitialized) createInkSurface()
                     clearInk(force = true)
                     result.success(null)
                 }
                 "setPrediction" -> {
                     prediction = call.arguments as Boolean
-                    predictor = if (prediction) MotionEventPredictor.newInstance(surface) else null
+                    predictor = if (prediction && ::surface.isInitialized) MotionEventPredictor.newInstance(surface) else null
                     if (enabled && points.isNotEmpty()) render(emptyList(), emptyList())
                     result.success(null)
                 }
@@ -522,6 +525,9 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         findFlutterView(window.decorView)?.requestFocus()
+    }
+
+    private fun createInkSurface() {
         surface = SurfaceView(this).apply {
             setZOrderOnTop(true)
             holder.setFormat(PixelFormat.TRANSLUCENT)
@@ -622,9 +628,9 @@ class MainActivity : FlutterActivity() {
             val x = event.getX(index) + offsetX
             val y = event.getY(index) + offsetY
             val overPalette = paletteBounds?.let { (cx, cy, rx, ry) ->
-                val dx = (x / density - cx) / rx
-                val dy = (y / density - cy) / ry
-                dx * dx + dy * dy <= 1
+                val dx = (kotlin.math.abs((x / density - cx) / rx) - 0.7).coerceAtLeast(0.0)
+                val dy = (kotlin.math.abs((y / density - cy) / ry) - 0.7).coerceAtLeast(0.0)
+                dx * dx + dy * dy <= 0.3 * 0.3
             } ?: false
             val inCanvas = y >= top && !overPalette &&
                 compactControls.none { it.contains(x / density, y / density) } &&
@@ -710,6 +716,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        recorderAudio?.dispose()
+        recorderAudio = null
         pendingStorageAccess = null
         pendingPdf = null
         pendingMicrophone = null

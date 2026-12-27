@@ -7,6 +7,8 @@ import '../src/rust/api.dart' show CoverSpecOut, PaperPattern, PaperSpecOut;
 import 'cover_painter.dart';
 import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
+import 'compact_switch.dart';
+import 'paper_color.dart';
 
 PaperSpecOut copyPaper(
   PaperSpecOut spec, {
@@ -43,6 +45,8 @@ class PaperPickerControls extends StatelessWidget {
     required this.spec,
     required this.allowImageBackground,
     required this.allowMargin,
+    this.colors = const [],
+    this.onAddColor,
     required this.onChanged,
     this.onPickImage,
     this.imageError,
@@ -53,6 +57,8 @@ class PaperPickerControls extends StatelessWidget {
   final PaperSpecOut spec;
   final bool allowImageBackground;
   final bool allowMargin;
+  final List<int> colors;
+  final ValueChanged<int>? onAddColor;
   final ValueChanged<PaperSpecOut> onChanged;
   final Future<void> Function()? onPickImage;
   final String? imageError;
@@ -62,11 +68,10 @@ class PaperPickerControls extends StatelessWidget {
   static const List<PaperPattern> _builtInPatterns = [
     PaperPattern.blank,
     PaperPattern.lined,
-    PaperPattern.grid,
     PaperPattern.dotted,
+    PaperPattern.grid,
     PaperPattern.cornell,
     PaperPattern.music,
-    PaperPattern.customPattern,
   ];
 
   @override
@@ -76,164 +81,140 @@ class PaperPickerControls extends StatelessWidget {
       if (allowImageBackground) PaperPattern.customImage,
     ];
 
+    final t = BrandTokens.of(context);
+    final edited = spec.pattern == PaperPattern.customPattern;
+    final selected = edited ? spec.basePattern : spec.pattern;
+    bool adjustable(PaperPattern p) => p == PaperPattern.lined || p == PaperPattern.grid || p == PaperPattern.dotted;
+    final custom = edited || !adjustable(selected) ? spec : copyPaper(
+      spec,
+      pattern: PaperPattern.customPattern,
+      basePattern: selected,
+      spacingMm: !allowMargin || selected == PaperPattern.lined ? 8 : 5,
+      lineColor: paperRuleColor(spec, infinite: !allowMargin).toARGB32(),
+      marginEnabled: false,
+    );
+    final opacity = (Color(custom.lineColor).a * 100).roundToDouble().clamp(5.0, 100.0);
+    final spacing = custom.spacingMm.clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm);
+    PaperSpecOut choice(PaperPattern pattern) => edited && adjustable(pattern)
+        ? copyPaper(custom, basePattern: pattern)
+        : paperWithPattern(spec, pattern);
+    Widget heading(String label, [String? value]) => Row(children: [
+      Expanded(child: Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.ink))),
+      if (value != null) Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.accent)),
+    ]);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Paper color',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
-        ),
-        const SizedBox(height: 4),
-        Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          children: [
-            for (final (name, argb) in PaperPalette.colors)
-              _ColorSwatchTarget(
-                name: name,
-                semanticLabel: 'Paper color $name',
-                argb: argb,
-                selected: spec.paperColor == argb,
-                onTap: () => onChanged(copyPaper(spec, paperColor: argb)),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Paper style',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
-        ),
+        Row(children: [
+          Expanded(child: heading('Paper style')),
+          TextButton(
+            onPressed: !edited ? null : () => onChanged(copyPaper(
+              PaperPalette.defaultPaperSpec,
+              pattern: selected,
+              paperColor: spec.paperColor,
+            )),
+            child: const Text('Reset'),
+          ),
+        ]),
         const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
+        LayoutBuilder(builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 248 ? 4 : 3;
+          final width = (constraints.maxWidth - 6 * (columns - 1)) / columns;
+          return Wrap(spacing: 6, runSpacing: 6, children: [
             for (final pattern in patterns)
-              _PaperCard(
-                key: ValueKey('paper-card-${pattern.name}'),
-                label: paperPatternLabel(pattern),
-                spec: paperWithPattern(spec, pattern),
-                selected: spec.pattern == pattern,
-                onTap: () {
-                  if (pattern == PaperPattern.customImage &&
-                      spec.imageAssetId == null &&
-                      onPickImage != null) {
-                    onPickImage!();
-                  } else {
-                    onChanged(paperWithPattern(spec, pattern));
-                  }
-                },
+              SizedBox(
+                width: width,
+                child: _PaperCard(
+                  key: ValueKey('paper-card-${pattern.name}'),
+                  label: paperPatternLabel(pattern),
+                  spec: choice(pattern),
+                  selected: selected == pattern,
+                  onTap: () {
+                    if (pattern == PaperPattern.customImage && spec.imageAssetId == null && onPickImage != null) {
+                      onPickImage!();
+                    } else {
+                      onChanged(choice(pattern));
+                    }
+                  },
+                ),
               ),
-          ],
+          ]);
+        }),
+        if (allowImageBackground)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            minTileHeight: 40,
+            shape: const Border(),
+            collapsedShape: const Border(),
+            title: Text(pageTemplates.contains(selected) ? paperPatternLabel(selected) : 'More templates',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.ink)),
+            children: [
+              LayoutBuilder(builder: (context, constraints) {
+                final columns = (constraints.maxWidth / 100).floor().clamp(2, 6);
+                final width = (constraints.maxWidth - (columns - 1) * 6) / columns;
+                return Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final pattern in pageTemplates)
+                    SizedBox(width: width, child: _PaperCard(
+                      key: ValueKey('paper-card-${pattern.name}'),
+                      label: paperPatternLabel(pattern),
+                      spec: choice(pattern),
+                      selected: selected == pattern,
+                      onTap: () => onChanged(choice(pattern)),
+                    )),
+                ]);
+              }),
+            ],
+          ),
+        const SizedBox(height: 8),
+        PaperColorRow(
+          pattern: false, value: spec.paperColor, colors: colors, onAdd: onAddColor,
+          defaultColor: PaperPalette.defaultPaperSpec.paperColor,
+          onChanged: (argb) => onChanged(copyPaper(spec, paperColor: argb)),
         ),
-        if (spec.pattern == PaperPattern.customPattern) ...[
-          const SizedBox(height: 14),
-          Text(
-            'Custom pattern',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
+        if (adjustable(selected)) ...[
+          Divider(height: 8, color: t.line),
+          PaperColorRow(
+            pattern: true, value: custom.lineColor | 0xFF000000, colors: colors, onAdd: onAddColor,
+            defaultColor: paperRuleColor(copyPaper(spec, pattern: selected), infinite: !allowMargin).toARGB32(),
+            onChanged: (argb) => onChanged(copyPaper(custom, lineColor: (custom.lineColor & 0xFF000000) | (argb & 0xFFFFFF))),
           ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final (base, label) in const [
-                (PaperPattern.lined, 'Lines'),
-                (PaperPattern.grid, 'Grid'),
-                (PaperPattern.dotted, 'Dots'),
-              ])
-                _ChoicePill(
-                  label: label,
-                  selected: spec.basePattern == base,
-                  onTap: () => onChanged(copyPaper(spec, basePattern: base)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Spacing',
-                  style: TextStyle(fontSize: 13, color: BrandTokens.of(context).ink),
-                ),
-              ),
-              Text(
-                '${spec.spacingMm.clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm).toStringAsFixed(1)} mm',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: BrandTokens.of(context).graphite,
-                ),
-              ),
-            ],
-          ),
+          const SizedBox(height: 8),
+          heading('Opacity', '${opacity.round()}%'),
           Slider(
-            value: spec.spacingMm.clamp(PaperPalette.minSpacingMm, PaperPalette.maxSpacingMm),
+            key: const ValueKey('paper-opacity'),
+            value: opacity,
+            min: 5,
+            max: 100,
+            activeColor: t.accent,
+            onChanged: (value) => onChanged(copyPaper(custom,
+                lineColor: Color(custom.lineColor).withValues(alpha: value.round() / 100).toARGB32())),
+          ),
+          heading('Spacing', '${spacing.toStringAsFixed(1)} mm'),
+          Slider(
+            key: const ValueKey('paper-spacing'),
+            value: spacing,
             min: PaperPalette.minSpacingMm,
             max: PaperPalette.maxSpacingMm,
-            divisions: ((PaperPalette.maxSpacingMm - PaperPalette.minSpacingMm) * 2).round(),
-            activeColor: BrandTokens.of(context).ink,
-            onChanged: (value) => onChanged(copyPaper(spec, spacingMm: (value * 2).roundToDouble() / 2)),
+            activeColor: t.accent,
+            onChanged: (value) => onChanged(copyPaper(custom, spacingMm: (value * 2).roundToDouble() / 2)),
           ),
-          if (allowMargin) ...[
-            SwitchListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Margin line'),
-              activeThumbColor: BrandTokens.of(context).ink,
-              value: spec.marginEnabled,
-              onChanged: (value) => onChanged(copyPaper(spec, marginEnabled: value)),
+        ],
+        if (adjustable(selected) && allowMargin) ...[
+          CompactSwitchTile(
+            title: const Text('Margin line'),
+            value: custom.marginEnabled,
+            onChanged: (value) => onChanged(copyPaper(custom, marginEnabled: value)),
+          ),
+          if (custom.marginEnabled) ...[
+            heading('Margin offset', '${custom.marginMm.round()} mm'),
+            Slider(
+              value: custom.marginMm.clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm),
+              min: PaperPalette.minMarginMm,
+              max: PaperPalette.maxMarginMm,
+              activeColor: t.accent,
+              onChanged: (value) => onChanged(copyPaper(custom, marginMm: value.roundToDouble())),
             ),
-            if (spec.marginEnabled) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Margin offset',
-                      style: TextStyle(fontSize: 13, color: BrandTokens.of(context).ink),
-                    ),
-                  ),
-                  Text(
-                    '${spec.marginMm.clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm).round()} mm',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: BrandTokens.of(context).graphite,
-                    ),
-                  ),
-                ],
-              ),
-              Slider(
-                value: spec.marginMm.clamp(PaperPalette.minMarginMm, PaperPalette.maxMarginMm),
-                min: PaperPalette.minMarginMm,
-                max: PaperPalette.maxMarginMm,
-                divisions: (PaperPalette.maxMarginMm - PaperPalette.minMarginMm).round(),
-                activeColor: BrandTokens.of(context).ink,
-                onChanged: (value) => onChanged(copyPaper(spec, marginMm: value.roundToDouble())),
-              ),
-            ],
           ],
-          const SizedBox(height: 6),
-          Text(
-            'Line color',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BrandTokens.of(context).ink),
-          ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              for (final (name, argb) in PaperPalette.lineColors)
-                _ColorSwatchTarget(
-                  name: name,
-                  semanticLabel: 'Line color $name',
-                  argb: argb,
-                  selected: spec.lineColor == argb,
-                  onTap: () => onChanged(copyPaper(spec, lineColor: argb)),
-                ),
-            ],
-          ),
         ],
         if (allowImageBackground && spec.pattern == PaperPattern.customImage) ...[
           const SizedBox(height: 12),
@@ -243,7 +224,6 @@ class PaperPickerControls extends StatelessWidget {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(160, 48),
               foregroundColor: BrandTokens.of(context).ink,
-              side: BorderSide(color: BrandTokens.of(context).line),
             ),
             icon: const Icon(Icons.image_outlined, size: 18),
             label: Text(
@@ -375,7 +355,6 @@ class CoverPickerControls extends StatelessWidget {
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(160, 48),
             foregroundColor: BrandTokens.of(context).ink,
-            side: BorderSide(color: BrandTokens.of(context).line),
           ),
           icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
           label: Text(pickingImage ? 'Importing cover...' : 'Import cover image'),
@@ -389,11 +368,8 @@ class CoverPickerControls extends StatelessWidget {
         ],
         if (cover.hasCover) ...[
           const SizedBox(height: 6),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
+          CompactSwitchTile(
             title: const Text('Show title on cover'),
-            activeThumbColor: BrandTokens.of(context).ink,
             value: cover.showTitle,
             onChanged: (value) => onChanged(
               CoverSpecOut(
@@ -443,77 +419,12 @@ class _CoverOptionTile extends StatelessWidget {
               color: BrandTokens.of(context).surface,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: selected ? BrandTokens.of(context).ink : BrandTokens.of(context).line,
+                color: selected ? BrandTokens.of(context).accent : BrandTokens.of(context).edge,
                 width: selected ? 2.2 : 1.0,
               ),
             ),
             clipBehavior: Clip.antiAlias,
             child: child,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ColorSwatchTarget extends StatelessWidget {
-  const _ColorSwatchTarget({
-    required this.name,
-    required this.semanticLabel,
-    required this.argb,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String name;
-  final String semanticLabel;
-  final int argb;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Color(argb);
-    final light = color.computeLuminance() > 0.6;
-    return Tooltip(
-      message: name,
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: semanticLabel,
-        excludeSemantics: true,
-        child: InkResponse(
-          radius: 24,
-          onTap: onTap,
-          child: SizedBox.square(
-            dimension: 48,
-            child: Center(
-              child: Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: BrandTokens.of(context).graphite.withValues(alpha: 0.6),
-                    width: 1.5,
-                  ),
-                  boxShadow: selected
-                      ? [
-                          BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
-                          BoxShadow(color: BrandTokens.of(context).ink, spreadRadius: 3.5),
-                        ]
-                      : null,
-                ),
-                child: selected
-                    ? Icon(
-                        Icons.check,
-                        size: 16,
-                        color: light ? BrandTokens.light.ink : Colors.white,
-                      )
-                    : null,
-              ),
-            ),
           ),
         ),
       ),
@@ -538,9 +449,9 @@ class _PaperCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
+    final template = pageTemplates.contains(spec.pattern);
     final icon = switch (spec.pattern) {
       PaperPattern.customImage => Icons.image_outlined,
-      PaperPattern.customPattern => Icons.tune,
       _ => null,
     };
     return Semantics(
@@ -551,30 +462,43 @@ class _PaperCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
-        child: SizedBox(
-          width: 64,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: selected ? t.selected : t.desk,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: selected ? t.accent : t.line, width: selected ? 1.5 : 1),
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Container(
-              width: 56,
-              height: 72,
-              margin: const EdgeInsets.only(top: 4),
+              width: template ? 60 : 48,
+              height: template ? 82 : 32,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(3),
-                border: Border.all(color: selected ? t.ink : t.line, width: selected ? 2.5 : 1),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1))],
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: t.line),
               ),
               clipBehavior: Clip.antiAlias,
-              child: Stack(fit: StackFit.expand, children: [
-                PaperPreviewCard(spec: spec, pageWidthMm: 105, pageHeightMm: 135),
-                if (icon != null) Center(child: Icon(icon, size: 20, color: BrandTokens.light.graphite)),
-              ]),
+              child: icon == null
+                  ? PaperPreviewCard(
+                      spec: spec.pattern == PaperPattern.customPattern
+                          ? copyPaper(spec, lineColor: (spec.lineColor & 0xFFFFFF) | 0xFF000000)
+                          : spec,
+                      pageWidthMm: template ? 150 : spec.pattern == PaperPattern.music ? 64 : 42,
+                      pageHeightMm: template ? 205 : spec.pattern == PaperPattern.music ? 44 : 28,
+                    )
+                  : Icon(icon, size: 20, color: t.ink),
             ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: t.ink),
+            const SizedBox(height: 5),
+            SizedBox(
+              height: template ? MediaQuery.textScalerOf(context).scale(12) * 2.6 : null,
+              child: Center(child: Text(
+                label,
+                maxLines: template ? 2 : 1,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, height: 1.25, fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? t.accent : t.ink),
+              )),
             ),
           ]),
         ),
@@ -593,9 +517,9 @@ ButtonStyle selectedButtonStyle(
   return OutlinedButton.styleFrom(
     minimumSize: minimumSize,
     padding: padding,
-    backgroundColor: selected ? t.desk : t.surface,
+    backgroundColor: selected ? t.selected : t.surface,
     foregroundColor: t.ink,
-    side: BorderSide(color: selected ? t.ink : t.line, width: selected ? 1.5 : 1.0),
+    side: BorderSide(color: selected ? t.accent : t.edge, width: selected ? 1.5 : 1.0),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
   );
 }

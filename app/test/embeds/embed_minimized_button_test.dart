@@ -5,9 +5,30 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/floating_embeds.dart' as fixture;
 
+import '../support/pills.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+
+  testWidgets('pinned More minimizes beside Delete without removing the embed', (tester) => fixture.onLinux(() async {
+    await fixture.openCanvas(tester);
+    final id = await fixture.addImage(tester);
+    await openPill(tester, id);
+    await tester.tap(pillButton(id, 'More'));
+    await settlePill(tester);
+    expect(find.text('Rename'), findsNothing);
+    final minimize = find.byTooltip('Minimize to Embeds');
+    expect(tester.getCenter(minimize).dy, closeTo(tester.getCenter(find.text('Delete')).dy, 1));
+    await tester.tap(minimize);
+    await settlePill(tester);
+    final item = core.listEmbeds().single;
+    expect(item.id, id);
+    expect(item.state, core.FloatingState.minimized);
+    await tester.tap(find.byTooltip('Restore ${item.name}'));
+    await settlePill(tester);
+    expect(find.byKey(ValueKey('floating-picture-$id')), findsOneWidget);
+  }));
 
   testWidgets(
     'one minimized image restores directly and several open the list',
@@ -20,7 +41,7 @@ void main() {
         await tester.tapAt(chosen.center);
         await tester.tapAt(chosen.center);
         await tester.pump();
-        await tester.tap(find.byTooltip('Minimize'));
+        await pillAction(tester, first, 'Minimize to Embeds');
         await tester.pump();
         expect(find.byKey(ValueKey('floating-picture-$first')), findsNothing);
         await tester.tap(
@@ -96,7 +117,7 @@ void main() {
         await fixture.openCanvas(tester);
         await tester.tap(find.byTooltip('Select'));
         final first = await fixture.floatImage(tester);
-        final second = await fixture.floatImage(tester, zoom: 1);
+        final second = await fixture.floatImage(tester, zoom: 1, at: const Offset(950, 670));
         expect(core.pinEmbed(id: first, shown: [120, 220, 128, 96]), isTrue);
         tester.view.physicalSize = const Size(375, 740);
         await tester.pump();

@@ -55,8 +55,8 @@ class CanvasDock extends StatelessWidget {
   final Key? dockKey;
 
   static const holdDuration = Duration(milliseconds: 400);
-  static const _tipSize = 52.0;
-  static const length = 7 * _tipSize + 10 + 3 * 48 + 2 * 8;
+  static const _tipSize = 44.0;
+  static const length = 10 * _tipSize + 10 + 2 * 6;
 
   bool get _vertical => position == ToolPosition.left || position == ToolPosition.right;
 
@@ -68,7 +68,7 @@ class CanvasDock extends StatelessWidget {
   };
 
   List<(Tool?, DockToolKind, String, String, Color, bool)> tools(BrandTokens t) {
-    final neutral = t.dockChip;
+    final neutral = t.selected;
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
     final erasing = selectedTool == Tool.erasePart || selectedTool == Tool.eraseStroke;
     final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase stroke';
@@ -94,7 +94,7 @@ class CanvasDock extends StatelessWidget {
         'Eraser, $eraserLabel, tap again to choose part or whole stroke', neutral, !handSelected && erasing),
       (Tool.select, selectMode == SelectMode.lasso ? DockToolKind.lasso : DockToolKind.rectangle, 'Select',
         'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, !handSelected && selectedTool == Tool.select),
-      (Tool.text, DockToolKind.text, 'Text', 'Text', neutral, !handSelected && selectedTool == Tool.text),
+      (Tool.text, DockToolKind.text, 'Text', 'Text, tap to choose text box or page', neutral, !handSelected && selectedTool == Tool.text),
       (null, DockToolKind.hand, 'Hand', 'Hand', neutral, handSelected),
     ];
   }
@@ -102,16 +102,13 @@ class CanvasDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    final neutral = t.dockChip;
     final entries = tools(t);
     final tips = <_DockTip>[
-      for (final (tool, kind, tooltip, label, chip, active) in entries)
+      for (final (tool, kind, tooltip, label, _, active) in entries)
         if (tool != null) _DockTip(
           key: ValueKey('dock-tip-${kind == DockToolKind.erasePart || kind == DockToolKind.eraseStroke ? 'erase' : tool.name}'),
           kind: kind,
-          chip: chip,
           active: active && !handSelected,
-          turns: kind.upright || tool == Tool.shape ? 0 : turns,
           tooltip: tooltip,
           semanticLabel: active && !handSelected && (tool == Tool.draw || tool == Tool.highlight)
               ? '$label, tap again for color and size, or hold to open menu'
@@ -124,9 +121,7 @@ class CanvasDock extends StatelessWidget {
       _DockTip(
         key: const ValueKey('dock-tip-hand'),
         kind: DockToolKind.hand,
-        chip: neutral,
         active: handSelected,
-        turns: 0,
         tooltip: 'Hand',
         semanticLabel: 'Hand',
         onTap: onSelectHand,
@@ -153,12 +148,12 @@ class CanvasDock extends StatelessWidget {
     ];
     return Material(
       key: dockKey,
-      color: t.dock.withValues(alpha: 0.97),
+      color: t.surface,
       surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shadowColor: Colors.black.withValues(alpha: 0.35),
+      elevation: 4,
+      shadowColor: t.shadow.withValues(alpha: 0.22),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: t.line),
       ),
       child: _DockStrip(vertical: _vertical, tips: tips, actions: actions),
@@ -236,7 +231,7 @@ class _DockStripState extends State<_DockStrip> {
   }
 
   Widget _fade(AlignmentGeometry edge) {
-    final color = BrandTokens.of(context).dock;
+    final color = BrandTokens.of(context).surface;
     return Align(
       alignment: edge,
       child: DecoratedBox(
@@ -286,7 +281,7 @@ class _DockStripState extends State<_DockStrip> {
                       return null;
                     }),
                   },
-                  child: tip,
+                  child: FocusRing(child: tip),
                 ),
             ]),
           ),
@@ -297,7 +292,7 @@ class _DockStripState extends State<_DockStrip> {
       behavior: HitTestBehavior.opaque,
       onPointerSignal: _wheel,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: vertical ? 4 : 8, vertical: vertical ? 8 : 4),
+        padding: EdgeInsets.symmetric(horizontal: vertical ? 2 : 6, vertical: vertical ? 6 : 2),
         child: Flex(direction: axis, mainAxisSize: MainAxisSize.min, children: [
           Flexible(child: Stack(children: [
             tools,
@@ -324,9 +319,7 @@ class _DockTip extends StatelessWidget {
   const _DockTip({
     super.key,
     required this.kind,
-    required this.chip,
     required this.active,
-    required this.turns,
     required this.tooltip,
     required this.semanticLabel,
     required this.onTap,
@@ -334,9 +327,7 @@ class _DockTip extends StatelessWidget {
   });
 
   final DockToolKind kind;
-  final Color chip;
   final bool active;
-  final int turns;
   final String tooltip;
   final String semanticLabel;
   final VoidCallback onTap;
@@ -349,25 +340,7 @@ class _DockTip extends StatelessWidget {
       onTap();
     }
 
-    final tip = SizedBox.square(
-      dimension: CanvasDock._tipSize,
-      child: Stack(alignment: Alignment.center, children: [
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(color: active ? chip : chip.withValues(alpha: 0), shape: BoxShape.circle),
-        ),
-        RotatedBox(
-          quarterTurns: turns,
-          child: CustomPaint(
-            size: kind.upright ? const Size.square(28) : const Size(22, 40),
-            painter: DockToolPainter(kind: kind, tokens: BrandTokens.of(context)),
-          ),
-        ),
-      ]),
-    );
+    final tip = _DockFace(kind: kind, active: active);
     return Semantics(
       button: true,
       selected: active,
@@ -397,6 +370,51 @@ class _DockTip extends StatelessWidget {
   }
 }
 
+class _DockFace extends StatefulWidget {
+  const _DockFace({required this.kind, required this.active});
+
+  final DockToolKind kind;
+  final bool active;
+
+  @override
+  State<_DockFace> createState() => _DockFaceState();
+}
+
+class _DockFaceState extends State<_DockFace> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final color = widget.active ? t.actionFill : t.ink;
+    final hint = widget.kind != DockToolKind.hand && (widget.active || _hover);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: SizedBox.square(
+        dimension: CanvasDock._tipSize,
+        child: Stack(alignment: Alignment.center, children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            width: 38, height: 38,
+            decoration: BoxDecoration(
+              color: widget.active ? t.selected : _hover ? t.hover : t.selected.withValues(alpha: 0),
+              borderRadius: BorderRadius.circular(11),
+            ),
+          ),
+          Transform.translate(offset: Offset(0, hint ? -2 : 0), child: CustomPaint(
+            size: const Size.square(21), painter: _ToolIcon(widget.kind, color),
+          )),
+          if (hint) Positioned(bottom: 6, child: Container(
+            width: 12, height: 2, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(1)),
+          )),
+        ]),
+      ),
+    );
+  }
+}
+
 class _DockButton extends StatelessWidget {
   const _DockButton({
     super.key,
@@ -418,16 +436,79 @@ class _DockButton extends StatelessWidget {
     final t = BrandTokens.of(context);
     return IconButton(
       style: IconButton.styleFrom(
-        minimumSize: const Size.square(48),
+        minimumSize: const Size.square(CanvasDock._tipSize),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        iconSize: 21,
         padding: EdgeInsets.zero,
-        backgroundColor: selected ? t.desk : null,
-        side: selected ? BorderSide(color: t.ink) : null,
       ),
-      icon: Icon(icon, color: enabled ? t.ink : t.graphite.withValues(alpha: 0.5), semanticLabel: tooltip),
+      isSelected: selected,
+      icon: Icon(icon, color: enabled ? null : t.graphite.withValues(alpha: 0.5), semanticLabel: tooltip),
       tooltip: tooltip,
       onPressed: enabled ? onPressed : null,
     );
   }
+}
+
+class _ToolIcon extends CustomPainter {
+  const _ToolIcon(this.kind, this.color);
+
+  final DockToolKind kind;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    final path = Path();
+    switch (kind) {
+      case DockToolKind.pen || DockToolKind.ballpoint || DockToolKind.dashed:
+        path..moveTo(3, 21)..lineTo(5, 15)..lineTo(17, 3)..quadraticBezierTo(18, 2, 19, 3)
+          ..lineTo(21, 5)..quadraticBezierTo(22, 6, 21, 7)..lineTo(9, 19)..close()
+          ..moveTo(14, 6)..lineTo(18, 10);
+        if (kind == DockToolKind.pen) path..moveTo(5, 15)..lineTo(9, 19);
+        if (kind == DockToolKind.dashed) path..moveTo(12, 21)..lineTo(15, 21)..moveTo(19, 21)..lineTo(22, 21);
+      case DockToolKind.highlighter:
+        path..moveTo(3, 20)..lineTo(7, 16)..moveTo(5, 14)..lineTo(10, 19)..lineTo(22, 7)
+          ..lineTo(17, 2)..close()..moveTo(2, 22)..lineTo(12, 22);
+      case DockToolKind.erasePart || DockToolKind.eraseStroke:
+        path..moveTo(3, 13)..lineTo(14, 2)..lineTo(22, 10)..lineTo(11, 21)..lineTo(8, 21)
+          ..lineTo(3, 16)..close()..moveTo(7, 9)..lineTo(15, 17)..moveTo(9, 21)..lineTo(22, 21);
+        if (kind == DockToolKind.eraseStroke) path..moveTo(10, 6)..lineTo(18, 14);
+      case DockToolKind.box:
+        path..addRect(const Rect.fromLTWH(3, 3, 11, 11))..moveTo(16, 9)
+          ..arcToPoint(const Offset(9, 16), radius: const Radius.circular(6), largeArc: true);
+      case DockToolKind.line || DockToolKind.arrow:
+        path..moveTo(4, 20)..lineTo(20, 4);
+        if (kind == DockToolKind.arrow) path..moveTo(7, 4)..lineTo(20, 4)..lineTo(20, 17);
+      case DockToolKind.ellipse:
+        path.addOval(const Rect.fromLTWH(2, 5, 20, 14));
+      case DockToolKind.rectangle:
+        path.addRect(const Rect.fromLTWH(3, 5, 18, 14));
+      case DockToolKind.lasso:
+        path..moveTo(5, 17)..cubicTo(-3, 9, 9, 1, 17, 5)..cubicTo(25, 9, 22, 20, 11, 19)
+          ..quadraticBezierTo(4, 18, 5, 14)..quadraticBezierTo(6, 11, 9, 15)..quadraticBezierTo(11, 18, 5, 22);
+      case DockToolKind.text:
+        path..moveTo(4, 7)..lineTo(4, 4)..lineTo(20, 4)..lineTo(20, 7)..moveTo(12, 4)
+          ..lineTo(12, 20)..moveTo(8, 20)..lineTo(16, 20);
+      case DockToolKind.hand:
+        path.moveTo(6, 12);
+        for (final (i, y) in [5.0, 3.0, 4.0, 7.0].indexed) {
+          path..lineTo(6 + 3.2 * i, y)..relativeArcToPoint(const Offset(3.2, 0), radius: const Radius.circular(1.6))
+            ..lineTo(6 + 3.2 * (i + 1), i == 3 ? 15 : 10);
+        }
+        path..quadraticBezierTo(19, 22, 12, 22)..quadraticBezierTo(8, 22, 6, 18)..lineTo(3, 12)
+          ..quadraticBezierTo(3, 9, 6, 12)..lineTo(9, 15);
+    }
+    canvas.drawPath(path, stroke);
+  }
+
+  @override
+  bool shouldRepaint(_ToolIcon old) => old.kind != kind || old.color != color;
 }
 
 class DockToolPainter extends CustomPainter {
@@ -442,9 +523,9 @@ class DockToolPainter extends CustomPainter {
     final scale = math.min(size.width / artwork.width, size.height / artwork.height);
     canvas.translate((size.width - artwork.width * scale) / 2, (size.height - artwork.height * scale) / 2);
     canvas.scale(scale);
-    final body = Paint()..color = tokens.dockTool;
+    final body = Paint()..color = tokens.surface;
     final edge = Paint()
-      ..color = tokens.dockToolEdge
+      ..color = tokens.ink
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2
       ..strokeJoin = StrokeJoin.round;
@@ -473,7 +554,7 @@ class DockToolPainter extends CustomPainter {
           ..lineTo(22, 28)
           ..close());
         canvas.drawLine(const Offset(15, 9), const Offset(15, 22), edge);
-        canvas.drawCircle(const Offset(15, 22), 1.8, Paint()..color = tokens.dockToolEdge);
+        canvas.drawCircle(const Offset(15, 22), 1.8, Paint()..color = tokens.ink);
       case DockToolKind.highlighter:
         shape(Path()..addRRect(RRect.fromLTRBR(4, 28, 26, 62, const Radius.circular(4))));
         shape(Path()
@@ -496,12 +577,7 @@ class DockToolPainter extends CustomPainter {
           ..lineTo(25, 62)
           ..close());
       case DockToolKind.eraseStroke:
-        shape(Path()
-          ..moveTo(5, 62)
-          ..lineTo(5, 24)
-          ..lineTo(25, 10)
-          ..lineTo(25, 62)
-          ..close());
+        shape(strokeEraser);
       case DockToolKind.lasso:
         canvas.translate(-3.3, 11);
         canvas.scale(1.2);
@@ -511,7 +587,7 @@ class DockToolPainter extends CustomPainter {
         canvas.scale(1.2);
         _dashed(canvas, Path()..addRect(const Rect.fromLTWH(3, 6, 24, 22)), edge..strokeWidth = 2, body);
         final handle = Paint()
-          ..color = tokens.dockToolEdge
+          ..color = tokens.ink
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.4;
         for (final c in const [Offset(3, 6), Offset(27, 6), Offset(3, 28), Offset(27, 28)]) {
@@ -530,7 +606,7 @@ class DockToolPainter extends CustomPainter {
           ..strokeWidth = 6.4
           ..strokeCap = StrokeCap.round;
         canvas.drawPath(outline, edge);
-        canvas.drawPath(outline, edge..color = tokens.dockTool..strokeWidth = 4);
+        canvas.drawPath(outline, edge..color = tokens.surface..strokeWidth = 4);
       case DockToolKind.text:
         shape(Path()
           ..addPolygon(const [
@@ -566,6 +642,13 @@ class DockToolPainter extends CustomPainter {
           ..close());
     }
   }
+
+  static final strokeEraser = Path()
+    ..moveTo(5, 62)
+    ..lineTo(5, 24)
+    ..lineTo(25, 10)
+    ..lineTo(25, 62)
+    ..close();
 
   static final lasso = Path()
     ..moveTo(14, 30)

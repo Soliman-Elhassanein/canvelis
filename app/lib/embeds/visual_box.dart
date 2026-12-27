@@ -6,57 +6,63 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/brand.dart';
-import 'embed_bar.dart';
+import 'embed_pill.dart';
 import 'embed_corner.dart';
 import 'embed_title.dart';
 import 'helper_page_view.dart';
 import 'pdf_search_bar.dart' show PdfHeaderButton;
 import 'visual_windows.dart';
+import 'visual_prompt.dart';
 
 class VisualBar extends StatelessWidget {
-  const VisualBar({super.key, required this.windows, required this.id, required this.title});
+  const VisualBar({super.key, required this.windows, required this.id, required this.title, this.floating = false});
 
   final VisualWindows windows;
   final int id;
   final EmbedTitle title;
+  final bool floating;
 
   @override
   Widget build(BuildContext context) {
     final visual = windows.engine.visual(id);
     final editing = windows.editing == id;
-    final bar = EmbedBar(
-      title: title,
-      leading: Padding(padding: const EdgeInsets.only(left: 14),
-          child: Icon(Icons.auto_awesome, size: 20, color: BrandTokens.of(context).graphite)),
-      pinned: editing || visual?.$1 == '' ? null : PinnedUse(
-        on: windows.id == id && windows.page != null,
-        start: () => windows.use(id),
-        leave: windows.rest,
-      ),
-      children: [
-        if (Platform.isLinux && !editing && visual != null) ...[
-          if (visual.$3 > 1) ...[
-            PdfHeaderButton(Icons.chevron_left, 'Previous version', visual.$2 == 0 ? null : () => windows.choose(id, visual.$2 - 1), width: 36),
-            Text('${visual.$2 + 1}/${visual.$3}'),
-            PdfHeaderButton(Icons.chevron_right, 'Next version',
-                visual.$2 + 1 == visual.$3 ? null : () => windows.choose(id, visual.$2 + 1), width: 36),
-          ],
-          PdfHeaderButton(Icons.edit_outlined, 'Change it', () => windows.ask(id), width: 40, selected: windows.prompt?.target == id),
-          if (visual.$1.isNotEmpty) PdfHeaderButton(Icons.code, 'See the code', () => windows.edit(id), width: 40),
-        ],
+    if (editing || visual == null || visual.$1.isEmpty) return const SizedBox.shrink();
+    final active = windows.id == id && windows.page != null;
+    final extra = PillTools.of(context)?.extra;
+    if (extra == true) {
+      if (!Platform.isLinux || visual.$3 < 2) return const SizedBox.shrink();
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Divider(height: 14, color: BrandTokens.of(context).line, thickness: 1),
+        for (final (label, icon, index) in [
+          ('Previous version', Icons.chevron_left, visual.$2 - 1),
+          ('Next version', Icons.chevron_right, visual.$2 + 1),
+        ]) Tooltip(message: label, child: MenuItemButton(
+          onPressed: index < 0 || index >= visual.$3 ? null : () => windows.choose(id, index),
+          leadingIcon: Icon(icon, size: 16),
+          child: Text(label),
+        )),
+      ]);
+    }
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (Platform.isLinux) ...[
+        PdfHeaderButton(Icons.edit_outlined, 'Change it', () => windows.ask(id), width: 40, selected: windows.prompt?.target == id),
+        PdfHeaderButton(Icons.code, 'See the code', () => windows.edit(id), width: 40),
       ],
-    );
-    return LayoutBuilder(builder: (_, size) => size.maxWidth >= 320 ? bar :
-      SingleChildScrollView(scrollDirection: Axis.horizontal, reverse: true, child: SizedBox(width: 320, child: bar)));
+      if (!floating) FilledButton(
+        onPressed: active ? windows.rest : () => windows.use(id),
+        child: Text(active ? 'Done' : 'Use', semanticsLabel: active ? 'Done using ${title.name}' : 'Use ${title.name}'),
+      ),
+    ]);
   }
 }
 
 class VisualBox extends StatelessWidget {
-  const VisualBox({super.key, required this.windows, required this.id, required this.zoom, this.still});
+  const VisualBox({super.key, required this.windows, required this.id, required this.zoom, this.entryDrag, this.still});
 
   final VisualWindows windows;
   final int id;
   final double zoom;
+  final Widget? entryDrag;
   final Widget? still;
 
   @override
@@ -67,19 +73,40 @@ class VisualBox extends StatelessWidget {
       return _Code(windows: windows, corner: corner, save: (code) => windows.save(id, code));
     }
     if (Platform.isLinux && windows.engine.visual(id)?.$1 == '') {
+      final entry = windows.entry(id);
       return LayoutBuilder(builder: (_, room) {
-        windows.layout(id, room.biggest);
-        final draft = windows.prompt;
-        if (draft != null && draft.target == id && draft.waiting) {
-          return Center(child: Text(draft.fixing ? 'Fixing the answer…' : 'Working on your visual…'));
-        }
-        return Center(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.auto_awesome, size: 30),
-          const SizedBox(height: 10),
-          const Text('Say what you want below,\nor bring your own code.', textAlign: TextAlign.center),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(onPressed: () => windows.edit(id), icon: const Icon(Icons.content_paste), label: const Text('Paste code')),
-        ])));
+        entry.size = room.biggest;
+        return Listener(
+          onPointerDown: (_) => windows.ask(id, focusWords: false),
+          child: Material(
+            color: BrandTokens.of(context).surface,
+            shape: RoundedRectangleBorder(
+              side: BorderSide(color: BrandTokens.of(context).line),
+              borderRadius: const BorderRadius.all(pillRadius),
+            ),
+            child: Focus(
+              focusNode: entry.boxFocus,
+              child: NotificationListener<ScrollMetricsNotification>(
+                onNotification: (event) {
+                  if (event.depth != 0) return false;
+                  final height = event.metrics.extentTotal;
+                  if (entry.entryHeight != height) {
+                    entry.entryHeight = height;
+                    entry.changed();
+                  }
+                  return false;
+                },
+                child: Center(child: SingleChildScrollView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: Stack(children: [
+                    if (entryDrag case final drag?) Positioned.fill(child: drag),
+                    VisualPrompt(windows, entry, key: ObjectKey(entry)),
+                  ]),
+                )),
+              ),
+            ),
+          ),
+        );
       });
     }
     final page = active ? windows.page : null;
@@ -87,7 +114,7 @@ class VisualBox extends StatelessWidget {
     final error = active ? windows.failure : null;
     return _VisualInput(box: this, child: Stack(fit: StackFit.expand, children: [
       if (active && windows.previous != null)
-        RawImage(image: windows.previous, fit: BoxFit.fill)
+        RawImage(image: windows.previous, fit: BoxFit.none, alignment: Alignment.topLeft)
       else if (page != null && still != null)
         still!,
       if (page != null)

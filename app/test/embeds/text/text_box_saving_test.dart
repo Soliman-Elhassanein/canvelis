@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/memory_store.dart';
+import '../../support/pills.dart';
 import '../../support/text_boxes.dart';
 import '../../support/web_pages.dart' show webPicturePng;
 
@@ -149,7 +150,7 @@ void main() {
     core.pinWeb(id: page, shown: [700, 100, 400, 300], png: await webPicturePng(tester));
     await _open(tester, 'Hello');
     await type(tester, 'Hello there');
-    final bar = tester.getCenter(find.byKey(ValueKey('embed-title-$page')));
+    final bar = tester.getCenter(pillOf(page));
     await press(tester, bar, to: bar.translate(60, 0));
     expect((field.evaluate().length, _shown), (0, 'Hello there'));
     core.undo();

@@ -24,13 +24,14 @@ fn sample() -> (Vec<DocumentTile>, Camera) {
         order: OrderKey::default(),
         strokes: vec![
             DocumentStroke {
+                time: None,
                 style: StrokeStyle::DEFAULT_PEN,
                 group: 7,
                 offset: [0.25, -0.5],
                 drawn_zoom: 1.0,
                 points: points.clone(),
             },
-            DocumentStroke { style: highlight, group: 9, offset: [1.0, 2.0], drawn_zoom: 2.0, points },
+            DocumentStroke { time: None, style: highlight, group: 9, offset: [1.0, 2.0], drawn_zoom: 2.0, points },
         ],
     }];
     (tiles, Camera::default())
@@ -1446,4 +1447,190 @@ fn damaged_oversized_truncated_and_unsorted_keys_are_refused() {
     raw_unsorted.truncate(raw_unsorted.len() - 12);
     raw_unsorted.extend_from_slice(&w.bytes);
     assert!(parse(&raw_unsorted).is_err());
+}
+
+fn typed_page_embed(id: u32, text: &str, images: Vec<u32>, paper_mm: Option<[f64; 2]>, window: f64, height: f64) -> Embed {
+    Embed {
+        id,
+        name: format!("Page {id}"),
+        content: EmbedContent::Page(Arc::new(TypedPageEmbed::new(text.into(), images, paper_mm))),
+        place: EmbedPlace::Pinned { origin: CanvasPos::default(), size: [window, height], window },
+        order: OrderKey::default(),
+        damaged: false,
+    }
+}
+
+#[test]
+fn ink_on_a_different_page_keeps_the_link_and_ignores_reversed_times() {
+    let (camera, bookmarks, mut meta) = v4_pages_sample();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 0 };
+    meta.pages[1].embeds.push(sound);
+    let time = InkTime { key: 17, start: 40, end: 80 };
+    meta.pages[0].tiles[0].strokes[1].time = Some(time);
+    let mut bytes = save(&[], &camera, &[1; ID_BYTES], &bookmarks, &meta).unwrap();
+    let restored = |bytes: &[u8]| parse(bytes).unwrap().meta.pages[0].tiles[0].strokes[1].time;
+    assert_eq!(restored(&bytes), Some(time));
+    let pos = bytes.len() - 60;
+    bytes[pos + 12..pos + 20].copy_from_slice(&100_u64.to_le_bytes());
+    let digest = canvas_model::asset::sha256(&bytes[pos..pos + 28]);
+    bytes[pos + 28..].copy_from_slice(&digest);
+    assert_eq!(restored(&bytes), None);
+}
+
+#[test]
+fn timed_ink_is_optional_checked_and_clipped() {
+    let (mut tiles, camera) = sample();
+    let mut meta = DocumentMeta::infinite_default();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 123 };
+    meta.embeds.push(sound);
+    let tile = &mut tiles[0];
+    tile.strokes = vec![tile.strokes[0].clone(); 10000];
+    let encode = |tiles: &[DocumentTile], meta: &DocumentMeta| save(tiles, &camera, &[1; ID_BYTES], &[], meta).unwrap();
+    let base = encode(&tiles, &meta);
+    let time = InkTime { key: 17, start: 12, end: 130 };
+    for stroke in &mut tiles[0].strokes { stroke.time = Some(time); }
+    let bytes = encode(&tiles, &meta);
+    assert_eq!(bytes[4], 19);
+    assert_eq!(bytes.len() - base.len(), 280032);
+    let opened = parse(&bytes).unwrap();
+    assert!(opened.tiles[0].strokes.iter().all(|s| s.time == Some(InkTime { end: 123, ..time })));
+    for i in [base.len(), base.len() + 6, bytes.len() - 2] {
+        let mut broken = bytes.clone();
+        broken[i] ^= 1;
+        for data in [&broken[..], &broken[..i]] {
+            assert!(parse(data).unwrap().tiles[0].strokes.iter().all(|s| s.time.is_none()));
+        }
+    }
+    meta.embeds.push(typed_page_embed(2, "Text", vec![], None, 540., 200.));
+    let mixed = encode(&tiles, &meta);
+    assert_eq!(mixed[4], 20);
+    assert!(parse(&mixed).unwrap().tiles[0].strokes[0].time.is_some());
+    meta.embeds.remove(0);
+    let plain = encode(&tiles, &meta);
+    assert!(parse(&plain).unwrap().tiles[0].strokes[0].time.is_none());
+    for stroke in &mut tiles[0].strokes { stroke.time = None; }
+    assert_eq!(plain, encode(&tiles, &meta));
+}
+
+#[test]
+fn format_19_sound_round_trip_and_mixed_pages() {
+    let mut meta = DocumentMeta::infinite_default();
+    let original = encoded(&meta).unwrap();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290.0, 60.0);
+    sound.name = "Recording".into();
+    sound.content = EmbedContent::Sound { key: 17, samples: 123456789 };
+    meta.embeds.push(sound);
+    let mut bytes = encoded(&meta).unwrap();
+    assert_eq!(bytes[4], 19);
+    let tag = bytes.windows(9).position(|w| w == b"Recording").unwrap() - 3;
+    assert_eq!(bytes[tag], 6);
+    assert_eq!(parse(&bytes).unwrap().meta.embeds, meta.embeds);
+    assert_eq!(classify(&bytes), DocumentClass::Readable);
+    bytes[4] = 18;
+    assert!(parse(&bytes).is_err());
+    meta.embeds.push(typed_page_embed(2, "Notes", vec![], None, 540.0, 320.0));
+    let mixed = encoded(&meta).unwrap();
+    assert_eq!(mixed[4], 20);
+    assert_eq!(parse(&mixed).unwrap().meta.embeds, meta.embeds);
+    meta.embeds.clear();
+    assert_eq!(encoded(&meta).unwrap(), original);
+}
+
+#[test]
+fn format_20_round_trips_typed_pages_and_rejects_page_tag_in_19() {
+    let mut meta = DocumentMeta::infinite_default();
+    meta.assets.push(sample_asset(1, ImageMime::Png, 1, 1, tiny_png()));
+    meta.assets.push(sample_asset(2, ImageMime::Png, 1, 1, tiny_png()));
+    meta.embeds.push(typed_page_embed(1, "# مرحبا\n![a](asset:1)\n![b](asset:2)", vec![1, 2], None, 540.0, 320.0));
+    let mut floating = typed_page_embed(2, "", vec![], Some([210.0, 297.0]), 400.0, 500.0);
+    floating.place = EmbedPlace::Floating { rect: [20.0, 40.0, 400.0, 500.0], window: 400.0, state: FloatingState::Open };
+    meta.floating_embeds.push(floating);
+    let bytes = encoded(&meta).unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 20);
+    assert_eq!(classify(&bytes), DocumentClass::Readable);
+    let parsed = parse(&bytes).unwrap().meta;
+    assert_eq!(parsed.embeds, meta.embeds);
+    assert_eq!(parsed.floating_embeds, meta.floating_embeds);
+    assert_eq!(encoded(&parsed).unwrap(), bytes);
+
+    for end in 0..bytes.len() {
+        assert!(parse(&bytes[..end]).is_err(), "prefix {end}");
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(parse(&trailing).is_err());
+
+    let mut nineteen = bytes.clone();
+    nineteen[4..6].copy_from_slice(&19_u16.to_le_bytes());
+    assert_eq!(classify(&nineteen), DocumentClass::Corrupt);
+    assert!(parse(&nineteen).unwrap_err().contains("Unknown embed type"));
+
+    let mut eighteen = bytes.clone();
+    eighteen[4..6].copy_from_slice(&18_u16.to_le_bytes());
+    assert!(parse(&eighteen).is_err());
+
+    let tag_pos = bytes.windows(6).position(|w| w == b"Page 1").unwrap() - 3;
+    assert_eq!(bytes[tag_pos], 7);
+    let mut sound_tag = bytes.clone();
+    sound_tag[tag_pos] = 6;
+    assert!(parse(&sound_tag).is_err());
+}
+
+#[test]
+fn dashes_stay_at_18_and_previous_minimum_writers_keep_their_versions() {
+    let mut meta = DocumentMeta::infinite_default();
+    let mut tiles = sample().0;
+    tiles[0].strokes[0].style.dash = Some(canvas_model::dash::Dash { phase: 0.0, fitted: false, solid_from: None });
+    let dash_bytes = save(&tiles, &Camera::default(), &[22; ID_BYTES], &[], &meta).unwrap();
+    assert_eq!(u16::from_le_bytes([dash_bytes[4], dash_bytes[5]]), 18);
+    assert!(parse(&dash_bytes).is_ok());
+
+    meta.embeds.push(typed_page_embed(1, "Notes", vec![], None, 540.0, 200.0));
+    let both = save(&tiles, &Camera::default(), &[23; ID_BYTES], &[], &meta).unwrap();
+    assert_eq!(u16::from_le_bytes([both[4], both[5]]), 20);
+    assert_eq!(parse(&both).unwrap().meta.embeds, meta.embeds);
+}
+
+#[test]
+fn typed_page_malformed_and_missing_image_refs() {
+    let mut meta = DocumentMeta::infinite_default();
+    meta.embeds.push(typed_page_embed(1, "Keep me\n![gone](asset:9)", vec![9], None, 540.0, 200.0));
+    let bytes = encoded(&meta).unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 20);
+    let parsed = parse(&bytes).unwrap().meta;
+    assert!(!parsed.embeds[0].damaged);
+    assert_eq!(parsed.embeds[0].content.page().unwrap().text, "Keep me\n![gone](asset:9)");
+    assert_eq!(parsed.embeds[0].content.page().unwrap().images, vec![9]);
+    assert_eq!(encoded(&parsed).unwrap(), bytes);
+
+    let mut zero_meta = DocumentMeta::infinite_default();
+    zero_meta.embeds.push(typed_page_embed(1, "Bad", vec![0], None, 540.0, 200.0));
+    assert!(encoded(&zero_meta).is_err());
+
+    let mut dup_meta = DocumentMeta::infinite_default();
+    dup_meta.embeds.push(typed_page_embed(1, "Dup", vec![3, 3], None, 540.0, 200.0));
+    assert!(encoded(&dup_meta).is_err());
+
+    let ref_pos = bytes.windows(4).position(|w| w == 9_u32.to_le_bytes()).unwrap();
+    let mut raw_zero = bytes.clone();
+    raw_zero[ref_pos..ref_pos + 4].copy_from_slice(&0_u32.to_le_bytes());
+    assert!(parse(&raw_zero).is_err());
+
+    let mut raw_many = bytes[..ref_pos - 4].to_vec();
+    raw_many.extend_from_slice(&((MAX_PAGE_IMAGES + 1) as u32).to_le_bytes());
+    raw_many.extend_from_slice(&bytes[ref_pos..]);
+    assert!(parse(&raw_many).is_err());
+
+    let mut bad_paper = DocumentMeta::infinite_default();
+    bad_paper.embeds.push(typed_page_embed(1, "Paper", vec![], Some([10.0, 297.0]), 540.0, 200.0));
+    assert!(encoded(&bad_paper).is_err());
+
+    let mut raw_dup = bytes[..ref_pos - 4].to_vec();
+    raw_dup.extend_from_slice(&2_u32.to_le_bytes());
+    raw_dup.extend_from_slice(&9_u32.to_le_bytes());
+    raw_dup.extend_from_slice(&9_u32.to_le_bytes());
+    raw_dup.extend_from_slice(&bytes[ref_pos + 4..]);
+    assert!(parse(&raw_dup).is_err());
 }

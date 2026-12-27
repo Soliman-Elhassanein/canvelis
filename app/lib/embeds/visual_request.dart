@@ -23,12 +23,17 @@ class VisualDraft {
   String? scriptError;
   final Future<AiFault?> Function((String, int, int), VisualAnswer, bool Function()) accept;
   double? height;
+  double entryHeight = 0;
+  Rect? revealAt;
   final words = TextEditingController();
+  final code = TextEditingController();
+  final boxFocus = FocusNode();
+  final wordsFocus = FocusNode();
+  bool enteringCode = false;
+  String? codeError;
   final keys = AiKeys();
   AiClient client = const AiClient();
   bool ready = false;
-  bool memoryOnly = false;
-  bool details = false;
   bool busy = false;
   AiFault? fault;
   VisualProgress? progress;
@@ -37,7 +42,6 @@ class VisualDraft {
   StreamSubscription<VisualEvent>? _stream;
   int _generation = 0;
 
-  bool get waiting => _timer != null;
   VisualRequest request(String code) {
     final settings = prefs.settings;
     return VisualRequest(
@@ -56,7 +60,6 @@ class VisualDraft {
       final found = await keys.read(service, address: service.customAddress ? settings.aiAddress : null);
       if (ticket != _generation) return;
       ready = service.customAddress || found.key != null;
-      memoryOnly = found.memoryOnly && found.key != null;
       if (saved || !ready || fault == AiFault.storage) fault = null;
     } on AiFault catch (error) {
       if (ticket != _generation) return;
@@ -115,7 +118,6 @@ class VisualDraft {
     try {
       final found = await keys.read(ask.service, address: url);
       if (ticket != _generation) return;
-      memoryOnly = found.memoryOnly;
       if (!ask.service.customAddress && found.key == null) {
         busy = false;
         ready = false;
@@ -134,7 +136,6 @@ class VisualDraft {
               switch (event) {
                 case VisualFixing():
                   fixing = true;
-                  progress = null;
                   changed();
                 case VisualProgress():
                   progress = event;
@@ -145,10 +146,7 @@ class VisualDraft {
                   final error = await accept(before, event, () => ticket == _generation);
                   if (ticket != _generation) return;
                   fault = error;
-                  if (error == null) {
-                    words.clear();
-                    details = false;
-                  }
+                  if (error == null) words.clear();
                   stop();
               }
             },
@@ -187,5 +185,8 @@ class VisualDraft {
   void dispose() {
     stop();
     words.dispose();
+    code.dispose();
+    boxFocus.dispose();
+    wordsFocus.dispose();
   }
 }

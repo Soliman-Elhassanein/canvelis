@@ -5,17 +5,24 @@ import 'package:flutter/services.dart';
 
 import '../canvas/app/pdf_marks.dart';
 import '../theme/brand.dart';
+import 'pdf_comments.dart';
 import 'pdf_reading.dart';
 import 'pdf_row_menu.dart';
 import 'pdf_search_bar.dart';
 import 'pdf_speaker.dart';
 
+Rect pdfPopupOnScreen(Rect part, Rect window, double readingWidth) {
+  final zoom = window.width / readingWidth;
+  return Rect.fromLTRB(part.left * zoom, part.top * zoom, part.right * zoom, part.bottom * zoom).shift(window.topLeft);
+}
+
 class PdfPopup extends StatelessWidget {
-  const PdfPopup({super.key, required this.reading, required this.windowRect, required this.copyLabel, required this.onCopy,
+  const PdfPopup({super.key, required this.reading, required this.windowRect, this.bounds, required this.copyLabel, required this.onCopy,
       required this.highlight, required this.highlights, required this.onHighlight, required this.speaker, required this.keepsNote});
 
   final PdfReading reading;
   final Rect? Function() windowRect;
+  final Rect? bounds;
   final String copyLabel;
   final VoidCallback onCopy;
   final int highlight;
@@ -28,7 +35,6 @@ class PdfPopup extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: reading,
     builder: (context, _) {
-      final window = windowRect();
       if (reading.marking.dragging) return const SizedBox.shrink();
       final note = reading.marking.note;
       final edit = reading.marking.edit;
@@ -37,23 +43,25 @@ class PdfPopup extends StatelessWidget {
         (_, _?) => reading.editRect,
         _ => reading.picker.picking ? null : reading.pickedRect,
       };
-      if (window == null || beside == null) return const SizedBox.shrink();
+      if (beside == null) return const SizedBox.shrink();
+      final window = windowRect();
+      if (window == null || reading.width <= 0) return const SizedBox.shrink();
+      final screen = pdfPopupOnScreen(beside, window, reading.width);
+      if (bounds != null && !screen.overlaps(bounds!)) return const SizedBox.shrink();
       return CustomSingleChildLayout(
-        delegate: PdfPopupPlace(_onScreen(beside, window), pageTop: window.top, below: note != null),
+        delegate: PdfPopupPlace(screen, pageTop: window.top, below: note != null || reading.marking.commenting),
         child: PopoverCard(
           key: const ValueKey('pdf-popup'),
-          child: note != null
-              ? _NoteCard(key: ObjectKey(note), note: note, onDone: reading.marking.closeNote, keepsNote: keepsNote)
-              : _buttons(context, _onScreen(beside, window), edit),
+          child: reading.marking.commenting
+              ? PdfCommentCard(key: ObjectKey(edit), marking: reading.marking, keepsNote: keepsNote)
+              : note != null
+              ? _NoteCard(key: ObjectKey(note), note: note, remove: reading.marking.canRemoveNote ? reading.marking.removeNote : null,
+                  onDone: reading.marking.closeNote, keepsNote: keepsNote)
+              : _buttons(context, screen, edit),
         ),
       );
     },
   );
-
-  Rect _onScreen(Rect part, Rect window) {
-    final zoom = window.width / reading.width;
-    return Rect.fromLTRB(part.left * zoom, part.top * zoom, part.right * zoom, part.bottom * zoom).shift(window.topLeft);
-  }
 
   void _say(void Function(PdfReading reading) say) {
     say(reading);
@@ -72,23 +80,18 @@ class PdfPopup extends StatelessWidget {
         reading.marking.changeMark(next, color ?? current);
       }
     };
-    Widget chosen(Widget icon, PdfTextMarkKind next) => kind != next ? icon : DecoratedBox(
-      decoration: BoxDecoration(
-        color: BrandTokens.of(context).ink.withValues(alpha: .14),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Padding(padding: const EdgeInsets.all(5), child: icon),
-    );
-    final buttons = Wrap(children: [
+    final buttons = reading.marking.commentReadOnly
+        ? PdfHeaderButton.remove(context, reading.marking.replaceMark)
+        : Wrap(children: [
       if (hasText) PdfHeaderButton(Icons.content_copy, copyLabel, onCopy),
       PdfRowMenu(
         beside: (overlay) => MatrixUtils.transformRect(context.findRenderObject()!.getTransformTo(overlay), text),
         button: (toggle, {required open}) => Row(mainAxisSize: MainAxisSize.min, children: [
           PdfHeaderButton.picture(
-            Transform.translate(offset: Offset(highlights.isEmpty ? 0 : 6, 0), child: chosen(Stack(children: [
+            Transform.translate(offset: Offset(highlights.isEmpty ? 0 : 6, 0), child: Stack(children: [
               const Icon(Icons.border_color),
               Positioned(left: 2, right: 2, bottom: 0, height: 4, child: ColoredBox(color: Color(current))),
-            ]), PdfTextMarkKind.highlight)),
+            ])),
             'Highlight',
             mark(PdfTextMarkKind.highlight),
             selected: kind == PdfTextMarkKind.highlight,
@@ -110,22 +113,34 @@ class PdfPopup extends StatelessWidget {
         ],
       ),
       if (hasText) ...[
-        PdfHeaderButton.picture(chosen(const Icon(Icons.format_underline), PdfTextMarkKind.underline), 'Underline',
+        PdfHeaderButton.picture(const Icon(Icons.format_underline), 'Underline',
             mark(PdfTextMarkKind.underline), selected: kind == PdfTextMarkKind.underline),
-        PdfHeaderButton.picture(chosen(const Icon(Icons.format_strikethrough), PdfTextMarkKind.strikeOut), 'Strikethrough',
+        PdfHeaderButton.picture(const Icon(Icons.format_strikethrough), 'Strikethrough',
             mark(PdfTextMarkKind.strikeOut), selected: kind == PdfTextMarkKind.strikeOut),
       ],
+      if (edit is PdfTextMark && (kind == PdfTextMarkKind.highlight || edit.comment.isNotEmpty))
+        TextButton.icon(
+          onPressed: reading.marking.editComment,
+          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
+          icon: const Icon(Icons.add_comment_outlined, size: 20),
+          label: Text(edit.comment.isEmpty ? 'Add note' : 'Edit note'),
+        ),
       if (edit == null)
         PdfHeaderButton(Icons.add_comment, 'Add note', reading.marking.addNote)
       else
-        PdfHeaderButton.picture(Icon(Icons.delete_outline, color: BrandTokens.of(context).danger), 'Remove', reading.marking.replaceMark),
+        PdfHeaderButton.remove(context, reading.marking.replaceMark),
       if (speaker case final speaker? when edit == null) ...[
         PdfHeaderButton(Icons.volume_up, 'Speak aloud', () => _say(speaker.speak)),
         PdfHeaderButton(Icons.play_circle_outline, 'Read from here', () => _say(speaker.readOn)),
       ],
     ]);
     if (edit == null) return buttons;
-    return TapRegion(groupId: reading, onTapOutside: (_) => reading.marking.dismiss(), child: buttons);
+    final singleRow = MediaQuery.sizeOf(context).width >= 375 && MediaQuery.textScalerOf(context).scale(14) <= 14;
+    return TapRegion(
+      groupId: reading,
+      onTapOutside: (_) => reading.marking.dismiss(),
+      child: singleRow ? FittedBox(fit: BoxFit.scaleDown, child: buttons) : buttons,
+    );
   }
 }
 
@@ -144,7 +159,7 @@ class ColorDot extends StatelessWidget {
       decoration: BoxDecoration(
         color: color,
         shape: BoxShape.circle,
-        border: Border.all(color: t.ink.withValues(alpha: .55)),
+        border: Border.all(color: t.edge),
         boxShadow: chosen ? [BoxShadow(color: t.ink, spreadRadius: 5), BoxShadow(color: t.surface, spreadRadius: 3)] : null,
       ),
       child: color == null ? const Icon(Icons.block, size: 22) : null,
@@ -153,9 +168,10 @@ class ColorDot extends StatelessWidget {
 }
 
 class _NoteCard extends StatefulWidget {
-  const _NoteCard({super.key, required this.note, required this.onDone, required this.keepsNote});
+  const _NoteCard({super.key, required this.note, required this.remove, required this.onDone, required this.keepsNote});
 
   final PdfNote note;
+  final VoidCallback? remove;
   final ValueChanged<String> onDone;
   final bool Function(PointerDownEvent press) keepsNote;
 
@@ -226,6 +242,7 @@ class _NoteCardState extends State<_NoteCard> {
                   style: TextStyle(fontSize: 13, color: t.graphite),
                 ),
               ),
+              if (widget.remove case final remove?) PdfHeaderButton.remove(context, remove),
               FilledButton(
                 style: FilledButton.styleFrom(minimumSize: const Size(84, 44)),
                 onPressed: _done,

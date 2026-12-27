@@ -2,29 +2,45 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
-import '../../src/rust/api.dart' show EmbedFrame, TextEmbed, textEmbed;
+import '../../src/rust/api.dart' show EmbedFrame, TextEmbed, TypedPageOut, imageAssetInfo, textEmbed, typedPage;
 import 'picture_memory.dart';
 import 'pinned_card.dart';
 import 'text_box.dart';
+import 'typed_page_layout.dart';
 
 const _mostDrawnDirectly = 100;
 const _paintsUntilSharp = 8;
 const _paintsKept = 64;
 const _longestSide = 8192;
+const _previewMaxSide = 256.0;
 
 class TextBoxes implements PictureFile {
-  TextBoxes({TextEmbed? Function(int)? read, PictureMemory? memory})
-      : _read = read ?? _fromCanvas, memory = memory ?? PictureMemory() {
+  TextBoxes({
+    this.round = false,
+    TextEmbed? Function(int)? read,
+    TypedPageOut? Function(int)? readPage,
+    PageImageInfo Function(int)? readImageInfo,
+    PictureMemory? memory,
+  }) : _read = read ?? _fromCanvas,
+       _readPage = readPage ?? _pageFromCanvas,
+       _readImageInfo = readImageInfo ?? _imageInfoFromCanvas,
+       memory = memory ?? PictureMemory() {
     this.memory.join(this);
   }
 
+  final bool round;
   final PictureMemory memory;
 
   @override
-  int get bytes => _layers.fold(0, (sum, layer) => sum + layer.bytes);
+  int get bytes =>
+      _layers.fold(0, (sum, layer) => sum + layer.bytes) +
+      _pagePreviews.values.fold(0, (sum, preview) => sum + preview.image.width * preview.image.height * 4);
 
   @override
-  int get shownBytes => _layers.where((layer) => layer.used == _paints).fold(0, (sum, layer) => sum + layer.bytes);
+  int get shownBytes =>
+      _layers.where((layer) => layer.used == _paints).fold(0, (sum, layer) => sum + layer.bytes) +
+      _pagePreviews.values.where((preview) => preview.used == _paints)
+          .fold(0, (sum, preview) => sum + preview.image.width * preview.image.height * 4);
 
   @override
   void letGo(Kept rank, int bytes) {
@@ -35,20 +51,276 @@ class TextBoxes implements PictureFile {
       layer.image.dispose();
       return true;
     });
+    _pagePreviews.removeWhere((_, preview) {
+      if (bytes <= 0 || (preview.used == _paints) != (rank == Kept.shown)) return false;
+      bytes -= preview.image.width * preview.image.height * 4;
+      preview.image.dispose();
+      return true;
+    });
   }
 
   static const _most = 10000;
 
   static TextEmbed? _fromCanvas(int id) => textEmbed(id: id);
+  static TypedPageOut? _pageFromCanvas(int id) => typedPage(id: id);
+  static PageImageInfo _imageInfoFromCanvas(int id) {
+    final info = imageAssetInfo(assetId: id);
+    return info == null ? null : (info.$1, info.$2);
+  }
 
   final TextEmbed? Function(int id) _read;
+  final TypedPageOut? Function(int id) _readPage;
+  final PageImageInfo Function(int id) _readImageInfo;
   final _kept = <int, ({int stamp, double width, TextBoxLayout layout})>{};
+  final _keptPages = <int, ({int stamp, double width, int ink, int paper, int sheet, int line, int subtle, TypedPageLayout layout})>{};
+  final _pagePreviews = <int, ({int stamp, int ink, int paper, int sheet, int line, String title, bool hadImage, int used, Image image})>{};
   final _layers = <_TextLayer>[];
   int _paints = 0;
 
   int? typed;
 
   bool get sharp => _layers.every((layer) => layer.sharp);
+
+  TypedPageLayout? pageOf(
+    EmbedFrame frame, {
+    required Color ink,
+    required Color paper,
+    Color? sheetColor,
+    Color? lineColor,
+    Color? subtleInk,
+  }) {
+    final resolvedSheet = sheetColor ?? paper;
+    final resolvedLine = lineColor ?? ink.withValues(alpha: 0.25);
+    final resolvedSubtle = subtleInk ?? ink.withValues(alpha: 0.55);
+    final (inkArgb, paperArgb, sheetArgb, lineArgb, subtleArgb) = (
+      ink.toARGB32(),
+      paper.toARGB32(),
+      resolvedSheet.toARGB32(),
+      resolvedLine.toARGB32(),
+      resolvedSubtle.toARGB32(),
+    );
+    final kept = _keptPages[frame.id];
+    if (kept != null &&
+        kept.stamp == frame.textStamp &&
+        kept.width == frame.pageWidth &&
+        kept.ink == inkArgb &&
+        kept.paper == paperArgb &&
+        kept.sheet == sheetArgb &&
+        kept.line == lineArgb &&
+        kept.subtle == subtleArgb) {
+      return kept.layout;
+    }
+    final content = _readPage(frame.id);
+    if (content == null) return null;
+    if (kept != null) {
+      kept.layout.update(
+        content.text,
+        width: frame.pageWidth,
+        ink: ink,
+        paper: paper,
+        sheetColor: resolvedSheet,
+        lineColor: resolvedLine,
+        subtleInk: resolvedSubtle,
+        paperWidthMm: content.paperWidthMm,
+        paperHeightMm: content.paperHeightMm,
+        imageInfo: _readImageInfo,
+      );
+      _keptPages[frame.id] = (
+        stamp: frame.textStamp,
+        width: frame.pageWidth,
+        ink: inkArgb,
+        paper: paperArgb,
+        sheet: sheetArgb,
+        line: lineArgb,
+        subtle: subtleArgb,
+        layout: kept.layout,
+      );
+      return kept.layout;
+    }
+    if (_keptPages.length >= _most) _keptPages.remove(_keptPages.keys.first)!.layout.dispose();
+    final layout = TypedPageLayout.fromPage(
+      content,
+      frame.pageWidth,
+      ink: ink,
+      paper: paper,
+      sheetColor: resolvedSheet,
+      lineColor: resolvedLine,
+      subtleInk: resolvedSubtle,
+      imageInfo: _readImageInfo,
+    );
+    _keptPages[frame.id] = (
+      stamp: frame.textStamp,
+      width: frame.pageWidth,
+      ink: inkArgb,
+      paper: paperArgb,
+      sheet: sheetArgb,
+      line: lineArgb,
+      subtle: subtleArgb,
+      layout: layout,
+    );
+    return layout;
+  }
+
+  Image? _farPreviewOf(
+    EmbedFrame frame,
+    TypedPageLayout layout, {
+    required Color ink,
+    required Color paper,
+    required Color sheetColor,
+    required Color lineColor,
+    Image? Function(int assetId, double side)? imageOf,
+  }) {
+    final (inkArgb, paperArgb, sheetArgb, lineArgb) = (
+      ink.toARGB32(),
+      paper.toARGB32(),
+      sheetColor.toARGB32(),
+      lineColor.toARGB32(),
+    );
+    final first = layout.sheets.isEmpty ? (Offset.zero & layout.box) : layout.sheets.first;
+    final firstImage = layout.images.where((img) => img.sheet == 0 && img.assetId != null && !img.missing).firstOrNull;
+    final hadImage = firstImage != null && imageOf?.call(firstImage.assetId!, first.width) != null;
+    final old = _pagePreviews[frame.id];
+    if (old != null &&
+        old.stamp == frame.textStamp &&
+        old.ink == inkArgb &&
+        old.paper == paperArgb &&
+        old.sheet == sheetArgb &&
+        old.line == lineArgb &&
+        old.title == frame.name &&
+        old.hadImage == hadImage) {
+      _pagePreviews[frame.id] = (
+        stamp: old.stamp,
+        ink: old.ink,
+        paper: old.paper,
+        sheet: old.sheet,
+        line: old.line,
+        title: old.title,
+        hadImage: old.hadImage,
+        used: _paints,
+        image: old.image,
+      );
+      return old.image;
+    }
+    final scale = math.min(1.0, _previewMaxSide / math.max(1.0, first.longestSide));
+    final width = math.max(1, (first.width * scale).round());
+    final height = math.max(1, (first.height * scale).round());
+    if (!memory.room(width * height * 4, Kept.shown)) return null;
+    final recorder = PictureRecorder();
+    layout.paint(
+      Canvas(recorder),
+      imageOf: imageOf,
+      farPreview: true,
+      title: frame.name,
+      previewSize: Size(width.toDouble(), height.toDouble()),
+    );
+    final image = _imageOf(recorder, width, height);
+    _pagePreviews.remove(frame.id)?.image.dispose();
+    _pagePreviews[frame.id] = (
+      stamp: frame.textStamp,
+      ink: inkArgb,
+      paper: paperArgb,
+      sheet: sheetArgb,
+      line: lineArgb,
+      title: frame.name,
+      hadImage: hadImage,
+      used: _paints,
+      image: image,
+    );
+    return image;
+  }
+
+  void paintPage(
+    Canvas canvas,
+    EmbedFrame frame,
+    Size viewport, {
+    required Color ink,
+    required Color paper,
+    Color? sheetColor,
+    Color? lineColor,
+    Color? subtleInk,
+    Image? Function(int assetId, double side)? imageOf,
+    bool farPreview = false,
+  }) {
+    final resolvedSheet = sheetColor ?? paper;
+    final resolvedLine = lineColor ?? ink.withValues(alpha: 0.25);
+    final resolvedSubtle = subtleInk ?? ink.withValues(alpha: 0.55);
+    final layout = pageOf(
+      frame,
+      ink: ink,
+      paper: paper,
+      sheetColor: resolvedSheet,
+      lineColor: resolvedLine,
+      subtleInk: resolvedSubtle,
+    );
+    if (layout == null) return;
+    final at = frame.pictureRect;
+    final scale = frame.textScale;
+    if (farPreview) {
+      final preview = _farPreviewOf(
+        frame,
+        layout,
+        ink: ink,
+        paper: paper,
+        sheetColor: resolvedSheet,
+        lineColor: resolvedLine,
+        imageOf: imageOf,
+      );
+      if (preview != null) {
+        canvas.drawImageRect(
+          preview,
+          Rect.fromLTWH(0, 0, preview.width.toDouble(), preview.height.toDouble()),
+          at,
+          Paint()..filterQuality = FilterQuality.medium,
+        );
+        return;
+      }
+      canvas
+        ..save()
+        ..translate(at.left, at.top);
+      layout.paint(canvas, imageOf: imageOf, farPreview: true, title: frame.name, previewSize: at.size);
+      canvas.restore();
+      return;
+    }
+    canvas
+      ..save()
+      ..translate(at.left, at.top)
+      ..scale(scale);
+    layout.paint(
+      canvas,
+      seen: Rect.fromLTWH(-at.left / scale, -at.top / scale, viewport.width / scale, viewport.height / scale),
+      imageOf: imageOf,
+    );
+    canvas.restore();
+  }
+
+  Image pagePicture(
+    EmbedFrame frame,
+    Size viewport,
+    int width,
+    int height, {
+    required Color ink,
+    required Color paper,
+    Color? sheetColor,
+    Color? lineColor,
+    Color? subtleInk,
+    Image? Function(int assetId, double side)? imageOf,
+    bool farPreview = false,
+  }) {
+    final recorder = PictureRecorder();
+    paintPage(
+      Canvas(recorder)..scale(width / viewport.width, height / viewport.height),
+      frame,
+      viewport,
+      ink: ink,
+      paper: paper,
+      sheetColor: sheetColor,
+      lineColor: lineColor,
+      subtleInk: subtleInk,
+      imageOf: imageOf,
+      farPreview: farPreview,
+    );
+    return _imageOf(recorder, width, height);
+  }
 
   TextBoxLayout? of(EmbedFrame frame) {
     final kept = _kept[frame.id];
@@ -94,10 +366,23 @@ class TextBoxes implements PictureFile {
     _draw(canvas, others, viewport);
   }
 
-  Image picture(List<EmbedFrame> frames, Size viewport, int width, int height) {
+  Rect pictureBounds(List<EmbedFrame> frames) {
+    Rect bounds(EmbedFrame frame) {
+      final rect = frame.pictureRect;
+      final layout = of(frame);
+      if (layout == null) return rect;
+      final scale = frame.textScale;
+      return rect.expandToInclude(rect.topLeft & (layout.box * scale)).inflate(layout.size * scale);
+    }
+    return frames.map(bounds).reduce((a, b) => a.expandToInclude(b));
+  }
+
+  Image picture(List<EmbedFrame> frames, Size viewport, int width, int height, {Rect? area}) {
     final recorder = PictureRecorder();
-    _draw(Canvas(recorder)..scale(width / viewport.width, height / viewport.height), frames, viewport);
-    return _imageOf(recorder, width, height);
+    final canvas = Canvas(recorder);
+    if (area != null) canvas.translate(-area.left, -area.top);
+    _draw(canvas..scale(width / viewport.width, height / viewport.height), frames, viewport);
+    return _imageOf(recorder, area?.width.toInt() ?? width, area?.height.toInt() ?? height);
   }
 
   bool _few(Iterable<EmbedFrame> frames) {
@@ -108,7 +393,14 @@ class TextBoxes implements PictureFile {
   void _draw(Canvas canvas, Iterable<EmbedFrame> frames, Size seen, [Offset from = Offset.zero]) {
     for (final frame in frames) {
       if (of(frame) case final layout?) {
+        final clip = round && layout.background != null;
+        if (clip) {
+          canvas
+            ..save()
+            ..clipRRect(frame.card.shift(-from));
+        }
         paintTextBox(canvas, layout, frame.pictureRect.shift(-from), frame.textScale, viewport: seen);
+        if (clip) canvas.restore();
       }
     }
   }
@@ -139,6 +431,10 @@ class TextBoxes implements PictureFile {
       layer.image.dispose();
     }
     _layers.clear();
+    for (final preview in _pagePreviews.values) {
+      preview.image.dispose();
+    }
+    _pagePreviews.clear();
   }
 
   void dispose() {
@@ -148,6 +444,10 @@ class TextBoxes implements PictureFile {
       kept.layout.dispose();
     }
     _kept.clear();
+    for (final kept in _keptPages.values) {
+      kept.layout.dispose();
+    }
+    _keptPages.clear();
   }
 }
 

@@ -161,10 +161,14 @@ impl Session {
     }
 
     pub fn pan(&mut self, dx: f64, dy: f64) {
+        self.pan_with_pull(dx, dy, 0.0);
+    }
+
+    pub fn pan_with_pull(&mut self, dx: f64, dy: f64, pull_fraction: f64) {
         if self.interaction.select.gesture().is_none() {
             self.view.needs_initial_fit = false;
             self.view.camera.pan(dx, dy);
-            self.clamp_pages_camera();
+            self.clamp_pages_with_pull(pull_fraction);
             self.bump_camera_nav();
         }
     }

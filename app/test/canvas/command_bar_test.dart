@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:canvelis/canvas_folder.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/command_bar.dart';
@@ -92,6 +94,32 @@ void main() {
     expect(find.byKey(const ValueKey('minimap-card')), findsNothing);
   });
 
+  testWidgets('canvas search selects the unsaved text range after a bookmark', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: 800, height: 600, frameIntervalUs: BigInt.zero);
+    core.saveBookmark(name: 'Orbit start');
+    core.startText(x: 120, y: 100);
+    core.addText(text: 'An orbit', color: 0xff000000, size: 20, wrap: 0, width: 200, height: 40);
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: const CanvasScreen(inkLayer: false, settings: DeviceSettings(penPopupShown: true)),
+    ));
+    await tester.pump();
+    await _ctrl(tester, LogicalKeyboardKey.keyF);
+    expect(find.text('COMMANDS'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'orbit');
+    await tester.pump(const Duration(milliseconds: 260));
+    await pumpUntilFound(tester, find.text('Text box'));
+    expect(find.text('Bookmark'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    final controller = tester.widget<EditableText>(find.byType(EditableText)).controller;
+    expect(controller.selection.textInside(controller.text), 'orbit');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Ctrl K on the Desk finds canvases; Ctrl F still opens search', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     final root = (await tester.runAsync(() => Directory.systemTemp.createTemp('canvelis-cmd-')))!;
@@ -135,5 +163,85 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
       await tester.runAsync(() => root.delete(recursive: true));
     }
+  });
+  testWidgets('library ignores late batches and persists disabled kinds', (tester) async {
+    final streams = <String, StreamController<List<LibraryHit>>>{};
+    var settings = const DeviceSettings();
+    String? picked;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CanvelisTheme.light(),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showCommandBar(
+              context: context,
+              items: const [],
+              search: (term, kinds, wanted) => (streams[term] = StreamController<List<LibraryHit>>()).stream,
+              change: (excluded) => settings = settings.copyWith(excludedSearchKinds: excluded),
+              open: (hit) => picked = hit.source,
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Search filters'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<SearchKind>, 'Include bookmarks'));
+    await tester.pumpAndSettle();
+    expect(DeviceSettings.fromJson(settings.toJson()).excludedSearchKinds, {'bookmark'});
+    for (final term in ['old', 'new']) {
+      await tester.enterText(find.byType(TextField), term);
+      await tester.pump();
+    }
+    for (final term in ['new', 'old']) {
+      streams[term]!.add([
+        LibraryHit(
+          SearchMatch(name: term, path: term, relativeParent: '', isFolder: false, modified: DateTime(2026)),
+          SearchKind.canvas,
+          term,
+          0,
+          3,
+        ),
+      ]);
+      await tester.pump();
+      unawaited(streams[term]!.close());
+      await tester.pump();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(picked, 'new');
+  });
+
+  testWidgets('arrow up wraps through a long list to the last library hit', (tester) async {
+    String? picked;
+    await tester.pumpWidget(MaterialApp(
+      theme: CanvelisTheme.light(),
+      home: Builder(builder: (context) => TextButton(
+        onPressed: () => showCommandBar(
+          context: context,
+          items: const [],
+          search: (term, kinds, wanted) => Stream.value([
+            for (var i = 0; i < 100; i++)
+              LibraryHit(SearchMatch(name: 'Note $i', path: '$i', relativeParent: '', isFolder: false,
+                modified: DateTime(2026)), SearchKind.canvas, 'Note $i', 0, 4),
+          ]),
+          open: (hit) => picked = hit.source,
+        ),
+        child: const Text('Open'),
+      )),
+    ));
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'note');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(find.text('Note 99').hitTestable(), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(picked, 'Note 99');
   });
 }

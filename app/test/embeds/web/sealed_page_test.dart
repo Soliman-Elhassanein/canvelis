@@ -37,6 +37,27 @@ void main() {
     expect(bytes!.getUint32(0), 0x008000ff);
   }
 
+  test('first layout measures padded content once and ignores unused viewport height', () async {
+    final page = open('<body style="margin:0;padding:10px"><div style="width:350px;height:170px"></div>');
+    final sizes = <Size>[];
+    page.fit(680, (w, h) => sizes.add(Size(w, h)));
+    await _until(() => sizes.isNotEmpty || page.trouble != null);
+    expect(page.trouble, isNull);
+    expect(sizes, [const Size(370, 190)]);
+    page.resize(600, 400, 1);
+    await _until(() => page.picture.value?.width == 600);
+    expect(sizes, hasLength(1));
+  }, skip: skip);
+
+  test('viewport filling page asks for the default size', () async {
+    final page = open('<body style="margin:0;height:100vh">');
+    Size? measured;
+    page.fit(680, (w, h) => measured = Size(w, h));
+    await _until(() => measured != null || page.trouble != null);
+    expect(page.trouble, isNull);
+    expect(measured, Size.zero);
+  }, skip: skip);
+
   test('a missing engine refuses to open', () async {
     final page = SealedPage('hello', program: '/missing/canvelis_web');
     addTearDown(page.dispose);

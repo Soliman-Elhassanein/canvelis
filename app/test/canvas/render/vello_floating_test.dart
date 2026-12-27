@@ -32,7 +32,7 @@ Future<Uint8List> _png(int width, int height, void Function(ui.Canvas) draw) asy
 
 FloatingEmbedOut _window(int id, int asset, Rect rect,
         {FloatingState state = FloatingState.open, bool damaged = false}) =>
-    FloatingEmbedOut(id: id, assetId: asset, name: 'Image $id',
+    FloatingEmbedOut(id: id, assetId: asset, name: 'Image $id', textStamp: 0,
         rect: Float64List.fromList([rect.left, rect.top, rect.width, rect.height]), state: state, kind: EmbedKind.image, pageWidth: 340, damaged: damaged);
 
 ({int inside, double edges}) _compare(Uint8List vello, Uint8List flutter, int width) {
@@ -119,8 +119,7 @@ void main() {
                   onClone: (_) {},
                   onLayer: (_, _) {},
                   onMinimize: (_) {},
-                  onClose: (_) {},
-                  onRename: (_) {},
+                  onCopy: (_, {required cut}) {},
                   titleOf: (_, name) => EmbedTitle(name: name, onRename: (_) {}),
                   controls: (child, _) => child,
                   webWindow: (_, _, _) => const SizedBox(),

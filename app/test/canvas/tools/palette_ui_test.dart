@@ -63,7 +63,7 @@ class _PickPresenter extends FlutterPresenter {
       tiles: frame.tiles, activeMesh: frame.activeMesh, pages: frame.pages, activePageIndex: 0, pageCount: 0, spaceKind: frame.spaceKind,
       pinnedEmbeds: [core.EmbedFrame(id: 1, assetId: 1, name: '', rect: Float64List.fromList([10, 10, 80, 80]),
           kind: core.EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: true, selected: false, fullLength: false, seeThrough: false)],
-      floatingEmbeds: [core.FloatingEmbedOut(id: 2, assetId: 2, name: '', rect: Float64List.fromList([120, 10, 80, 80]),
+      floatingEmbeds: [core.FloatingEmbedOut(id: 2, assetId: 2, name: '', textStamp: 0, rect: Float64List.fromList([120, 10, 80, 80]),
           kind: core.EmbedKind.image, pageWidth: 340, damaged: true, state: core.FloatingState.open)],
     ) : frame;
     super.paintScreen(canvas, shown, pixelRatio: pixelRatio, deviceAligned: deviceAligned, selectionChrome: selectionChrome);
@@ -73,7 +73,10 @@ class _PickPresenter extends FlutterPresenter {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() => RustLib.init());
+  setUpAll(() async {
+    await RustLib.init();
+    await (FontLoader('InstrumentSans')..addFont(rootBundle.load('assets/fonts/InstrumentSans-Regular.ttf'))).load();
+  });
 
   late DeviceSettings saved;
   const desktop = Size(1440, 900);
@@ -455,6 +458,28 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('a mouse click opens the color picker with shade, hue, and Add in reach', (tester) async {
+    for (final size in [desktop, const Size(1005, 544), phone, const Size(820, 1180)]) {
+      await open(tester, size, settings);
+      Future<void> click(Finder control) async {
+        expect(control.hitTestable(), findsOneWidget, reason: '$control at $size');
+        final mouse = await tester.startGesture(tester.getCenter(control), kind: PointerDeviceKind.mouse);
+        await mouse.up();
+        await tester.pumpAndSettle();
+      }
+      await click(find.byKey(const ValueKey('add-color')));
+      final before = draft(tester);
+      await click(find.byKey(const ValueKey('color-picker-shade')));
+      expect(draft(tester), isNot(before));
+      final shade = draft(tester);
+      await click(find.byKey(const ValueKey('color-picker-hue')));
+      expect(draft(tester), isNot(shade));
+      final chosen = int.parse(draft(tester).substring(1), radix: 16) | 0xff000000;
+      await click(find.byKey(const ValueKey('color-picker-add')));
+      expect(saved.penColor, chosen);
+    }
+  });
+
   testWidgets('+ opens the picker; Add puts the color at the end of the row, draws with it and saves it',
     (tester) async {
     for (final size in [phone, desktop]) {
@@ -677,6 +702,50 @@ void main() {
     }
   });
 
+  testWidgets('the palette stays still while the pointer is past an edge and on release', (tester) async {
+    final palette = find.byKey(const ValueKey('floating-palette'));
+    final grip = find.byKey(const ValueKey('floating-palette-grip'));
+    for (final size in [phone, const Size(820, 1180), desktop]) {
+      await open(tester, size, settings);
+      await tester.tap(find.byTooltip('Close presets'));
+      await tester.pump();
+      final original = tester.getRect(palette);
+      final start = tester.getCenter(grip);
+      final drag = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+      await drag.moveTo(Offset(2, start.dy));
+      await tester.pump();
+      final pinned = original.shift(Offset(15 - original.left, 0));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tester.getRect(palette), pinned, reason: 'no bounce at $size');
+      await drag.moveTo(Offset(12, start.dy));
+      await tester.pump();
+      expect(tester.getRect(palette), pinned, reason: 'still past the edge at $size');
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(palette), pinned, reason: 'released at $size');
+    }
+  });
+
+  testWidgets('releasing a fast diagonal drag at the wall stops the palette there', (tester) async {
+    await open(tester, desktop, settings);
+    await tester.tap(find.byTooltip('Close presets'));
+    await tester.pump();
+    final palette = find.byKey(const ValueKey('floating-palette'));
+    final grip = find.byKey(const ValueKey('floating-palette-grip'));
+    final start = tester.getCenter(grip);
+    final drag = await tester.startGesture(start);
+    for (var i = 1; i <= 10; i++) {
+      final time = Duration(milliseconds: i * 10);
+      await drag.moveTo(Offset(4, start.dy + 6 * i), timeStamp: time);
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    final atWall = tester.getRect(palette);
+    expect(atWall.left, 15);
+    await drag.up(timeStamp: const Duration(milliseconds: 101));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(palette), atWall);
+  });
+
   testWidgets('the grip stays reachable and dragging does not reach the canvas', (tester) async {
     final palette = find.byKey(const ValueKey('floating-palette'));
     final grip = find.byKey(const ValueKey('floating-palette-grip'));
@@ -729,6 +798,12 @@ void main() {
     await tester.pump();
     expect(core.canUndo(), isFalse);
 
+    final inside = await tester.startGesture(palette.topLeft + const Offset(14, 14), kind: PointerDeviceKind.stylus);
+    await inside.moveBy(const Offset(0, 16));
+    await inside.up();
+    await tester.pump();
+    expect(core.canUndo(), isFalse);
+
     final corner = palette.topLeft + const Offset(3, 3);
     final stroke = await tester.startGesture(corner, kind: PointerDeviceKind.stylus);
     await tester.pump();
@@ -767,7 +842,7 @@ void main() {
       reason: 'a custom color with no saved row falls back');
   });
 
-  testWidgets('floating palette travels all the way to top and bottom edges with inward grip across sizes',
+  testWidgets('floating palette keeps a compact bottom grip at every edge',
     (tester) async {
     final palette = find.byKey(const ValueKey('floating-palette'));
     final grip = find.byKey(const ValueKey('floating-palette-grip'));
@@ -776,12 +851,29 @@ void main() {
       await tester.tap(find.byTooltip('Close presets'));
       await tester.pump();
 
+      void checkGrip() {
+        final panel = tester.getRect(palette);
+        final handle = tester.getRect(grip);
+        expect(handle.bottomCenter, panel.bottomCenter);
+        expect(handle.height, lessThanOrEqualTo(16));
+        expect(panel.bottom - tester.getBottomLeft(find.byTooltip('Quick size 8 px')).dy, closeTo(16, 1));
+        expect(grip.hitTestable(), findsOneWidget);
+      }
+      checkGrip();
+      await tester.drag(grip, Offset(size.width, 0));
+      await tester.pumpAndSettle();
+      checkGrip();
+      await tester.drag(grip, Offset(-size.width, 0));
+      await tester.pumpAndSettle();
+      checkGrip();
+      await tester.drag(grip, Offset(size.width * .22, 0));
+      await tester.pumpAndSettle();
       await tester.drag(grip, Offset(0, -size.height));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       final atTop = tester.getRect(palette);
       expect(atTop.top, closeTo(15, 0.5), reason: 'reaches top safe edge at $size');
-      expect(tester.getCenter(grip).dy, greaterThan(atTop.center.dy), reason: 'grip faces inward (down) at top $size');
+      checkGrip();
       expect(find.byKey(const ValueKey('inspector-button')).hitTestable(), findsOneWidget,
         reason: 'top bar stays hit-testable outside palette at $size');
 
@@ -790,7 +882,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       final atBottom = tester.getRect(palette);
       expect(atBottom.bottom, closeTo(size.height - 15, 0.5), reason: 'reaches bottom safe edge at $size');
-      expect(tester.getCenter(grip).dy, lessThan(atBottom.center.dy), reason: 'grip faces inward (up) at bottom $size');
+      checkGrip();
       await tester.ensureVisible(find.byTooltip('Redo'));
       await tester.pump();
       expect(find.byTooltip('Redo').hitTestable(), findsOneWidget,
@@ -855,7 +947,7 @@ void main() {
     expect(find.text('Add PDF'), findsNothing, reason: 'copies need a Canvelis folder');
     final sw = find.byKey(const ValueKey('floating-palette-switch'));
     expect(sw, findsOneWidget);
-    expect(tester.widget<SwitchListTile>(sw).value, isTrue);
+    expect(tester.widget<Switch>(find.descendant(of: sw, matching: find.byType(Switch))).value, isTrue);
 
     await tester.tap(moreBtn);
     await tester.pump();
@@ -896,7 +988,7 @@ void main() {
     expect(find.byKey(const ValueKey('floating-palette')), findsNothing);
     await tester.tap(moreBtn);
     await tester.pump();
-    expect(tester.widget<SwitchListTile>(sw).value, isFalse);
+    expect(tester.widget<Switch>(find.descendant(of: sw, matching: find.byType(Switch))).value, isFalse);
     await tester.tap(sw);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -964,7 +1056,7 @@ void main() {
         expect(menuRect.top, greaterThanOrEqualTo(0), reason: '$size ${theme.brightness}');
         expect(menuRect.right, lessThanOrEqualTo(size.width), reason: '$size ${theme.brightness}');
         expect(menuRect.bottom, lessThanOrEqualTo(size.height), reason: '$size ${theme.brightness}');
-        expect(tester.getSize(find.byKey(const ValueKey('floating-palette-switch'))).height, greaterThanOrEqualTo(48));
+        expect(tester.getSize(find.byKey(const ValueKey('floating-palette-switch'))).height, 32);
         expect(tester.takeException(), isNull, reason: '$size ${theme.brightness}');
       }
     }
@@ -1016,12 +1108,22 @@ void main() {
     expect(bottom.menu.right, closeTo(bottom.more.right, 1.0));
     expect(bottom.menu.center.dx, greaterThan(bottom.dock.center.dx));
 
-    const tablet = Size(820, 1280);
-    final left = await openMoreAt(tablet, ToolPosition.left);
+    const tablet = Size(820, 1040);
+    final tabletLeft = await openMoreAt(tablet, ToolPosition.left);
+    expect(tabletLeft.dock.bottom + 8 + tabletLeft.menu.height, greaterThan(tablet.height));
+    expect(tabletLeft.menu.left, tabletLeft.dock.right + 8);
+    expect(tabletLeft.menu.bottom, closeTo(tabletLeft.more.bottom, 1.0));
+
+    final tabletRight = await openMoreAt(tablet, ToolPosition.right);
+    expect(tabletRight.menu.right, tabletRight.dock.left - 8);
+    expect(tabletRight.menu.bottom, closeTo(tabletRight.more.bottom, 1.0));
+
+    const tall = Size(820, 1560);
+    final left = await openMoreAt(tall, ToolPosition.left);
     expect(left.menu.top, greaterThanOrEqualTo(left.dock.bottom));
     expect(left.menu.left, closeTo(left.dock.left, 1.0));
 
-    final right = await openMoreAt(tablet, ToolPosition.right);
+    final right = await openMoreAt(tall, ToolPosition.right);
     expect(right.menu.top, greaterThanOrEqualTo(right.dock.bottom));
     expect(right.menu.right, closeTo(right.dock.right, 1.0));
 

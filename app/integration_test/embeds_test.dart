@@ -23,6 +23,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pills.dart';
+
 final _id = Uint8List.fromList(List.filled(16, 7));
 
 core.FrameOut _frame() =>
@@ -770,7 +772,7 @@ void _floating(IntegrationTestWidgetsFlutterBinding binding) {
         final pinned = _pinnedOnScreen(size)!;
         largest = math.max(largest, _change(pinned, rect));
         await tester.tapAt(pinned.center);
-        await tester.pump();
+        await openPill(tester, id);
         slowest = math.max(slowest, await timedTap(find.byTooltip('Float on screen')));
         floats++;
         expect(_pinnedOnScreen(size), isNull);
@@ -785,7 +787,7 @@ void _floating(IntegrationTestWidgetsFlutterBinding binding) {
         await tester.tapAt(floating.center);
         await tester.pump();
         await tester.tapAt(floating.center);
-        await tester.pump();
+        await openPill(tester, id);
         slowest = math.max(slowest, await timedTap(find.byTooltip('Pin to canvas')));
         pins++;
         expect(picture, findsNothing);
@@ -818,7 +820,7 @@ void _floating(IntegrationTestWidgetsFlutterBinding binding) {
     final id = await _floatingCanvas(tester, core.SpaceKind.pages, size, 1, const Rect.fromLTWH(900, 300, 240, 180),
         pages: 4);
     await tester.tapAt(const Rect.fromLTWH(900, 300, 240, 180).center);
-    await tester.pump();
+    await openPill(tester, id);
     await tester.tap(find.byTooltip('Float on screen'));
     await tester.pump();
     final picture = find.byKey(ValueKey('floating-picture-$id'));
@@ -965,6 +967,7 @@ void _finalRegressionCases() {
     await tester.pumpWidget(MaterialApp(home: CanvasScreen(
       inkLayer: false, settings: _floatSettings, onUpdateSettings: (next) async => next)));
     await tester.pump();
+    await openPill(tester, id);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: tester.getCenter(find.byKey(const ValueKey('floating-resize'))));
     await tester.pump(const Duration(milliseconds: 100));
@@ -1066,13 +1069,16 @@ void _finalRegressionCases() {
           if (combination++ < 20) {
             await gesture(tester.getCenter(picture), delta: const Offset(-24, 0));
           }
-          final width = tester.getSize(picture).width;
-          await gesture(tester.getCenter(resize), delta: const Offset(28, 21));
-          expect(tester.getSize(picture).width, greaterThan(width), reason: scenario);
           await tester.pump(const Duration(milliseconds: 400));
           await gesture(tester.getCenter(picture));
           await gesture(tester.getCenter(picture));
-          await gesture(tester.getCenter(find.byTooltip('Minimize')));
+          await openPill(tester, id);
+          final width = tester.getSize(picture).width;
+          await gesture(tester.getCenter(resize), delta: const Offset(28, 21));
+          expect(tester.getSize(picture).width, greaterThan(width), reason: scenario);
+          await openSettings(tester, id);
+          await gesture(tester.getCenter(find.byTooltip('Minimize to Embeds').last));
+          await tester.pump();
           expect(picture, findsNothing, reason: scenario);
           expect(_frame().floatingEmbeds.single.state, core.FloatingState.minimized);
         }

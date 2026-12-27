@@ -764,6 +764,19 @@ fn a_copy_with_a_new_id_keeps_pages_paper_assets_bookmarks_and_ink_on_three_leve
 }
 
 #[test]
+fn bookmark_follows_its_page() {
+    let mut core = a4_pages_core(false);
+    core.frame(1000.0, 1200.0, 0);
+    assert!(core.save_bookmark("A".into()).is_none());
+    core.add_page(true);
+    assert!(core.move_page(0, 1));
+    assert!(core.jump_to_bookmark(0));
+    assert_eq!(core.canvas_space_info().active_page_index, 1);
+    assert!(core.delete_page(1).is_none());
+    assert!(core.bookmarks().is_empty());
+}
+
+#[test]
 fn page_crud_undo_bookmarks_and_last_page_guard() {
     let mut core = a4_pages_core(false);
     assert!(core.delete_page(0).is_some(), "cannot delete last remaining page");

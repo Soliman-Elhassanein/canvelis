@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/embed_access.dart';
 import '../support/floating_embeds.dart' as fixture;
+import '../support/pills.dart';
 import '../support/pump.dart';
 
 bool focusInside(Finder finder) {
@@ -22,7 +23,7 @@ bool focusInside(Finder finder) {
 
 Future<void> tabTo(WidgetTester tester, Finder finder) async {
   for (var i = 0; i < 80 && !focusInside(finder); i++) {
-    await press(tester, LogicalKeyboardKey.tab);
+    await press(tester, find.byType(MenuItemButton).evaluate().isEmpty ? LogicalKeyboardKey.tab : LogicalKeyboardKey.arrowDown);
   }
   expect(
     focusInside(finder),
@@ -36,6 +37,24 @@ Finder picture(int id) => find.byKey(ValueKey('floating-embed-$id'));
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+
+  testWidgets('keyboard reaches the pinned pill, pin, settings and menu actions', (tester) => fixture.onLinux(() async {
+    await fixture.openCanvas(tester);
+    final id = await fixture.addImage(tester, zoom: 5);
+    final name = core.listEmbeds().single.name;
+    expect(find.bySemanticsLabel('Show actions for $name'), findsOneWidget);
+    await tabTo(tester, pillOf(id));
+    await press(tester, LogicalKeyboardKey.enter);
+    await settlePill(tester);
+    expect(find.bySemanticsLabel('Hide actions for $name'), findsOneWidget);
+    await tabTo(tester, pillButton(id, 'Float on screen'));
+    await tabTo(tester, pillButton(id, 'More'));
+    await press(tester, LogicalKeyboardKey.enter);
+    await settlePill(tester);
+    expect(find.bySemanticsLabel('Clone $name'), findsOneWidget);
+    expect(find.text('Rename'), findsNothing);
+    await tabTo(tester, find.widgetWithText(MenuItemButton, 'Layer'));
+  }));
 
   testWidgets('list reads page and floating state and labels every control', (
     tester,
@@ -120,9 +139,12 @@ void main() {
         LogicalKeyboardKey.altLeft,
       );
       expect(core.canViewBack(), isFalse);
+      expect(core.selectionCount(), 0);
       await press(tester, LogicalKeyboardKey.escape);
       expect(core.selectionCount(), 0);
+      expect(go, findsNothing);
 
+      await command(tester, 'Embeds');
       await tabTo(tester, go);
       await press(tester, LogicalKeyboardKey.enter);
       await command(tester, 'Float on screen');
@@ -169,14 +191,14 @@ void main() {
       await press(tester, LogicalKeyboardKey.enter);
       final pin = find.byTooltip('Pin to canvas');
       expect(focusInside(pin), isTrue);
-      for (final label in [
-        'Clone (Ctrl+D)',
-        'Layer: move up or down',
-        'Minimize',
-        'Close (stays in Embeds)',
-      ]) {
-        expect(find.byTooltip(label), findsOneWidget);
+      await tabTo(tester, pillButton(id, 'More'));
+      await press(tester, LogicalKeyboardKey.enter);
+      await settlePill(tester);
+      for (final label in ['Clone', 'Layer', 'Cut', 'Copy']) {
+        expect(find.text(label), findsOneWidget);
       }
+      await press(tester, LogicalKeyboardKey.escape);
+      await settlePill(tester);
       await press(tester, LogicalKeyboardKey.escape);
       expect(pin, findsNothing);
       expect(focusInside(picture(id)), isTrue);
@@ -201,16 +223,26 @@ void main() {
       expect(spoken, contains('$name moved down: at the bottom.'));
 
       await press(tester, LogicalKeyboardKey.space);
-      final layer = find.byTooltip('Layer: move up or down');
+      final settings = pillButton(copy, 'More');
+      await tabTo(tester, settings);
+      await press(tester, LogicalKeyboardKey.enter);
+      await settlePill(tester);
+      final layer = find.widgetWithText(MenuItemButton, 'Layer');
       await tabTo(tester, layer);
       await press(tester, LogicalKeyboardKey.enter);
+      await settlePill(tester);
       expect(focusInside(find.byTooltip('Move to top')), isTrue);
       await press(tester, LogicalKeyboardKey.enter);
       expect(core.listEmbeds().first.id, copy);
       await press(tester, LogicalKeyboardKey.escape);
-      expect(focusInside(layer), isTrue);
-      await tabTo(tester, find.byTooltip('Minimize'));
+      await tabTo(tester, settings);
       await press(tester, LogicalKeyboardKey.enter);
+      await settlePill(tester);
+      await tabTo(tester, find.widgetWithText(MenuItemButton, 'Delete'));
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(focusInside(find.byTooltip('Minimize to Embeds')), isTrue);
+      await press(tester, LogicalKeyboardKey.enter);
+      await settlePill(tester);
       expect(picture(copy), findsNothing);
       expect(spoken, contains('$name minimized.'));
       await tabTo(tester, find.byTooltip('Restore $name'));
@@ -246,15 +278,14 @@ void main() {
       expect(core.listEmbeds().single.floating, isFalse);
       await command(tester, 'Float on screen');
       await press(tester, LogicalKeyboardKey.enter);
-      await tabTo(tester, find.byTooltip('Close (stays in Embeds)'));
+      await tabTo(tester, pillButton(id, 'More'));
       await press(tester, LogicalKeyboardKey.enter);
-      expect(core.listEmbeds().single.state, core.FloatingState.closed);
-      expect(spoken, contains('$name closed.'));
-      await command(tester, 'Embeds');
-      await tabTo(tester, find.byTooltip('Open $name'));
+      await settlePill(tester);
+      await tabTo(tester, find.widgetWithText(MenuItemButton, 'Copy'));
       await press(tester, LogicalKeyboardKey.enter);
-      expect(picture(id), findsOneWidget);
-      expect(spoken, contains('$name opened.'));
+      await settlePill(tester);
+      expect(spoken, contains('$name copied.'));
+      expect(core.listEmbeds().single.state, core.FloatingState.open);
     }),
   );
 

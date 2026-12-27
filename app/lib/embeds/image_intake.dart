@@ -43,7 +43,7 @@ class ImageIntake {
 
   bool external = false;
   bool get acceptsImageDrops => external && defaultTargetPlatform == TargetPlatform.linux;
-  bool get acceptsImages => acceptsImageDrops || external && defaultTargetPlatform == TargetPlatform.android;
+  bool get acceptsImages => external;
 
   AddImages? _adding;
   bool get busy => _adding != null;

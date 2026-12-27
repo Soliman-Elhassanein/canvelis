@@ -232,7 +232,8 @@ class CanvasFeed {
   };
 
   void present(FrameOut frame, Size size,
-      {required Set<FrameReason> reasons, required Map<int, ui.Image> assets, required Color deskColor}) {
+      {required Set<FrameReason> reasons, required Map<int, ui.Image> assets, required Color deskColor,
+      Color? selectionInk, Color? pageInk, Color? pagePaper, Color? pageSheet, Color? pageLine, Color? pageSubtleInk}) {
     _drawWatch.start();
     if (size != _recordingSize || pixelRatio != _recordingRatio ||
         frame.presentationEpoch != _presentationEpoch) {
@@ -246,6 +247,12 @@ class CanvasFeed {
         ..pixelRatio = pixelRatio
         ..assets = assets
         ..deskColor = deskColor;
+      if (selectionInk != null) style.selectionInk = selectionInk;
+      if (pageInk != null) style.pageInk = pageInk;
+      if (pagePaper != null) style.pagePaper = pagePaper;
+      if (pageSheet != null) style.pageSheet = pageSheet;
+      if (pageLine != null) style.pageLine = pageLine;
+      if (pageSubtleInk != null) style.pageSubtleInk = pageSubtleInk;
     }
     if (_stillShown(frame, reasons)) {
       lastFrame = frame;

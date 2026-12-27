@@ -3,10 +3,12 @@ import 'dart:developer' as developer;
 import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
+import 'package:file_selector/file_selector.dart' show getDirectoryPath;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import '../ai/client.dart';
 import '../canvas/adapters/failure_log.dart';
@@ -23,15 +25,21 @@ import '../canvas/render/embed_images.dart';
 import '../canvas/render/flutter_presenter.dart';
 import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
+import '../canvas/render/pinned_card.dart';
 import '../canvas/render/renderer_policy.dart';
 import '../canvas/render/vello_scheduler.dart';
 import '../canvas/render/vello_texture.dart';
 import '../canvas_feed.dart';
+import '../canvas_folder.dart';
 import '../canvas_prefs.dart';
+import '../embeds/embed_clipboard.dart';
 import '../embeds/web_window.dart';
 import '../export/export_runner.dart';
+import '../export/markdown_page.dart';
 import '../export/open_export.dart';
+import '../export/save_target.dart' show ExportFailReason, showExportInFolder;
 import '../ink_layer.dart';
+import '../keyboard_shortcuts.dart';
 import '../input.dart';
 import '../records.dart';
 import '../screens/canvas_commands.dart';
@@ -42,13 +50,16 @@ import '../screens/canvas_picker.dart';
 import '../screens/canvas_shortcuts.dart';
 import '../screens/canvas_toast.dart';
 import '../screens/command_bar.dart';
+import '../screens/copy_area.dart';
 import '../screens/inspector.dart';
+import '../screens/desktop_window.dart';
 import '../screens/live_announcer.dart';
 import '../screens/settings_sheet.dart';
 import '../screens/unsaved_leave_dialog.dart';
-import '../screens/tool_controls.dart' show CompactPanel;
+import '../screens/tool_controls.dart' show CompactPanel, TextInsertKind;
 import '../settings.dart';
 import '../src/rust/api.dart' show FrameOut, Tool;
+import '../storage_access.dart';
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
 import '../updates/app_updates.dart';
@@ -60,6 +71,7 @@ import 'minimap.dart';
 import 'navigation.dart';
 import 'pages.dart';
 import 'pointer_input.dart';
+import 'recorder.dart';
 import 'selection.dart';
 import 'texts.dart';
 import 'view_options.dart';
@@ -84,7 +96,11 @@ class CanvasScreen extends StatefulWidget {
     this.onPickFolder,
     this.updates,
     this.onOpenPath,
+    this.initialHit,
+    this.onHit,
     this.pickImageFile,
+    this.pickMarkdownFileFn = pickMarkdownFile,
+    this.pickMarkdownSaveTarget,
     this.pickExportLocation = pickSaveLocation,
     this.startPage = openWebPage,
     this.startVisual = SealedPage.new,
@@ -111,8 +127,12 @@ class CanvasScreen extends StatefulWidget {
 
   final Future<DeviceSettings> Function(DeviceSettings updated)? onEnqueueSettings;
 
+  final LibraryHit? initialHit;
+  final ValueChanged<LibraryHit>? onHit;
   final Future<void> Function(String path)? onOpenPath;
   final Future<String?> Function()? pickImageFile;
+  final PickMarkdownFile pickMarkdownFileFn;
+  final PickMarkdownSaveTarget? pickMarkdownSaveTarget;
   final PickSaveLocation pickExportLocation;
   final WebPage Function(String address) startPage;
   final SealedPage Function(String code) startVisual;
@@ -129,6 +149,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   late final CanvasHost _host;
   late final CanvasController _controller;
+  late final CanvasRecorder _recorder;
   late final CanvasFeed _feed;
   late final CanvasPrefs _prefs;
   late final FrameOwner _frames = FrameOwner(
@@ -139,7 +160,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _feed.align(_host.stackKey);
       _view.remeasure();
       _drawing.remeasure();
-      if (InkLayer.supported) _embeds.followNativeInk();
+      if (_host.ink.enabled) _embeds.followNativeInk();
     },
     penDown: () => _host.input.drawing,
   );
@@ -147,8 +168,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   late final CanvasBookmarks _bookmarks = CanvasBookmarks(
     _host,
-    open: () => _openInspector(InspectorSection.bookmarks),
-    isOpen: () => _inspector == InspectorSection.bookmarks,
+    show: () => _openInspector(InspectorSection.bookmarks),
+    close: _closeInspector,
   );
   late final CanvasDrawing _drawing = CanvasDrawing(
     _host,
@@ -163,6 +184,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     context: context,
     initialSection: SettingsSection.ai,
     aiClient: client,
+    visualWords: _embeds.visualWords,
     initialSettings: _prefs.settings,
     viewportWidth: MediaQuery.sizeOf(context).width,
     updates: widget.updates,
@@ -210,15 +232,42 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     },
     canvasIdHex: () => widget.canvasIdHex,
     editText: _texts.edit,
+    editPage: _texts.editPage,
+    reopenPage: _texts.reopenIfTyping,
+    convertTextToPage: _texts.convertToPage,
     pasteText: (at, text) => _texts.paste(at, text),
     dropText: (at, text) => _texts.drop(at, text),
     joinText: (id, text) => _texts.join(id, text),
+    pickImageFile: () => widget.pickImageFile,
+    activePageId: () => _texts.activePageId,
+    insertPageImages: _texts.insertImageRefs,
+    onSavePageMarkdown: (id) => unawaited(_savePageMarkdown(id)),
+    finishTyping: _texts.finishForWindow,
+    onCanvasZoom: ({required clearSelection}) {
+      if (_texts.typing) {
+        _texts.finish();
+        _frames.changed(FrameReason.text);
+      }
+      if (clearSelection && _selection.hasEmbed) _selection.clear();
+    },
   );
   late final CanvasTexts _texts = CanvasTexts(
     _host,
     activateSelect: () => _drawing.activate(Tool.select),
     onSignal: (event) => _pointers.signal(event),
     onTouchpad: (event) => _pointers.touchpad(event),
+    isPageMode: () => _drawing.textKind != TextInsertKind.box,
+    pagePaperMm: () => switch (_drawing.textKind) {
+      TextInsertKind.a4Page => (PageSizePreset.a4.shortMm, PageSizePreset.a4.longMm),
+      TextInsertKind.letterPage => (PageSizePreset.letter.shortMm, PageSizePreset.letter.longMm),
+      _ => null,
+    },
+    isWide: (id) => _embeds.wideId == id,
+    imageInfo: (id) {
+      final info = _rust.imageAssetInfo(id);
+      return info == null ? null : (info.$1, info.$2);
+    },
+    imageOf: (id, side) => _host.images.lookup(id, side, _feed.pixelRatio),
   );
   late final CanvasMinimap _minimap = CanvasMinimap(_host);
   late final CanvasNavigation _navigation = CanvasNavigation(
@@ -320,6 +369,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   };
 
   void _pointed(PointerEvent event) {
+    _embeds.pointSearch(event);
     if (event is PointerDownEvent) _pointers.otherPointerDown(event);
     _frames.pointed();
   }
@@ -327,6 +377,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void initState() {
     super.initState();
+    if (widget.initialHit case final hit?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_reveal(hit));
+      });
+    }
     _rust.invalidateTiles();
     _controller = CanvasController(widget.engine?.call(_rust) ?? _rust, autosave: widget.autosave);
     _prefs = CanvasPrefs(
@@ -374,7 +429,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         drawing: _drawing,
         pixelRatio: () => _feed.pixelRatio,
         onZoom: _pages.resetPull,
-        onPan: _pages.panned,
+        onPan: _pages.pan,
       ),
       palmRejection: _settings.palmRejection,
       fingerToPan: _settings.fingerToPan,
@@ -395,6 +450,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       frameOf: _rust.frame,
       onStrokeStart: _view.strokeStarted,
     );
+    _recorder = CanvasRecorder(_host, () => widget.canvasPath);
     widget.autosave
       ?..beforeSave = _beforeSave
       ..saveLater = _saveLater;
@@ -469,9 +525,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _frames.changed(FrameReason.paper);
   }
 
-  Future<void> _handleBack() async {
+  Future<void> _handleBack({VoidCallback? afterSave}) async {
+    if (_copyArea != null) return _cancelArea();
     if (_picking) return _finishPick(null);
-    final onBack = widget.onBack;
+    final onBack = afterSave ?? widget.onBack;
     if (onBack == null || _leaving) return;
     _leaving = true;
     try {
@@ -479,6 +536,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _texts.finish();
       _embeds.settlePdfs();
       _host.ink.clear();
+      await _recorder.stop();
       await _embeds.settleBeforeClose();
       if (!mounted) return;
       Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
@@ -519,17 +577,19 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     InspectorSection.cover => _pages.paperPanel(cover: true),
     InspectorSection.pages => _pages.pagesPanel(),
     InspectorSection.embeds => _embeds.panel(),
-    InspectorSection.bookmarks => _bookmarks.panel(),
+    InspectorSection.bookmarks => _bookmarks.panel(_navigation.home),
+    InspectorSection.help => CanvasHelp(settings: _settings),
     InspectorSection.view => canvasViewSection(
+      onEmbeds: _embeds.openList,
       toolPosition: toolPosition,
       toolPositionOverride: _view.toolPositionOverride,
-      showInkToggle: InkLayer.supported && !InkLayer.enabledByDefault,
-      inkWanted: _drawing.inkWanted,
       minimapPosition: _settings.minimapVisible ? _settings.minimapCorner : MinimapPosition.off,
       zoomGaugePosition: _view.gaugePosition(toolPosition),
       layout: _settings.layout,
       lockZoom: _navigation.lockZoom,
       lockPan: _navigation.lockPan,
+      embedsOverTools: _settings.embedsOverTools,
+      onEmbedsOverToolsChanged: _drawing.setEmbedsOverTools,
       onMinimapPositionChanged: _minimap.setPosition,
       onZoomGaugePositionChanged: _view.setGaugePosition,
       onLayoutChanged: (value) {
@@ -539,7 +599,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       onLockZoomChanged: _navigation.setLockZoom,
       onLockPanChanged: _navigation.setLockPan,
       onSelectToolPosition: _view.setToolPosition,
-      onInkChanged: _drawing.wantInk,
       onExport: _openExport,
       onExportRecords: _host.records == null ? null : () async {
         try {
@@ -550,6 +609,133 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       },
     ),
   };
+
+  Future<void> _openMarkdown() async {
+    _texts.finish();
+    final PickedMarkdownFile? picked;
+    try {
+      picked = await widget.pickMarkdownFileFn();
+    } catch (_) {
+      if (mounted) _host.toasts.show("Canvelis couldn't open that Markdown file.");
+      return;
+    }
+    if (picked == null || !mounted) return;
+    final imported = await importMarkdownPage(
+      filePath: picked.path,
+      fileName: picked.name,
+      bytes: picked.bytes,
+    );
+    if (!mounted) return;
+    if (imported.error case final message?) {
+      _host.toasts.show(message);
+      return;
+    }
+    final id = _texts.addImportedPage(name: imported.name, text: imported.text, images: imported.images);
+    if (id == null) return;
+    final warning = unreadablePicturesMessage(imported.unreadablePictures);
+    if (warning != null) _host.toasts.show(warning);
+  }
+
+  Future<void> _savePageMarkdown(int id) async {
+    _texts.finish();
+    final page = _rust.typedPage(id);
+    if (page == null || !mounted) return;
+    final itemName = _rust.listEmbeds().where((item) => item.id == id).firstOrNull?.name ?? 'Page';
+    final name = itemName.trim().isEmpty ? 'Page' : itemName.trim();
+    final hasPictures = pageHasExportableImages(page.text);
+    final suggested = '${stripMarkdownExtension(name)}.md';
+    final MarkdownSaveTarget? target;
+    try {
+      target = await (widget.pickMarkdownSaveTarget?.call(
+            suggested,
+            hasPictures: hasPictures,
+            initialDirectory: _prefs.settings.exportDirectory,
+          ) ??
+          pickMarkdownSaveLocation(
+            suggested,
+            hasPictures: hasPictures,
+            initialDirectory: _prefs.settings.exportDirectory,
+            pickFolder: () async {
+              if (widget.onPickFolder case final pick?) return pick();
+              if (!mounted) return null;
+              await requestStorageAccess(context);
+              return getDirectoryPath();
+            },
+          ));
+    } catch (_) {
+      if (mounted) _host.toasts.show("Canvelis couldn't open the save dialog.");
+      return;
+    }
+    if (target == null || !mounted) return;
+    final result = await saveMarkdownPage(
+      pageName: name,
+      text: page.text,
+      target: target,
+      openCanvasPath: widget.canvasPath,
+    );
+    if (!mounted || result.cancelled) return;
+    if (result.fail case final reason?) {
+      final why = switch (reason) {
+        ExportFailReason.noSpace => ' There is not enough space.',
+        ExportFailReason.noPermission => ' You do not have permission to save there.',
+        ExportFailReason.placeGone => ' The place you picked is no longer there.',
+        ExportFailReason.tooLarge => ' The file is too large.',
+        ExportFailReason.isOpenCanvas => ' Choose a different file name.',
+        ExportFailReason.other => '',
+      };
+      _host.toasts.show('$suggested was not saved.$why');
+      return;
+    }
+    final saved = result.saved!;
+    final desktop = !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+    _host.toasts.show(
+      'Saved ${saved.fileName}.',
+      actionLabel: desktop ? 'Show in folder' : null,
+      onAction: desktop ? () => unawaited(showExportInFolder(saved.path)) : null,
+    );
+  }
+
+  Object? _copyArea;
+
+  void _startArea() {
+    if (_picking || _copyArea != null || _pointers.held || _rust.gestureActive()) return;
+    _texts.finish();
+    _drawing.closePopovers();
+    _copyArea = Object();
+    _frames.changed(FrameReason.tools);
+  }
+
+  void _cancelArea() {
+    if (_copyArea == null) return;
+    _copyArea = null;
+    _frames.changed(FrameReason.tools);
+  }
+
+  Future<void> _copyPicture(Rect area) async {
+    final request = _copyArea;
+    bool active() => mounted && request != null && identical(request, _copyArea);
+    if (!active()) return;
+    var message = 'Some content in this area is unavailable.';
+    try {
+      final viewport = _feed.viewport!;
+      final snapshot = _rust.exportSnapshot(viewport.width, viewport.height);
+      final pictures = await _embeds.areaPictures(_feed.lastFrame!, area);
+      if (!active()) return;
+      final png = await areaPng(snapshot, area, _settings.highlighterOverlap, _embeds.pdfWindows.exportPictures, pictures);
+      if (png.length > EmbedClipboard.maxImageBytes) throw AreaTooLarge();
+      message = 'Could not put the picture on the clipboard.';
+      if (!_embeds.external) throw StateError('Clipboard unavailable');
+      await EmbedClipboard.system.copyPng(png, active);
+      message = 'Area copied';
+    } on AreaTooLarge {
+      message = 'Area too large. Select a smaller area.';
+    } catch (error, stack) {
+      logFailure('Copying an area failed', error, stack);
+    }
+    if (!active()) return;
+    _cancelArea();
+    _host.toasts.show(message);
+  }
 
   Future<void> _openExport() async {
     _texts.finish();
@@ -575,15 +761,84 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         onPrefsChanged: () => _frames.changed(FrameReason.tools));
   }
 
+  Future<void> _reveal(LibraryHit hit) async {
+    if (hit.canvasId != widget.canvasIdHex) return;
+    if (hit.kind == SearchKind.bookmark) {
+      final index = await hit.resolveBookmark(unsaved: hit.revision == 'active' || (widget.autosave?.dirty ?? false));
+      if (mounted && index != null) _bookmarks.jump(index);
+      return;
+    }
+    if (hit.id == null) return;
+    final item = _rust.listEmbeds().where((e) => e.id == hit.id).firstOrNull;
+    if (item == null) return;
+    if (hit.kind.itemName) {
+      _embeds.actions.goTo(item);
+      return;
+    }
+    if (hit.pdf case final page?) {
+      if (!await hit.currentPdf() || !mounted) return;
+      _embeds.actions.goTo(item);
+      await _frames.drawn;
+      if (mounted) await _embeds.showPassage(item.id, page.path, page.page, hit.source.substring(hit.start, hit.end));
+      return;
+    }
+    if (hit.kind == SearchKind.text && await hit.currentText() && mounted && _rust.textEmbed(item.id)?.text == hit.source) {
+      _embeds.actions.goTo(item);
+      await _frames.drawn;
+      if (mounted) _texts.edit(item.id, selection: TextSelection(baseOffset: hit.start, extentOffset: hit.end));
+    }
+    if (hit.kind == SearchKind.page && await hit.currentText() && mounted && _rust.typedPage(item.id)?.text == hit.source) {
+      _embeds.actions.goTo(item);
+      await _frames.drawn;
+      if (mounted) {
+        _texts.editPage(
+          item.id,
+          wide: _embeds.wideId == item.id,
+          selection: TextSelection(baseOffset: hit.start, extentOffset: hit.end),
+        );
+      }
+    }
+  }
+
+  Future<void> _changeSearchFilters(Set<String> excluded) async {
+    final next = _settings.copyWith(excludedSearchKinds: excluded);
+    final write = widget.onEnqueueSettings ?? widget.onUpdateSettings;
+    final saved = write == null ? next : await write(next);
+    if (mounted) _prefs.adopt(saved);
+  }
+
+  void _searchCanvas() {
+    _embeds.closeSearch();
+    _texts.finish();
+    _drawing.closePopovers();
+    final library = LibrarySearch(_settings.canvasFolder ?? '');
+    unawaited(showCommandBar(
+      context: context,
+      canvasOnly: true,
+      area: _embeds.canvasSearchArea,
+      searchPdf: _embeds.searchPdf,
+      items: const [],
+      excluded: _settings.excludedSearchKinds,
+      change: _changeSearchFilters,
+      search: (query, kinds, wanted) => library.query(
+        query, canvasOnly: true, include: kinds, wanted: wanted,
+        activePath: widget.canvasPath, activeId: widget.canvasIdHex,
+      ),
+      open: (hit) => unawaited(_reveal(hit)),
+    ));
+  }
+
   void _openCommandBar() {
+    _texts.finish();
     _drawing.closePopovers();
     final pages = _host.space.pages;
     final folder = _settings.canvasFolder;
-    final open = widget.onOpenPath;
+    final open = widget.onHit;
+    final library = folder == null ? null : LibrarySearch(folder);
     unawaited(showCommandBar(
       context: context,
       items: canvasCommands(
-        bookmarks: _rust.bookmarks(),
+        bookmarks: folder == null || open == null ? _rust.bookmarks() : const [],
         pages: pages,
         images: _embeds.actions.commands(),
         on: CanvasCommandActions(
@@ -597,23 +852,34 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           addPage: _pages.append,
           previousView: _navigation.viewBack,
           home: _navigation.home,
-          addBookmark: _bookmarks.add,
-          toggleMinimap: _settings.compact ? _drawing.toggleMap : _minimap.toggle,
+          addBookmark: () => _bookmarks.add(announce: true),
+          toggleMinimap: _host.compact ? _drawing.toggleMap : _minimap.toggle,
           toggleLockZoom: () => _navigation.setLockZoom(!_navigation.lockZoom),
           toggleLockPan: () => _navigation.setLockPan(!_navigation.lockPan),
           settings: () => _openInspector(InspectorSection.paper),
         ),
       ),
-      search: folder == null || open == null
-          ? null
-          : canvasSearch(folder, (path) {
-              _prefs.saveWaitingBrushes();
-              unawaited(open(path));
-            }),
+      excluded: _settings.excludedSearchKinds,
+      change: folder == null ? null : _changeSearchFilters,
+      search: library == null || open == null ? null : (query, kinds, wanted) => library.query(
+        query, include: kinds, wanted: wanted, activePath: widget.canvasPath, activeId: widget.canvasIdHex),
+      open: open == null ? null : (hit) {
+        if (hit.entry.path == widget.canvasPath) {
+          unawaited(_reveal(hit));
+        } else if (hit.entry.isFolder) {
+          unawaited(_handleBack(afterSave: () => open(hit)));
+        } else {
+          _prefs.saveWaitingBrushes();
+          unawaited(_recorder.stop().then((_) => open(hit)));
+        }
+      },
     ));
   }
 
-  void _undo() => _texts.typing ? _texts.undo() : _afterHistory(_controller.undo());
+  void _undo() {
+    if (_texts.typing) return _texts.undo();
+    _afterHistory(_controller.undo());
+  }
 
   void _redo() => _texts.typing ? _texts.redo() : _afterHistory(_controller.redo());
 
@@ -636,10 +902,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     }
     if (_embeds.pressTaken(event, event.localPosition, alone: !_pointers.held)) return true;
     final settingsOpen = switch (_inspector) {
-      InspectorSection.view || InspectorSection.paper || InspectorSection.cover => true,
+      InspectorSection.view || InspectorSection.paper || InspectorSection.cover || InspectorSection.help => true,
       _ => false,
     };
-    if (_settings.compact && _inspector != null) {
+    if (_host.compact && _inspector != null) {
       _closeInspector();
       return false;
     }
@@ -658,7 +924,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         if (!_embeds.delete()) _selection.delete();
       },
       closeOrClear: _closeOrClear,
-      searchPdf: _embeds.searchPdf,
+      searchPdf: () {
+        if (!_embeds.searchPdf()) _searchCanvas();
+      },
       previousView: _navigation.viewBack,
       fitAll: _navigation.fitAll,
       stepPage: _navigation.stepPage,
@@ -687,12 +955,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
 
   void _closeOrClear() {
+    if (_embeds.actions.cancelWindowDrag()) return;
     if (_embeds.closeSearch()) return;
     if (_pointers.dropShape()) return;
     if (_embeds.dismissMenus()) return;
     if (_drawing.popoverOpen) {
       _drawing.closePopovers();
-      if (_settings.compact) _drawing.toolsFocus.requestFocus();
+      if (_host.compact) _drawing.toolsFocus.requestFocus();
     } else if (_selection.hasEmbed) {
       _selection.clear();
     } else if (_inspector != null) {
@@ -704,13 +973,19 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   @override
   void didChangeMetrics() {
+    _cancelArea();
     _finishPick(null);
     _frames.changed(FrameReason.window);
   }
 
   @override
   void didChangeViewFocus(ui.ViewFocusEvent event) {
-    if (event.viewId == View.of(context).viewId && event.state == ui.ViewFocusState.unfocused) _finishPick(null);
+    if (event.viewId == View.of(context).viewId && event.state == ui.ViewFocusState.unfocused) {
+      _recorder.background(inactive: true);
+      _embeds.actions.cancelWindowDrag();
+      _cancelArea();
+      _finishPick(null);
+    }
   }
 
   @override
@@ -732,6 +1007,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     }
     _feed.pause(away: away);
     if (away) {
+      _recorder.background(inactive: state == AppLifecycleState.inactive);
+      _embeds.actions.cancelWindowDrag();
+      _cancelArea();
       _finishPick(null);
       _pointers.drain();
       if (state != AppLifecycleState.inactive) _texts.finish();
@@ -751,6 +1029,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _texts.finish();
     _embeds.settlePdfs();
     try {
+      await _recorder.stop();
       await _embeds.settleBeforeClose();
       await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
     } catch (error, stack) {
@@ -778,6 +1057,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         ..beforeSave = null
         ..saveLater = null;
     }
+    _recorder.dispose();
     _saves.close();
     _frames.close();
     _pointers.cancelHold();
@@ -790,7 +1070,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _texts.dispose();
     _drawing.dispose();
     _view.dispose();
-    _bookmarks.dispose();
     _prefs.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (_host.records case final records?) SchedulerBinding.instance.removeTimingsCallback(records.timings);
@@ -803,6 +1082,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       ..dispose();
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointed);
     _pointers.drain();
+    LibrarySearch.endDrawing();
     unawaited(_controller.flush());
     _host.presenter.dispose();
     _host.images.dispose();
@@ -820,36 +1100,54 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     final keyboardShown = MediaQuery.viewInsetsOf(context).bottom > 0;
     final screen = Actions(
       actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => _paste())},
-      child: CallbackShortcuts(bindings: _picking ? const {} : _shortcuts, child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
+      child: CanvasShortcuts(
+        bindings: _picking || _copyArea != null ? const {} : _shortcuts,
+        areaKeys: _picking ? const [] : _copyArea == null ? AppShortcuts.effective(AppShortcuts.copyArea, _settings.shortcutOverrides).keys
+            : const [SingleActivator(LogicalKeyboardKey.escape)],
+        onAreaKey: _copyArea == null ? _startArea : _cancelArea,
+        child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
-        final viewport = Size(constraints.maxWidth, constraints.maxHeight);
+        final viewport = constraints.biggest;
+        final padding = MediaQuery.paddingOf(context);
         final refreshRate = View.of(context).display.refreshRate;
         _drawing.followShift();
         final taken = _feed.takeInput(viewport,
             refreshRate: refreshRate, pixelRatio: MediaQuery.devicePixelRatioOf(context));
         final reasons = _frames.take();
         _navigation.finishPinchExit(taken.samples);
+        _recorder.prepare();
         final first = _feed.core(() => _rust.frame(viewport.width, viewport.height, taken.intervalUs));
         final frame = _embeds.fitPhone(first, viewport);
         if (_host.space.follow(frame)) _feed.invalidatePresentation();
         _pages.follow(frame);
         _direct?.texture?.orderAllows = _feed.onDevicePixel && VelloTexture.keepsOrder(frame, liveAbove: true);
         _embeds.layer(frame);
+        _recorder.follow(frame, viewport);
+        final tokens = BrandTokens.of(context);
+        _host.images.theme = tokens;
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        final pagePaper = dark ? tokens.desk : Colors.white;
+        final pageSheet = dark ? tokens.surface : tokens.sheetPlain;
         _feed
-          ..present(frame, viewport, reasons: reasons, assets: _pages.paperImages, deskColor: BrandTokens.of(context).desk)
+          ..present(frame, viewport, reasons: reasons, assets: _pages.paperImages, deskColor: tokens.desk,
+              selectionInk: tokens.selection, pageInk: tokens.ink, pagePaper: pagePaper, pageSheet: pageSheet,
+              pageLine: tokens.line, pageSubtleInk: tokens.graphite)
           ..record(frame, taken, reasons: reasons, refreshHz: refreshRate, prediction: _prefs.prediction);
 
         final minimized = CanvasEmbeds.minimizedIn(frame);
         final toolPosition = _view.toolPosition;
-        final compact = _settings.compact;
+        final compact = _host.compact = _settings.compact;
         final showMap = compact ? _drawing.panel == CompactPanel.map : _settings.minimapVisible;
         final gaugePosition = _view.gaugePosition(toolPosition);
         final layout = CanvasChromeLayout(
+          pages: _host.space.pages,
+          windowControls: !compact && !_settings.keepHeaderHidden &&
+              viewport.width - padding.horizontal >= 360 && DesktopWindow.present(context),
           compact: compact,
           cell: 44 / AppScale.of(context).clamp(minUiScale, 1.0),
           viewport: viewport,
-          padding: MediaQuery.paddingOf(context),
+          padding: padding,
           titleWidth: _view.titleWidth(context, widget.title, back: widget.onBack != null),
           toolPosition: toolPosition,
           gaugePosition: _embeds.windowFillsPhone(frame, viewport) || compact && _drawing.panel != CompactPanel.gauge
@@ -860,14 +1158,15 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           minimapVisible: showMap,
           minimapPosition: _settings.minimapCorner,
           hasMinimized: minimized.isNotEmpty,
-          inspectorOpen: _inspector != null,
+          inspectorOpen: _inspector == InspectorSection.help,
+          embedsOverTools: _settings.embedsOverTools,
         );
         if (compact && !showMap) _minimap.resetExpansion();
-        final map = !showMap || _embeds.visualFillsPhone(viewport) || _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
+        final map = !showMap || _embeds.visualFillsPhone(frame, viewport) || _texts.typing && keyboardShown || _embeds.columnFillsPhone(frame, viewport) ? null : _minimap.take(viewport);
         final gauge = _rust.zoomGauge();
         _selection.follow(frame);
         _drawing.follow(selected: _selection.count);
-        _embeds.follow(frame, layout, selected: _selection.onePicture,
+        _embeds.follow(frame, layout, zoomLog10: gauge.currentLog10, selected: _selection.onePicture,
             listOpen: _inspector == InspectorSection.embeds);
         final popoverOpen = _drawing.popoverOpen;
         final dropRegion = _embeds.acceptsDrops
@@ -895,13 +1194,50 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           onUndo: _undo,
           onRedo: _redo,
         );
+        final dockBehindEmbeds = compact && layout.embedsOverTools && map == null;
+        final compactDock = Positioned.fill(child: Listener(
+          onPointerDown: (_) => _closeInspector(),
+          child: dock,
+        ));
+        final floating = <Widget>[
+          _embeds.floatingLayer(
+            onCopyPage: (id, {required cut}) {
+              _controller.selectImages([id]);
+              if (cut) {
+                _selection.cut();
+              } else {
+                _selection.copy();
+              }
+            },
+            paletteBounds: _drawing.paletteBounds,
+            paper: Color(_paperColor(frame)),
+            typing: _texts.floatingId,
+            typingPage: _texts.typingPageWindow,
+            onPageDone: _texts.finishDone,
+            onPageFull: _texts.showFull,
+          ),
+          if (_texts.floatingId case final id?)
+            if (_embeds.actions.shownFit(id) case final fit?) ...[
+              _texts.floatingField(fit),
+              Positioned.fromRect(rect: fit.rect, child: _embeds.textDrop(id, fit.rect.size)),
+            ],
+        ];
         final content = Stack(key: _host.stackKey, children: [
           _pointers.surface(
             cursor: _pointers.temporarilyErasing ? SystemMouseCursors.none : cursor.cursor,
             child: Semantics(container: true, child: CustomPaint(painter: CanvasPainter(
               frame, _host.presenter, recording: _feed.recording, presentedFrame: _feed.visibleFrame,
               onGoToEmbed: _embeds.actions.goTo, textDirection: Directionality.of(context),
-              textOf: (embed) => _host.pictures?.texts.of(embed)?.plain,
+              textOf: (embed) => embed.page
+                  ? _host.pictures?.texts.pageOf(
+                      embed,
+                      ink: tokens.ink,
+                      paper: pagePaper,
+                      sheetColor: pageSheet,
+                      lineColor: tokens.line,
+                      subtleInk: tokens.graphite,
+                    )?.plain
+                  : _host.pictures?.texts.of(embed)?.plain,
             ))),
           ),
           _embeds.livePages(viewport),
@@ -918,21 +1254,27 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
           if (!_texts.typing) ?dropRegion,
-          ?_embeds.inkOverlay(viewport),
+          ?_embeds.inkOverlay(),
+          ?_recorder.layer(_feed.visibleFrame, frame, tokens.accent),
           ?_pages.pullSlot(layout),
           if (!_picking) _drawing.brushCursor(_pointers.position, cursor.kind, erasing: _pointers.temporarilyErasing),
           if (!_picking) ?_drawing.ring,
-          _embeds.pinnedEmbeds(viewport, cornersOn: _selection.embedAlone,
+          _embeds.pinnedEmbeds(viewport,
+              recorder: _recorder.box,
+              onPillDown: _texts.pressTaken,
+              palette: _drawing.paletteBounds(),
+              selectionActions: [
+                (Icons.library_add, 'Clone', _selection.duplicate),
+                (Icons.content_cut, 'Cut', _selection.cut),
+                (Icons.content_copy, 'Copy', _selection.copy),
+                (Icons.delete_outline, 'Delete', _selection.delete),
+              ],
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
+          if (!_picking) ?_embeds.pinnedPrompt(keyboardShown: keyboardShown),
           ?_texts.field(viewport, layout.floatingArea),
           if (_texts.typing) ?dropRegion,
-          _embeds.floatingLayer(paletteBounds: _drawing.paletteBounds, paper: Color(_paperColor(frame)), typing: _texts.floatingId),
-          if (_texts.floatingId case final id?)
-            if (_embeds.actions.shownFit(id) case final fit?) ...[
-              _texts.floatingField(fit),
-              Positioned.fromRect(rect: fit.rect, child: _embeds.textDrop(id, fit.rect.size)),
-            ],
+          if (!layout.embedsOverTools) ...floating,
           if (!_picking) ...[
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           if (!compact) _view.topBar(
@@ -940,24 +1282,33 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             title: widget.title,
             onBack: widget.onBack == null ? null : _handleBack,
             onRename: widget.onRename,
+            onBookmarks: _bookmarks.show,
+            onCopyArea: _startArea,
+            onSearch: _searchCanvas,
+            onEmbeds: _embeds.openList,
+            onPages: _host.space.pages ? () => _openInspector(InspectorSection.pages) : null,
+            onHelp: () => _openInspector(InspectorSection.help),
             onMore: () => _openInspector(InspectorSection.view),
           ),
           if (!compact) DockSlot(layout: layout, child: dock),
           ..._selection.handles(viewport),
           if (!popoverOpen)
-            ?_selection.actionBar(layout, onFloat: _embeds.actions.float, onLayer: _embeds.actions.toggleLayerMenu, onRename: _embeds.askName),
+            ?_selection.actionBar(layout, onLayer: _embeds.actions.toggleLayerMenu),
           _navigation.lockPill(layout),
           if (layout.gaugeVisible)
             _navigation.gauge(
               layout,
               gauge,
+              avoid: _embeds.openControls,
               bookmarkNames: _bookmarks.names,
               onJumpBookmark: _bookmarks.jump,
-              onAddBookmark: _bookmarks.add,
-              onBookmarks: _bookmarks.show,
               onPageMarker: () => _openInspector(InspectorSection.pages),
               onToggleMinimap: compact ? _drawing.toggleMap : _minimap.toggle,
             ),
+          if (dockBehindEmbeds) compactDock,
+          ],
+          if (layout.embedsOverTools) ...floating,
+          if (!_picking) ...[
           ..._navigation.pinchExit(context, layout, atMin: gauge.atMin),
           if (map != null)
             _minimap.overlay(
@@ -969,18 +1320,19 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               onJumpBookmark: _bookmarks.jump,
               onSignal: _pointers.zoomFromMinimap,
             ),
-          if (compact) Positioned.fill(child: Listener(
-            onPointerDown: (_) => _closeInspector(),
-            child: dock,
-          )) else _drawing.palette(layout),
+          if (compact && !dockBehindEmbeds) compactDock,
+          if (!compact) _drawing.palette(layout),
           ],
-          ?_drawing.popover(layout, picking: _picking, onPickColor: _pick, paperColor: _paperColor(frame), onAddImage: _embeds.add, onAddPdf: _embeds.addPdf,
-              onAddWebsite: _embeds.addWebsite, onAddVisual: _embeds.addVisual, onEmbeds: _embeds.openList),
+          ?_drawing.popover(layout, onSearch: _searchCanvas, picking: _picking, onPickColor: _pick, paperColor: _paperColor(frame),
+              onAddRecorder: kIsWeb ? null : _recorder.add,
+              onAddImage: _embeds.add, onAddPdf: _embeds.addPdf, onCopyArea: _startArea,
+              onAddWebsite: _embeds.addWebsite, onAddVisual: _embeds.addVisual, onEmbeds: _embeds.openList,
+              onOpenMarkdown: () => unawaited(_openMarkdown())),
           if (!_picking) ...[
           ?(_embeds.inkHint(layout) ?? (compact ? null : _drawing.menuHint(layout))),
           if (_inspector case final section?)
             Positioned(
-              top: compact && toolPosition == ToolPosition.top ? layout.clearTop : 0,
+              top: compact && toolPosition == ToolPosition.top ? layout.clearTop : layout.wide && !compact ? layout.titleBottom + 14 : 0,
               bottom: compact && toolPosition == ToolPosition.bottom ? layout.clearBottom : 0,
               right: layout.rtl && layout.wide ? null : compact && toolPosition == ToolPosition.right ? layout.clearRight : 0,
               left: !layout.rtl && layout.wide ? null : compact && toolPosition == ToolPosition.left ? layout.clearLeft : 0,
@@ -991,26 +1343,27 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
                   isPages: _host.space.pages,
                   wide: layout.wide,
                   onSection: _showSection,
+                  onAddBookmark: _bookmarks.add,
                   onClose: _closeInspector,
                   builder: (s) => _inspectorBody(s, toolPosition),
                 ),
               )),
             ),
           ..._embeds.pdfPopups(layout),
-          ?_embeds.pinnedPrompt(),
           ?_embeds.searchBar(),
           ?_embeds.layerMenu(),
           if (_host.announcer.text.isNotEmpty) LiveRegion(text: _host.announcer.text),
           if (_host.toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),
           ],
         ]);
-        return Stack(fit: StackFit.expand, children: [
+        final canvasView = Stack(fit: StackFit.expand, children: [
           ExcludeFocus(excluding: _picking, child: IgnorePointer(ignoring: _picking, child: RepaintBoundary(
             key: _content,
             child: DecoratedBox(decoration: BoxDecoration(color: _picking ? BrandTokens.of(context).surface : null), child: PageSnapshots(
               images: _prepared ? _snapshots! : const {}, child: content,
             )),
           ))),
+          if (_copyArea != null) CopyArea(key: ObjectKey(_copyArea), cancel: _cancelArea, copy: _copyPicture),
           if (_picking) CanvasPicker(boundary: _content, prepared: _prepared,
               canvasChanged: reasons.any((reason) => !reason.leavesCanvas),
               navigate: (sample) {
@@ -1019,6 +1372,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               },
               fitAll: _navigation.fitAll,
               finish: _finishPick, failed: _pickFailed),
+        ]);
+        return Stack(fit: StackFit.expand, children: [
+          canvasView,
+          ?_recorder.indicator(layout, covered: _picking),
         ]);
       }),
     ))));
@@ -1036,7 +1393,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
 class _CanvasInputSink implements InputSink {
   _CanvasInputSink(this._controller, this._ink, this._texts, this._embeds,
-      {required this.frames, required this.drawing, required this.pixelRatio, this.onZoom, this.onPan});
+      {required this.frames, required this.drawing, required this.pixelRatio, this.onZoom, required this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
@@ -1046,7 +1403,7 @@ class _CanvasInputSink implements InputSink {
   final CanvasDrawing drawing;
   final double Function() pixelRatio;
   final VoidCallback? onZoom;
-  final void Function(double dx, double dy)? onPan;
+  final void Function(double dx, double dy) onPan;
   final _steps = DevicePixelPan();
 
   void _touched() => frames.changed(_texts.chosen
@@ -1055,6 +1412,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void cancel() {
+    LibrarySearch.drawing = false;
     _touched();
     _embeds.cancelInk();
     _texts.cancel();
@@ -1065,6 +1423,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void down(InputSample sample) {
+    LibrarySearch.drawing = true;
     if (_embeds.beginInk(_point(sample))) return;
     _touched();
     if (_texts.chosen) return _texts.down(_point(sample));
@@ -1083,6 +1442,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void up(InputSample sample) {
+    LibrarySearch.drawing = false;
     _touched();
     if (_texts.chosen) return _texts.up();
     if (sample.kind == InputKind.cancel && (_controller.tool == CanvasTool.shape || _embeds.startedOnPage)) return cancel();
@@ -1092,6 +1452,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void finish() {
+    LibrarySearch.drawing = false;
     _touched();
     _texts.up();
     if (!_embeds.finishInk()) _controller.finishStroke();
@@ -1102,9 +1463,8 @@ class _CanvasInputSink implements InputSink {
   void pan(double dx, double dy) {
     frames.changed(FrameReason.view);
     final (x, y) = _steps.take(dx, dy, pixelRatio(), camera: _controller.navigationRevision);
-    if (x != 0 || y != 0) _controller.pan(x, y);
+    if (x != 0 || y != 0) onPan(x, y);
     _steps.moved(_controller.navigationRevision);
-    onPan?.call(dx, dy);
   }
 
   @override

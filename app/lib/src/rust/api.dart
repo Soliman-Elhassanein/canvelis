@@ -11,8 +11,8 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `session`, `web_picture`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `web_picture`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -109,10 +109,70 @@ List<OutsideStep> takeOutsideSteps() =>
 Future<PdfCopyOut> copyPdf({required String source, required String folder}) =>
     RustLib.instance.api.crateApiCopyPdf(source: source, folder: folder);
 
-Future<List<String>> unusedPdfs({
+void clearReplay() => RustLib.instance.api.crateApiClearReplay();
+
+List<ReplayStroke> replayStrokes({required int group, (int, int)? prefix}) =>
+    RustLib.instance.api.crateApiReplayStrokes(group: group, prefix: prefix);
+
+bool silentAudio() => RustLib.instance.api.crateApiSilentAudio();
+
+AudioState audioState() => RustLib.instance.api.crateApiAudioState();
+
+Future<AudioState> pressRecord({required int id}) =>
+    RustLib.instance.api.crateApiPressRecord(id: id);
+
+Future<AudioState> answerRecord({
+  required BigInt request,
+  required bool allow,
+  required String folder,
+  required BigInt key,
+}) => RustLib.instance.api.crateApiAnswerRecord(
+  request: request,
+  allow: allow,
+  folder: folder,
+  key: key,
+);
+
+Future<AudioState> playAudio({
+  required int id,
+  required String path,
+  required BigInt at,
+}) => RustLib.instance.api.crateApiPlayAudio(id: id, path: path, at: at);
+
+Future<AudioState> pauseAudio() => RustLib.instance.api.crateApiPauseAudio();
+
+Future<AudioState> seekAudio({required BigInt at}) =>
+    RustLib.instance.api.crateApiSeekAudio(at: at);
+
+Future<AudioState> stopAudio() => RustLib.instance.api.crateApiStopAudio();
+
+bool finishSound({required BigInt key, required BigInt samples}) =>
+    RustLib.instance.api.crateApiFinishSound(key: key, samples: samples);
+
+int? addRecorder() => RustLib.instance.api.crateApiAddRecorder();
+
+(String, BigInt)? recorderSound({required int id}) =>
+    RustLib.instance.api.crateApiRecorderSound(id: id);
+
+bool setRecorderSound({
+  required int id,
+  required BigInt key,
+  required BigInt samples,
+}) => RustLib.instance.api.crateApiSetRecorderSound(
+  id: id,
+  key: key,
+  samples: samples,
+);
+
+(BigInt, String) newSoundName() => RustLib.instance.api.crateApiNewSoundName();
+
+Future<BigInt> soundSamples({required String path}) =>
+    RustLib.instance.api.crateApiSoundSamples(path: path);
+
+Future<List<String>> unusedMedia({
   required String root,
   required String folder,
-}) => RustLib.instance.api.crateApiUnusedPdfs(root: root, folder: folder);
+}) => RustLib.instance.api.crateApiUnusedMedia(root: root, folder: folder);
 
 bool deleteEmbed({required int id}) =>
     RustLib.instance.api.crateApiDeleteEmbed(id: id);
@@ -130,6 +190,80 @@ bool inkAboveEmbed({required double x, required double y}) =>
 
 void selectEmbeds({required List<int> ids}) =>
     RustLib.instance.api.crateApiSelectEmbeds(ids: ids);
+
+TypedPageOut? typedPage({required int id}) =>
+    RustLib.instance.api.crateApiTypedPage(id: id);
+
+Uint32List? typedPageImages({required int id}) =>
+    RustLib.instance.api.crateApiTypedPageImages(id: id);
+
+int? typedPageStamp({required int id}) =>
+    RustLib.instance.api.crateApiTypedPageStamp(id: id);
+
+AddBudget pageImageBudget() => RustLib.instance.api.crateApiPageImageBudget();
+
+Uint32List registerPageImages({required List<IntakeItem> items}) =>
+    RustLib.instance.api.crateApiRegisterPageImages(items: items);
+
+(int, int, bool)? imageAssetInfo({required int assetId}) =>
+    RustLib.instance.api.crateApiImageAssetInfo(assetId: assetId);
+
+(double, double, double)? typedPagePlace({required int id}) =>
+    RustLib.instance.api.crateApiTypedPagePlace(id: id);
+
+int? addTypedPage({
+  required String name,
+  required String text,
+  required List<int> images,
+  double? paperWidthMm,
+  double? paperHeightMm,
+  required List<double> rect,
+}) => RustLib.instance.api.crateApiAddTypedPage(
+  name: name,
+  text: text,
+  images: images,
+  paperWidthMm: paperWidthMm,
+  paperHeightMm: paperHeightMm,
+  rect: rect,
+);
+
+bool? changeTypedPage({
+  required int id,
+  required String text,
+  required List<int> images,
+  required double width,
+  required double height,
+}) => RustLib.instance.api.crateApiChangeTypedPage(
+  id: id,
+  text: text,
+  images: images,
+  width: width,
+  height: height,
+);
+
+void keepTypedPage({
+  required int id,
+  required String text,
+  required List<int> images,
+  required double width,
+  required double height,
+}) => RustLib.instance.api.crateApiKeepTypedPage(
+  id: id,
+  text: text,
+  images: images,
+  width: width,
+  height: height,
+);
+
+bool? convertTextToPage({
+  required int id,
+  required double width,
+  required double height,
+}) => RustLib.instance.api.crateApiConvertTextToPage(
+  id: id,
+  width: width,
+  height: height,
+);
 
 bool setTextBackground({required int id, int? background}) => RustLib
     .instance
@@ -203,6 +337,9 @@ int addVisual({
   required List<double> rect,
 }) =>
     RustLib.instance.api.crateApiAddVisual(name: name, code: code, rect: rect);
+
+int addVisualDraft({required List<double> rect}) =>
+    RustLib.instance.api.crateApiAddVisualDraft(rect: rect);
 
 (String, int, int)? visual({required int id}) =>
     RustLib.instance.api.crateApiVisual(id: id);
@@ -463,8 +600,12 @@ void finishStroke() => RustLib.instance.api.crateApiFinishStroke();
 
 void cancelStroke() => RustLib.instance.api.crateApiCancelStroke();
 
-void pan({required double dx, required double dy}) =>
-    RustLib.instance.api.crateApiPan(dx: dx, dy: dy);
+void pan({required double dx, required double dy, double? pullFraction}) =>
+    RustLib.instance.api.crateApiPan(
+      dx: dx,
+      dy: dy,
+      pullFraction: pullFraction,
+    );
 
 void zoomAt({required double x, required double y, required double factor}) =>
     RustLib.instance.api.crateApiZoomAt(x: x, y: y, factor: factor);
@@ -620,11 +761,13 @@ FrameOut frame({
   required double height,
   required BigInt frameIntervalUs,
   BigInt? held,
+  (int, BigInt)? replay,
 }) => RustLib.instance.api.crateApiFrame(
   width: width,
   height: height,
   frameIntervalUs: frameIntervalUs,
   held: held,
+  replay: replay,
 );
 
 Future<Uint8List> saveDocument({required List<int> canvasId}) =>
@@ -892,6 +1035,12 @@ VelloDirectStatus velloDirectDiscard({
   generation: generation,
 );
 
+Future<SearchDocument> searchDocument({required String path}) =>
+    RustLib.instance.api.crateApiSearchDocument(path: path);
+
+Future<List<SearchSource>> activeSearchSources() =>
+    RustLib.instance.api.crateApiActiveSearchSources();
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AddTicket>>
 abstract class AddTicket implements RustOpaqueInterface {}
 
@@ -951,6 +1100,55 @@ class AddOutcome {
 }
 
 enum AddStatus { added, stale, busy, failed }
+
+enum AudioMode {
+  idle,
+  asking,
+  recording,
+  playing,
+  paused;
+
+  static Future<AudioMode> default_() =>
+      RustLib.instance.api.crateApiAudioModeDefault();
+}
+
+class AudioState {
+  final int id;
+  final AudioMode mode;
+  final BigInt samples;
+  final BigInt request;
+  final String? error;
+
+  const AudioState({
+    required this.id,
+    required this.mode,
+    required this.samples,
+    required this.request,
+    this.error,
+  });
+
+  static Future<AudioState> default_() =>
+      RustLib.instance.api.crateApiAudioStateDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      mode.hashCode ^
+      samples.hashCode ^
+      request.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AudioState &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          mode == other.mode &&
+          samples == other.samples &&
+          request == other.request &&
+          error == other.error;
+}
 
 class BookmarkOut {
   final int index;
@@ -1215,6 +1413,7 @@ class DecodeImage {
 }
 
 class EmbedFrame {
+  final (BigInt, BigInt)? sound;
   final int id;
   final String name;
   final int assetId;
@@ -1230,6 +1429,7 @@ class EmbedFrame {
   final bool seeThrough;
 
   const EmbedFrame({
+    this.sound,
     required this.id,
     required this.name,
     required this.assetId,
@@ -1247,6 +1447,7 @@ class EmbedFrame {
 
   @override
   int get hashCode =>
+      sound.hashCode ^
       id.hashCode ^
       name.hashCode ^
       assetId.hashCode ^
@@ -1266,6 +1467,7 @@ class EmbedFrame {
       identical(this, other) ||
       other is EmbedFrame &&
           runtimeType == other.runtimeType &&
+          sound == other.sound &&
           id == other.id &&
           name == other.name &&
           assetId == other.assetId &&
@@ -1281,7 +1483,7 @@ class EmbedFrame {
           seeThrough == other.seeThrough;
 }
 
-enum EmbedKind { image, pdf, web, text, visual }
+enum EmbedKind { image, pdf, web, text, visual, page, sound }
 
 class EmbedListItem {
   final int id;
@@ -1345,6 +1547,7 @@ class FloatingEmbedOut {
   final int assetId;
   final EmbedKind kind;
   final String name;
+  final int textStamp;
   final double pageWidth;
   final Float64List rect;
   final FloatingState state;
@@ -1355,6 +1558,7 @@ class FloatingEmbedOut {
     required this.assetId,
     required this.kind,
     required this.name,
+    required this.textStamp,
     required this.pageWidth,
     required this.rect,
     required this.state,
@@ -1367,6 +1571,7 @@ class FloatingEmbedOut {
       assetId.hashCode ^
       kind.hashCode ^
       name.hashCode ^
+      textStamp.hashCode ^
       pageWidth.hashCode ^
       rect.hashCode ^
       state.hashCode ^
@@ -1381,6 +1586,7 @@ class FloatingEmbedOut {
           assetId == other.assetId &&
           kind == other.kind &&
           name == other.name &&
+          textStamp == other.textStamp &&
           pageWidth == other.pageWidth &&
           rect == other.rect &&
           state == other.state &&
@@ -1390,6 +1596,7 @@ class FloatingEmbedOut {
 enum FloatingState { open, minimized, closed }
 
 class FrameOut {
+  final List<ReplayGroup>? replay;
   final BigInt? tileList;
   final bool tilesChangedOnly;
   final ChangedInk? changed;
@@ -1415,6 +1622,7 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    this.replay,
     this.tileList,
     this.tilesChangedOnly = false,
     this.changed,
@@ -1442,6 +1650,7 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      replay.hashCode ^
       tileList.hashCode ^
       tilesChangedOnly.hashCode ^
       changed.hashCode ^
@@ -1471,6 +1680,7 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          replay == other.replay &&
           tileList == other.tileList &&
           tilesChangedOnly == other.tilesChangedOnly &&
           changed == other.changed &&
@@ -2007,6 +2217,24 @@ enum PaperPattern {
   music,
   customPattern,
   customImage,
+  calligraphyGuide,
+  checklist,
+  dailyPlanner,
+  dotGrid,
+  engineeringPaper,
+  guitarTablature,
+  handwritingPractice,
+  hexagonGrid,
+  isometricDots,
+  isometricGrid,
+  pleadingPaper,
+  polarGrid,
+  ruledWithMargin,
+  semiLogPaper,
+  seyes,
+  storyboard,
+  twoPointPerspective,
+  weeklyPlanner,
 }
 
 class PaperSpecOut {
@@ -2205,6 +2433,96 @@ class RenameFileOut {
 
 enum RenameStatus { ok, taken, invalid, unsupported, failed }
 
+class ReplayGroup {
+  final int index;
+  final BigInt page;
+  final BigInt revision;
+  final int first;
+  final BigInt members;
+  final double x;
+  final double y;
+  final double scale;
+
+  const ReplayGroup({
+    required this.index,
+    required this.page,
+    required this.revision,
+    required this.first,
+    required this.members,
+    required this.x,
+    required this.y,
+    required this.scale,
+  });
+
+  @override
+  int get hashCode =>
+      index.hashCode ^
+      page.hashCode ^
+      revision.hashCode ^
+      first.hashCode ^
+      members.hashCode ^
+      x.hashCode ^
+      y.hashCode ^
+      scale.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReplayGroup &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          page == other.page &&
+          revision == other.revision &&
+          first == other.first &&
+          members == other.members &&
+          x == other.x &&
+          y == other.y &&
+          scale == other.scale;
+}
+
+class ReplayStroke {
+  final BigInt start;
+  final BigInt end;
+  final int color;
+  final bool highlight;
+  final int count;
+  final Float32List points;
+  final Uint32List contours;
+
+  const ReplayStroke({
+    required this.start,
+    required this.end,
+    required this.color,
+    required this.highlight,
+    required this.count,
+    required this.points,
+    required this.contours,
+  });
+
+  @override
+  int get hashCode =>
+      start.hashCode ^
+      end.hashCode ^
+      color.hashCode ^
+      highlight.hashCode ^
+      count.hashCode ^
+      points.hashCode ^
+      contours.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReplayStroke &&
+          runtimeType == other.runtimeType &&
+          start == other.start &&
+          end == other.end &&
+          color == other.color &&
+          highlight == other.highlight &&
+          count == other.count &&
+          points == other.points &&
+          contours == other.contours;
+}
+
 class RestedInk {
   final double x;
   final double y;
@@ -2309,6 +2627,83 @@ class ScreenPoint {
           runtimeType == other.runtimeType &&
           x == other.x &&
           y == other.y;
+}
+
+class SearchDocument {
+  final Uint8List canvasId;
+  final List<SearchSource> sources;
+
+  const SearchDocument({required this.canvasId, required this.sources});
+
+  @override
+  int get hashCode => canvasId.hashCode ^ sources.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchDocument &&
+          runtimeType == other.runtimeType &&
+          canvasId == other.canvasId &&
+          sources == other.sources;
+}
+
+class SearchPdf {
+  final String link;
+  final bool original;
+  final List<(int, int)> pages;
+
+  const SearchPdf({
+    required this.link,
+    required this.original,
+    required this.pages,
+  });
+
+  @override
+  int get hashCode => link.hashCode ^ original.hashCode ^ pages.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchPdf &&
+          runtimeType == other.runtimeType &&
+          link == other.link &&
+          original == other.original &&
+          pages == other.pages;
+}
+
+class SearchSource {
+  final int id;
+  final String text;
+  final List<String> position;
+  final SearchPdf? pdf;
+  final bool page;
+
+  const SearchSource({
+    required this.id,
+    required this.text,
+    required this.position,
+    this.pdf,
+    required this.page,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      text.hashCode ^
+      position.hashCode ^
+      pdf.hashCode ^
+      page.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchSource &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          text == other.text &&
+          position == other.position &&
+          pdf == other.pdf &&
+          page == other.page;
 }
 
 enum SelectMode { lasso, rectangle }
@@ -2454,6 +2849,41 @@ class TextEmbed {
 }
 
 enum Tool { draw, highlight, erasePart, eraseStroke, select, shape, text }
+
+class TypedPageOut {
+  final String text;
+  final Uint32List images;
+  final double? paperWidthMm;
+  final double? paperHeightMm;
+  final int stamp;
+
+  const TypedPageOut({
+    required this.text,
+    required this.images,
+    this.paperWidthMm,
+    this.paperHeightMm,
+    required this.stamp,
+  });
+
+  @override
+  int get hashCode =>
+      text.hashCode ^
+      images.hashCode ^
+      paperWidthMm.hashCode ^
+      paperHeightMm.hashCode ^
+      stamp.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TypedPageOut &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          images == other.images &&
+          paperWidthMm == other.paperWidthMm &&
+          paperHeightMm == other.paperHeightMm &&
+          stamp == other.stamp;
+}
 
 class VelloDirectFrame {
   final VelloDirectStatus status;

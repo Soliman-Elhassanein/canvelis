@@ -63,6 +63,23 @@ void main() {
     return text;
   }))!;
 
+  testWidgets('recorder exports its name, duration and controls without a sound file', (tester) async {
+    final id = core.addRecorder()!;
+    expect(core.setRecorderSound(id: id, key: BigInt.one, samples: BigInt.from(65 * 48000)), isTrue);
+    final pdf = await export(tester, ExportFormat.pdf);
+    final text = await readBack(tester, pdf);
+    expect(text, contains('Recording'));
+    expect(text, contains('1:05'));
+    final svg = utf8.decode(await export(tester, ExportFormat.svg));
+    expect(svg, contains('#b3261e'));
+    expect(svg, isNot(contains('.opus')));
+    expect(await export(tester, ExportFormat.png), isNotEmpty);
+    final bytes = await tester.runAsync(() => core.saveDocument(canvasId: List.filled(16, 1)));
+    final preview = await tester.runAsync(() => core.previewStrokes(bytes: bytes!, maxPoints: 100));
+    expect(preview!.embeds.single.sound, ('Recording 1', BigInt.from(65 * 48000)));
+    expect(preview.embedImages, isEmpty);
+  });
+
   testWidgets('text in a PDF is real text that can be found and copied, Arabic too', (tester) async {
     addText(words);
     final pdf = await export(tester, ExportFormat.pdf);

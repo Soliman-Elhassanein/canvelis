@@ -17,9 +17,11 @@ import 'vello_screen_upload.dart';
 import 'vello_tiles.dart';
 import 'vello_texture.dart' show DirectVelloTiles;
 import 'pinned_card.dart';
+import 'recorder_rest.dart';
 import 'raised_cards.dart';
 import 'retained_ink.dart';
 import 'text_boxes.dart';
+import 'typed_page_layout.dart' show typedPageFarThreshold;
 import '../../settings.dart';
 import '../../src/rust/api.dart';
 import '../../src/rust/scene.dart' as core;
@@ -71,11 +73,11 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   late final ScreenUpload screenUpload;
   final EmbedImages embeds;
   final bool _ownsEmbeds;
-  late final texts = TextBoxes(memory: embeds.memory);
-  final _textImages = <String, ui.Image>{};
+  late final texts = TextBoxes(memory: embeds.memory, round: roundEmbeds);
   @override
   double pixelRatio = 1;
   bool _disposed = false;
+  bool _exporting = false;
 
   final _above = <void Function(ui.Canvas)>[];
   final _between = <void Function(ui.Canvas)>[];
@@ -124,11 +126,11 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   @override
   void paintOnPage(ui.Canvas canvas, List<EmbedFrame> pinned, int page) {
     final at = pinned.indexWhere((embed) => embed.id == page);
-    final card = pinned[at].card(viewport);
+    final card = pinned[at].card;
     canvas.clipRRect(card);
     _paintEmbeds(canvas, [
       for (final embed in pinned.skip(at + 1))
-        if (embed.inkFrom == null && embed.card(viewport).outerRect.overlaps(card.outerRect)) embed,
+        if (embed.inkFrom == null && embed.card.outerRect.overlaps(card.outerRect)) embed,
     ]);
   }
 
@@ -159,7 +161,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   ({String outline, double ratio, ui.Size viewport, ui.Rect rect, ui.Image image})? _outlineImage;
-  final _damagedImages = <(double, double, double, bool), ui.Image>{};
+  final _damagedImages = <(double, double, double, bool, ui.Color, ui.Color), ui.Image>{};
   @visibleForTesting
   int get debugMeshUpdates => _ink.meshUpdates;
 
@@ -217,6 +219,18 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
 
   @override
   ui.Color deskColor = BrandTokens.light.desk;
+  @override
+  ui.Color selectionInk = selectionColor;
+  @override
+  ui.Color pageInk = BrandTokens.light.ink;
+  @override
+  ui.Color pagePaper = Colors.white;
+  @override
+  ui.Color pageSheet = Colors.white;
+  @override
+  ui.Color pageLine = BrandTokens.light.line;
+  @override
+  ui.Color pageSubtleInk = BrandTokens.light.graphite;
 
   @override
   double pageWidthMm = 210.0;
@@ -366,7 +380,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
 
   @override
   List<Object?> get ownInputs => [
-    pixelRatio, deskColor, pageWidthMm, pageHeightMm, texts.typed,
+    pixelRatio, deskColor, embeds.damagedSurface, embeds.theme.shadow, selectionInk, pageInk, pagePaper, pageSheet, pageLine, pageSubtleInk, pageWidthMm, pageHeightMm, texts.typed,
     for (final MapEntry(:key, :value) in assets.entries) ...[key, value],
   ];
 
@@ -494,7 +508,6 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
               (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.pageWidth, embed.rect.join(',')),
             for (final embed in frame.pinned) (embed.id, embed.picture, embed.textStamp, embed.selected),
           ],
-          pageText: _textImages.isEmpty ? const {} : _textImages.values.map(upload.ids.idOf).toSet(),
         ),
       );
       if (exact) {
@@ -508,9 +521,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     while (_damagedImages.length > 8) {
       _damagedImages.remove(_damagedImages.keys.first)?.dispose();
     }
-    while (_textImages.length > 4) {
-      _textImages.remove(_textImages.keys.first)?.dispose();
-    }
+    upload.trimPageImages();
     return exact;
   }
 
@@ -830,13 +841,13 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
 
   List<ui.RRect> _raisedLive(Iterable<EmbedFrame> embeds) => [
     for (final embed in embeds)
-      if (embed.inkFrom != null && livePages.contains(embed.id)) embed.card(viewport),
+      if (embed.inkFrom != null && livePages.contains(embed.id)) embed.card,
   ];
 
   List<ui.RRect> _liveCards(FrameOut frame) => [
     for (final page in frame.pages)
       for (final embed in page.pinnedEmbeds)
-        if (livePages.contains(embed.id)) embed.card(viewport),
+        if (livePages.contains(embed.id)) embed.card,
   ];
 
   void _paintCardsPastEdges(FrameOut frame, double ratio) {
@@ -844,7 +855,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     final beyond = [
       for (final page in frame.pages)
         for (final embed in _embedsPast(page))
-          if (!livePages.contains(embed.id)) embed.card(viewport),
+          if (!livePages.contains(embed.id)) embed.card,
     ];
     if (beyond.isEmpty) return;
     final live = _ink.liveOf(frame);
@@ -1065,7 +1076,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       _outlineImage = null;
       return;
     }
-    final key = outline.join(',');
+    final key = '${selectionInk.toARGB32()}:${outline.join(',')}';
     var cached = _outlineImage;
     if (cached == null || cached.outline != key || cached.ratio != ratio || cached.viewport != viewport) {
       final path = _selectionOutline(outline);
@@ -1141,7 +1152,15 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         over.restore();
       }
       canvas.restore();
-      if (onInk != null) _paintPageEdge(canvas, page);
+      if (onInk == null) continue;
+      if (over == null || over == canvas) {
+        _paintPageEdge(canvas, page);
+      } else {
+        over.save();
+        clipOutCards(over, _liveCards(frame), viewport);
+        _paintPageEdge(over, page);
+        over.restore();
+      }
     }
   }
 
@@ -1169,7 +1188,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       for (final embed in embeds.where((embed) => livePages.contains(embed.id))) {
         over
           ..save()
-          ..clipRRect(embed.card(viewport))
+          ..clipRRect(embed.card)
           ..clipRect(rect, clipOp: ui.ClipOp.difference);
         _paintFaint(over, (over) => onInk(over, page, tiles, dark, isDesk: true));
         over.restore();
@@ -1200,53 +1219,14 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   List<EmbedFrame> _embedsPast(PageFrameOut page) => [
     if (page.hasOverflow)
       for (final embed in page.pinnedEmbeds)
-        if (!_isPatched(embed) && !_within(embed.card(viewport).outerRect, pageRect(page))) embed,
+        if (!_isPatched(embed) && !_within(embed.card.outerRect, pageRect(page))) embed,
   ];
 
   List<EmbedFrame> _raisedPast(PageFrameOut page) => [
     if (page.hasOverflow)
       for (final embed in page.pinnedEmbeds)
-        if (embed.inkFrom != null && !_within(embed.card(viewport).outerRect, pageRect(page))) embed,
+        if (embed.inkFrom != null && !_within(embed.card.outerRect, pageRect(page))) embed,
   ];
-
-  CustomPainter? barInk(EmbedFrame embed, ui.Rect bar) {
-    final frame = screenFrame;
-    if (frame == null || !bar.overlaps(ui.Offset.zero & viewport)) return null;
-    final page = frame.pages.where((page) => page.pinnedEmbeds.contains(embed)).firstOrNull;
-    final tiles = page?.tiles ?? frame.tiles;
-    final from = embed.barInkFrom ?? embed.inkFrom ?? 0;
-    final rect = page == null ? null : pageRect(page);
-    final live = _ink.liveOf(frame);
-    final wet = live != null && live.page == rect && _placedBox((live.tile.transform, live.ink)).overlaps(bar);
-    if (!wet && from >= tiles.length) return null;
-    final paper = page?.paper ?? frame.infinitePaper;
-    final dark = paper != null && isDarkPaper(paper.paperColor);
-    RaisedTileInk? inkOf(BigInt id) {
-      final ink = id == VelloTiles.liveId ? live?.ink : _ink[id];
-      return ink == null ? null : (token: ink, box: ink.box, inkFor: ink.inkFor);
-    }
-
-    List<core.VisibleTile>? crossing;
-    void include(core.VisibleTile tile) {
-      if (RaisedCards.tileTouchesBoxes(tile, bar, [bar], dark, overlap, inkOf)) (crossing ??= []).add(tile);
-    }
-    for (var i = from; i < tiles.length; i++) {
-      final tile = tiles[i];
-      final bounds = tile.bounds;
-      if (bounds.length == 4 && (bounds[2] < bar.left || bounds[0] > bar.right || bounds[3] < bar.top || bounds[1] > bar.bottom)) continue;
-      include(tile);
-    }
-    if (wet) include(live.tile);
-    final shown = crossing;
-    if (shown == null) return null;
-    return _BarInk(bar, (canvas) {
-      void draw(ui.Canvas canvas, bool faint) {
-        RaisedCards.paintLaterInk(canvas, shown, itemBounds: bar, cardBoxes: [bar], recordedArea: bar,
-            darkPaper: dark, overlap: overlap, inkOf: inkOf);
-      }
-      _keepToPage(canvas, frame, rect, draw, past: rect != null && !_within(bar, rect));
-    });
-  }
 
   RaisedTileInk? _raisedInkOf(BigInt id) {
     final retained = _shownInk.containsKey(id) ? _shownInk[id] : _ink[id];
@@ -1280,6 +1260,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     pixelRatio: pixelRatio,
     paintPaper: paintPaper,
     inkOf: _raisedInkOf,
+    theme: this.embeds.theme,
     paintCard: _paintCard,
     paintTexts: (canvas, frames) => _paintTexts(canvas, [for (final frame in frames) if (frame.id != texts.typed) frame]),
   );
@@ -1322,7 +1303,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       ..drawRect(rect.translate(0, 1.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.05));
     if (!roundEmbeds) return;
     for (final embed in page.pinnedEmbeds.where((embed) => !embed.text && !_isPatched(embed))) {
-      paintCardShadow(canvas, embed.card(viewport), viewport);
+      paintCardShadow(canvas, embed.card, viewport, embeds.theme);
     }
   }
 
@@ -1358,10 +1339,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       image.dispose();
     }
     _damagedImages.clear();
-    for (final image in _textImages.values) {
-      image.dispose();
-    }
-    _textImages.clear();
+    screenUpload.trimPageImages(keep: 0);
     texts.relieve();
     _raised.clear();
     screenUpload.invalidate();
@@ -1389,11 +1367,14 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     );
     if (turns) {
       final top = rotateHandle(box).center;
+      canvas.drawLine(box.topCenter, top, ui.Paint()
+        ..color = Colors.white
+        ..strokeWidth = 3.5);
       canvas.drawLine(
         box.topCenter,
         top,
         ui.Paint()
-          ..color = selectionColor
+          ..color = selectionInk
           ..strokeWidth = 1.5,
       );
       _handle(canvas, top, 16, Icons.rotate_right);
@@ -1407,9 +1388,31 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       _paintTexts(canvas, [if (frame.id != texts.typed) frame]);
       return;
     }
+    if (frame.sound case final sound?) {
+      if (_exporting) {
+        paintRecorderRest(canvas, (frame.name, sound.$2), frame.pictureRect);
+      } else if (roundEmbeds && shadows) {
+        paintCardShadow(canvas, frame.card, viewport, embeds.theme);
+      }
+      return;
+    }
+    if (frame.page) {
+      final rect = frame.pictureRect;
+      final card = frame.card;
+      if (roundEmbeds && shadows) paintCardShadow(canvas, card, viewport, embeds.theme);
+      canvas.save();
+      if (roundEmbeds) canvas.clipRRect(card);
+      if (frame.id == texts.typed) {
+        canvas.drawRect(rect, ui.Paint()..color = pagePaper);
+      } else {
+        _paintTypedPage(canvas, frame);
+      }
+      canvas.restore();
+      return;
+    }
     final rect = frame.pictureRect;
-    final card = frame.card(viewport);
-    if (roundEmbeds && shadows) paintCardShadow(canvas, card, viewport);
+    final card = frame.card;
+    if (roundEmbeds && shadows) paintCardShadow(canvas, card, viewport, embeds.theme);
     canvas.save();
     if (roundEmbeds) canvas.clipRRect(card);
     if (frame.fullLength) {
@@ -1417,7 +1420,8 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     } else if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
       _paintSceneDamaged(canvas, rect, frame.picture);
     } else {
-      embeds.paint(canvas, rect, frame.picture, damaged: frame.damaged, pixelRatio: pixelRatio);
+      embeds.paint(canvas, rect, frame.picture,
+          pageWidth: frame.kind.windowed ? frame.pageWidth : null, damaged: frame.damaged, pixelRatio: pixelRatio);
     }
     canvas.restore();
   }
@@ -1434,7 +1438,52 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     }
   }
 
+  void _paintTypedPage(ui.Canvas canvas, EmbedFrame frame) {
+    final far = frame.pictureRect.width < typedPageFarThreshold;
+    ui.Image? imageOf(int id, double side) => embeds.lookup(id, side, pixelRatio);
+    if (canvas is! VelloCanvas) {
+      return texts.paintPage(
+        canvas,
+        frame,
+        viewport,
+        ink: pageInk,
+        paper: pagePaper,
+        sheetColor: pageSheet,
+        lineColor: pageLine,
+        subtleInk: pageSubtleInk,
+        imageOf: imageOf,
+        farPreview: far,
+      );
+    }
+    if (!canvas.completeFrame) {
+      canvas.refused ??= 'page';
+      return;
+    }
+    final (width, height) = (canvas.width, canvas.height);
+    final key = 'page:${width}x$height:${viewport.width}x${viewport.height}:${frame.id} ${frame.name} ${frame.textStamp} ${frame.pageWidth} ${frame.rect} '
+        '${pageInk.toARGB32()} ${pagePaper.toARGB32()} ${pageSheet.toARGB32()} ${pageLine.toARGB32()} '
+        '${pageSubtleInk.toARGB32()} $far ${embeds.bytes}';
+    screenUpload.drawPageImage(key, canvas, viewport, (_) => texts.pagePicture(
+      frame,
+      viewport,
+      width,
+      height,
+      ink: pageInk,
+      paper: pagePaper,
+      sheetColor: pageSheet,
+      lineColor: pageLine,
+      subtleInk: pageSubtleInk,
+      imageOf: imageOf,
+      farPreview: far,
+    ));
+  }
+
   void _paintTexts(ui.Canvas canvas, List<EmbedFrame> frames) {
+    if (roundEmbeds) {
+      for (final frame in frames) {
+        if (texts.of(frame)?.background != null) paintCardShadow(canvas, frame.card, viewport, embeds.theme);
+      }
+    }
     if (canvas is! VelloCanvas) return texts.paint(canvas, frames, viewport, pixelRatio);
     if (!canvas.completeFrame) {
       canvas.refused ??= 'text';
@@ -1442,18 +1491,21 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     }
     if (frames.isEmpty) return;
     final (width, height) = (canvas.width, canvas.height);
-    final key = [width, height, for (final frame in frames) '${frame.id} ${frame.textStamp} ${frame.pageWidth} ${frame.rect}'].join(',');
-    final image = _textImages[key] = _textImages.remove(key) ?? texts.picture(frames, viewport, width, height);
-    canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()), ui.Offset.zero & viewport, ui.Paint());
+    final key = [
+      width, height, viewport.width, viewport.height, canvas.pixelRatio,
+      for (final frame in frames) '${frame.id} ${frame.textStamp} ${frame.pageWidth} ${frame.rect}',
+    ].join(',');
+    screenUpload.drawPageImage(key, canvas, viewport, (area) => texts.picture(frames, viewport, width, height, area: area),
+        bounds: () => texts.pictureBounds(frames));
   }
 
   void _paintSceneDamaged(VelloCanvas canvas, ui.Rect rect, int assetId) {
     if (rect.isEmpty) return;
-    canvas.drawRect(rect, ui.Paint()..color = BrandTokens.light.sheetPlain);
+    canvas.drawRect(rect, ui.Paint()..color = embeds.damagedSurface);
     final width = math.min(rect.width, 240.0);
     final height = math.min(rect.height, 240.0);
     final scale = math.min(pixelRatio, 2.0);
-    final key = (width, height, scale, assetId < 0);
+    final key = (width, height, scale, assetId < 0, embeds.damagedSurface, embeds.theme.ink);
     final image = _damagedImages.remove(key) ?? _rasterDamaged(assetId, width, height, scale);
     _damagedImages[key] = image;
     canvas.drawImageRect(
@@ -1490,7 +1542,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   void paintSelectionOutline(ui.Canvas canvas, Float32List outline) {
-    canvas.drawPath(_selectionOutline(outline), ui.Paint()..color = selectionColor.withValues(alpha: 0.05));
+    canvas.drawPath(_selectionOutline(outline), ui.Paint()..color = selectionInk.withValues(alpha: 0.05));
     _dashed(
       canvas,
       [for (var i = 0; i + 1 < outline.length; i += 2) ui.Offset(outline[i], outline[i + 1])],
@@ -1532,34 +1584,39 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       }
       walked += length;
     }
+    canvas.drawPath(dashes, ui.Paint()
+      ..color = Colors.white
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = 3.5);
     canvas.drawPath(
       dashes,
       ui.Paint()
-        ..color = selectionColor
+        ..color = selectionInk
         ..style = ui.PaintingStyle.stroke
         ..strokeWidth = 1.5,
     );
   }
 
-  static final _icons = <IconData, TextPainter>{};
+  final _icons = <IconData, TextPainter>{};
 
-  static void _handle(ui.Canvas canvas, ui.Offset at, double radius, IconData? icon) {
+  void _handle(ui.Canvas canvas, ui.Offset at, double radius, IconData? icon) {
     canvas.drawCircle(at, radius, ui.Paint()..color = Colors.white);
     canvas.drawCircle(
       at,
       radius,
       ui.Paint()
-        ..color = selectionColor
+        ..color = selectionInk
         ..style = ui.PaintingStyle.stroke
         ..strokeWidth = 2,
     );
     if (icon == null) return;
+    if (_icons[icon]?.text?.style?.color != selectionInk) _icons.remove(icon)?.dispose();
     final text = _icons.putIfAbsent(
       icon,
       () => TextPainter(
         text: TextSpan(
           text: String.fromCharCode(icon.codePoint),
-          style: TextStyle(fontFamily: icon.fontFamily, package: icon.fontPackage, fontSize: 18, color: selectionColor),
+          style: TextStyle(fontFamily: icon.fontFamily, package: icon.fontPackage, fontSize: 18, color: selectionInk),
         ),
         textDirection: TextDirection.ltr,
       )..layout(),
@@ -1587,6 +1644,9 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     composer?.dispose();
     _outlineImage?.image.dispose();
     _outlineImage = null;
+    for (final icon in _icons.values) {
+      icon.dispose();
+    }
     texts.dispose();
     screenUpload.dispose();
     if (_ownsEmbeds) embeds.dispose();
@@ -1638,26 +1698,6 @@ void paintGlow(ui.Canvas canvas, List<Glow> glow) {
     draw((paint) => together(paint) && paint.color == color, (_) => flat);
     canvas.restore();
   }
-}
-
-class _BarInk extends CustomPainter {
-  _BarInk(this.bar, this.draw);
-
-  final ui.Rect bar;
-  final void Function(ui.Canvas) draw;
-
-  @override
-  void paint(ui.Canvas canvas, ui.Size size) {
-    canvas
-      ..save()
-      ..clipRect(ui.Offset.zero & size, doAntiAlias: false)
-      ..translate(-bar.left, -bar.top);
-    draw(canvas);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_BarInk oldDelegate) => true;
 }
 
 class RecordingPainter extends CustomPainter {
@@ -1716,8 +1756,8 @@ class CanvasPainter extends CustomPainter {
           CustomPainterSemantics(
             rect: rect,
             properties: SemanticsProperties(
-              image: !embed.text,
-              label: embed.text ? textOf?.call(embed) : '${item.kind.title}, ${item.name}, pinned, $place',
+              image: !embed.text && !embed.page,
+              label: embed.text || embed.page ? textOf?.call(embed) : '${item.kind.title}, ${item.name}, pinned, $place',
               textDirection: direction,
               selected: embed.selected,
               onTap: () => onGoTo(item),
@@ -1780,8 +1820,13 @@ extension ScreenExport on FlutterPresenter {
     _alive();
     final outputPixels = (viewport.width * pixelRatio).ceil() * (viewport.height * pixelRatio).ceil();
     final maxPixels = math.max(1 << 21, outputPixels * 16);
-    final painted = _paintSyncScreen(canvas, frame, pixelRatio, true, committed: _tilesOf(frame), live: _ink.liveOf(frame),
-        keepUpload: false, selectionChrome: selectionChrome, maxPixels: maxPixels, maxRuns: 1 << 22);
-    if (!painted) throw StateError('Could not paint the exact screen export');
+    _exporting = true;
+    try {
+      final painted = _paintSyncScreen(canvas, frame, pixelRatio, true, committed: _tilesOf(frame), live: _ink.liveOf(frame),
+          keepUpload: false, selectionChrome: selectionChrome, maxPixels: maxPixels, maxRuns: 1 << 22);
+      if (!painted) throw StateError('Could not paint the exact screen export');
+    } finally {
+      _exporting = false;
+    }
   }
 }

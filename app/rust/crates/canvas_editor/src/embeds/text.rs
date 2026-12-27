@@ -130,6 +130,19 @@ impl Session {
 
     pub fn snapshot_to_save(&self) -> Arc<DocumentSnapshot> {
         let mut document = self.snapshot();
+        if let Some((id, text, images, [width, height])) = self.interaction.embeds.typed_page.clone() {
+            if let Some((scene, index)) = self.find_embed(id) {
+                let saved = Arc::make_mut(&mut document);
+                let embed = match scene {
+                    None => &mut saved.floating_embeds[index],
+                    Some(pid) => &mut saved.scenes_mut().find(|(page, _)| *page == pid).unwrap().1.embeds[index],
+                };
+                if let Some((content, place)) = Self::changed_page(embed, text, images, width, height) {
+                    embed.content = content;
+                    embed.place = place;
+                }
+            }
+        }
         let Some((id, text, [window, height])) = self.interaction.embeds.typed.clone() else { return document; };
         match id {
             None => if let Some((page_id, embed)) = self.new_text(text, window, height) {

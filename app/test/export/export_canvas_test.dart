@@ -10,12 +10,14 @@ import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/embeds/add_images.dart';
 import 'package:canvelis/embeds/embed_title.dart';
+import 'package:canvelis/embeds/embed_pill.dart';
 import 'package:canvelis/embeds/web_window.dart';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_toast.dart';
+import 'package:canvelis/screens/copy_area.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/export.dart' as geo;
@@ -24,8 +26,10 @@ import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/pills.dart';
 import '../support/pump.dart';
 
 const _size = Size(1180, 820);
@@ -169,6 +173,85 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('export-button')));
     await finish(tester, 'Exported $name');
   }
+
+  testWidgets('area overlay cancels empty bounds and copies one normalized rectangle on release', (tester) async {
+    final copied = <Rect>[];
+    var cancelled = 0;
+    Future<void> start() => tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Material(
+      child: CopyArea(key: UniqueKey(), cancel: () => cancelled++, copy: copied.add),
+    )));
+    await start();
+    await tester.tapAt(const Offset(120, 200));
+    expect(cancelled, 1);
+    expect(copied, isEmpty);
+    await start();
+    final drag = await tester.startGesture(const Offset(400, 350));
+    await drag.moveTo(const Offset(150, 170));
+    expect(copied, isEmpty);
+    await drag.up();
+    expect(copied, [const Rect.fromLTRB(150, 170, 400, 350)]);
+  });
+
+  testWidgets('Screenshot opens from the header and keyboard and cancels without drawing', (tester) async {
+    await open(tester);
+    await tester.tap(find.byTooltip('Screenshot'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Drag to screenshot'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    for (final modifier in [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft]) {
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final gesture = await tester.startGesture(const Offset(650, 500));
+      await gesture.moveTo(const Offset(250, 200));
+      await tester.pump();
+      expect(find.text('Drag to screenshot'), findsOneWidget);
+      if (modifier == LogicalKeyboardKey.metaLeft) {
+        await gesture.cancel();
+      } else {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await gesture.up();
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Drag to screenshot'), findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a reverse area drag over paper and desk matches the same pixels in a screen PNG', (tester) async {
+    await open(tester, pages: 2);
+    await path(tester, [const Offset(500, 300), const Offset(600, 320), const Offset(700, 300)]);
+    final snapshot = core.exportSnapshot(viewportW: _size.width, viewportH: _size.height);
+    final area = Rect.fromPoints(const Offset(932.25, 790), const Offset(245.5, 142));
+    final bytes = await tester.runAsync(() async {
+      final geometry = await core.exportGeometry(snapshot: snapshot, range: geo.ExportRange.screen, unit: geo.ExportUnit.px);
+      final full = await geometryPng(geometry, screenPngSize(_size), HighlighterOverlap.blend, null, true);
+      File('${root.path}/full.png').writeAsBytesSync(full);
+      return areaPng(snapshot, area, HighlighterOverlap.blend, (_, _, _, _, _) => const Stream.empty(), {});
+    });
+    File('${root.path}/crop.png').writeAsBytesSync(bytes!);
+    final full = await decode(tester, '${root.path}/full.png');
+    final crop = await decode(tester, '${root.path}/crop.png');
+    expect((crop.$1, crop.$2), (1374, 1296));
+    for (var y = 0; y < crop.$2; y += 7) {
+      for (var x = 0; x < crop.$1; x += 7) {
+        expect(pixelAt(crop, x, y), pixelAt(full, x + 491, y + 284), reason: '($x, $y)');
+      }
+    }
+    await expectLater(areaPng(snapshot, const Rect.fromLTWH(0, 0, 20000, 20000),
+        HighlighterOverlap.blend, (_, _, _, _, _) => const Stream.empty(), {}), throwsA(isA<AreaTooLarge>()));
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   _embedExportComparison();
 
@@ -317,9 +400,10 @@ void main() {
     final ticket = core.beginAddImages(at: (1000, 400));
     final intake = await tester.runAsync(() => core.intakeBytes(bytes: png, budgetLeft: core.addBudget(ticket: ticket)));
     expect(core.addImages(ticket: ticket, items: [intake!.item!]).added, hasLength(1));
-    await pumpUntil(tester, () => find.byType(EmbedTitle).evaluate().length == 2, waitingFor: 'both titles');
+    await pumpUntil(tester, () => find.byType(EmbedPill).evaluate().length == 2, waitingFor: 'both pills');
+    await openPill(tester, id);
     expect(find.byType(WebBar), findsOneWidget);
-    expect(find.byType(EmbedTitle), findsNWidgets(2));
+    expect(find.byType(EmbedTitle), findsOneWidget);
     await openSheet(tester);
     await exportTo(tester, 'Notes.png');
     final image = await decode(tester, '${root.path}/Notes.png');

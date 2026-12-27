@@ -35,7 +35,6 @@ class CanvasSelection {
 
   EmbedFrame? get onePicture => _onePicture;
 
-  int? get embedAlone => _onePicture?.id;
 
   void follow(FrameOut frame) {
     _shown = (_host.feed.visibleFrame ?? frame).selection;
@@ -58,6 +57,7 @@ class CanvasSelection {
 
   List<Widget> chrome(Size window, Widget Function(List<Rect> areas) handles) {
     final (shown, box) = (_shown, _boxOf(_shown));
+    if (_onePicture != null) return const [];
     if (shown == null || (box == null && shown.outline.length < 4) || box?.isFinite == false) return const [];
     return [
       Positioned.fill(child: IgnorePointer(child: CustomPaint(
@@ -137,7 +137,7 @@ class CanvasSelection {
 
   bool onHandle(Offset at) {
     final box = _box;
-    if (box == null || _host.controller.handSelected) return false;
+    if (_onePicture != null || box == null || _host.controller.handSelected) return false;
     return [moveHandle(box), if (!_hasEmbed) rotateHandle(box)].any((handle) => handle.contains(at));
   }
 
@@ -192,26 +192,23 @@ class CanvasSelection {
   void resize(double step) => _changed(_host.controller.resizeSelection(step));
 
   List<Widget> handles(Size window) => [
-    if (_box case final box? when !_dragging) ...selectionHandleLabels(box, window: window, image: _hasEmbed, selected: count),
+    if (_box case final box? when !_dragging && _onePicture == null) ...selectionHandleLabels(box, window: window, image: _hasEmbed, selected: count),
   ];
 
   static double _near(double side) => side.clamp(-1e9, 1e9);
 
   Widget? actionBar(
     CanvasChromeLayout layout, {
-    required void Function(int id) onFloat,
     required void Function(int? id, Rect anchor) onLayer,
-    required ValueChanged<int> onRename,
   }) {
     final box = _box;
     if (box == null || _dragging) return null;
     final picture = _onePicture;
-    final title = picture?.bar(layout.viewport);
+    if (picture != null) return null;
     final near = Rect.fromLTRB(_near(box.left), _near(box.top), _near(box.right), _near(box.bottom));
-    final around = EmbedCorner.values.fold(title?.expandToInclude(near) ?? near,
+    final around = EmbedCorner.values.fold(near,
         (around, corner) => around.expandToInclude(EmbedCornerMark.areaOf(corner, near)));
-    final floats = picture != null;
-    final bar = layout.selectionBar(around, image: _hasEmbed, oneImage: picture != null, floats: floats);
+    final bar = layout.selectionBar(around, image: _hasEmbed, oneImage: false, floats: false);
     final actions = SelectionActionBar(
       compact: layout.compact,
       count: count,
@@ -221,20 +218,17 @@ class CanvasSelection {
       onCopy: copy,
       onDelete: delete,
       hasEmbed: _hasEmbed,
-      embedKind: picture?.kind,
-      onFloat: !floats ? null : () => onFloat(picture.id),
       onLayer: (anchor) {
         final button = layout.compact ? _host.rectInStack(anchor) : null;
-        onLayer(picture?.id, button ?? SelectionActionBar.layerButton(floats: floats).shift(bar.at));
+        onLayer(null, button ?? SelectionActionBar.layerButton(floats: false).shift(bar.at));
       },
-      onRename: picture == null ? null : () => onRename(picture.id),
     );
     return Positioned(
       left: bar.at.dx,
       top: bar.at.dy,
-      width: layout.compact ? layout.actionWidth(floats) : null,
+      width: layout.compact ? layout.actionWidth(false) : null,
       child: !layout.compact ? actions : FittedBox(child: SizedBox(
-        width: layout.actionWidth(floats) / layout.actionScale,
+        width: layout.actionWidth(false) / layout.actionScale,
         height: 56,
         child: actions,
       )),

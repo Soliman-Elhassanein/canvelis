@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 import 'package:pdfium_flutter/pdfium_flutter.dart' as pdf;
 
 import '../../storage_access.dart' show storageAccessChannel;
+import '../app/pdf_appendix.dart';
 import '../app/pdf_layout.dart';
 import '../app/pdf_marks.dart';
 import '../app/pdf_pages.dart';
@@ -22,12 +23,13 @@ typedef PdfRasterArea = ({int page, int pageWidth, int pageHeight, int left, int
 const _keptPages = 4;
 
 class _OpenDocument {
-  _OpenDocument(this.file, this.document, this.password, this.stamp);
+  _OpenDocument(this.file, this.document, this.password, this.stamp) : length = stamp.length;
 
   final String file;
-  final pdf.FPDF_DOCUMENT document;
+  pdf.FPDF_DOCUMENT document;
   final String? password;
   PdfStamp stamp;
+  int length;
   final _pages = <int, pdf.FPDF_PAGE>{};
   final _folded = <int, String>{};
 
@@ -38,10 +40,54 @@ class _OpenDocument {
     return page;
   }
 
+  var pending = <PdfChange>[];
+  void Function()? _release;
+
+  void refresh() {
+    if (pdfStamp(file) != stamp) throw const PdfSaveFailed(PdfSaveProblem.changedElsewhere);
+    final (tail, _) = pdfRevision(file, pending, stamp.length, password);
+    final source = File(file).openSync();
+    final length = stamp.length;
+
+    int read(Pointer<Void> _, int start, Pointer<UnsignedChar> buffer, int count) {
+      final target = buffer.cast<Uint8>().asTypedList(count);
+      final original = (length - start).clamp(0, count);
+      if (original > 0) {
+        source.setPositionSync(start);
+        if (source.readIntoSync(target, 0, original) != original) return 0;
+      }
+      if (original < count) target.setRange(original, count, tail, start + original - length);
+      return 1;
+    }
+
+    final callback = NativeCallable<Int Function(Pointer<Void>, UnsignedLong, Pointer<UnsignedChar>, UnsignedLong)>
+        .isolateLocal(read, exceptionalReturn: 0);
+    final access = calloc<pdf.FPDF_FILEACCESS>();
+    access.ref
+      ..m_FileLen = length + tail.length
+      ..m_GetBlock = callback.nativeFunction;
+    void release() {
+      callback.close();
+      calloc.free(access);
+      source.closeSync();
+    }
+    final next = using((arena) => pdfium.FPDF_LoadCustomDocument(access,
+        password == null ? nullptr : password!.toNativeUtf8(allocator: arena).cast()));
+    if (next == nullptr) {
+      release();
+      throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
+    }
+    close();
+    this.length = length + tail.length;
+    document = next;
+    _release = release;
+  }
+
   void close() {
     _pages.values.forEach(pdfium.FPDF_ClosePage);
     _pages.clear();
     pdfium.FPDF_CloseDocument(document);
+    _release?.call();
   }
 }
 
@@ -158,11 +204,19 @@ Uri? _address(pdf.FPDF_DOCUMENT document, pdf.FPDF_ACTION action) => using((aren
 Future<List<List<PdfMark>>> readPdfMarks(String path, List<int> pages, {bool patient = false, bool Function()? wanted}) =>
     PdfWorker.shared.run(() {
       final open = _documentAt(path);
-      return [for (final page in pages) pdfMarksOn(open.page(page), () => _textOf(open.page(page)))];
+      return [
+        for (final page in pages)
+          pdfMarksOn(open.page(page), () => _textOf(open.page(page)), () {
+            final length = open.length;
+            return PdfReferences(pdfSnapshot(open.document, length), length);
+          }, page),
+      ];
     }, patient: patient, wanted: wanted);
 
 Future<void> changePdf(String path, List<PdfChange> changes) => PdfWorker.shared.run(() {
   final open = _documentAt(path);
+  open.pending = netChanges([...open.pending, ...changes]);
+  if (changes.any((change) => change.mark.origin != null)) return open.refresh();
   for (final change in changes) {
     applyPdfChange(open.page(change.page), change);
   }
@@ -171,6 +225,7 @@ Future<void> changePdf(String path, List<PdfChange> changes) => PdfWorker.shared
 Future<void> savePdf(String path, List<PdfChange> changes) => PdfWorker.shared.run(() {
   final open = _documentAt(path);
   open.stamp = savePdfMarks(open.file, changes, expected: open.stamp, password: open.password);
+  open.pending.removeRange(0, math.min(open.pending.length, changes.length));
 });
 
 PdfBook _bookOf(pdf.FPDF_DOCUMENT document) => (
@@ -231,18 +286,18 @@ List<PdfMatch> _search(_OpenDocument open, String typed, List<int> pages) {
   return matches;
 }
 
-PdfPageText _textOf(pdf.FPDF_PAGE page) => using((arena) {
+PdfPageText _textOf(pdf.FPDF_PAGE page, {bool geometry = true}) => using((arena) {
   final text = pdfium.FPDFText_LoadPage(page);
   if (text == nullptr) return PdfPageText(Uint32List(0), Float32List(0));
   try {
     final frame = PdfFrame.of(page);
     final count = math.max(0, pdfium.FPDFText_CountChars(text));
     final chars = Uint32List(count);
-    final boxes = Float32List(count * 4);
+    final boxes = Float32List(geometry ? count * 4 : 0);
     final box = arena<pdf.FS_RECTF>();
     for (var i = 0; i < count; i++) {
       chars[i] = pdfium.FPDFText_GetUnicode(text, i);
-      if (pdfium.FPDFText_GetLooseCharBox(text, i, box) == 0) continue;
+      if (!geometry || pdfium.FPDFText_GetLooseCharBox(text, i, box) == 0) continue;
       final part = frame.partOf(box.ref.left, box.ref.top, box.ref.right, box.ref.bottom);
       boxes[i * 4] = part.left;
       boxes[i * 4 + 1] = part.top;
@@ -300,4 +355,45 @@ String _titleOf(pdf.FPDF_BOOKMARK bookmark) => using((arena) {
       has[1] != 0 &&
       pdfium.FPDF_GetPageSizeByIndexF(document, page, size) != 0;
   return (page, known && at[1] < size.ref.height * 2 / 3);
+}
+
+final _libraryBooks = <int, pdf.FPDF_DOCUMENT>{};
+int _nextBook = 0;
+
+Future<(int, int)> _startBook(String path) => PdfWorker.shared.run(() {
+  final doc = openDocument(path, null);
+  final id = _nextBook++;
+  _libraryBooks[id] = doc;
+  return (id, pdfium.FPDF_GetPageCount(doc));
+}, patient: true);
+
+Future<String> _readPage(int id, int page) => PdfWorker.shared.run(() {
+  final handle = loadPdfPage(_libraryBooks[id]!, page);
+  try {
+    final text = _textOf(handle, geometry: false);
+    return text.textOf((first: 0, count: text.length)).replaceAll(RegExp(r'\s+'), ' ');
+  } finally {
+    pdfium.FPDF_ClosePage(handle);
+  }
+}, patient: true);
+
+Future<void> _endBook(int id) => PdfWorker.shared.run(() => pdfium.FPDF_CloseDocument(_libraryBooks.remove(id)!));
+
+Stream<String> libraryPdfPages(String path) async* {
+  const batchSize = 16;
+  var page = 0;
+  int? total;
+  while (total == null || page < total) {
+    final (id, count) = await _startBook(path);
+    try {
+      total ??= count;
+      if (count != total) throw FileSystemException('File changed', path);
+      final end = math.min(page + batchSize, count);
+      while (page < end) {
+        yield await _readPage(id, page++);
+      }
+    } finally {
+      await _endBook(id);
+    }
+  }
 }

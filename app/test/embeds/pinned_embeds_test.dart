@@ -8,6 +8,7 @@ import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/frame_owner.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/embed_title.dart';
+import 'package:canvelis/embeds/embed_pill.dart';
 import 'package:canvelis/embeds/live_pages.dart';
 import 'package:canvelis/embeds/page_presses.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart' show PdfPress;
@@ -29,6 +30,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/frames.dart';
+import '../support/pills.dart';
 import '../support/pump.dart';
 
 const _view = Size(800, 600);
@@ -38,6 +40,7 @@ class _Page extends WebPage {
 
   final asked = <String>[];
   bool listening = false;
+  void disconnect() => super.fail(WebTrouble.unreachable);
 
   void load(String address, {bool back = false}) {
     started();
@@ -88,7 +91,7 @@ class _CanvasState extends State<_Canvas> {
   int? cornersOn;
   late final presses = PagePresses(
     pageAt: (at) {
-      final top = _frame().pinned.where((embed) => embed.card(_view).contains(at)).lastOrNull;
+      final top = _frame().pinned.where((embed) => embed.card.contains(at)).lastOrNull;
       return top != null && top.pictureRect.contains(at) ? top : null;
     },
     accepts: (_) => true,
@@ -109,7 +112,13 @@ class _CanvasState extends State<_Canvas> {
       Positioned.fill(child: LivePages(embeds: frame.pinned, inUse: widget.inUse, presses: presses, presenter: null,
           viewport: _view, pixelRatio: 1)),
       Positioned.fill(child: PinnedEmbeds(
-        embeds: frame.pinned, inUse: widget.inUse, presses: presses, cornersOn: cornersOn, viewport: _view, pixelRatio: 1,
+        embeds: frame.pinned, inUse: widget.inUse, presses: presses, openPill: cornersOn, viewport: _view,
+        togglePill: (embed) => setState(() => cornersOn = cornersOn == embed.id ? null : embed.id),
+        pill: (embed, drag, tools, top) => EmbedPill(
+          id: embed.id, title: _title(embed.id, embed.name), rect: embed.pictureRect, area: Offset.zero & _view,
+          open: cornersOn == embed.id, toggle: () => setState(() => cornersOn = cornersOn == embed.id ? null : embed.id),
+          drag: drag, pin: (pinned: true, press: () {}), actions: (_) => [], pen: (_) {}, tools: tools, kind: embed.kind,
+        ),
         accepts: (_) => true, controls: (child) => child,
         onCorner: (_, _) => false,
         onResize: (embed, rect, {required width, required commit}) {
@@ -117,7 +126,6 @@ class _CanvasState extends State<_Canvas> {
           setState(() {});
         },
         titleOf: _title,
-        onHold: (_, _) {},
         onSignal: (event) => wheel = event.localPosition,
         onTouchpad: touchpad.add,
       )),
@@ -219,6 +227,15 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('area copy refuses a stale website only when its picture is in the crop', (tester) async {
+    await show(tester);
+    final id = await pinned(tester, 'a.example');
+    final card = _card(id);
+    started.single.disconnect();
+    expect(await windows.areaPictures([card], const Rect.fromLTWH(0, 0, 5, 5)), isEmpty);
+    await expectLater(windows.areaPictures([card], card.pictureRect), throwsStateError);
+  });
+
   testWidgets('pinning and floating again keeps the same page running, also through undo and redo', (tester) async {
     await show(tester);
     final id = await pinned(tester, 'a.example');
@@ -283,9 +300,13 @@ void main() {
   testWidgets('Back at rest first wakes the page, and buttons that cannot work are off', (tester) async {
     await show(tester);
     final id = await pinned(tester, 'a.example');
+    await openPill(tester, id);
     IconButton button(IconData icon) => tester.widget(find.ancestor(of: find.byIcon(icon), matching: find.byType(IconButton)));
     expect(button(Icons.arrow_back).onPressed, isNull);
+    await openSettings(tester, id);
     expect(button(Icons.arrow_forward).onPressed, isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settlePill(tester);
     started.single.load('https://a.example/next', back: true);
     windows.tab(id).rest();
     await redraw(tester);
@@ -339,22 +360,16 @@ void main() {
   testWidgets('the bar hides only when the picture is too small', (tester) async {
     await show(tester);
     final id = await pinned(tester, 'a.example');
-    Rect? barAt(double zoom) {
+    for (final zoom in [1.0, .5, .1, 4.0, 8.0]) {
       core.zoomAt(x: 400, y: 300, factor: zoom / _card(id).pageZoom);
-      return _card(id).bar(_view);
+      await redraw(tester);
+      await settlePill(tester);
+      if (zoom == .1) {
+        expect(faceOf(id), findsNothing);
+      } else {
+        expect(tester.getSize(faceOf(id)).height, 5);
+      }
     }
-    expect(barAt(1)!.height, closeTo(49, 1e-3));
-    expect(barAt(1)!.bottom, closeTo(_card(id).pictureRect.top, 1e-3));
-    expect(barAt(.5)!.height, closeTo((300 - 49) / 8, 1e-3));
-    expect(barAt(.1), isNull);
-    expect(barAt(4)!.height, closeTo(49, 1e-3));
-    expect(barAt(8)!.height, 49);
-    barAt(1);
-    await redraw(tester);
-    expect(find.byType(WebBar), findsOneWidget);
-    barAt(.1);
-    await redraw(tester);
-    expect(find.byType(WebBar), findsNothing);
   });
 
   testWidgets('a bar takes presses only where nothing lies over it, and hands the wheel to the canvas', (tester) async {
@@ -367,8 +382,8 @@ void main() {
     await tester.tapAt(const Offset(460, 135));
     await tester.pump();
     expect(windows.used, high, reason: 'the bar of the lower card is covered');
-    await tester.sendEventToBinding(const PointerScrollEvent(position: Offset(230, 120), scrollDelta: Offset(0, 20)));
-    expect(canvas.wheel, const Offset(230, 120));
+    await tester.sendEventToBinding(const PointerScrollEvent(position: Offset(280, 120), scrollDelta: Offset(0, 20)));
+    expect(canvas.wheel, const Offset(280, 120));
     await tester.pump(const Duration(seconds: 4));
   });
 
@@ -383,12 +398,12 @@ void main() {
       await tester.sendEventToBinding(pad.panZoomEnd());
       await tester.pump();
     }
-    await swipe(const Offset(230, 120));
+    await swipe(const Offset(280, 120));
     expect(canvas.touchpad.map((event) => event.runtimeType.toString()), hasLength(3));
-    expect(canvas.touchpad.first.localPosition, const Offset(230, 120));
+    expect(canvas.touchpad.first.localPosition, const Offset(280, 120));
     canvas.touchpad.clear();
     await pressPage(tester, id);
-    for (final at in const [Offset(230, 120), Offset(300, 300)]) {
+    for (final at in const [Offset(280, 120), Offset(300, 300)]) {
       await swipe(at);
       await tester.sendEventToBinding(PointerScrollEvent(position: at, scrollDelta: const Offset(0, 20)));
     }
@@ -401,6 +416,7 @@ void main() {
     final id = await pinned(tester, 'a.example', at: const [250, 50, 400, 300]);
     final before = _card(id);
     await pressPage(tester, id);
+    await openPill(tester, id);
     await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(60, 80), kind: PointerDeviceKind.mouse);
     await tester.pump();
     expect(_card(id).pageWidth, closeTo(460, .01));
@@ -430,6 +446,7 @@ void main() {
     await show(tester, uiScale: 0.75);
     final id = await pinned(tester, 'a.example', at: const [250, 50, 400, 300]);
     await pressPage(tester, id);
+    await openPill(tester, id);
     for (final corner in const ['resize', 'scale']) {
       final picture = _card(id).pictureRect;
       final by = corner == 'resize' ? const Offset(60, 45) : Offset(-40, 40 * picture.height / picture.width);
@@ -445,6 +462,7 @@ void main() {
     await show(tester);
     final id = await pinned(tester, 'a.example', at: const [200, 50, 400, 300]);
     await pressPage(tester, id);
+    await openPill(tester, id);
     final corner = await tester.startGesture(tester.getCenter(find.byKey(ValueKey('pinned-resize-$id'))));
     await corner.moveBy(const Offset(40, 0));
     await tester.pump();
@@ -472,6 +490,7 @@ void main() {
     await redraw(tester);
     await pressPage(tester, web);
     expect(inUse.id, web);
+    await openPill(tester, pdf);
     await tester.tap(find.text('Use'));
     await redraw(tester);
     expect(inUse.id, pdf);
@@ -522,8 +541,12 @@ void main() {
       time += const Duration(seconds: 1);
       await press(const Offset(600, 300));
       await press(const Offset(450, 200));
+      await openPill(tester, id);
       expect(find.text('Done'), findsNothing, reason: 'two presses apart are not a double press');
+      await tester.tap(gripOf(id));
+      await settlePill(tester);
       await twice();
+      await openPill(tester, id);
       expect(find.text('Done'), findsOneWidget, reason: tool);
       await tester.tap(find.text('Done'));
       await tester.pump();

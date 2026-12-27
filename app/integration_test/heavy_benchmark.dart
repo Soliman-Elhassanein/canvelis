@@ -525,7 +525,7 @@ class _HeavyCanvas {
 
   ui.Offset _freePoint(ui.Offset wanted) {
     bool free(ui.Offset at) => !_frame.pinned.any((embed) =>
-        (embed.kind == core.EmbedKind.web || embed.pdf) && embed.card(_viewport).outerRect.inflate(8).contains(at));
+        (embed.kind == core.EmbedKind.web || embed.pdf) && embed.card.outerRect.inflate(8).contains(at));
     return [
       wanted,
       for (var x = 0.15; x < 0.9; x += 0.1)

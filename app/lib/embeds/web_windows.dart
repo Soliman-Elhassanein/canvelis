@@ -300,6 +300,20 @@ class WebWindows implements PictureFile {
     unawaited(_renewing.remove(id));
   }
 
+  Future<Map<int, Uint8List>> areaPictures(Iterable<EmbedFrame> embeds, Rect area) async {
+    final pictures = <int, Uint8List>{};
+    for (final embed in embeds) {
+      if (embed.kind != EmbedKind.web || !embed.pictureRect.overlaps(area)) continue;
+      final tab = _windows[embed.id];
+      if (tab == null || !tab.live) continue;
+      final size = tab.shownSize;
+      final picture = tab.settled && tab.page?.loading == false ? await _pictureOf(tab, _pictureWait) : null;
+      if (picture == null || !tab.live || size != tab.shownSize) throw StateError('Website unavailable');
+      pictures[embed.assetId] = picture;
+    }
+    return pictures;
+  }
+
   Future<void> renewPictures() {
     _saveMoves();
     return Future.wait([

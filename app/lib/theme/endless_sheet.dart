@@ -1,12 +1,14 @@
 import 'dart:math' as math;
 
+import 'package:flutter/material.dart' show Colors;
 import 'package:flutter/widgets.dart';
 
 import 'brand.dart';
 
 class EndlessSheetPainter extends CustomPainter {
-  const EndlessSheetPainter({this.small = false, this.loop = 0, this.rounded = true, this.monochrome = false});
+  const EndlessSheetPainter({this.colors, this.small = false, this.loop = 0, this.rounded = true, this.monochrome = false});
 
+  final BrandTokens? colors;
   final bool small;
 
   final double loop;
@@ -15,7 +17,7 @@ class EndlessSheetPainter extends CustomPainter {
 
   final bool monochrome;
 
-  static final _monochromeInk = BrandTokens.light.onPenTip;
+  static const _monochromeInk = Colors.white;
 
   static const _step = 0.70;
   static const _turnDegrees = 14.0;
@@ -63,7 +65,7 @@ class EndlessSheetPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const t = BrandTokens.light;
+    final t = colors ?? BrandTokens.light;
     final unit = size.shortestSide / 100;
     canvas.save();
     canvas.translate((size.width - 100 * unit) / 2, (size.height - 100 * unit) / 2);
@@ -82,10 +84,10 @@ class EndlessSheetPainter extends CustomPainter {
       canvas.rotate(-_turnDegrees * loop * math.pi / 180);
     }
     final line = Paint()
-      ..color = monochrome ? _monochromeInk : t.surface
       ..style = PaintingStyle.stroke
       ..isAntiAlias = true;
-    for (final s in sheets(small: small)) {
+    for (final (index, s) in sheets(small: small).indexed) {
+      line.color = monochrome ? _monochromeInk : colors != null && index.isOdd ? t.desk : t.surface;
       canvas.save();
       canvas.rotate(s.turn * math.pi / 180);
       line.strokeWidth = s.stroke;
@@ -104,10 +106,10 @@ class EndlessSheetPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(EndlessSheetPainter old) =>
-      old.small != small || old.loop != loop || old.rounded != rounded || old.monochrome != monochrome;
+      old.colors != colors || old.small != small || old.loop != loop || old.rounded != rounded || old.monochrome != monochrome;
 
   static String toSvg({bool small = false, bool animate = false, bool rounded = true}) {
-    const t = BrandTokens.light;
+    final t = BrandTokens.light;
     String hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
     String n(double v) {
       final s = v.toStringAsFixed(4);
@@ -157,6 +159,7 @@ class EndlessSheet extends StatefulWidget {
   final double size;
   final bool animate;
 
+  static const header = EndlessSheet(size: 34);
   static const loopDuration = Duration(milliseconds: 2400);
 
   @override
@@ -196,7 +199,7 @@ class _EndlessSheetState extends State<EndlessSheet> with SingleTickerProviderSt
         child: AnimatedBuilder(
           animation: _loop,
           builder: (context, _) => CustomPaint(
-            painter: EndlessSheetPainter(small: small, loop: Curves.easeInOut.transform(_loop.value)),
+            painter: EndlessSheetPainter(colors: BrandTokens.of(context), small: small, loop: Curves.easeInOut.transform(_loop.value)),
           ),
         ),
       ),

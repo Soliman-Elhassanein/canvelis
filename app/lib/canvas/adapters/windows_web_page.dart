@@ -87,7 +87,7 @@ class WindowsWebPage extends WebPage {
     requested(address);
     if (_ready) {
       unawaited(controller.loadUrl(address));
-    } else if (trouble != null && !disposed) {
+    } else if (trouble == WebTrouble.cannotStart && !disposed) {
       started();
       unawaited(_prepare());
     }
@@ -103,7 +103,9 @@ class WindowsWebPage extends WebPage {
   void reload() => _ready && trouble == null ? unawaited(controller.reload()) : go(address);
 
   @override
-  void stop() => unawaited(controller.stop());
+  void stop() {
+    if (_ready) unawaited(controller.stop());
+  }
 
   @override
   void show(bool visible) {}

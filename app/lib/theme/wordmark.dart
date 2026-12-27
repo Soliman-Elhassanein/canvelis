@@ -54,7 +54,7 @@ class Wordmark extends StatelessWidget {
             child: Container(
               width: dotSize,
               height: dotSize,
-              decoration: BoxDecoration(color: t.penTip, shape: BoxShape.circle),
+              decoration: BoxDecoration(color: color == null ? t.penTip : BrandTokens.light.penTip, shape: BoxShape.circle),
             ),
           ),
         ]),

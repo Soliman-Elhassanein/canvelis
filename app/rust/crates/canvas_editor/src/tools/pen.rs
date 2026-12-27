@@ -3,7 +3,7 @@ use canvas_model::document::Space;
 use canvas_model::figure::{ShapeKind, Spot};
 use canvas_model::interaction::LiveStroke;
 use canvas_model::paper::page_camera_for;
-use canvas_model::scene::{Change, StrokeEdit, TileStroke};
+use canvas_model::scene::{Change, InkTime, StrokeEdit, TileStroke};
 use canvas_model::stroke::{BrushKind, Stroke, StrokeStyle};
 
 use crate::session::Session;
@@ -13,6 +13,7 @@ const LEAST_DRAG_PX: f64 = 4.0;
 
 #[derive(Default)]
 pub struct PenState {
+    recording: Option<(std::sync::Arc<crate::Recording>, u64)>,
     stroke: Option<(u64, Stroke)>,
     page_id: u64,
     shape: Option<(ShapeKind, Spot)>,
@@ -57,7 +58,8 @@ impl Session {
         }
         let shape = (self.tools.tool == Tool::Shape).then_some((self.tools.shape, [0.0; 2]));
         if shape.is_none() { stroke.push(0.0, 0.0, pressure, t_us); }
-        self.interaction.pen = PenState { stroke: Some((id, stroke)), page_id, shape, rough: None };
+        let recording = self.recording.as_ref().filter(|r| r.running()).map(|r| (r.clone(), r.samples()));
+        self.interaction.pen = PenState { recording, stroke: Some((id, stroke)), page_id, shape, rough: None };
     }
 
     pub(crate) fn draw_to(&mut self, [x, y]: [f64; 2], pressure: Option<f32>, t_us: u64) {
@@ -93,13 +95,17 @@ impl Session {
     }
 
     pub(crate) fn finish_draw(&mut self) -> Option<Vec<(u64, Change)>> {
-        let PenState { stroke, page_id, rough, .. } = std::mem::take(&mut self.interaction.pen);
+        let PenState { stroke, page_id, rough, recording, .. } = std::mem::take(&mut self.interaction.pen);
         let (_, stroke) = stroke?;
+        let time = recording.map(|(r, start)| {
+            let end = r.samples();
+            InkTime { key: r.key, start: start.min(end), end }
+        });
         let Some(rough) = rough else {
-            let change = self.scene_by_id_mut(page_id).and_then(|scene| scene.add(stroke));
+            let change = self.scene_by_id_mut(page_id).and_then(|scene| scene.add_timed(stroke, time));
             return Some(change.map(|change| (page_id, change)).into_iter().collect());
         };
-        let drawn = self.scene_by_id_mut(page_id)?.add(rough)?;
+        let drawn = self.scene_by_id_mut(page_id)?.add_timed(rough, time)?;
         let place = drawn.tile_index();
         self.record_strokes(vec![(page_id, drawn)]);
         let (camera, viewport) = (self.page_camera_for_id(page_id)?, self.view.viewport);

@@ -1,0 +1,118 @@
+use super::*;
+use std::fs;
+
+#[test]
+fn seek_and_recover_complete_pages() {
+    let path = std::env::temp_dir().join(format!("take-{}.opus", std::process::id()));
+    let pcm: Vec<i16> = (0..144_777).map(|i| if i % 100 < 50 { 2000 } else { -2000 }).collect();
+    let mut writer = Writer::create(&path).unwrap();
+    for chunk in pcm.chunks(733) { writer.push(chunk).unwrap(); }
+    assert_eq!(writer.samples(), pcm.len() as u64);
+    writer.finish().unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let mut reader = Reader::open(&path).unwrap();
+    assert_eq!(reader.len_samples(), pcm.len() as u64);
+    reader.seek(101_123).unwrap();
+    let mut out = [0; 960];
+    assert_eq!(reader.read(&mut out).unwrap(), 960);
+    assert!(out.iter().any(|x| x.abs() > 100));
+    assert_eq!(reader.samples(), 102_083);
+    reader.seek(144_770).unwrap();
+    assert_eq!(reader.read(&mut out).unwrap(), 7);
+    assert_eq!(reader.read(&mut out).unwrap(), 0);
+    drop(reader);
+    let starts: Vec<_> = bytes.windows(4).enumerate().filter_map(|(i,b)| (b == b"OggS").then_some(i)).collect();
+    assert_eq!(starts.len(), 6);
+    for cut in (0..bytes.len()).step_by(53).chain(starts.iter().copied()) {
+        fs::write(&path, &bytes[..cut]).unwrap();
+        let mut recovered = Reader::open(&path).unwrap();
+        let pages = starts[3..].iter().filter(|&&i| i <= cut).count();
+        let expected = (pages * 48000).saturating_sub(312) as u64;
+        assert_eq!(recovered.len_samples(), expected, "cut {cut}");
+        if expected > 0 {
+            recovered.seek(expected - 1).unwrap();
+            assert_eq!(recovered.read(&mut out).unwrap(), 1);
+        }
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn full_disk_stops_writer() {
+    let file = fs::File::options().write(true).open("/dev/full").unwrap();
+    let mut writer = Writer::from_file(file).unwrap();
+    let _ = writer.push(&[0; 960]);
+    assert_eq!(writer.finish().unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+}
+
+#[test]
+fn clocks_resume_and_seek_with_silent_devices() {
+    let _guard = DEVICE_TEST.lock().unwrap();
+    let path = std::env::temp_dir().join(format!("clock-{}.opus", std::process::id()));
+    let mut writer = Writer::create(&path).unwrap();
+    let mut mic = Microphone::default();
+    let Record::Ask(id) = mic.press().unwrap() else { panic!() };
+    mic.answer(id, true).unwrap();
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(80));
+    wait();
+    writer.capture(&mut mic).unwrap();
+    mic.stop();
+    writer.capture(&mut mic).unwrap();
+    let first = writer.samples();
+    assert!(first > 0);
+    mic.press().unwrap();
+    wait();
+    mic.stop();
+    writer.capture(&mut mic).unwrap();
+    assert!(writer.samples() > first);
+    writer.push(&[400; 48000]).unwrap();
+    writer.finish().unwrap();
+    let mut player = Reader::open(&path).unwrap();
+    player.play().unwrap();
+    wait();
+    player.pause();
+    let paused = player.samples();
+    assert!(paused > 0);
+    wait();
+    assert_eq!(player.samples(), paused);
+    player.play().unwrap();
+    wait();
+    assert!(player.samples() > paused);
+    player.seek(24000).unwrap();
+    wait();
+    player.pause();
+    assert!(player.samples() > 24000);
+    player.seek(12000).unwrap();
+    assert_eq!(player.samples(), 12000);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn damaged_pages_end_playback_at_the_last_verified_page() {
+    let path = std::env::temp_dir().join(format!("damaged-{}.opus", std::process::id()));
+    let mut writer = Writer::create(&path).unwrap();
+    writer.push(&vec![500; 180000]).unwrap();
+    writer.finish().unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let starts: Vec<_> = bytes.windows(4).enumerate().filter_map(|(i,b)| (b == b"OggS").then_some(i)).collect();
+    for (page, offset) in [(5, 0), (5, 123), (3, 234), (2, 0), (1, 0), (0, 0)] {
+        let mut broken = bytes.clone();
+        let at = starts[page] + offset;
+        match offset {
+            0 => broken[at..].fill(0),
+            123 => broken[at..at + 6].copy_from_slice(&[49, 218, 55, 99, 17, 123]),
+            _ => broken[at] ^= 1,
+        }
+        fs::write(&path, broken).unwrap();
+        if page < 2 {
+            assert!(Reader::open(&path).is_err());
+            continue;
+        }
+        let mut reader = Reader::open(&path).unwrap();
+        let expected = ((page - 2) * 48000).saturating_sub(312);
+        assert_eq!(reader.len_samples(), expected as u64);
+        assert_eq!(reader.read(&mut vec![0; 180000]).unwrap(), expected);
+    }
+    fs::remove_file(path).unwrap();
+}

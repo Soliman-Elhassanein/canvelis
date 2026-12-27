@@ -4,7 +4,7 @@ use std::sync::Arc;
 use canvas_model::asset::ImageMime;
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos};
 use canvas_model::document::DocumentSnapshot;
-use canvas_model::embed::{pinned_rects, Embed, EmbedKind, EmbedPlace, TextEmbed};
+use canvas_model::embed::{pinned_rects, Embed, EmbedKind, EmbedPlace, TextEmbed, TypedPageEmbed};
 use canvas_model::exact::ExactView;
 use canvas_model::paper::{
     page_camera_for, page_rects, InfinitePatternFrame, PaperPattern, PaperSpec, SpaceKind, PAGE_GAP_PX,
@@ -133,6 +133,8 @@ pub struct ExportEmbed {
     pub pdf: Option<u32>,
     pub pdf_window_height: Option<f64>,
     pub text: Option<TextEmbed>,
+    pub page: Option<TypedPageEmbed>,
+    pub sound: Option<(String, u64)>,
     pub page_width: f64,
     pub left: f64,
     pub top: f64,
@@ -425,10 +427,12 @@ fn source_embeds<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>) -> impl Iterato
         let pdf = (embed.content.kind() == EmbedKind::Pdf).then_some(embed.id);
         let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
         Some((embed, ExportEmbed {
-            asset_id: embed.content.asset_id().unwrap_or(if embed.content.kind() == EmbedKind::Visual { 0 } else { !embed.id }),
+            asset_id: embed.content.asset_id().unwrap_or(if matches!(embed.content.kind(), EmbedKind::Visual | EmbedKind::Page | EmbedKind::Sound) { 0 } else { !embed.id }),
             pdf,
             pdf_window_height,
             text: embed.content.text().cloned(),
+            page: embed.content.page().cloned(),
+            sound: embed.sound_label(),
             page_width: window,
             left: rect[0],
             top: rect[1],
@@ -612,7 +616,8 @@ pub fn geometry(
         .flat_map(|p| p.sheets.iter().map(|s| &s.paper).chain(p.infinite_paper.iter().map(|i| &i.paper)))
         .filter(|paper| paper.pattern == PaperPattern::CustomImage)
         .filter_map(|paper| paper.image_asset_id)
-        .chain(pages.iter().flat_map(|page| &page.embeds).filter(|embed| !embed.damaged && embed.pdf.is_none() && embed.text.is_none()).map(|embed| embed.asset_id))
+        .chain(pages.iter().flat_map(|page| &page.embeds).filter(|embed| !embed.damaged && embed.pdf.is_none() && embed.text.is_none() && embed.page.is_none() && embed.sound.is_none()).map(|embed| embed.asset_id))
+        .chain(pages.iter().flat_map(|page| &page.embeds).flat_map(|embed| embed.page.iter().flat_map(|p| p.images.iter().copied())))
         .collect();
     let images = snapshot.document.assets.iter().filter(|a| used.contains(&a.id)).map(|a| ExportImage {
         asset_id: a.id,

@@ -39,7 +39,7 @@ void main() {
       expect(replay(scenario, sequence).length, sequence.steps.length, reason: scenario);
       steps += sequence.steps.length;
     }
-    expect(steps, 122);
+    expect(steps, 118);
   });
 
   test('the fake engine refuses calls while a presenter paints', () {
@@ -278,6 +278,15 @@ void main() {
       engine.reset();
       expect(controller.zoomTo(2.0, keepHistory: false), isFalse);
       expect(engine.log, ['setZoomLog10(2.0, false) -> false']);
+    });
+
+    test('only a successful bookmark save dirties the document once', () {
+      engine.reset();
+      expect(controller.saveBookmark('A'), isNull);
+      expect(engine.log, ['saveBookmark(A)', 'autosave.edited']);
+      engine.reset(['saveBookmark(A) -> duplicate']);
+      expect(controller.saveBookmark('A'), 'duplicate');
+      expect(engine.log, ['saveBookmark(A) -> duplicate']);
     });
 
     test('a bookmark jump moves the view and counts as an edit', () {

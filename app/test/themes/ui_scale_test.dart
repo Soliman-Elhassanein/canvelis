@@ -296,9 +296,7 @@ void main() {
       }
 
       if (size.width == 375 && (requestedScale - 1.50).abs() < 1e-4) {
-        await tester.tap(find.byTooltip('More options'));
-        await pumpUntilFound(tester, find.text('Settings'));
-        await tester.tap(find.text('Settings'));
+        await tester.tap(find.byTooltip('Settings'));
         await pumpUntilFound(tester, find.text('General'));
         await tester.tap(find.text('General'));
         await pumpUntilFound(tester, find.byKey(const ValueKey('settings-ui-scale-slider')));
@@ -312,7 +310,15 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
+      await pumpUntilFound(tester, find.text('All canvases'));
+      await pumpUntilGone(tester, find.byType(CircularProgressIndicator));
+      final desk = find.descendant(of: find.byKey(const ValueKey('desk')), matching: find.byType(Scrollable)).first;
+      final position = tester.state<ScrollableState>(desk).position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
       await pumpUntilFound(tester, find.text('Scaled Canvas'));
+      await tester.ensureVisible(find.text('Scaled Canvas'));
+      await tester.pump();
       await tester.tap(find.text('Scaled Canvas'));
       await pumpUntilFound(tester, find.byType(CanvasScreen));
       expect(tester.takeException(), isNull);

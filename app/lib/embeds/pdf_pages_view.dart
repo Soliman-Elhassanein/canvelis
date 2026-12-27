@@ -5,14 +5,14 @@ import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/services.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_text.dart';
 import '../canvas/render/vello_compose.dart' show VelloCanvas;
-import '../theme/brand.dart';
 import '../screens/hold_to_straighten.dart';
-import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
+import '../theme/app_scale.dart';
+import '../theme/brand.dart';
+import 'pdf_comments.dart';
 import 'pdf_mark_painter.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
@@ -226,11 +226,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _erase(Offset to) {
-    const radius = eraserCursorDiameterPx / 2;
-    final steps = math.max(1, ((to - _pointer).distance / radius).ceil());
-    for (var i = 1; i <= steps; i++) {
-      _reading.marking.eraseAt(Offset.lerp(_pointer, to, i / steps)!, radius: radius);
-    }
+    _reading.marking.erase(_pointer, to);
     _pointer = to;
   }
 
@@ -280,12 +276,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     if (event is! PointerScrollEvent) return;
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {
       _fling.stop();
-      final keys = HardwareKeyboard.instance;
-      if (keys.isControlPressed || keys.isMetaPressed) {
-        _reading.zoomAt(event.localPosition, math.exp(-event.scrollDelta.dy / 200));
-      } else {
-        _reading.wheel(event);
-      }
+      _reading.wheel(event);
     });
   }
 
@@ -296,7 +287,21 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     final ratio = MediaQuery.devicePixelRatioOf(context);
     final most = _mostPixels / constraints.biggest.longestSide;
     _reading.show(constraints.biggest, math.min(ratio, most), enlarged: ratio > most);
-    return Listener(
+    final zoom = ratio / (View.of(context).devicePixelRatio * AppScale.of(context));
+    return Stack(fit: StackFit.expand, children: [
+      _page(),
+      ListenableBuilder(
+        listenable: _reading,
+        builder: (_, _) => PdfCommentPins(
+          comments: commentsOn(_reading),
+          zoom: zoom,
+          open: (entry) => _reading.marking.openComment(entry.spot.index, entry.mark, inCanvas: entry.inCanvas),
+        ),
+      ),
+    ]);
+  });
+
+  Widget _page() => Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _down,
       onPointerMove: _move,
@@ -328,7 +333,6 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
         ),
       ),
     );
-  });
 }
 
 class PdfPagesPainter extends CustomPainter {
@@ -383,7 +387,14 @@ class PdfPagesPainter extends CustomPainter {
       if (match.page != page) continue;
       final color = index == finder.current ? pdfCurrentHitColor : pdfHitColor;
       for (final line in match.lines) {
-        paintPdfHighlight(canvas, pdfPartRect(line, rect), color);
+        final bounds = pdfPartRect(line, rect);
+        paintPdfHighlight(canvas, bounds, color);
+        if (index == finder.current) {
+          canvas.drawRect(bounds.inflate(1), Paint()
+            ..color = darkTextColor
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2);
+        }
       }
     }
   }

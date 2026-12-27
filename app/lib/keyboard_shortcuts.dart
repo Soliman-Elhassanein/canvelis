@@ -76,7 +76,7 @@ abstract final class AppShortcuts {
   static const leaveSearch = KeyboardShortcut('leaveSearch', 'Leave search', [SingleActivator(LogicalKeyboardKey.escape)]);
   static const closeOrClear = KeyboardShortcut('closeOrClear', 'Close the open panel, or clear the selection',
     [SingleActivator(LogicalKeyboardKey.escape)]);
-  static const searchPdf = KeyboardShortcut('searchPdf', 'Search PDF', [
+  static const searchPdf = KeyboardShortcut('searchPdf', 'Search this canvas or PDF', [
     SingleActivator(LogicalKeyboardKey.keyF, control: true),
     SingleActivator(LogicalKeyboardKey.keyF, meta: true),
   ]);
@@ -98,6 +98,10 @@ abstract final class AppShortcuts {
   static const eraser = KeyboardShortcut('eraser', 'Eraser', [SingleActivator(LogicalKeyboardKey.keyE)]);
   static const select = KeyboardShortcut('select', 'Select', [SingleActivator(LogicalKeyboardKey.keyS)]);
   static const text = KeyboardShortcut('text', 'Text', [SingleActivator(LogicalKeyboardKey.keyT)]);
+  static const copyArea = KeyboardShortcut('copyArea', 'Screenshot', [
+    SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true),
+    SingleActivator(LogicalKeyboardKey.keyC, meta: true, shift: true),
+  ]);
   static const copy = KeyboardShortcut('copy', 'Copy', [SingleActivator(LogicalKeyboardKey.keyC, control: true)]);
   static const cut = KeyboardShortcut('cut', 'Cut', [SingleActivator(LogicalKeyboardKey.keyX, control: true)]);
   static const paste = KeyboardShortcut('paste', 'Paste', [
@@ -159,7 +163,7 @@ abstract final class AppShortcuts {
   static const groups = <(String, List<KeyboardShortcut>)>[
     ('Anywhere', [commandBar]),
     ('Desk', [search, leaveSearch]),
-    ('Canvas', [closeOrClear, searchPdf, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select, text]),
+    ('Canvas', [closeOrClear, searchPdf, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select, text, copyArea]),
     ('Selection', [copy, cut, paste, duplicate, delete, nudge, nudgeFar, resize, resizeFar, layerUp, layerDown, layerTop, layerBottom]),
   ];
 

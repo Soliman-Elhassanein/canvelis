@@ -91,12 +91,18 @@ class _Screen {
     await tester.pump();
   }
 
-  Future<void> viewMenu(String action, String item, [Map<String, Object?> args = const {}]) async {
+  Future<void> home() async {
+    await tester.tap(find.byKey(const ValueKey('header-bookmarks')));
+    await tester.pump();
+    await tap('home', find.text('Home'));
+  }
+
+  Future<void> viewMenu(String action, String item) async {
     sequence.step('openViewMenu');
     await tester.tap(find.byKey(const ValueKey('gauge-menu')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tap(action, find.text(item).last, args);
+    await tap(action, find.text(item).last);
     await tester.pump(const Duration(milliseconds: 400));
   }
 
@@ -267,9 +273,9 @@ void main() {
   testWidgets('view commands', (tester) => scenario(tester, 'view', (s) async {
     await s.open();
     await s.stroke('stroke', across);
-    await s.viewMenu('zoomStep', 'Zoom in', {'factor': 1.5});
-    await s.viewMenu('zoomStep', 'Zoom out', {'factor': 1 / 1.5});
-    await s.viewMenu('home', 'Home');
+    await s.tap('zoomStep', find.byTooltip('Zoom in'), {'factor': 1.5});
+    await s.tap('zoomStep', find.byTooltip('Zoom out'), {'factor': 1 / 1.5});
+    await s.home();
     await s.viewMenu('fitAll', 'Fit everything');
     await s.viewMenu('viewBack', 'Previous view');
     await s.key('fitAll', LogicalKeyboardKey.digit0, control: true);
@@ -310,7 +316,7 @@ void main() {
     await s.key('stepPage', LogicalKeyboardKey.pageDown, args: {'delta': 1});
     await s.viewMenu('fitPage', 'Fit page');
     await s.viewMenu('fitWidth', 'Fit width');
-    await s.viewMenu('home', 'Home');
+    await s.home();
   }));
 
   testWidgets('autosave after strokes, undo and leaving', (tester) => scenario(tester, 'autosave', (s) async {

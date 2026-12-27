@@ -289,6 +289,8 @@ void main() {
     expect(find.text('Newer version'), findsOneWidget);
 
     final brokenBefore = File('${folder.path}/Broken.cnvl').readAsBytesSync();
+    await tester.ensureVisible(find.text('Broken'));
+    await tester.pump();
     await tester.tap(find.text('Broken'));
     await pumpUntilFound(tester, find.text('Corrupt canvas'));
     expect(find.text('Corrupt canvas'), findsOneWidget);
@@ -296,6 +298,8 @@ void main() {
     await _pumpRealIo(tester);
     expect(File('${folder.path}/Broken.cnvl').readAsBytesSync(), brokenBefore);
 
+    await tester.drag(find.byKey(const ValueKey('desk')), const Offset(0, 1100));
+    await tester.pump();
     await tester.tap(find.byTooltip('New folder'));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.enterText(find.byType(TextField), 'Chemistry');
@@ -446,7 +450,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
-  testWidgets('the depth gauge follows the zoom, and Home from its menu returns to 1×', (tester) => _onLinux(() async {
+  testWidgets('the depth gauge follows the zoom, and Home from Bookmarks returns to 1×', (tester) => _onLinux(() async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
     addTearDown(() {
@@ -460,10 +464,7 @@ void main() {
     String marker() => tester.widget<DepthGauge>(find.byType(DepthGauge)).readout;
     expect(marker(), '1×');
 
-    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    await tester.tap(find.text('Zoom in'));
+    await tester.tap(find.byTooltip('Zoom in'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(marker(), '1.5×');
@@ -485,9 +486,8 @@ void main() {
     expect(marker(), core.zoomReadout());
     expect(marker(), startsWith('1/'));
 
-    await tester.tap(find.byKey(const ValueKey('gauge-menu')));
+    await tester.tap(find.byKey(const ValueKey('header-bookmarks')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('Home'));
     await tester.pump(const Duration(milliseconds: 20));
     expect(core.zoomReadout(), '1×');
@@ -536,9 +536,9 @@ void main() {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await _drawOnScreen(tester, kind: PointerDeviceKind.stylus, pointer: 11);
     await pumpUntilFound(tester, find.text('Pen detected'));
-    final switches = tester.widgetList<SwitchListTile>(find.descendant(of: find.byType(Dialog), matching: find.byType(SwitchListTile)));
+    final switches = tester.widgetList<Switch>(find.descendant(of: find.byType(Dialog), matching: find.byType(Switch)));
     expect(switches, hasLength(1));
-    expect(switches.single.title, isA<Text>().having((title) => title.data, 'text', 'Palm rejection'));
+    expect(find.descendant(of: find.byType(Dialog), matching: find.text('Palm rejection')), findsOneWidget);
     expect(find.byType(OneFingerChoice), findsOneWidget);
     expect(switches.map((tile) => tile.activeThumbColor), everyElement(isNull));
     expect(core.canUndo(), isTrue);
@@ -682,8 +682,9 @@ void main() {
         if (vp.size.width >= 1200) {
           expect(topCard.width, lessThanOrEqualTo(720));
           expect(topCard.left, lessThanOrEqualTo(24), reason: 'the title chip sits at the top-left');
-          final settingsChip = tester.getRect(find.byKey(const ValueKey('inspector-button')));
-          expect(vp.size.width - settingsChip.right, lessThanOrEqualTo(32), reason: 'settings sit at the top-right');
+          final help = tester.getRect(find.byKey(const ValueKey('header-help')));
+          expect(tester.getRect(find.byKey(const ValueKey('inspector-button'))).right, help.left);
+          expect(vp.size.width - help.right, lessThanOrEqualTo(32), reason: 'header actions sit at the top-right');
         }
 
         final viewportArea = vp.size.width * vp.size.height;
@@ -696,7 +697,7 @@ void main() {
           final button = element.widget as IconButton;
           expect(button.tooltip, isNotNull);
           expect(button.tooltip!.isNotEmpty, isTrue);
-          expect(tester.getSemantics(find.byWidget(button)).label, isNotEmpty);
+          expect(tester.getSemantics(find.byWidget(button)).label, isNotEmpty, reason: button.tooltip);
         }
       }
 

@@ -18,6 +18,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/pills.dart';
 import '../../support/pump.dart';
 
 const _desktop = Size(1440, 900);
@@ -321,14 +322,15 @@ void main() {
 
   onLinux('the marks of a pinned image stretch it and size it, whatever its shape', (tester) async {
     for (final uiScale in const [1.0, 0.75]) {
-      for (final at in const [Rect.fromLTWH(300, 400, 860, 94), Rect.fromLTWH(700, 400, 40, 24), Rect.fromLTWH(600, 300, 200, 260)]) {
+      for (final at in const [Rect.fromLTWH(300, 400, 860, 94), Rect.fromLTWH(700, 400, 41, 24), Rect.fromLTWH(700, 400, 60, 56), Rect.fromLTWH(600, 300, 200, 260)]) {
         await open(tester, uiScale: uiScale);
         final id = await image(tester, at);
         await pick(tester, [id]);
         final why = '$at at $uiScale';
-        expect(card(id).bar(view) == null, at.width < 200, reason: why);
+        expect(gripOf(id), findsOneWidget, reason: why);
         final resize = find.byKey(ValueKey('pinned-resize-$id')), size = find.byKey(ValueKey('pinned-scale-$id'));
-        expect(tester.getRect(resize).overlaps(tester.getRect(size)), isFalse, reason: why);
+        expect(tester.getCenter(resize), onScreen(at.bottomRight), reason: why);
+        expect(tester.getCenter(size), onScreen(at.bottomLeft), reason: why);
 
         await drag(tester, tester.getCenter(resize), const Offset(70, 110));
         final stretched = at.topLeft & at.size + const Offset(70, 110);
@@ -350,12 +352,32 @@ void main() {
     }
   });
 
+  onLinux('a pinned image as wide as the resting pill hides its controls', (tester) async {
+    for (final uiScale in const [1.0, 0.75]) {
+      await open(tester, uiScale: uiScale);
+      final id = await image(tester, const Rect.fromLTWH(700, 400, 40, 24));
+      await pick(tester, [id]);
+      expect(card(id).pictureRect.width, 40);
+      expect(pillOf(id), findsNothing);
+      expect(find.byKey(ValueKey('pinned-resize-$id')), findsNothing);
+      expect(find.byKey(ValueKey('pinned-scale-$id')), findsNothing);
+    }
+  });
+
   onLinux('the action bar leaves the marks of a very small image free', (tester) async {
     for (final top in const [90.0, 120.0, 400.0]) {
       await open(tester);
-      final id = await image(tester, Rect.fromLTWH(700, top, 30, 12));
+      final tiny = await image(tester, Rect.fromLTWH(700, top, 30, 12));
+      await pick(tester, [tiny]);
+      expect(pillOf(tiny), findsNothing);
+      expect(find.byKey(ValueKey('pinned-resize-$tiny')), findsNothing);
+      expect(find.byKey(ValueKey('pinned-scale-$tiny')), findsNothing);
+
+      await open(tester);
+      final id = await image(tester, Rect.fromLTWH(700, top, 60, 56));
       await pick(tester, [id]);
-      final bar = tester.getRect(find.byType(SelectionActionBar));
+      await settlePill(tester);
+      final bar = tester.getRect(faceOf(id));
       for (final mark in ['resize', 'scale']) {
         final area = tester.getRect(find.byKey(ValueKey('pinned-$mark-$id')));
         expect(area.overlaps(bar), isFalse, reason: '$mark at $area under the bar at $bar');
@@ -371,6 +393,7 @@ void main() {
     await tester.pump();
     final picture = find.byKey(ValueKey('floating-picture-$id'));
     expect(tester.getSize(picture).aspectRatio, closeTo(4, 0.01));
+    await openPill(tester, id);
     final before = tester.getRect(picture);
     await drag(tester, tester.getCenter(find.byKey(const ValueKey('floating-resize'))), const Offset(-60, 90));
     final stretched = tester.getRect(picture);
@@ -388,7 +411,8 @@ void main() {
     const at = Rect.fromLTWH(300, 400, 860, 94);
     final id = await image(tester, at);
     await pick(tester, [id]);
-    final bar = card(id).bar(view)!;
+    await settlePill(tester);
+    final bar = tester.getRect(faceOf(id));
     for (final press in [bar.bottomLeft + const Offset(6, -6), bar.bottomRight + const Offset(-6, -6), at.topLeft, at.topRight - const Offset(1, 0)]) {
       final gesture = await tester.startGesture(press, kind: PointerDeviceKind.mouse);
       await tester.pump();
@@ -428,13 +452,14 @@ void main() {
         final seen = color(at);
         expect((seen.r - 1).abs() + (seen.g - 1).abs() + (seen.b - 1).abs(), lessThan(0.05), reason: '$what is whole at $at');
       }
-      expect(color(center.translate(0, 16)).b, closeTo(selectionColor.b, 0.1), reason: what);
+      final rim = color(center.translate(0, 16));
+      expect(rim.r, closeTo(selectionColor.r, 0.1), reason: what);
+      expect(rim.g, closeTo(selectionColor.g, 0.1), reason: what);
+      expect(rim.b, closeTo(selectionColor.b, 0.1), reason: what);
     }
 
-    final middle = frame().pinned[1];
-    expect(middle.bar(view)!.overlaps(moveHandle(box())), isTrue, reason: 'the bar of the next image lies over the move handle');
-    ring(await shown(), box().center, 'the move handle');
-    await drag(tester, box().center, const Offset(0, -20));
+    await settlePill(tester);
+    await drag(tester, tester.getCenter(gripOf(under)), const Offset(0, -20));
     expect(card(under).pictureRect.top, closeTo(280, 0.6), reason: 'and the handle can be pulled there');
 
     core.clearSelection();
@@ -444,7 +469,7 @@ void main() {
     final onlyInk = frame().selection!;
     if (onlyInk.hasEmbed) fail('the rectangle picks only the ink');
     final top = rotateHandle(box());
-    expect(card(ink).bar(view)!.overlaps(top), isTrue, reason: 'the bar lies under the rotate handle');
+    expect(pillOf(ink), findsOneWidget);
     ring(await shown(), top.center, 'the rotate handle');
     final turning = await pull(tester, top.center, const Offset(30, 0));
     expect(frame().selection!.angle, isNot(0));

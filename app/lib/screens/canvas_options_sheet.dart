@@ -16,6 +16,8 @@ Widget canvasOptionsSection({
   required VoidCallback onMutated,
   required int revision,
   required bool cover,
+  List<int> colors = const [],
+  ValueChanged<int>? onAddColor,
   Future<String?> Function()? pickImagePath,
 }) => _CanvasOptionsBody(
   key: ValueKey(cover ? 'cover-section' : 'paper-section'),
@@ -25,6 +27,8 @@ Widget canvasOptionsSection({
   onMutated: onMutated,
   revision: revision,
   pickImagePath: pickImagePath,
+  colors: colors,
+  onAddColor: onAddColor,
   showPaper: !cover,
   showCover: cover,
 );
@@ -46,6 +50,8 @@ class _CanvasOptionsBody extends StatefulWidget {
     required this.onMutated,
     required this.revision,
     this.pickImagePath,
+    required this.colors,
+    this.onAddColor,
     this.showPaper = true,
     this.showCover = true,
   });
@@ -58,6 +64,8 @@ class _CanvasOptionsBody extends StatefulWidget {
 
   final int revision;
   final Future<String?> Function()? pickImagePath;
+  final List<int> colors;
+  final ValueChanged<int>? onAddColor;
   final bool showPaper;
   final bool showCover;
 
@@ -257,6 +265,8 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                   const SizedBox(height: 12),
                 ],
                 PaperPickerControls(
+                  colors: widget.colors,
+                  onAddColor: widget.onAddColor,
                   spec: _paper,
                   allowImageBackground: isPages,
                   allowMargin: isPages,

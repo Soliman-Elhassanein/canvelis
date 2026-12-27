@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
-import 'package:canvelis/embeds/embed_bar.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/embeds/minimized_button.dart';
 import 'package:canvelis/main.dart';
@@ -23,9 +22,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/floating_embeds.dart';
+import '../support/pills.dart';
 import '../support/pump.dart';
 
-Rect gripRect(WidgetTester tester, int id) => tester.getRect(find.byKey(ValueKey('floating-grip-$id')));
+Rect gripRect(WidgetTester tester, int id) => tester.getRect(gripOf(id));
 List<int> floatingOrder() =>
     [for (final e in core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero).floatingEmbeds) e.id];
 
@@ -54,7 +54,7 @@ void main() {
       expect(fitFloating(chosen, area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).rect, chosen);
     });
 
-    test('it stays inside the area with room for the grip, by the smallest move', () {
+    test('it stays inside the area without a gap above the bar, by the smallest move', () {
       for (final chosen in const [
         Rect.fromLTWH(-500, 200, 200, 150),
         Rect.fromLTWH(1400, 880, 200, 150),
@@ -62,11 +62,11 @@ void main() {
       ]) {
         final fit = fitFloating(chosen, area, phone: false, kind: core.EmbedKind.image, pageWidth: 340);
         final rect = fit.rect;
-        final top = area.top + floatingGripHeight + fit.strip!.height;
+        final top = area.top;
         expect(rect.size, chosen.size);
         expect(rect.left, greaterThanOrEqualTo(area.left));
         expect(rect.right, lessThanOrEqualTo(area.right));
-        expect(fit.card.top - floatingGripHeight, greaterThanOrEqualTo(area.top));
+        expect(fit.rect.top, greaterThanOrEqualTo(area.top));
         expect(rect.bottom, lessThanOrEqualTo(area.bottom));
         final dx = (chosen.left - rect.left).abs(), dy = (chosen.top - rect.top).abs();
         final need = Offset(
@@ -92,7 +92,7 @@ void main() {
         final share = rect.width * rect.height / (space.width * space.height);
         expect(share, lessThanOrEqualTo(cap + 1e-9));
         expect(rect.width / rect.height, closeTo(4 / 3, 1e-9));
-        final roomy = rect.width >= space.width - 1e-6 || fit.card.height >= space.height - floatingGripHeight - 1e-6;
+        final roomy = rect.width >= space.width - 1e-6 || fit.rect.height >= space.height - 1e-6;
         expect(share > cap - 1e-6 || roomy, isTrue, reason: 'shrunk no more than the cap or the room needs');
       }
     });
@@ -102,7 +102,7 @@ void main() {
       expect(fitFloating(chosen, area, phone: false, kind: core.EmbedKind.web, pageWidth: chosen.width).rect, chosen);
       expect(fitFloating(chosen, area, phone: true, kind: core.EmbedKind.web, pageWidth: chosen.width).rect, chosen);
       final big = fitFloating(const Rect.fromLTWH(-50, -50, 5000, 5000), area, phone: false, kind: core.EmbedKind.web, pageWidth: 5000).rect;
-      expect(big, Rect.fromLTRB(area.left, area.top + floatingGripHeight, area.right, area.bottom));
+      expect(big, Rect.fromLTRB(area.left, area.top, area.right, area.bottom));
       expect(fitFloating(const Rect.fromLTWH(300, 300, 10, 10), area, phone: false, kind: core.EmbedKind.web, pageWidth: 10).rect.size, embedWindowMin);
     });
 
@@ -114,9 +114,9 @@ void main() {
         expect((wide.rect, wide.width), (chosen, 560));
         for (final space in const [Rect.fromLTWH(8, 60, 359, 600), Rect.fromLTWH(8, 60, 284, 480), Rect.fromLTWH(8, 60, 650, 260)]) {
           final fit = fitFloating(chosen, space, phone: true, kind: core.EmbedKind.web, pageWidth: 560);
-          final room = Rect.fromLTRB(space.left, space.top + floatingGripHeight, space.right, space.bottom).inflate(1e-6);
+          final room = Rect.fromLTRB(space.left, space.top, space.right, space.bottom).inflate(1e-6);
           expect(room.contains(fit.rect.topLeft) && room.contains(fit.rect.bottomRight), isTrue, reason: '$zoom in $space');
-          final most = math.min(space.width / embedWindowMin.width, (space.height - floatingGripHeight) / embedWindowMin.height);
+          final most = math.min(space.width / embedWindowMin.width, (space.height) / embedWindowMin.height);
           expect(fit.zoom, closeTo(math.min(zoom, most), 1e-9), reason: '$zoom in $space');
           expect(fit.rect.height / fit.zoom, greaterThanOrEqualTo(embedWindowMin.height - 1e-6));
           final again = fitFloating(fit.rect, space, phone: true, kind: core.EmbedKind.web, pageWidth: fit.width);
@@ -148,12 +148,64 @@ void main() {
       expect(fitFloating(chosen, area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).rect, chosen);
     });
 
-    test('the actions go above the grip, else below, else over the picture', () {
-      expect(fitFloating(const Rect.fromLTWH(300, 400, 200, 150), area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).bar, FloatingBarPlace.above);
-      expect(fitFloating(const Rect.fromLTWH(300, 100, 200, 150), area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).bar, FloatingBarPlace.below);
-      expect(fitFloating(const Rect.fromLTWH(300, 100, 1000, 780), area, phone: false, kind: core.EmbedKind.image, pageWidth: 340).bar, FloatingBarPlace.over);
-    });
   });
+
+  for (final (button, section) in [('header-bookmarks', 'bookmarks'), ('inspector-button', 'view'), ('header-embeds', 'embeds')]) {
+    testWidgets('opening $section preserves floating picture placement and movement', (tester) => onLinux(() async {
+      await openCanvas(tester);
+      final id = await floatImage(tester);
+      core.moveFloatingEmbed(id: id, rect: [1080, 650, 240, 160], commit: true);
+      coreChanged(tester);
+      await settlePill(tester);
+      final before = pictureRect(tester, id);
+      await tester.tap(find.byKey(ValueKey(button)));
+      await settlePill(tester);
+      expect(pictureRect(tester, id), before);
+      await tester.dragFrom(before.center, const Offset(40, 0));
+      await settlePill(tester);
+      expect(pictureRect(tester, id).right, greaterThan(before.right));
+      expect(find.byKey(ValueKey('inspector-body-$section')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }));
+  }
+
+  testWidgets('More lets a floating picture cover both the dock and zoom gauge', (tester) => onLinux(() async {
+    await openCanvas(tester, deviceSettings: settings.copyWith(floatingPaletteVisible: false));
+    final id = await floatImage(tester);
+    final dock = tester.getRect(find.byType(CanvasDock));
+    final gauge = tester.getRect(find.byType(DepthGauge));
+    Future<void> move(double x) async {
+      core.moveFloatingEmbed(id: id, rect: [x, 390, 240, 160], commit: true);
+      coreChanged(tester);
+      await settlePill(tester);
+    }
+    await move(0);
+    expect(pictureRect(tester, id).overlaps(dock), isFalse);
+    await move(1200);
+    expect(pictureRect(tester, id).overlaps(gauge), isFalse);
+    await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+    await settlePill(tester);
+    await tester.tap(find.text('Embeds over toolbar & zoom'));
+    await settlePill(tester);
+    await tester.tapAt(const Offset(720, 170));
+    await settlePill(tester);
+    expect(pictureRect(tester, id).contains(gauge.center), isTrue);
+    await tester.dragFrom(gauge.center, const Offset(-90, 0));
+    await settlePill(tester);
+    expect(pictureRect(tester, id).right, lessThan(gauge.left));
+    await move(0);
+    expect(pictureRect(tester, id).contains(dock.center), isTrue);
+    await tester.dragFrom(dock.center, const Offset(90, 0));
+    await settlePill(tester);
+    expect(pictureRect(tester, id).left, greaterThan(dock.right));
+    await move(0);
+    await tester.tap(find.byKey(const ValueKey('inspector-button')));
+    await settlePill(tester);
+    await tester.tap(find.text('Embeds over toolbar & zoom'));
+    await settlePill(tester);
+    expect(pictureRect(tester, id).overlaps(dock), isFalse);
+    await tester.pumpWidget(const SizedBox());
+  }));
 
   testWidgets('a pinned picture hides the shadow of the picture under it', (tester) => onLinux(() async {
     await openCanvas(tester);
@@ -202,8 +254,9 @@ void main() {
     await tester.pump();
     final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
         .map((widget) => widget.painter).whereType<CanvasPainter>().single;
-    final top = painter.frame.pinnedEmbeds.single.bar(desktop)!.top;
-    expect(top - tester.getRect(find.byType(SelectionActionBar)).bottom, closeTo(24, 1));
+    final top = painter.frame.pinnedEmbeds.single.pictureRect.top;
+    await openPill(tester, id);
+    expect(top - tester.getRect(faceOf(id)).bottom, closeTo(5, 1));
   }));
 
   testWidgets('fitting a picture to a smaller window writes nothing back', (tester) => onLinux(() async {
@@ -279,7 +332,7 @@ void main() {
       final corner = find.byKey(const ValueKey('floating-resize'));
       final paletteGrip = find.byKey(const ValueKey('floating-palette-grip'));
       for (final (handle, by) in [
-        (find.byKey(ValueKey('floating-grip-$id')), const Offset(60, 40)),
+        (pillOf(id), const Offset(60, 40)),
         (paletteGrip, const Offset(30, 20)),
       ]) {
         final from = tester.getCenter(handle);
@@ -293,6 +346,7 @@ void main() {
         await drag.up();
         await tester.pump();
       }
+      await openPill(tester, id);
       final before = tester.getRect(corner);
       final picture = pictureRect(tester, id);
       final drag = await tester.startGesture(before.center, kind: PointerDeviceKind.mouse);
@@ -304,13 +358,14 @@ void main() {
     }
   }));
 
-  testWidgets('writing fades the grip and resize mark while the image stays visible', (tester) => onLinux(() async {
+  testWidgets('writing fades the resize mark while the image stays visible', (tester) => onLinux(() async {
     await openCanvas(tester);
     final id = await floatImage(tester);
     final rect = pictureRect(tester, id);
     await tester.tap(find.byTooltip('Pen').first);
     await tester.pump();
-    final grip = find.byKey(ValueKey('floating-grip-$id'));
+    expect(gripOf(id), findsNothing);
+    await openPill(tester, id);
     final resize = find.byKey(const ValueKey('floating-resize'));
     final picture = find.byKey(ValueKey('floating-picture-$id'));
     Finder fade(Finder child) => find.ancestor(of: child, matching: find.byType(AnimatedOpacity));
@@ -318,13 +373,15 @@ void main() {
     await tester.pump();
     await stroke.moveBy(const Offset(30, 12));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.widget<AnimatedOpacity>(fade(grip).first).opacity, 0.4);
-    expect(tester.widget<AnimatedOpacity>(fade(resize).first).opacity, 0.12);
+
+    expect(resize, findsNothing);
     expect(fade(picture), findsNothing);
     expect(pictureRect(tester, id), rect);
     await stroke.up();
     await tester.pump();
-    expect(tester.widget<AnimatedOpacity>(fade(grip).first).opacity, 1);
+    await tester.tap(pillOf(id), kind: PointerDeviceKind.mouse);
+    await settlePill(tester);
+    expect(resize.hitTestable(), findsOneWidget);
   }));
 
   testWidgets('wheel and pinch over a floating picture leave the canvas still', (tester) => onLinux(() async {
@@ -365,35 +422,27 @@ void main() {
     expect(pictureRect(tester, id), before);
   }));
 
-  testWidgets('the grip is joined to the picture; drags move without actions; a double press shows them',
+  testWidgets('the title moves the picture and a double press on the picture shows actions',
       (tester) => onLinux(() async {
     await openCanvas(tester);
     final id = await floatImage(tester);
-    double top() => tester.getRect(find.byType(EmbedBar)).top;
-    expect(tester.getRect(find.byType(EmbedBar)).bottom, closeTo(pictureRect(tester, id).top, 0.01));
-    expect(gripRect(tester, id).bottom, top());
-    expect(gripRect(tester, id).center.dx, pictureRect(tester, id).center.dx);
-    final grip = tester.getRect(find.bySemanticsLabel(RegExp('^Show actions for ')));
-    expect(grip.size, const Size(48, 48));
-
-    await tester.dragFrom(gripRect(tester, id).center, const Offset(-60, 30), kind: PointerDeviceKind.mouse);
-    await tester.pump();
-    expect(find.byTooltip('Pin to canvas'), findsNothing);
-
-    for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
-      for (final target in [() => pictureRect(tester, id).center, () => gripRect(tester, id).center]) {
-        await tester.tapAt(target(), kind: kind);
-        await tester.pump(const Duration(milliseconds: 120));
-        await tester.tapAt(target(), kind: kind);
-        await tester.pump();
-        expect(find.byTooltip('Pin to canvas'), findsOneWidget, reason: '$kind');
-        expect(gripRect(tester, id).bottom, top());
-        final bar = tester.getRect(find.byKey(ValueKey('floating-actions-$id')));
-        expect(bar.bottom, lessThanOrEqualTo(gripRect(tester, id).top));
-        await tester.tapAt(const Offset(1200, 820), kind: kind);
-        await tester.pump(const Duration(milliseconds: 500));
-        expect(find.byTooltip('Pin to canvas'), findsNothing, reason: 'a press outside hides them');
-      }
+    expect(tester.getCenter(pillOf(id)).dy, lessThan(pictureRect(tester, id).top));
+    for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
+      final before = pictureRect(tester, id);
+      await tester.drag(pillOf(id), const Offset(-60, 30), kind: kind);
+      await tester.pump();
+      expect(pictureRect(tester, id), kind == PointerDeviceKind.stylus ? before : before.shift(const Offset(-60, 30)), reason: '$kind');
+      expect(find.byTooltip('Pin to canvas'), findsNothing);
+      await tester.tapAt(pictureRect(tester, id).center, kind: kind);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tapAt(pictureRect(tester, id).center, kind: kind);
+      await tester.pump();
+      expect(find.byTooltip('Pin to canvas'), findsOneWidget, reason: '$kind');
+      final bar = tester.getRect(pillOf(id));
+      expect(bar.bottom, lessThanOrEqualTo(pictureRect(tester, id).top));
+      await tester.tapAt(const Offset(1200, 820), kind: kind);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byTooltip('Pin to canvas'), findsNothing);
     }
     await tester.tapAt(pictureRect(tester, id).center);
     await tester.pump(const Duration(milliseconds: 100));
@@ -402,7 +451,9 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(find.byTooltip('Pin to canvas'), findsNothing, reason: 'Esc hides them');
-    for (final button in [find.byTooltip('Drag to move · double-click for actions'), find.byKey(const ValueKey('floating-resize'))]) {
+    await tester.tap(pillOf(id), kind: PointerDeviceKind.mouse);
+    await settlePill(tester);
+    for (final button in [pillOf(id), find.byKey(const ValueKey('floating-resize'))]) {
       expect(tester.getSize(button).width, greaterThanOrEqualTo(48));
       expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
     }
@@ -413,7 +464,8 @@ void main() {
     final id = await floatImage(tester);
     core.moveFloatingEmbed(id: id, rect: [500, 300, 240, 160], commit: true);
     await tester.pump();
-    Rect card() => pictureRect(tester, id).expandToInclude(tester.getRect(find.byType(EmbedBar)));
+    await openPill(tester, id);
+    Rect card() => pictureRect(tester, id);
     final before = card();
     Future<Rect> pull(Offset by) async {
       await tester.dragFrom(pictureRect(tester, id).bottomLeft + const Offset(10, -10), by, kind: PointerDeviceKind.mouse);
@@ -439,6 +491,12 @@ void main() {
         core.moveFloatingEmbed(id: id, rect: [start.left, start.top, start.width, start.height], commit: true);
         await tester.pump(const Duration(seconds: 1));
         expect(pictureRect(tester, id), rectMoreOrLessEquals(start, epsilon: 0.01));
+        if (from.dy >= start.bottom - 6) {
+          await openPill(tester, id);
+        } else if (gripOf(id).evaluate().isNotEmpty) {
+          await tester.tap(gripOf(id));
+          await settlePill(tester);
+        }
         await tester.dragFrom(from, by, kind: PointerDeviceKind.mouse);
         await tester.pump();
         return pictureRect(tester, id);
@@ -473,6 +531,7 @@ void main() {
     await tester.tapAt(visible);
     await tester.pump();
     expect(floatingOrder(), order);
+    await settlePill(tester);
     final pin = find.byTooltip('Pin to canvas');
     expect(pin, findsOneWidget);
     expect(tester.getRect(pin).overlaps(pictureRect(tester, upper)), isTrue,
@@ -490,7 +549,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tapAt(pictureRect(tester, first).center);
     await tester.pump();
-    await tester.tap(find.byTooltip('Layer: move up or down'));
+    await pillAction(tester, first, 'Layer');
     await tester.pump();
     expect(find.text('Float or clone another image to change the order.'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -503,7 +562,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tapAt(pictureRect(tester, first).bottomCenter.translate(0, -4));
     await tester.pump();
-    await tester.tap(find.byTooltip('Layer: move up or down'));
+    await pillAction(tester, first, 'Layer');
     await tester.pump();
     InkWell row(String step) => tester.widget<InkWell>(find.byKey(ValueKey('layer-$step')));
     expect(row('up').onTap, isNotNull);
@@ -562,7 +621,7 @@ void main() {
     await tester.tap(find.byTooltip('Select'));
     await tester.pump();
     final first = await floatImage(tester);
-    final id = await floatImage(tester, zoom: 1);
+    final id = await floatImage(tester, zoom: 1, at: const Offset(240, 525));
     await tester.tap(find.byTooltip('Pen'));
     await tester.pump();
 
@@ -573,20 +632,21 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tapAt(at);
       await tester.pump();
-      final bar = tester.getRect(find.byKey(ValueKey('floating-actions-$id')));
+      final bar = tester.getRect(pillOf(id));
       for (final control in [CanvasDock, DepthGauge, FloatingPalette, MinimizedButton]) {
         final finder = find.byType(control);
         if (finder.evaluate().isNotEmpty) expect(bar.overlaps(tester.getRect(finder)), isFalse, reason: '$control');
       }
-      final clone = find.byTooltip('Clone (Ctrl+D)').hitTestable();
+      await openSettings(tester, id);
+      final clone = find.widgetWithText(MenuItemButton, 'Clone').hitTestable();
       expect(clone, findsOneWidget);
-      expect(tester.getSize(clone).shortestSide, greaterThanOrEqualTo(48));
+      expect(tester.getSize(clone).shortestSide, 32);
       return clone;
     }
 
     expect(find.byKey(ValueKey('floating-picture-$first')), findsNothing);
     await tester.tap(await showClone(id));
-    await tester.pump();
+    await settlePill(tester);
     final copy = core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero)
         .floatingEmbeds.singleWhere((e) => e.state == core.FloatingState.open).id;
     expect(copy, isNot(anyOf(id, first)));
@@ -633,7 +693,8 @@ void main() {
           core.selectEmbeds(ids: [id]);
           coreChanged(tester);
           await tester.pump();
-          final bar = tester.getRect(find.byType(SelectionActionBar));
+          await openPill(tester, id);
+          final bar = tester.getRect(faceOf(id));
           expect(bar.left >= 0 && bar.right <= size.width, isTrue, reason: '$size $dock: selection bar $bar is cut off');
           for (final control in [find.byType(CanvasDock), find.byType(DepthGauge)]) {
             expect(bar.overlaps(tester.getRect(control)), isFalse,
@@ -653,11 +714,13 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
           await tester.tapAt(pictureRect(tester, id).center);
           await tester.pump();
-          await tester.tap(find.byTooltip('Layer: move up or down'));
+          await pillAction(tester, id, 'Layer');
           await tester.pump();
           final shown = [
-            pictureRect(tester, id), gripRect(tester, id),
-            tester.getRect(find.byKey(ValueKey('floating-actions-$id'))),
+            pictureRect(tester, id),
+            if (gripOf(id).evaluate().isNotEmpty) gripRect(tester, id)
+            else tester.getRect(pillOf(id)),
+            tester.getRect(pillOf(id)),
             tester.getRect(find.byType(LayerMenu)),
           ];
           for (final rect in shown) {
@@ -667,10 +730,8 @@ void main() {
               expect(rect.overlaps(control), isFalse, reason: '$where: $rect is under $control');
             }
           }
-          for (final button in [find.byTooltip('Pin to canvas'), find.byTooltip('Clone (Ctrl+D)'),
-              find.byTooltip('Layer: move up or down'),
-              find.byKey(const ValueKey('floating-resize'))]) {
-            expect(tester.getSize(button.first).shortestSide, greaterThanOrEqualTo(48), reason: where);
+          for (final button in [pillOf(id), find.byKey(const ValueKey('floating-resize'))]) {
+            expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(44), reason: where);
           }
           final painted = find.byWidgetPredicate((w) => w is DepthGauge || w is CanvasMinimapOverlay ||
               w is FloatingPalette || w is CanvasDock || w is LayerMenu).evaluate().map((e) => e.widget.runtimeType);

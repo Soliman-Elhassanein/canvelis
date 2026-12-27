@@ -69,7 +69,7 @@ if (playEdition) {
     val play = layout.buildDirectory.dir("play")
     val preparePlayCore = tasks.register<Sync>("preparePlayCore") {
         from(source) {
-            include("rust/Cargo.*", "rust/src/**", "rust/crates/**", "vendor/wgpu-hal/**")
+            include("rust/Cargo.*", "rust/src/**", "rust/crates/**", "vendor/wgpu-hal/**", "vendor/miniaudio/**", "vendor/opus/**", "vendor/ogg/**")
             exclude("rust/src/blocking.rs")
         }
         from("src/play/cargokit.yaml") { into("rust") }
