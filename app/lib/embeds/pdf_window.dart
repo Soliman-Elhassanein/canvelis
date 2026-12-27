@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import '../theme/brand.dart';
 import 'embed_bar.dart';
 import 'embed_title.dart';
-import 'pdf_marking.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_panel.dart';
 import 'pdf_reading.dart';

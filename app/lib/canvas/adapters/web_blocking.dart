@@ -8,8 +8,7 @@ import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as plat
 
 const includesBlocking = !bool.fromEnvironment('GOOGLE_PLAY');
 bool get supportsBlocking => includesBlocking && !kIsWeb &&
-    (defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.windows);
+    defaultTargetPlatform != TargetPlatform.fuchsia;
 
 final webBlocking = WebBlocking();
 
