@@ -14,7 +14,7 @@ dependencies:
   canvelis_core:
     path: rust_builder
   flutter_rust_bridge: 2.13.0
-  flutter_secure_storage: 11.2.0
+  flutter_secure_storage: 10.3.4
   file_selector: ^1.1.0
   super_clipboard: 0.10.0-dev.2
   super_drag_and_drop: 0.10.0-dev.2
@@ -47,6 +47,15 @@ flutter:
     enable-swift-package-manager: false
 
   uses-material-design: true
+
+  assets:
+    - assets/licences/
+    - assets/fonts/OFL-IBMPlexMono.txt
+    - assets/fonts/OFL-IBMPlexSansArabic.txt
+    - assets/fonts/OFL-InstrumentSans.txt
+    - assets/fonts/OFL-InstrumentSerif.txt
+    - rust/lists/NOTICE
+    - rust/lists/MPL-2.0
 
   fonts:
     - family: InstrumentSans
