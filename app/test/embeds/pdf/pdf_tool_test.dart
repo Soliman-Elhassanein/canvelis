@@ -315,17 +315,18 @@ void main() {
 
   testWidgets("the colors are the user's own, and with no room above they open under the text", (tester) async {
     final id = _addKept();
-    expect(core.pinEmbed(id: id, shown: [300, -5, 540, 500]), isTrue);
+    expect(core.pinEmbed(id: id, shown: [300, -15, 540, 500]), isTrue);
     await open(tester, settings: device().copyWith(highlighterPalette: [0xFF123456, _green]));
     await revealControl(tester, find.text('Use'));
     await tester.tap(find.text('Use'));
     await wait(tester, 5);
-    await _drag(tester, _pages(tester).topLeft + const Offset(60, 20));
+    await _drag(tester, _pages(tester).topLeft + const Offset(60, 30));
     final popup = tester.getRect(_popup);
     await tester.tap(find.byTooltip('Highlight color'));
     await wait(tester, 2);
     expect(find.descendant(of: _row, matching: find.byType(IconButton)), findsNWidgets(2));
     expect(_in(_row, 'Custom #123456'), findsOneWidget);
+    expect(popup.top - 4 - tester.getSize(_row).height, lessThan(8), reason: 'no room above');
     expect(tester.getRect(_row).top, greaterThan(popup.bottom));
     await close(tester);
   });

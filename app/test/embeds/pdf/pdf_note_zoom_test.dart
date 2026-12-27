@@ -521,7 +521,7 @@ void main() {
       final selectedPaint = tester.widget<CustomPaint>(
         find.descendant(of: menuEraser, matching: find.byWidgetPredicate((w) => w is CustomPaint && w.size == const Size.square(24))),
       );
-      expect(await _sampleCustomPaintColor(tester, selectedPaint), tokens.accent);
+      expect(await _sampleCustomPaintColor(tester, selectedPaint), tokens.actionFill);
       expect(find.byType(PdfToolButton), findsOneWidget);
       await close(tester);
     });

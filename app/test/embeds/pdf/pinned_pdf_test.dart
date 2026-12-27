@@ -40,6 +40,15 @@ Future<void> _use(WidgetTester tester) async {
   await wait(tester);
 }
 
+Future<void> _pageInMenu(WidgetTester tester, int id, String page) async {
+  await openSettings(tester, id);
+  expect(find.descendant(of: find.byKey(const ValueKey('pdf-page')), matching: find.text(page)), findsOneWidget);
+  await tester.tap(find.descendant(of: pillOf(id), matching: find.byIcon(Icons.more_horiz)));
+  await settlePill(tester);
+  expect(find.byKey(const ValueKey('pdf-page')), findsNothing);
+  expect(gripOf(id), findsOneWidget);
+}
+
 Future<Uint8List> _pixels(WidgetTester tester, Rect part) async => (await tester.runAsync(() async {
   final image = await captureImage(tester.element(find.byType(MaterialApp)));
   final recorder = ui.PictureRecorder();
@@ -764,8 +773,7 @@ void main() {
     expect(tester.getRect(find.byType(PdfPagesView)), rectMoreOrLessEquals(place, epsilon: 1));
     final view = core.zoomReadout();
     await wheel(tester, place.center, 690);
-    await openPill(tester, id);
-    expect(find.text('4'), findsOneWidget);
+    await _pageInMenu(tester, id, '4');
     expect(core.zoomReadout(), view);
     expect(_card(id).pictureRect, place, reason: 'the canvas stays still');
     final used = await _pixels(tester, inner);
@@ -779,8 +787,7 @@ void main() {
     expect(_difference(await _pixels(tester, inner), used), lessThan(5), reason: 'the new picture is there at once');
     await wait(tester);
     expect(find.byType(PdfPagesView), findsNothing);
-    await openPill(tester, id);
-    expect(find.text('4'), findsOneWidget);
+    await _pageInMenu(tester, id, '4');
     final saved = core.pdfEmbed(id: id)!;
     expect((saved.page, saved.down > 0), (2, true), reason: 'the place is saved from the top edge');
     final rested = await _pixels(tester, inner);
@@ -803,11 +810,9 @@ void main() {
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
     await open(tester);
     await wait(tester);
-    await openPill(tester, id);
-    expect(find.text('4'), findsOneWidget);
+    await _pageInMenu(tester, id, '4');
     await _use(tester);
-    await openPill(tester, id);
-    expect(find.text('4'), findsOneWidget);
+    await _pageInMenu(tester, id, '4');
     await close(tester);
   });
 
@@ -1116,10 +1121,7 @@ void main() {
       expect((saved.page, saved.down > 0), (2, true));
       await tester.tap(pillOf(id), kind: PointerDeviceKind.mouse);
       await settlePill(tester);
-      await openSettings(tester, id);
-      expect(find.descendant(of: find.byKey(const ValueKey('pdf-page')), matching: find.text('4')), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await settlePill(tester);
+      await _pageInMenu(tester, id, '4');
       await tester.tap(gripOf(id));
       await settlePill(tester);
       final rested = await _pixels(tester, inner);
@@ -1157,8 +1159,7 @@ void main() {
     await tester.sendEventToBinding(pad.panZoomUpdate(place.center, pan: const Offset(0, -900)));
     await tester.sendEventToBinding(pad.panZoomEnd());
     await wait(tester);
-    await openPill(tester, id);
-    expect(find.text('4'), findsOneWidget);
+    await _pageInMenu(tester, id, '4');
     expect(_card(id).pictureRect, place);
     await close(tester);
   });
