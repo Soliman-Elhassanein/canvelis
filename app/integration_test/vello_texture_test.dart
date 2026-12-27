@@ -535,6 +535,7 @@ void main() {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         await tester.pumpWidget(appAt(size));
         await tester.pump();
+        core.setPenKind(ballpoint: true, dashed: false);
         core.setTool(tool: core.Tool.draw);
         void stroke(double x, double y) {
           final pointer = BigInt.from(++id);
@@ -894,7 +895,7 @@ void main() {
       frame();
       core.pan(dx: 0, dy: 300);
       final first = sheet(1), second = sheet(2), corner = first.bottomRight;
-      final clear = Rect.fromLTRB(corner.dx - 80, corner.dy - 75, corner.dx + 30, corner.dy + 80);
+      final clear = Rect.fromLTRB(corner.dx - 80, corner.dy - 67, corner.dx + 30, corner.dy + 88);
       Offset near(double x, double y) => corner + Offset(x, y);
       begin(core.Tool.draw, 0xffffffff, 1, [second.center, second.center + const Offset(1, 0)]);
       end();
