@@ -138,9 +138,9 @@ mod tests {
         }
     }
 
-    const RED: StrokeStyle = StrokeStyle { kind: BrushKind::Pen, color: 0xFFD9_3025 };
-    const BLUE: StrokeStyle = StrokeStyle { kind: BrushKind::Pen, color: 0xFF1E_64E8 };
-    const MARKER: StrokeStyle = StrokeStyle { kind: BrushKind::Highlight, color: 0xFFF5_C518 };
+    const RED: StrokeStyle = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 };
+    const BLUE: StrokeStyle = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF1E_64E8 };
+    const MARKER: StrokeStyle = StrokeStyle { dash: None, kind: BrushKind::Highlight, color: 0xFFF5_C518 };
 
     #[test]
     fn erase_pieces_and_undo_keep_the_stroke_style() {

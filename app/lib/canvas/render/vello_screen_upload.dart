@@ -5,20 +5,44 @@ import 'package:flutter/foundation.dart' show listEquals;
 import '../../src/rust/api.dart' show FrameOut;
 import 'frame_owner.dart';
 import 'frame_presenter.dart' show CompositionPresentationPath, InkPresentationPath;
+import 'picture_memory.dart';
 import 'vello_compose.dart';
 import 'vello_frame_queue.dart';
 
-class ScreenUpload {
-  ScreenUpload(this.compositor, {this.frames});
+class ScreenUpload implements PictureHolder {
+  ScreenUpload(this.compositor, {this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
+    this.memory.join(this);
+  }
+
+  final PictureMemory memory;
+  final _uploaded = <int>{};
+  int _keptBytes = 0;
+
+  @override
+  int get bytes => _keptBytes;
+
+  @override
+  void letGo(Kept rank, int bytes) {
+    if (_keptBytes > 0) _dropImages();
+  }
+
+  void _dropImages() {
+    _uploaded.forEach(compositor.drop);
+    _uploaded.clear();
+    _keptBytes = 0;
+  }
 
   final VelloCompositor compositor;
   final FrameOwner? frames;
   final ids = VelloImageIds();
   late final _queue = VelloFrameQueue<ScreenUploadRequest, Composed>(
-    (request) => _render(compositor, request),
+    _render,
     publish: _publish,
     releaseRequest: (request) => request.dispose(),
-    releaseResult: (result) => result.image.dispose(),
+    releaseResult: (result) {
+      _dropImages();
+      result.image.dispose();
+    },
     equivalent: (a, b) => a.same(b),
     failed: _markFailed,
   );
@@ -54,10 +78,9 @@ class ScreenUpload {
 
   bool submit(ScreenUploadRequest request) {
     if (request.same(_shown)) {
-      final previous = _shown!;
       _shown = request;
       _queue.invalidate();
-      previous.dispose();
+      request.dispose();
       return true;
     }
     if (request.same(_failed)) {
@@ -85,22 +108,37 @@ class ScreenUpload {
     if (_failedAttempts < 4) frames?.changed(FrameReason.texture);
   }
 
-  static Future<Composed?> _render(VelloCompositor compositor, ScreenUploadRequest request) async {
-    final uploaded = <int>[];
+  Future<Composed?> _render(ScreenUploadRequest request) async {
+    _keptBytes = 0;
+    _uploaded.removeWhere((id) {
+      if (request.images.containsKey(id)) return false;
+      compositor.drop(id);
+      return true;
+    });
+    Composed? result;
     try {
       for (final entry in request.images.entries) {
+        if (_uploaded.contains(entry.key)) continue;
         if (!await compositor.put(entry.key, entry.value)) return null;
-        uploaded.add(entry.key);
+        _uploaded.add(entry.key);
       }
-      return await compositor.compose(request.scene);
+      return result = await compositor.compose(request.scene);
     } finally {
-      for (final id in uploaded) {
-        compositor.drop(id);
-      }
+      if (result == null) _dropImages();
     }
   }
 
   void _publish(ScreenUploadRequest request, Composed result) {
+    _uploaded.removeWhere((id) {
+      final image = request.images[id]!;
+      final size = image.width * image.height * 4;
+      if (!request.pageText.contains(id) && memory.room(size, Kept.spare)) {
+        _keptBytes += size;
+        return false;
+      }
+      compositor.drop(id);
+      return true;
+    });
     _pixels?.image.dispose();
     _shown = request;
     _failed = null;
@@ -111,6 +149,7 @@ class ScreenUpload {
 
   void invalidate() {
     _queue.invalidate();
+    if (_keptBytes > 0) _dropImages();
     _pixels?.image.dispose();
     _pixels = null;
     _shown = null;
@@ -146,11 +185,12 @@ class ScreenUpload {
   void dispose() {
     invalidate();
     _queue.dispose();
+    memory.leave(this);
   }
 }
 
 class ScreenUploadRequest {
-  ScreenUploadRequest(this.scene, this.frame, this.ratio, this.chromeKey, this.floatingKey)
+  ScreenUploadRequest(this.scene, this.frame, this.ratio, this.chromeKey, this.floatingKey, {this.pageText = const {}})
     : images = {for (final entry in scene.images.entries) entry.key: entry.value.clone()};
 
   final VelloScene scene;
@@ -159,6 +199,7 @@ class ScreenUploadRequest {
   final Object chromeKey;
   final List<Object> floatingKey;
   final Map<int, ui.Image> images;
+  final Set<int> pageText;
 
   bool same(ScreenUploadRequest? other) =>
       other != null &&

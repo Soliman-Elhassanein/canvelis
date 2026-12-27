@@ -5,7 +5,7 @@ extension _EditsCases on _TextureCases {
     group('the last good image', () {
       const paper = 0xffffffff, clear = 0;
       late VelloTexture texture;
-      late TilePictures presenter;
+      late FlutterPresenter presenter;
 
       Future<List<int>> colors(void Function(ui.Canvas) paint, List<(int, int)> at) async {
         final recorder = ui.PictureRecorder();
@@ -46,7 +46,7 @@ extension _EditsCases on _TextureCases {
 
       setUp(() async {
         texture = await opened();
-        presenter = TilePictures(vello: DirectVelloTiles(Frames())..texture = texture)..viewport = const ui.Size(100, 50);
+        presenter = FlutterPresenter(vello: DirectVelloTiles(Frames())..texture = texture)..viewport = const ui.Size(100, 50);
       });
 
       tearDown(() => presenter.dispose());

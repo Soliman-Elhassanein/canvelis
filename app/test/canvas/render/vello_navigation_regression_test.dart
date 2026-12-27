@@ -195,7 +195,7 @@ void main() {
     final compRaster = _AlwaysReadyCompositor();
     final composer = VelloComposer(Frames(), compositor: compRaster);
     final vello = VelloTiles(Frames(), preferGpu: false, rasterizer: _NeverReadyRasterizer());
-    final pictures = TilePictures(vello: vello, composer: composer)
+    final pictures = FlutterPresenter(vello: vello, composer: composer)
       ..viewport = const ui.Size(600, 500)
       ..pixelRatio = 1.0;
 
@@ -239,7 +239,7 @@ void main() {
       ..orderAllows = true;
     await texture.open();
     final direct = DirectVelloTiles(Frames())..texture = texture;
-    final pictures = TilePictures(vello: direct)
+    final pictures = FlutterPresenter(vello: direct)
       ..viewport = const ui.Size(600, 500)
       ..pixelRatio = 1.0;
 
@@ -322,10 +322,10 @@ void main() {
       final comp = _AlwaysReadyCompositor();
       final composer = VelloComposer(Frames(), compositor: comp);
       final vello = VelloTiles(Frames(), preferGpu: false, rasterizer: _NeverReadyRasterizer());
-      final withCompose = TilePictures(vello: vello, composer: composer)
+      final withCompose = FlutterPresenter(vello: vello, composer: composer)
         ..viewport = size
         ..pixelRatio = 1.0;
-      final reference = TilePictures()
+      final reference = FlutterPresenter()
         ..viewport = size
         ..pixelRatio = 1.0;
 
@@ -334,7 +334,7 @@ void main() {
       withCompose.update(f0);
       reference.update(f0);
 
-      Future<ByteData> renderBytes(TilePictures p, FrameOut f, {double? ratio}) async {
+      Future<ByteData> renderBytes(FlutterPresenter p, FrameOut f, {double? ratio}) async {
         final rec = ui.PictureRecorder();
         p.paint(ui.Canvas(rec), f, pixelRatio: ratio);
         final pic = rec.endRecording();

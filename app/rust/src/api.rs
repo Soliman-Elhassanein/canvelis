@@ -639,7 +639,7 @@ pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
 pub enum _FloatingState { Open, Minimized, Closed }
 
 #[flutter_rust_bridge::frb(mirror(EmbedKind))]
-pub enum _EmbedKind { Image, Pdf, Web, Text }
+pub enum _EmbedKind { Image, Pdf, Web, Text, Visual }
 
 #[flutter_rust_bridge::frb(mirror(TextEmbed))]
 pub struct _TextEmbed {
@@ -711,6 +711,30 @@ pub struct _EmbedListItem {
     pub damaged: bool,
     pub layer_index: u32,
     pub layer_count: u32,
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_visual(name: String, code: String, rect: Vec<f64>) -> Result<u32, String> {
+    session().add_visual(&name, &code, rect.try_into().map_err(|_| "Invalid visual rectangle")?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn visual(id: u32) -> Option<(String, u8, u8)> {
+    session().visual(id).map(|(code, shown, count)| (code.into(), shown, count))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_visual_code(id: u32, code: String) -> Result<bool, String> { session().set_visual_code(id, &code) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_visual_version(id: u32, code: String) -> Result<bool, String> { session().add_visual_version(id, &code) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn choose_visual_version(id: u32, version: u8) -> bool { session().choose_visual_version(id, version) }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_visual_picture(id: u32, png: Vec<u8>) -> bool {
+    web_picture(png).is_some_and(|picture| session().set_visual_picture(id, &picture))
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -1013,9 +1037,16 @@ pub fn set_prediction(on: bool) { session().set_prediction(on); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_tool(tool: Tool) { session().set_tool(tool); }
 #[flutter_rust_bridge::frb(sync)]
-pub fn set_ballpoint(on: bool) {
+pub fn dash_sample(width: f32, length: f32) -> Vec<f32> {
+    let points = [0.0, length].map(|x| canvas_model::stroke::Point { x, y: 0.0, width });
+    let mut spans = Vec::new();
+    canvas_model::dash::Dash::default().runs(&points, |run| spans.extend([run[0].x, run[run.len() - 1].x]));
+    spans
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_pen_kind(ballpoint: bool, dashed: bool) {
     use canvas_model::stroke::PenKind;
-    session().tools.pen_kind = if on { PenKind::Ballpoint } else { PenKind::Fountain };
+    session().tools.pen_kind = if dashed { PenKind::Dashed } else if ballpoint { PenKind::Ballpoint } else { PenKind::Fountain };
 }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_pen_style(color: u32, width_px: f32) { session().set_pen_style(color, width_px); }
@@ -1057,7 +1088,11 @@ pub fn can_redo() -> bool { session().can_redo() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_select_mode(mode: SelectMode) { session().set_select_mode(mode); }
 #[flutter_rust_bridge::frb(sync)]
-pub fn set_shape_kind(kind: ShapeKind) { session().set_shape_kind(kind); }
+pub fn set_shape_kind(kind: ShapeKind, dashed: bool) {
+    let mut session = session();
+    session.tools.shape_dashed = dashed;
+    session.set_shape_kind(kind);
+}
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_shape_exact(exact: bool) { session().set_shape_exact(exact); }
 #[flutter_rust_bridge::frb(sync)]

@@ -23,6 +23,7 @@ extension EmbedKindName on EmbedKind {
     EmbedKind.image => 'image',
     EmbedKind.pdf => 'PDF',
     EmbedKind.web => 'website',
+    EmbedKind.visual => 'visual',
     EmbedKind.text => 'text box',
   };
 
@@ -30,10 +31,11 @@ extension EmbedKindName on EmbedKind {
     EmbedKind.image => Icons.image_outlined,
     EmbedKind.pdf => Icons.picture_as_pdf_outlined,
     EmbedKind.web => Icons.language,
+    EmbedKind.visual => Icons.code,
     EmbedKind.text => Icons.title,
   };
 
-  bool get windowed => this == EmbedKind.pdf || this == EmbedKind.web;
+  bool get windowed => this == EmbedKind.pdf || this == EmbedKind.web || this == EmbedKind.visual;
 
   String get title => '${noun[0].toUpperCase()}${noun.substring(1)}';
 }
@@ -261,6 +263,10 @@ class EmbedImages implements PictureHolder {
     required bool damaged,
     required double pixelRatio,
   }) {
+    if (id == 0 && !damaged) {
+      canvas.drawRect(rect, ui.Paint()..color = BrandTokens.light.sheetPlain);
+      return;
+    }
     if (damaged || failed(id)) {
       canvas.save();
       canvas.clipRect(rect);

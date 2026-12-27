@@ -168,7 +168,7 @@ void main() {
     expect(over.contains(under.bottomRight), isTrue);
     expect(over.contains(under.topLeft), isFalse);
     Future<ByteData> drawn({required bool shadows}) async {
-      (painter.presenter as TilePictures).roundEmbeds = shadows;
+      (painter.presenter as FlutterPresenter).roundEmbeds = shadows;
       final recorder = ui.PictureRecorder();
       debugDisableShadows = false;
       CanvasPainter(painter.frame, painter.presenter).paint(Canvas(recorder), desktop);
@@ -178,7 +178,7 @@ void main() {
         return image.toByteData();
       }))!;
     }
-    while ((painter.presenter as TilePictures).embeds.lookup(painter.frame.pinnedEmbeds.last.assetId, 64, 1) == null) {
+    while ((painter.presenter as FlutterPresenter).embeds.lookup(painter.frame.pinnedEmbeds.last.assetId, 64, 1) == null) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
     }
     final plain = await drawn(shadows: false), shaded = await drawn(shadows: true);
@@ -627,7 +627,7 @@ void main() {
             ),
           ));
           await tester.pump();
-          await tester.tap(find.byTooltip('Select'));
+          await tapDockTool(tester, 'Select');
           await tester.pump();
           final id = await addImage(tester, zoom: 3);
           core.selectEmbeds(ids: [id]);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -6,7 +7,9 @@ import 'package:flutter/material.dart' show Material;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../ai/client.dart';
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
@@ -43,6 +46,8 @@ import '../embeds/pdf_windows.dart';
 import '../embeds/pinned_embeds.dart';
 import '../embeds/pinned_in_use.dart';
 import '../embeds/text_background.dart';
+import '../embeds/visual_windows.dart';
+import '../embeds/visual_prompt.dart';
 import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
@@ -57,6 +62,7 @@ import 'canvas_host.dart';
 Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut> floating, double pixelRatio) {
   final sizes = <int, Size>{};
   void add(int picture, Size size) {
+    if (picture == 0) return;
     final asked = size * pixelRatio;
     if (asked.longestSide >= (sizes[picture]?.longestSide ?? 0)) sizes[picture] = asked;
   }
@@ -65,7 +71,7 @@ Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut
     if (!embed.fullLength && !embed.text && !embed.damaged) add(embed.picture, embed.pictureRect.size);
   }
   for (final embed in floating) {
-    if (embed.state == FloatingState.open && embed.kind == EmbedKind.image && !embed.damaged) {
+    if (embed.state == FloatingState.open && (embed.kind == EmbedKind.image || embed.kind == EmbedKind.visual) && !embed.damaged) {
       add(embed.picture, Size(embed.rect[2], embed.rect[3]));
     }
   }
@@ -82,6 +88,9 @@ class CanvasEmbeds {
     required this.openList,
     required this.closeInspector,
     required this.startPage,
+    required this.startVisual,
+    required this.canvasInput,
+    required this.openAiSettings,
     required this.canvasHeld,
     required this.onHandle,
     required this.holdOnCanvas,
@@ -104,6 +113,9 @@ class CanvasEmbeds {
   final VoidCallback openList;
   final VoidCallback closeInspector;
   final WebPage Function(String address) startPage;
+  final Future<void> Function(AiClient) openAiSettings;
+  final SealedPage Function(String code) startVisual;
+  final void Function(PointerEvent, {bool draw}) canvasInput;
   final bool Function() canvasHeld;
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
@@ -180,15 +192,26 @@ class CanvasEmbeds {
   bool mayPaste(PointerDownEvent event) =>
       (external || _host.controller.canPaste) &&
       (event.kind != PointerDeviceKind.touch || accepts(event)) &&
-      !_pinned.any((embed) => (embed.kind == EmbedKind.web || embed.kind == EmbedKind.pdf) &&
+      !_pinned.any((embed) => embed.kind.windowed &&
           embed.card(_host.feed.viewport!).contains(event.localPosition));
 
   Future<void> paste(Offset? at) =>
-      _intake.paste(at != null && actions.area.contains(at)
+      pasteAt(at != null && actions.area.contains(at)
           ? at
           : (_host.feed.viewport ?? Size.zero).center(Offset.zero));
 
-  Future<void> pasteAt(Offset at) => _intake.paste(at);
+  Future<void> pasteAt(Offset at) async {
+    final target = actions.layerTarget;
+    final node = _visuals.editing != null ? _visuals.codeFocus : _visuals.promptFocus;
+    final selected = target != null && target == (_visuals.editing ?? _visuals.prompt?.target);
+    if (node.hasFocus || selected && node.parent != null) {
+      node.requestFocus();
+      FocusManager.instance.applyFocusChangesIfNeeded();
+      final field = node.context?.findAncestorStateOfType<EditableTextState>();
+      if (field != null) return field.pasteText(SelectionChangedCause.keyboard);
+    }
+    return _intake.paste(at);
+  }
 
   Future<void> add() async {
     if (_intake.busy) return;
@@ -399,6 +422,34 @@ class CanvasEmbeds {
     return place(avoid.bottom + 8 <= bottom ? avoid.bottom + 8 : avoid.top - 56);
   }
 
+  (int, Rect, double, double)? _lastPrompt;
+
+  Widget? pinnedPrompt() {
+    final draft = _visuals.prompt;
+    final embed = _pinned.where((e) => e.id == draft?.target).firstOrNull;
+    if (draft == null || embed == null) {
+      _lastPrompt = null;
+      return null;
+    }
+    final box = pinnedOnPixels(embed.pictureRect, _host.feed.pixelRatio);
+    final area = _layout.floatingArea;
+    final room = math.min(area.height, VisualPrompt.heightFor(draft, box.width));
+    final placement = (draft.target, area, room, box.bottom);
+    if (_lastPrompt != placement) {
+      _lastPrompt = placement;
+      final dy = box.bottom.clamp(area.top, math.max(area.top, area.bottom - room)) - box.bottom;
+      if (dy.abs() > 0.5) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_host.mounted() && _visuals.prompt == draft && _lastPrompt == placement) {
+            _host.controller.pan(0, dy);
+            _host.frames.changed(FrameReason.tools);
+          }
+        });
+      }
+    }
+    return VisualPrompt.below(_visuals, draft, box, area);
+  }
+
   Widget? searchBar() {
     final id = _searchId;
     if (id == null) return null;
@@ -438,6 +489,7 @@ class CanvasEmbeds {
     _openedAt.clear();
     _windows.followHistory();
     _websites.followHistory();
+    unawaited(_visuals.rest());
   }
 
   PdfWindows get pdfWindows => _windows;
@@ -542,7 +594,20 @@ class CanvasEmbeds {
   List<EmbedFrame> _pinned = const [];
   ({PointerDownEvent event, Offset at, bool draws})? _lastPress;
 
-  late final _inUse = PinnedInUse(websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
+  late final _visuals = VisualWindows(
+    start: startVisual,
+    hand: () => _host.controller.handSelected,
+    canvasInput: canvasInput,
+    openAiSettings: openAiSettings,
+    focusCanvas: _host.focus.requestFocus,
+    engine: _host.engine,
+    prefs: _host.prefs,
+    edited: _host.controller.edited,
+    frames: _host.frames,
+    accepts: accepts,
+  );
+
+  late final _inUse = PinnedInUse(visuals: _visuals, websites: _websites, pdfs: _windows, focusCanvas: _host.focus.requestFocus);
 
   EmbedFrame? _pageAt(Offset at) {
     return canvasHeld() || onHandle(at) ? null : _pictureAt(at);
@@ -664,13 +729,17 @@ class CanvasEmbeds {
   late final presses = PagePresses(pageAt: _pageAt, accepts: accepts, inUse: _inUse);
 
   Future<void> settleBeforeClose() async {
+    _visuals.closePrompt();
     _windows.keepNotes();
     _pdfTools.forgetDeleted();
     _inUse.release();
     await renewPictures();
   }
 
-  Future<void> renewPictures() {
+  Future<void> restVisual() => _visuals.rest().timeout(const Duration(seconds: 2), onTimeout: () {});
+
+  Future<void> renewPictures() async {
+    await restVisual();
     _windows.settle();
     return _websites.renewPictures();
   }
@@ -789,7 +858,7 @@ class CanvasEmbeds {
       _resizeText(embed, rect, width: width, commit: commit);
       return;
     }
-    if (embed.kind != EmbedKind.image && width != embed.pageWidth && !_inUse.live(embed.id)) _inUse.use(embed);
+    if (embed.kind != EmbedKind.image && embed.kind != EmbedKind.visual && width != embed.pageWidth && !_inUse.live(embed.id)) _inUse.use(embed);
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
     if (embed.pdf && width != embed.pageWidth) _windows.redrawLater(embed.id);
     _host.frames.changed(FrameReason.image);
@@ -864,6 +933,23 @@ class CanvasEmbeds {
     ),
   );
 
+  VoidCallback? get addVisual => !Platform.isLinux ? null : () {
+    clearPopovers();
+    if (_host.engine.embedsLeft() == 0) {
+      _host.toasts.show('This canvas already has 200 embeds.');
+      return;
+    }
+    final rect = webWindowRect(actions.area, phone: actions.phone);
+    try {
+      final id = _host.engine.addVisual([rect.left, rect.top, rect.width, rect.height]);
+      _host.controller.edited();
+      actions.focus(id);
+      _visuals.ask(id);
+    } catch (_) {
+      _host.toasts.show("Canvelis couldn't add that visual.");
+    }
+  };
+
   void addWebsite() {
     clearPopovers();
     unawaited(_websites.add(_host.context(), toast: _host.toasts.show, area: () => actions.area, phone: () => actions.phone));
@@ -928,12 +1014,16 @@ class CanvasEmbeds {
   bool columnFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 &&
       frame.pinnedEmbeds.any((e) => e.fullLength && e.pictureRect.intersect(Offset.zero & viewport).width > viewport.width * 0.8);
 
-  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (columnFillsPhone(frame, viewport) || _inUse.id != null ||
+  bool visualFillsPhone(Size viewport) => viewport.width < 600 && (_visuals.prompt != null || _visuals.id != null || _visuals.editing != null);
+
+  bool windowFillsPhone(FrameOut frame, Size viewport) => viewport.width < 600 && (_visuals.prompt != null || columnFillsPhone(frame, viewport) || _inUse.id != null ||
       frame.pinnedEmbeds.any((e) => e.fullLength && _windows.readingOf(e.id)?.panelOpen == true) ||
       frame.floatingEmbeds.any((embed) => embed.kind.windowed && embed.state == FloatingState.open));
 
   static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
       frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
+
+  Iterable<WebTab> get visibleTabs => _websites.visibleTabs;
 
   void follow(FrameOut frame, CanvasChromeLayout layout, {required EmbedFrame? selected, required bool listOpen}) {
     _layout = layout;
@@ -941,7 +1031,7 @@ class CanvasEmbeds {
     _host.images.follow(
         picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio), listed: {
       for (final embed in frame.floatingEmbeds)
-        if (embed.kind.windowed || embed.state == FloatingState.minimized && embed.kind == EmbedKind.image) embed.picture,
+        if (embed.kind.windowed || embed.state == FloatingState.minimized && (embed.kind == EmbedKind.image || embed.kind == EmbedKind.visual)) embed.picture,
       if (listOpen)
         for (final item in _host.engine.listEmbeds()) if (item.kind != EmbedKind.text) item.picture,
     });
@@ -950,7 +1040,7 @@ class CanvasEmbeds {
     _pinned = [
       for (final embed in (_host.feed.visibleFrame ?? frame).pinned)
         if (!floating.contains(embed.id) && switch (embed.kind) {
-          EmbedKind.image || EmbedKind.text => true,
+          EmbedKind.image || EmbedKind.visual || EmbedKind.text => true,
           EmbedKind.pdf => _host.engine.pdfEmbed(embed.id) != null,
           EmbedKind.web => _host.engine.webAddress(embed.id) != null,
         })
@@ -970,6 +1060,7 @@ class CanvasEmbeds {
       if (pages != null && pages.pages.isNotEmpty) embed.barHeightLimit = pages.pageHeight(0) * rect.width / 8;
     }
     _trackWindows(_host.feed.visibleFrame ?? frame);
+    _visuals.follow(frame.floatingEmbeds, _pinned, layout.viewport);
     _websites.follow(frame.floatingEmbeds, pinned: _pinned);
     _inUse.follow(_pinned);
     actions.showFrame(frame.floatingEmbeds, area: layout.floatingArea, withoutInspector: layout.areaWithoutInspector,
@@ -1014,6 +1105,7 @@ class CanvasEmbeds {
     key: const ValueKey('floating-layer'),
     child: FloatingLayer(
       key: actions.layerKey,
+      compactScale: _layout.compact ? _layout.actionScale : null,
       embeds: actions.floating,
       area: actions.area,
       phone: actions.phone,
@@ -1024,6 +1116,7 @@ class CanvasEmbeds {
       accepts: accepts,
       pdfWindow: _windows.window,
       webWindow: _websites.window,
+      visuals: _visuals,
       textOf: _host.engine.textEmbed,
       textButton: _background,
       textDrop: textDrop,
@@ -1092,6 +1185,7 @@ class CanvasEmbeds {
   void dispose() {
     _searchFocus.dispose();
     _windows.dispose();
+    _visuals.dispose();
     _websites.dispose();
     actions.dispose();
   }

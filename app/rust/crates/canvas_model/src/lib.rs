@@ -1,5 +1,6 @@
 pub mod asset;
 pub mod coords;
+pub mod dash;
 pub mod document;
 pub mod embed;
 pub mod erase;

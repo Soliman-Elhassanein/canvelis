@@ -2,7 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/app/values.dart';
-import '../canvas/render/flutter_presenter.dart' show TilePictures, moveHandle, rotateHandle;
+import '../canvas/render/flutter_presenter.dart' show FlutterPresenter, moveHandle, rotateHandle;
 import '../canvas/render/frame_owner.dart';
 import '../canvas/render/pinned_card.dart';
 import '../embeds/embed_clipboard.dart';
@@ -212,22 +212,32 @@ class CanvasSelection {
         (around, corner) => around.expandToInclude(EmbedCornerMark.areaOf(corner, near)));
     final floats = picture != null;
     final bar = layout.selectionBar(around, image: _hasEmbed, oneImage: picture != null, floats: floats);
+    final actions = SelectionActionBar(
+      compact: layout.compact,
+      count: count,
+      twoRows: bar.twoRows,
+      onClone: _clone,
+      onCut: cut,
+      onCopy: copy,
+      onDelete: delete,
+      hasEmbed: _hasEmbed,
+      embedKind: picture?.kind,
+      onFloat: !floats ? null : () => onFloat(picture.id),
+      onLayer: (anchor) {
+        final button = layout.compact ? _host.rectInStack(anchor) : null;
+        onLayer(picture?.id, button ?? SelectionActionBar.layerButton(floats: floats).shift(bar.at));
+      },
+      onRename: picture == null ? null : () => onRename(picture.id),
+    );
     return Positioned(
       left: bar.at.dx,
       top: bar.at.dy,
-      child: SelectionActionBar(
-        count: count,
-        twoRows: bar.twoRows,
-        onClone: _clone,
-        onCut: cut,
-        onCopy: copy,
-        onDelete: delete,
-        hasEmbed: _hasEmbed,
-        embedKind: picture?.kind,
-        onFloat: !floats ? null : () => onFloat(picture.id),
-        onLayer: () => onLayer(picture?.id, SelectionActionBar.layerButton(floats: floats).shift(bar.at)),
-        onRename: picture == null ? null : () => onRename(picture.id),
-      ),
+      width: layout.compact ? layout.actionWidth(floats) : null,
+      child: !layout.compact ? actions : FittedBox(child: SizedBox(
+        width: layout.actionWidth(floats) / layout.actionScale,
+        height: 56,
+        child: actions,
+      )),
     );
   }
 }
@@ -235,7 +245,7 @@ class CanvasSelection {
 class _Chrome extends CustomPainter {
   const _Chrome(this.pictures, this.box, this.selection);
 
-  final TilePictures? pictures;
+  final FlutterPresenter? pictures;
   final Rect? box;
   final SelectionOut selection;
 

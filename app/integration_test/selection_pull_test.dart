@@ -74,7 +74,7 @@ void main() {
           await tester.pump();
           CanvasPainter painter() => tester.widget<CustomPaint>(
             find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter)).painter! as CanvasPainter;
-          final pictures = painter().presenter as TilePictures;
+          final pictures = painter().presenter as FlutterPresenter;
           pictures.overlap = overlap;
 
           Future<void> settled(String step) async {

@@ -123,6 +123,11 @@ impl Eraser {
     }
 
     pub fn cut(&self, points: &[Point], shields: &[[f64; 4]]) -> Option<Vec<Vec<Point>>> {
+        self.cut_with(points, shields, |piece, _, _| piece)
+    }
+
+    pub(crate) fn cut_with<T>(&self, points: &[Point], shields: &[[f64; 4]], mut keep: impl FnMut(Vec<Point>, usize, f64) -> T) -> Option<Vec<T>> {
+        let (mut segment, mut fraction) = (0, 0.0);
         let first = *points.first()?;
         if points.len() == 1 {
             return self.erased_at(first, shields).then(Vec::new);
@@ -132,11 +137,12 @@ impl Eraser {
         let mut touched = false;
         if shields.is_empty() {
             if self.clearance(first) >= 0.0 { piece.push(first); }
-            for pair in points.windows(2) {
+            for (index, pair) in points.windows(2).enumerate() {
                 if let Some((start, end)) = self.covered(pair[0], pair[1]) {
                     touched = true;
                     if start > 0.0 { piece.push(lerp(pair[0], pair[1], start)); }
-                    if !piece.is_empty() { pieces.push(std::mem::take(&mut piece)); }
+                    if !piece.is_empty() { pieces.push(keep(std::mem::take(&mut piece), segment, fraction)); }
+                    (segment, fraction) = (index, end);
                     if end < 1.0 { piece.push(lerp(pair[0], pair[1], end)); }
                 }
                 if self.clearance(pair[1]) >= 0.0 { piece.push(pair[1]); }
@@ -144,18 +150,19 @@ impl Eraser {
         } else {
             let (mut spans, mut cuts, mut slack_spans) = (Vec::new(), Vec::new(), Vec::new());
             if !self.erased_at(first, shields) { piece.push(first); }
-            for pair in points.windows(2) {
+            for (index, pair) in points.windows(2).enumerate() {
                 self.erased_spans(pair[0], pair[1], shields, &mut spans, &mut cuts, &mut slack_spans);
                 for &(start, end) in &spans {
                     touched = true;
                     if start > 0.0 { piece.push(lerp(pair[0], pair[1], start)); }
-                    if !piece.is_empty() { pieces.push(std::mem::take(&mut piece)); }
+                    if !piece.is_empty() { pieces.push(keep(std::mem::take(&mut piece), segment, fraction)); }
+                    (segment, fraction) = (index, end);
                     if end < 1.0 { piece.push(lerp(pair[0], pair[1], end)); }
                 }
                 if !self.erased_at(pair[1], shields) { piece.push(pair[1]); }
             }
         }
-        if !piece.is_empty() { pieces.push(piece); }
+        if !piece.is_empty() { pieces.push(keep(piece, segment, fraction)); }
         touched.then_some(pieces)
     }
 }
@@ -216,7 +223,7 @@ fn segment_in_rect(a: Point, b: Point, r: [f64; 4], slack: bool) -> Option<(f64,
     Some((t0, t1))
 }
 
-fn lerp(a: Point, b: Point, t: f64) -> Point {
+pub(crate) fn lerp(a: Point, b: Point, t: f64) -> Point {
     let mix = |from: f32, to: f32| (f64::from(from) + (f64::from(to) - f64::from(from)) * t) as f32;
     Point { x: mix(a.x, b.x), y: mix(a.y, b.y), width: mix(a.width, b.width) }
 }

@@ -150,6 +150,7 @@ class CanvasPointerInput {
   void _down(PointerDownEvent event) {
     if (!_isPalm(event)) _stopEraseHold();
     cancelHold();
+    if (_host.settings.compact) _host.closePopovers();
     if (pages.owns(event)) return;
     if (pages.takeTouchFor(event) case final first?) _down(first);
     if (pressTaken(event)) return;
@@ -168,6 +169,17 @@ class CanvasPointerInput {
     if (press == CanvasPress.quickSelect) return;
     if (alone || _host.settings.palmRejection) _startEraseHold(event);
     if (alone) _startLongPress(event);
+  }
+
+  void drawFromVisual(PointerEvent event) {
+    switch (event) {
+      case PointerDownEvent():
+        _down(event);
+      case PointerMoveEvent():
+        _move(event);
+      default:
+        _release(event);
+    }
   }
 
   void hold(PointerEvent event, {required VoidCallback select}) {
@@ -243,7 +255,10 @@ class CanvasPointerInput {
     final arrival = nowUs();
     if (event is PointerScrollEvent) {
       GestureBinding.instance.pointerSignalResolver.register(
-        event, (event) => _enqueue(event, InputKind.wheel, arrival));
+        event, (_) {
+          pages.inUse.visuals?.canvasWheel = event;
+          _enqueue(event, InputKind.wheel, arrival);
+        });
     }
   }
 

@@ -4,11 +4,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../canvas/adapters/rust_engine.dart' show dashSample;
 import '../canvas/render/embed_images.dart' show EmbedKindName;
 import '../canvas/render/highlighter.dart' show inkPaint;
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
 import '../src/rust/api.dart' show EmbedKind, EmbedListItem, LayerRoom, LayerStep, SelectMode, ShapeKind;
+import 'action_strip.dart';
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
 import 'color_picker_panel.dart';
 import 'instant_dropdown.dart';
@@ -145,6 +147,7 @@ class DrawingStylePopover extends StatefulWidget {
     this.onPen,
     super.key,
     required this.presets,
+    this.onPreset,
     required this.color,
     required this.width,
     required this.onChanged,
@@ -158,6 +161,7 @@ class DrawingStylePopover extends StatefulWidget {
     this.onColor,
     this.onWidth,
     this.onAddColor,
+    this.onPickColor,
     this.onMoveColor,
     this.onMoveSize,
     this.onAddSize,
@@ -167,10 +171,12 @@ class DrawingStylePopover extends StatefulWidget {
     this.paperColor = 0xFFFFFFFF,
   });
 
+  final VoidCallback? onPreset;
   final BrushPresets presets;
   final int paperColor;
 
   final ValueChanged<int>? onAddColor;
+  final Future<int?> Function()? onPickColor;
 
   final void Function(int from, int? to)? onMoveColor;
   final void Function(int from, int? to)? onMoveSize;
@@ -365,7 +371,13 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
               color: BrandTokens.of(context).desk,
               borderRadius: BorderRadius.circular(9),
             ),
-            child: Row(
+            child: widget.onPreset != null ? Wrap(
+              spacing: spacing,
+              children: [
+                ...items.take(count),
+                if (count < quickLimit) SizedBox(width: slotWidth, height: slotHeight),
+              ],
+            ) : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (var i = 0; i < count; i++) ...[
@@ -606,7 +618,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                   excludeSemantics: true,
                                   child: InkResponse(
                                     radius: 24,
-                                    onTap: () => _color(value),
+                                    onTap: () { _color(value); widget.onPreset?.call(); },
                                     child: SizedBox.square(
                                       dimension: 48,
                                       child: Center(
@@ -709,7 +721,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                   label: '$toolName size ${_px(size)} px',
                                   excludeSemantics: true,
                                   child: OutlinedButton(
-                                    onPressed: () => _width(size),
+                                    onPressed: () { _width(size); widget.onPreset?.call(); },
                                     style: OutlinedButton.styleFrom(
                                       minimumSize: const Size(48, 48),
                                       padding: EdgeInsets.zero,
@@ -839,6 +851,8 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                 DefaultTextEditingShortcuts(
                                   child: ColorPickerPanel(
                                     initial: Color(pickedColor ?? presets.defaultColor),
+                                    onPick: widget.onPickColor,
+                                    full: presets.colors.length >= BrushPresets.savedColorLimit,
                                     onAdd: (picked) => onAddColor!(picked.toARGB32()),
                                     onCancel: () => widget.onAdding?.call(false),
                                   ),
@@ -1027,14 +1041,14 @@ Widget canvasViewSection({
   required bool inkWanted,
   required MinimapPosition minimapPosition,
   required ZoomGaugePosition zoomGaugePosition,
-  required bool keepHeaderHidden,
+  required CanvasLayout layout,
   required bool lockZoom,
   required bool lockPan,
   required ValueChanged<ToolPosition?> onSelectToolPosition,
   required ValueChanged<bool> onInkChanged,
   required ValueChanged<MinimapPosition> onMinimapPositionChanged,
   required ValueChanged<ZoomGaugePosition> onZoomGaugePositionChanged,
-  required ValueChanged<bool> onKeepHeaderHiddenChanged,
+  required ValueChanged<CanvasLayout> onLayoutChanged,
   required ValueChanged<bool> onLockZoomChanged,
   required ValueChanged<bool> onLockPanChanged,
   required VoidCallback onExport,
@@ -1122,14 +1136,11 @@ Widget canvasViewSection({
           DropdownMenuItem(value: MinimapPosition.bottomRight, child: Text('Bottom right')),
           DropdownMenuItem(value: MinimapPosition.off, child: Text('Off')),
         ], onMinimapPositionChanged),
-        SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Keep Back and Settings hidden'),
-          subtitle: const Text('Tap either top corner to reveal its button.'),
-          value: keepHeaderHidden,
-          onChanged: onKeepHeaderHiddenChanged,
-        ),
+        placement('Layout', layout, const [
+          DropdownMenuItem(value: CanvasLayout.full, child: Text('Full')),
+          DropdownMenuItem(value: CanvasLayout.hideHeader, child: Text('Hide header')),
+          DropdownMenuItem(value: CanvasLayout.compact, child: Text('Compact')),
+        ], onLayoutChanged),
         Divider(height: 24, color: tokens.line),
         if (showInkToggle)
           SwitchListTile(
@@ -1283,14 +1294,27 @@ class SelectModePopover extends StatelessWidget {
 }
 
 class ShapePopover extends StatelessWidget {
-  const ShapePopover({super.key, required this.shape, required this.onChanged});
+  const ShapePopover({super.key, required this.shape, required this.onChanged, required this.dashed, required this.onDashed});
 
+  final bool dashed;
+  final ValueChanged<bool> onDashed;
   final ShapeKind shape;
   final ValueChanged<ShapeKind> onChanged;
 
   @override
-  Widget build(BuildContext context) => _ModePopover(
+  Widget build(BuildContext context) => SizedBox(width: 320, child: _ModePopover(
     title: 'Shapes',
+    footer: Row(children: [
+      for (final broken in [false, true]) ...[
+        if (broken) const SizedBox(width: 4),
+        Expanded(child: _SampleButton(
+          label: broken ? 'Dashed' : 'Solid',
+          selected: dashed == broken,
+          select: () => onDashed(broken),
+          painter: _PenSample(broken ? PenKind.dashed : PenKind.ballpoint, BrandTokens.of(context).ink, 3, straight: true),
+        )),
+      ],
+    ]),
     selected: shape,
     onChanged: onChanged,
     options: const [
@@ -1299,7 +1323,7 @@ class ShapePopover extends StatelessWidget {
       (ShapeKind.rectangle, DockToolKind.box, 'Rectangle', 'Rectangle'),
       (ShapeKind.ellipse, DockToolKind.ellipse, 'Ellipse', 'Ellipse'),
     ],
-  );
+  ));
 }
 
 class EraserModePopover extends StatelessWidget {
@@ -1326,6 +1350,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
     this.onAddImage,
     this.onAddPdf,
     this.onAddWebsite,
+    this.onAddVisual,
     this.onEmbeds,
     required this.floatingPaletteVisible,
     required this.onFloatingPaletteChanged,
@@ -1334,6 +1359,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
   final VoidCallback? onAddImage;
   final VoidCallback? onAddPdf;
   final VoidCallback? onAddWebsite;
+  final VoidCallback? onAddVisual;
   final VoidCallback? onEmbeds;
   final bool floatingPaletteVisible;
   final ValueChanged<bool> onFloatingPaletteChanged;
@@ -1375,7 +1401,9 @@ class DockMoreOptionsPopover extends StatelessWidget {
                 addRow('dock-add-pdf', Icons.picture_as_pdf, 'Add PDF', addPdf),
               if (onAddWebsite case final addWebsite?)
                 addRow('dock-add-website', Icons.language, 'Add website', addWebsite),
-              if (onAddImage != null || onAddPdf != null || onAddWebsite != null) Divider(height: 9, thickness: 1, color: t.line),
+              if (onAddVisual case final addVisual?)
+                addRow('dock-add-visual', Icons.auto_awesome, 'Add visual', addVisual),
+              if (onAddImage != null || onAddPdf != null || onAddWebsite != null || onAddVisual != null) Divider(height: 9, thickness: 1, color: t.line),
               if (onEmbeds case final embeds?) ...[
                 ListTile(
                   minTileHeight: 48,
@@ -1406,9 +1434,10 @@ class DockMoreOptionsPopover extends StatelessWidget {
 }
 
 class _ModePopover<T> extends StatelessWidget {
-  const _ModePopover({required this.title, required this.selected, required this.onChanged, required this.options});
+  const _ModePopover({this.footer, required this.title, required this.selected, required this.onChanged, required this.options});
 
   final String title;
+  final Widget? footer;
   final T selected;
   final ValueChanged<T> onChanged;
   final List<(T, DockToolKind, String, String)> options;
@@ -1422,27 +1451,32 @@ class _ModePopover<T> extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, style: _popoverLabelStyle(context)),
           const SizedBox(height: 6),
-          Wrap(spacing: 4, runSpacing: 4, children: [
+          LayoutBuilder(builder: (context, constraints) => Wrap(spacing: 4, runSpacing: 4, children: [
             for (final (option, kind, label, semantics) in options)
-              Semantics(
-                button: true,
-                selected: option == selected,
-                label: semantics,
-                excludeSemantics: true,
-                child: OutlinedButton.icon(
-                  onPressed: () => onChanged(option),
-                  icon: CustomPaint(size: const Size(14, 26), painter: DockToolPainter(kind: kind, tokens: t)),
-                  label: Text(label),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(48, 48),
-                    backgroundColor: option == selected ? t.desk : null,
-                    foregroundColor: t.ink,
-                    side: BorderSide(color: option == selected ? t.ink : t.line),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              SizedBox(
+                width: footer == null ? null : (constraints.maxWidth - 4) / 2,
+                child: Semantics(
+                  button: true,
+                  selected: option == selected,
+                  label: semantics,
+                  excludeSemantics: true,
+                  child: OutlinedButton.icon(
+                    onPressed: () => onChanged(option),
+                    icon: CustomPaint(size: const Size(14, 26), painter: DockToolPainter(kind: kind, tokens: t)),
+                    label: Text(label),
+                    style: OutlinedButton.styleFrom(
+                      padding: footer == null ? null : const EdgeInsets.symmetric(horizontal: 4),
+                      minimumSize: const Size(48, 48),
+                      backgroundColor: option == selected ? t.desk : null,
+                      foregroundColor: t.ink,
+                      side: BorderSide(color: option == selected ? t.ink : t.line),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
                   ),
                 ),
               ),
-          ]),
+          ])),
+          if (footer != null) ...[const SizedBox(height: 6), footer!],
         ]),
       ),
     );
@@ -1459,6 +1493,7 @@ class SelectionActionBar extends StatelessWidget {
     super.key,
     required this.count,
     this.twoRows = false,
+    this.compact = false,
     this.hasEmbed = false,
     this.embedKind,
     required this.onClone,
@@ -1481,6 +1516,7 @@ class SelectionActionBar extends StatelessWidget {
   final int count;
 
   final bool twoRows;
+  final bool compact;
   final bool hasEmbed;
   final EmbedKind? embedKind;
   final VoidCallback onClone;
@@ -1489,7 +1525,7 @@ class SelectionActionBar extends StatelessWidget {
   final VoidCallback onDelete;
 
   final VoidCallback? onFloat;
-  final VoidCallback onLayer;
+  final ValueChanged<BuildContext> onLayer;
   final VoidCallback? onRename;
 
   Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
@@ -1505,7 +1541,8 @@ class SelectionActionBar extends StatelessWidget {
     final float = image && onFloat != null
         ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!)
         : null;
-    final layer = _button(context, Icons.layers, 'Layer: move up or down', 'Layer', onLayer);
+    final layer = Builder(builder: (anchor) =>
+        _button(context, Icons.layers, 'Layer: move up or down', 'Layer', () => onLayer(anchor)));
     final rename = image ? _button(context, Icons.edit, 'Rename', 'Rename', onRename!) : null;
     final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
     final cut = _button(context, Icons.content_cut, 'Cut (Ctrl+X)', 'Cut', onCut);
@@ -1519,7 +1556,7 @@ class SelectionActionBar extends StatelessWidget {
     return PopoverCard(
       child: Padding(
         padding: const EdgeInsets.all(4),
-        child: twoRows
+        child: compact ? ActionStrip(children: [?float, layer, ?rename, clone, cut, copy, delete]) : twoRows
             ? Column(mainAxisSize: MainAxisSize.min, children: [
                 Row(mainAxisSize: MainAxisSize.min, children: [?float, layer, ?rename, clone, if (!image) cut]),
                 Row(mainAxisSize: MainAxisSize.min, children: [if (image) cut, copy, delete]),
@@ -1654,6 +1691,44 @@ class OneTimeHint extends StatelessWidget {
 }
 
 
+class _SampleButton extends StatelessWidget {
+  const _SampleButton({required this.label, required this.selected, required this.select, required this.painter});
+
+  final String label;
+  final bool selected;
+  final VoidCallback select;
+  final _PenSample painter;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = BrandTokens.of(context);
+    return SizedBox(
+      height: 48,
+      child: Semantics(
+        selected: selected,
+        child: OutlinedButton(
+          onPressed: select,
+          style: OutlinedButton.styleFrom(
+            padding: EdgeInsets.zero,
+            backgroundColor: selected ? tokens.desk : null,
+            side: BorderSide(color: selected ? tokens.ink : tokens.line),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+            foregroundColor: tokens.ink,
+          ),
+          child: Stack(children: [
+            Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              CustomPaint(size: const Size(62, 19), painter: painter),
+              const SizedBox(height: 2),
+              FittedBox(fit: BoxFit.scaleDown, child: Text(label, style: const TextStyle(fontSize: 12))),
+            ])),
+            if (selected) const Positioned(left: 4, top: 2, child: Icon(Icons.check, size: 13)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 class _PenSamples extends StatelessWidget {
   const _PenSamples(this.settings, this.select);
 
@@ -1662,36 +1737,17 @@ class _PenSamples extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = BrandTokens.of(context);
     return LayoutBuilder(builder: (context, constraints) {
       final columns = ((constraints.maxWidth + 4) / 88).floor().clamp(1, PenKind.values.length);
       return Wrap(spacing: 4, runSpacing: 4, children: [
         for (final kind in PenKind.values)
           SizedBox(
             width: (constraints.maxWidth + 4) / columns - 4,
-            height: 48,
-            child: Semantics(
+            child: _SampleButton(
+              label: kind.label,
               selected: settings.penKind == kind,
-              child: OutlinedButton(
-                onPressed: () => select(kind),
-                style: OutlinedButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  side: BorderSide(color: settings.penKind == kind ? tokens.ink : tokens.line),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
-                  foregroundColor: tokens.ink,
-                ),
-                child: Stack(children: [
-                  Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    CustomPaint(size: const Size(62, 19), painter: _PenSample(kind,
-                      Color(kind == PenKind.fountain ? settings.fountainColor : settings.ballpointColor),
-                      kind == PenKind.fountain ? settings.fountainWidth : settings.ballpointWidth)),
-                    const SizedBox(height: 2),
-                    Text(kind.label, style: const TextStyle(fontSize: 12)),
-                  ])),
-                  if (settings.penKind == kind)
-                    const Positioned(left: 4, top: 2, child: Icon(Icons.check, size: 13)),
-                ]),
-              ),
+              select: () => select(kind),
+              painter: _PenSample(kind, Color(settings.colorFor(kind)), settings.widthFor(kind)),
             ),
           ),
       ]);
@@ -1700,7 +1756,9 @@ class _PenSamples extends StatelessWidget {
 }
 
 class _PenSample extends CustomPainter {
-  const _PenSample(this.kind, this.color, this.width);
+  const _PenSample(this.kind, this.color, this.width, {this.straight = false});
+
+  final bool straight;
 
   final PenKind kind;
   final Color color;
@@ -1708,9 +1766,11 @@ class _PenSample extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final w = math.min(width, 10.0);
-    canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(5)),
-      Paint()..color = color.computeLuminance() > .85 ? const Color(PaperPalette.darkCharcoal) : Colors.white);
+    final w = math.min(width, kind == PenKind.dashed ? 5.0 : 10.0);
+    if (!straight) {
+      canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(5)),
+        Paint()..color = color.computeLuminance() > .85 ? const Color(PaperPalette.darkCharcoal) : Colors.white);
+    }
     final paint = Paint()..color = color;
     if (kind == PenKind.fountain) {
       canvas.drawPath(Path()
@@ -1720,11 +1780,20 @@ class _PenSample extends CustomPainter {
         ..quadraticBezierTo(45, 16 + w, 31, 10 + w * .45)
         ..quadraticBezierTo(17, 4 + w, 6, 13), paint);
     } else {
-      canvas.drawPath(Path()..moveTo(6, 12)..quadraticBezierTo(19, 5, 31, 10)..quadraticBezierTo(43, 15, 56, 7),
-        paint..style = PaintingStyle.stroke..strokeCap = StrokeCap.round..strokeWidth = w);
+      final path = straight ? (Path()..moveTo(6, 10)..lineTo(56, 10))
+          : (Path()..moveTo(6, 12)..quadraticBezierTo(19, 5, 31, 10)..quadraticBezierTo(43, 15, 56, 7));
+      paint..style = PaintingStyle.stroke..strokeCap = StrokeCap.round..strokeWidth = w;
+      if (kind == PenKind.dashed) {
+        final sample = path.computeMetrics().first;
+        for (final (start, end) in dashSample(w, sample.length)) {
+          canvas.drawPath(sample.extractPath(start, end), paint);
+        }
+      } else {
+        canvas.drawPath(path, paint);
+      }
     }
   }
 
   @override
-  bool shouldRepaint(_PenSample old) => old.kind != kind || old.width != width || old.color != color;
+  bool shouldRepaint(_PenSample old) => old.kind != kind || old.width != width || old.color != color || old.straight != straight;
 }

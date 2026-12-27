@@ -7,7 +7,7 @@ use canvas_model::asset::{
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
-use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_TEXTS, MAX_TEXT_BYTES};
+use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_TEXTS, MAX_TEXT_BYTES, MAX_VISUAL_BYTES, MAX_VISUAL_VERSIONS};
 use canvas_model::order::{OrderKey, MAX_ORDER_KEY_BYTES};
 use canvas_model::paper::{
     validate_cover, validate_page_dims, validate_paper, CoverKind, PaperPattern, PaperSpec, SpaceKind, MAX_PAGES,
@@ -33,7 +33,9 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = 16;
+pub const FORMAT_VERSION: u16 = 18;
+const FORMAT_WITHOUT_DASH: u16 = 17;
+const FORMAT_WITHOUT_VISUAL: u16 = 16;
 const FORMAT_WITHOUT_TEXT_BACKGROUND: u16 = 15;
 const FORMAT_WITHOUT_FULL_LENGTH: u16 = 14;
 const FORMAT_WITHOUT_ORDER: u16 = 13;
@@ -139,6 +141,9 @@ fn validate_embeds(
                 EmbedContent::Image { asset_id } => *asset_id != 0,
                 EmbedContent::Pdf(pdf) => pdf.is_valid() && (pdf.window_size.is_none() || (!floating && space_kind == SpaceKind::Infinite)),
                 EmbedContent::Web { address, picture } => floating == picture.is_none() && *picture != Some(0) && valid_address(address),
+                EmbedContent::Visual { versions, shown, picture } => versions.len() <= MAX_VISUAL_VERSIONS
+                    && usize::from(*shown) < versions.len() && versions.iter().all(|code| code.len() <= MAX_VISUAL_BYTES)
+                    && *picture != Some(0),
                 EmbedContent::Text(text) => text.is_valid(),
             };
             let valid = match &e.place {
@@ -287,6 +292,7 @@ impl Writer {
             EmbedContent::Pdf(_) => 1,
             EmbedContent::Web { .. } => 2,
             EmbedContent::Text(_) => 3,
+            EmbedContent::Visual { .. } => 5,
         });
         self.u16(e.name.len() as u16);
         self.bytes.extend_from_slice(e.name.as_bytes());
@@ -303,6 +309,15 @@ impl Writer {
                 self.u16(address.len() as u16);
                 self.bytes.extend_from_slice(address.as_bytes());
                 if let Some(asset_id) = picture { self.u32(*asset_id); }
+            }
+            EmbedContent::Visual { versions, shown, picture } => {
+                self.u8(versions.len() as u8);
+                self.u8(*shown);
+                self.u32(picture.unwrap_or(0));
+                for code in versions.iter() {
+                    self.u32(code.len() as u32);
+                    self.bytes.extend_from_slice(code.as_bytes());
+                }
             }
             EmbedContent::Text(text) => {
                 self.text(&text.text);
@@ -482,6 +497,17 @@ impl Writer {
                 self.f32(offset[0]);
                 self.f32(offset[1]);
                 self.points(stroke.point_count(), stroke.iter_points());
+                if version > FORMAT_WITHOUT_DASH {
+                    self.bool(style.dash.is_some());
+                    if let Some(dash) = style.dash {
+                        let width = stroke.points()[0].width;
+                        self.f64(canvas_model::dash::Dash::run(width));
+                        self.f64(dash.phase * f64::from(width));
+                        self.bool(dash.fitted);
+                        self.bool(dash.solid_from.is_some());
+                        if let Some(head) = dash.solid_from { self.u32(head); }
+                    }
+                }
                 if version >= 5 {
                     self.f32(*drawn_zoom);
                 }
@@ -527,7 +553,7 @@ fn saves_window(kind: EmbedKind, floating: bool, version: u16) -> bool {
         (EmbedKind::Image, _) => FORMAT_WITHOUT_IMAGE_WINDOW,
         (_, true) => FORMAT_WITHOUT_FLOATING_WINDOW,
         (EmbedKind::Pdf, false) => FORMAT_WITHOUT_PDF_WINDOW,
-        (EmbedKind::Web, false) => FORMAT_WITHOUT_WEB_WINDOW,
+        (EmbedKind::Web | EmbedKind::Visual, false) => FORMAT_WITHOUT_WEB_WINDOW,
         (EmbedKind::Text, false) => FORMAT_WITHOUT_TEXT,
     }
 }
@@ -565,6 +591,20 @@ impl Reader<'_> {
                     let picture = if floating { None } else { Some(self.u32()?) };
                     (EmbedContent::Web { address, picture }, picture.is_some_and(|id| !assets.contains(&id)))
                 }
+                5 if version > FORMAT_WITHOUT_VISUAL => {
+                    let count = self.u8()?;
+                    let shown = self.u8()?;
+                    if usize::from(count) > MAX_VISUAL_VERSIONS || shown >= count { return Err("Invalid visual versions".into()); }
+                    let asset = self.u32()?;
+                    let picture = (asset != 0).then_some(asset);
+                    let mut versions = Vec::new();
+                    for _ in 0..count {
+                        let len = self.u32()? as usize;
+                        if len > MAX_VISUAL_BYTES { return Err("Visual code too long".into()); }
+                        versions.push(Arc::from(std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid visual code")?));
+                    }
+                    (EmbedContent::Visual { versions: versions.into(), shown, picture }, picture.is_some_and(|id| !assets.contains(&id)))
+                }
                 3 if version > FORMAT_WITHOUT_TEXT => (EmbedContent::Text(Arc::new(self.text_embed(version)?)), false),
                 _ => return Err("Unknown embed type".into()),
             };
@@ -584,7 +624,7 @@ impl Reader<'_> {
                 let window = window.unwrap_or_else(|| {
                     let width = match content.kind() {
                         EmbedKind::Image => return image_page_width(size[0]),
-                        EmbedKind::Web => size[0],
+                        EmbedKind::Web | EmbedKind::Visual => size[0],
                         EmbedKind::Pdf | EmbedKind::Text => OLD_PDF_WINDOW,
                     };
                     if valid_window(width, size) { width } else { UNKNOWN_PAGE_SIDE * (size[0] / size[1]).min(1.0) }
@@ -694,7 +734,7 @@ impl Reader<'_> {
             1 => BrushKind::Highlight,
             other => return Err(format!("brush {other} is unknown")),
         };
-        Ok(StrokeStyle { kind, color: self.u32()? })
+        Ok(StrokeStyle { dash: None, kind, color: self.u32()? })
     }
 
     fn u16(&mut self) -> Result<u16, String> {
@@ -777,7 +817,7 @@ impl Reader<'_> {
             let stroke_count = self.u32()? as usize;
             let mut strokes = Vec::new();
             for _ in 0..stroke_count {
-                let (style, group) = if version >= 2 {
+                let (mut style, group) = if version >= 2 {
                     (self.style()?, self.u32()?)
                 } else {
                     *next_group += 1;
@@ -788,6 +828,23 @@ impl Reader<'_> {
                     return Err("a stroke offset is not a number".to_string());
                 }
                 let points = self.points()?;
+                if version > FORMAT_WITHOUT_DASH && self.bool()? {
+                    let width = points[0].width;
+                    let run = self.f64()?;
+                    let phase = self.f64()?;
+                    if !run.is_finite() || !phase.is_finite() || points.iter().any(|p| p.width <= 0.0) {
+                        return Err("invalid dashed stroke".into());
+                    }
+                    let dash = canvas_model::dash::Dash {
+                        phase: canvas_model::dash::Dash::phase_at(phase, width),
+                        fitted: self.bool()?,
+                        solid_from: if self.bool()? { Some(self.u32()?) } else { None },
+                    };
+                    if dash.solid_from.is_some_and(|i| i as usize >= points.len()) {
+                        return Err("arrow head lies outside the stroke".into());
+                    }
+                    style.dash = Some(dash);
+                }
                 let drawn_zoom = if version >= 5 { self.f32()? } else { 0.0 };
                 if !drawn_zoom.is_finite() || drawn_zoom < 0.0 {
                     return Err("a stroke zoom is not usable".to_string());
@@ -904,8 +961,9 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let embed_version = document.all_embeds().map(|e| match (&e.content, &e.place) {
         (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
             if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_WITHOUT_TEXT },
-        (EmbedContent::Text(_), EmbedPlace::Floating { .. }) => FORMAT_VERSION,
-        (EmbedContent::Text(text), _) if text.background.is_some() => FORMAT_VERSION,
+        (EmbedContent::Visual { .. }, _) => FORMAT_WITHOUT_DASH,
+        (EmbedContent::Text(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_VISUAL,
+        (EmbedContent::Text(text), _) if text.background.is_some() => FORMAT_WITHOUT_VISUAL,
         (EmbedContent::Text(_), _) => FORMAT_WITHOUT_ORDER,
         (_, EmbedPlace::Floating { rect, window, .. }) if *window != rect[2] => FORMAT_WITHOUT_IMAGE_WINDOW,
         (EmbedContent::Pdf(_), EmbedPlace::Floating { .. }) => FORMAT_WITHOUT_WEB,
@@ -914,6 +972,9 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
         (EmbedContent::Pdf(_), EmbedPlace::Pinned { .. }) => FORMAT_WITHOUT_FLOATING_WINDOW,
     }).max().unwrap_or(FORMAT_WITHOUT_PDF);
     let version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_FULL_LENGTH) } else { embed_version };
+    let has_dashes = tiles.iter().chain(pages.iter().flat_map(|p| p.scene.tiles()))
+        .any(|tile| tile.strokes.iter().any(|stroke| stroke.style.dash.is_some()));
+    let version = if has_dashes { FORMAT_VERSION } else { version };
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
     writer.bytes.extend_from_slice(canvas_id);

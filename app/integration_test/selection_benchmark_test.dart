@@ -14,7 +14,7 @@ void main() {
   testWidgets('selecting 10000 of 100000 strokes stays within budget', (tester) async {
     const w = 1440.0, h = 900.0;
     final interval = BigInt.from(16_667);
-    final pictures = TilePictures();
+    final pictures = FlutterPresenter();
     core.loadScene(seed: BigInt.zero, strokes: 100000);
     core.setTool(tool: core.Tool.select);
     core.setSelectMode(mode: core.SelectMode.rectangle);

@@ -197,6 +197,28 @@ void keepTyped({
   height: height,
 );
 
+int addVisual({
+  required String name,
+  required String code,
+  required List<double> rect,
+}) =>
+    RustLib.instance.api.crateApiAddVisual(name: name, code: code, rect: rect);
+
+(String, int, int)? visual({required int id}) =>
+    RustLib.instance.api.crateApiVisual(id: id);
+
+bool setVisualCode({required int id, required String code}) =>
+    RustLib.instance.api.crateApiSetVisualCode(id: id, code: code);
+
+bool addVisualVersion({required int id, required String code}) =>
+    RustLib.instance.api.crateApiAddVisualVersion(id: id, code: code);
+
+bool chooseVisualVersion({required int id, required int version}) =>
+    RustLib.instance.api.crateApiChooseVisualVersion(id: id, version: version);
+
+bool setVisualPicture({required int id, required List<int> png}) =>
+    RustLib.instance.api.crateApiSetVisualPicture(id: id, png: png);
+
 int? addWeb({
   required String name,
   required String address,
@@ -510,8 +532,13 @@ void setPrediction({required bool on_}) =>
 void setTool({required Tool tool}) =>
     RustLib.instance.api.crateApiSetTool(tool: tool);
 
-void setBallpoint({required bool on_}) =>
-    RustLib.instance.api.crateApiSetBallpoint(on_: on_);
+Float32List dashSample({required double width, required double length}) =>
+    RustLib.instance.api.crateApiDashSample(width: width, length: length);
+
+void setPenKind({required bool ballpoint, required bool dashed}) => RustLib
+    .instance
+    .api
+    .crateApiSetPenKind(ballpoint: ballpoint, dashed: dashed);
 
 void setPenStyle({required int color, required double widthPx}) =>
     RustLib.instance.api.crateApiSetPenStyle(color: color, widthPx: widthPx);
@@ -539,8 +566,8 @@ bool canRedo() => RustLib.instance.api.crateApiCanRedo();
 void setSelectMode({required SelectMode mode}) =>
     RustLib.instance.api.crateApiSetSelectMode(mode: mode);
 
-void setShapeKind({required ShapeKind kind}) =>
-    RustLib.instance.api.crateApiSetShapeKind(kind: kind);
+void setShapeKind({required ShapeKind kind, required bool dashed}) =>
+    RustLib.instance.api.crateApiSetShapeKind(kind: kind, dashed: dashed);
 
 void setShapeExact({required bool exact}) =>
     RustLib.instance.api.crateApiSetShapeExact(exact: exact);
@@ -1254,7 +1281,7 @@ class EmbedFrame {
           seeThrough == other.seeThrough;
 }
 
-enum EmbedKind { image, pdf, web, text }
+enum EmbedKind { image, pdf, web, text, visual }
 
 class EmbedListItem {
   final int id;

@@ -103,7 +103,7 @@ Future<Uint8List> screenPng(
   HighlighterOverlap? overlap,
   ui.Color? deskColor,
 }) async {
-  if (presenter is! TilePictures) {
+  if (presenter is! FlutterPresenter) {
     return _encodeScreen(viewport, (canvas) => presenter.paint(canvas, frame, selectionChrome: false));
   }
   final isolated = presenter.createExportPresenter();
@@ -127,7 +127,7 @@ Future<Uint8List> screenPng(
     isolated.assets = styleAssets;
     final sizes = <int, double>{};
     for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds]) {
-      if (embed.damaged || embed.text) continue;
+      if (embed.damaged || embed.text || embed.kind == core.EmbedKind.visual && embed.assetId == 0) continue;
       final side = math.max(embed.rect[2], embed.rect[3]);
       sizes[embed.assetId] = math.max(sizes[embed.assetId] ?? 0, side);
     }

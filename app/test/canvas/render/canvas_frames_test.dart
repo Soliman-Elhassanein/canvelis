@@ -23,7 +23,7 @@ void main() {
   bool busy(WidgetTester tester) {
     final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint)).map((paint) => paint.painter)
         .whereType<CanvasPainter>().single;
-    final pictures = painter.presenter as TilePictures;
+    final pictures = painter.presenter as FlutterPresenter;
     return (pictures.composer?.pending ?? false) ||
         (pictures.vello?.debugPending ?? 0) > 0 ||
         pictures.screenUpload.pending;

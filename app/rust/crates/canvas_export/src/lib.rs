@@ -425,7 +425,7 @@ fn source_embeds<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>) -> impl Iterato
         let pdf = (embed.content.kind() == EmbedKind::Pdf).then_some(embed.id);
         let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
         Some((embed, ExportEmbed {
-            asset_id: embed.content.asset_id().unwrap_or(!embed.id),
+            asset_id: embed.content.asset_id().unwrap_or(if embed.content.kind() == EmbedKind::Visual { 0 } else { !embed.id }),
             pdf,
             pdf_window_height,
             text: embed.content.text().cloned(),
@@ -569,7 +569,7 @@ pub fn geometry(
                         return;
                     }
                     stroke_mesh.clear();
-                    stroke_mesh.append_points(placed.stroke.points_in(&mut points), placed.stroke.offset);
+                    stroke_mesh.append_ink(placed.stroke.points_in(&mut points), placed.stroke.offset, placed.stroke.style.dash, false);
                     let mark = mesh.mark();
                     if let Some(view) = placed.exact {
                         view.append_clipped(&stroke_mesh, &mut mesh);
@@ -642,6 +642,22 @@ pub fn encode_jpeg(rgba: &[u8], width: u16, height: u16) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_without_a_picture_cannot_export_a_different_picture() {
+        let mut meta = canvas_format::DocumentMeta::infinite_default();
+        for (id, picture) in [(1, Some(7)), (!7, None)] {
+            meta.embeds.push(Embed {
+                id, name: "Example".into(), order: Default::default(), damaged: false,
+                content: canvas_model::embed::EmbedContent::Visual { versions: [Arc::from("html")].into(), shown: 0, picture },
+                place: EmbedPlace::Pinned { origin: CanvasPos::default(), size: [200.0, 100.0], window: 200.0 },
+            });
+        }
+        let document = canvas_format::snapshot_of(vec![], vec![], meta).into();
+        let snapshot = ExportSnapshot { document, camera: Camera::default(), viewport: [800.0, 600.0] };
+        let out = geometry(&snapshot, ExportRange::Screen, None, None, ExportUnit::Px);
+        assert_eq!(out.pages[0].embeds.iter().map(|e| e.asset_id).collect::<Vec<_>>(), [7, 0]);
+    }
 
     #[test]
     fn png_size_keeps_the_desktop_side_and_the_device_pixel_cap() {
