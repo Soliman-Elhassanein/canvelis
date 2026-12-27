@@ -11,7 +11,7 @@ import 'package:canvelis/trash_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'support/windows_fs.dart';
+import '../support/windows_fs.dart';
 
 void _withPaths(p.Context context, void Function() body) {
   final previous = LibraryPaths.context;

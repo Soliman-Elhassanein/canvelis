@@ -14,8 +14,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pump.dart';
-import 'support/settings.dart';
+import '../support/pump.dart';
+import '../support/settings.dart';
 
 Future<void> _writeCanvas(String path) async {
   core.loadScene(seed: BigInt.zero, strokes: 0);
