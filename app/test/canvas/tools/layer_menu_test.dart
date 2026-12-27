@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/embed_access.dart' show announcements, command, press;
-import 'support/floating_embeds.dart' as fixture;
-import 'support/pump.dart';
-import 'support/text_boxes.dart' show loadTextFonts;
+import '../../support/embed_access.dart' show announcements, command, press;
+import '../../support/floating_embeds.dart' as fixture;
+import '../../support/pump.dart';
+import '../../support/text_boxes.dart' show loadTextFonts;
 
 Finder row(String step) => find.byKey(ValueKey('layer-$step'));
 
