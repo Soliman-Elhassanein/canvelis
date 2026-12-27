@@ -31,6 +31,18 @@ void main() {
 
   Finder tab(SettingsSection section) => find.byKey(ValueKey('settings-tab-${section.name}'));
 
+  testWidgets('About opens Licences', (tester) async {
+    for (final width in [375.0, 820.0, 1280.0]) {
+      await open(tester, Size(width, 800), CanvelisTheme.light());
+      await tester.tap(tab(SettingsSection.about));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Licences'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LicensePage), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('website switches at each size and brightness', (tester) async {
     for (final width in [375.0, 820.0, 1280.0]) {
       for (final theme in [CanvelisTheme.light(), CanvelisTheme.dark()]) {
