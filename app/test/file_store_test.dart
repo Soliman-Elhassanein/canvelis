@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:canvelis/canvas/adapters/canvas_save_exception.dart';
 import 'package:canvelis/canvas/adapters/file_store.dart';
 import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/canvas/app/autosave.dart';

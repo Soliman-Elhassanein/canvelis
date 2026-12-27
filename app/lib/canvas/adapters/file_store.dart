@@ -5,22 +5,12 @@ import '../../src/rust/canvas_file.dart';
 import '../../src/rust/preview.dart' show PreviewOut;
 import '../app/autosave.dart';
 import '../app/ports.dart';
+import 'canvas_save_exception.dart';
 import 'failure_log.dart';
 import 'local_store.dart';
 import 'local_store_web.dart' if (dart.library.io) 'local_store_io.dart' as platform;
 
 enum CanvasOpenResult { opened, notFound, unreadable }
-
-class CanvasSaveException implements Exception {
-  const CanvasSaveException(this.status, [this.message]);
-
-  final core.SaveStatus status;
-  final String? message;
-
-  @override
-  String toString() =>
-      message == null ? 'CanvasSaveException(${status.name})' : 'CanvasSaveException(${status.name}: $message)';
-}
 
 class FileStore implements CanvasStore {
   FileStore({String? journalDirectory, this.onSaveOutcome, this.onSaveFailure})
