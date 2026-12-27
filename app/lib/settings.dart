@@ -588,20 +588,32 @@ String canvasIdToHex(List<int> bytes) {
   return out.toString();
 }
 
+enum PenKind {
+  fountain('Fountain'),
+  ballpoint('Ballpoint');
+
+  const PenKind(this.label);
+  final String label;
+}
+
 class DeviceSettings {
   const DeviceSettings({
     this.canvasFolder,
     this.defaultToolPosition,
     this.palmRejection = true,
-    this.fingerToPan = true,
+    this.fingerToPan = false,
     this.holdToStraighten = true,
+    this.holdToErase = true,
     this.penPopupShown = false,
     this.perCanvasPositions = const {},
     this.defaultPdfTool = PdfTool.select,
     this.pdfTools = const {},
     this.pdfHighlightColor,
-    this.penColor = DrawingPresets.darkInk,
-    this.penWidth = DrawingPresets.penWidth,
+    this.penKind = PenKind.fountain,
+    int? ballpointColor,
+    double? ballpointWidth,
+    int penColor = DrawingPresets.darkInk,
+    double penWidth = DrawingPresets.penWidth,
     this.highlighterColor = DrawingPresets.yellow,
     this.highlighterWidth = DrawingPresets.highlighterWidth,
     this.highlighterOverlap = HighlighterOverlap.blend,
@@ -632,20 +644,30 @@ class DeviceSettings {
     this.exportFormat,
     this.exportRange,
     this.exportDirectory,
-  });
+  }) : fountainColor = penColor,
+       fountainWidth = penWidth,
+       ballpointColor = ballpointColor ?? penColor,
+       ballpointWidth = ballpointWidth ?? penWidth;
 
   final String? canvasFolder;
   final ToolPosition? defaultToolPosition;
   final bool palmRejection;
   final bool fingerToPan;
   final bool holdToStraighten;
+  final bool holdToErase;
   final bool penPopupShown;
   final Map<String, ToolPosition> perCanvasPositions;
   final PdfTool defaultPdfTool;
   final Map<String, Map<int, PdfTool>> pdfTools;
   final int? pdfHighlightColor;
-  final int penColor;
-  final double penWidth;
+  final PenKind penKind;
+  final int fountainColor;
+  final double fountainWidth;
+  final int ballpointColor;
+  final double ballpointWidth;
+
+  int get penColor => penKind == PenKind.fountain ? fountainColor : ballpointColor;
+  double get penWidth => penKind == PenKind.fountain ? fountainWidth : ballpointWidth;
   final int highlighterColor;
   final double highlighterWidth;
   final HighlighterOverlap highlighterOverlap;
@@ -711,11 +733,15 @@ class DeviceSettings {
     bool? palmRejection,
     bool? fingerToPan,
     bool? holdToStraighten,
+    bool? holdToErase,
     bool? penPopupShown,
     Map<String, ToolPosition>? perCanvasPositions,
     PdfTool? defaultPdfTool,
     Map<String, Map<int, PdfTool>>? pdfTools,
     int? pdfHighlightColor,
+    int? ballpointColor,
+    double? ballpointWidth,
+    PenKind? penKind,
     int? penColor,
     double? penWidth,
     int? highlighterColor,
@@ -756,13 +782,17 @@ class DeviceSettings {
     palmRejection: palmRejection ?? this.palmRejection,
     fingerToPan: fingerToPan ?? this.fingerToPan,
     holdToStraighten: holdToStraighten ?? this.holdToStraighten,
+    holdToErase: holdToErase ?? this.holdToErase,
     penPopupShown: penPopupShown ?? this.penPopupShown,
     perCanvasPositions: perCanvasPositions ?? this.perCanvasPositions,
     defaultPdfTool: defaultPdfTool ?? this.defaultPdfTool,
     pdfTools: pdfTools ?? this.pdfTools,
     pdfHighlightColor: pdfHighlightColor ?? this.pdfHighlightColor,
-    penColor: penColor ?? this.penColor,
-    penWidth: penWidth ?? this.penWidth,
+    penKind: penKind ?? this.penKind,
+    penColor: penColor ?? fountainColor,
+    penWidth: penWidth ?? fountainWidth,
+    ballpointColor: ballpointColor ?? this.ballpointColor,
+    ballpointWidth: ballpointWidth ?? this.ballpointWidth,
     highlighterColor: highlighterColor ?? this.highlighterColor,
     highlighterWidth: highlighterWidth ?? this.highlighterWidth,
     highlighterOverlap: highlighterOverlap ?? this.highlighterOverlap,
@@ -801,7 +831,9 @@ class DeviceSettings {
     'defaultToolPosition': defaultToolPosition?.name,
     'palmRejection': palmRejection,
     'fingerToPan': fingerToPan,
+    'oneFingerChoice': true,
     'holdToStraighten': holdToStraighten,
+    'holdToErase': holdToErase,
     'penPopupShown': penPopupShown,
     'perCanvasPositions': {
       for (final entry in perCanvasPositions.entries) entry.key: entry.value.name,
@@ -812,8 +844,11 @@ class DeviceSettings {
         canvas: {for (final MapEntry(key: id, value: tool) in tools.entries) '$id': tool.name},
     },
     'pdfHighlightColor': pdfHighlightColor,
-    'penColor': penColor,
-    'penWidth': penWidth,
+    'penKind': penKind.name,
+    'penColor': fountainColor,
+    'penWidth': fountainWidth,
+    'ballpointColor': ballpointColor,
+    'ballpointWidth': ballpointWidth,
     'highlighterColor': highlighterColor,
     'highlighterWidth': highlighterWidth,
     'highlighterOverlap': highlighterOverlap.name,
@@ -897,8 +932,9 @@ class DeviceSettings {
       canvasFolder: json['canvasFolder'] is String ? json['canvasFolder'] as String : null,
       defaultToolPosition: _parsePosition(json['defaultToolPosition']),
       palmRejection: json['palmRejection'] is bool ? json['palmRejection'] as bool : true,
-      fingerToPan: json['fingerToPan'] is bool ? json['fingerToPan'] as bool : true,
+      fingerToPan: json['fingerToPan'] == true && (json['oneFingerChoice'] == true || json['penPopupShown'] == true),
       holdToStraighten: json['holdToStraighten'] is bool ? json['holdToStraighten'] as bool : true,
+      holdToErase: json['holdToErase'] is bool ? json['holdToErase'] as bool : true,
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),
       defaultPdfTool: PdfTool.values.asNameMap()[json['defaultPdfTool']] ?? PdfTool.select,
@@ -908,6 +944,10 @@ class DeviceSettings {
             if (canvas is String && tools is Map) canvas: _parsePdfTools(tools),
       },
       pdfHighlightColor: BrushPresets._opaqueColor(pdfHighlightColor) ? pdfHighlightColor as int : null,
+      penKind: PenKind.values.asNameMap()[json['penKind']] ?? PenKind.fountain,
+      ballpointColor: json['ballpointColor'] == null ? null : DrawingPresets.pen.withPalette(penPalette)
+          .readColor(json['ballpointColor'], allowUnsaved: !legacyPalette && penPalette != null),
+      ballpointWidth: json['ballpointWidth'] == null ? null : DrawingPresets.pen.readWidth(json['ballpointWidth']),
       penColor: DrawingPresets.pen.withPalette(penPalette).readColor(json['penColor'], allowUnsaved: !legacyPalette && penPalette != null),
       penWidth: DrawingPresets.pen.readWidth(json['penWidth']),
       highlighterColor: DrawingPresets.highlighter.withPalette(highlighterPalette).readColor(json['highlighterColor'], allowUnsaved: !legacyPalette && highlighterPalette != null),
@@ -961,6 +1001,7 @@ class SettingsStore {
   CanvasHandle? _handle;
   bool _corruptOnLoad = false;
   Future<void> _saveChain = Future.value();
+  Future<void> get pendingSaves => _saveChain;
 
   String? get path => directory == null ? null : '$directory/settings.json';
   String? get _journalDirectory => directory == null ? null : '$directory/journal';

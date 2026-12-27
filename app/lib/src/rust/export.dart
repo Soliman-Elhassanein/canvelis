@@ -15,6 +15,7 @@ abstract class ExportSnapshotHandle implements RustOpaqueInterface {}
 class ExportEmbed {
   final int assetId;
   final int? pdf;
+  final double? pdfWindowHeight;
   final TextEmbed? text;
   final double pageWidth;
   final double left;
@@ -29,6 +30,7 @@ class ExportEmbed {
   const ExportEmbed({
     required this.assetId,
     this.pdf,
+    this.pdfWindowHeight,
     this.text,
     required this.pageWidth,
     required this.left,
@@ -45,6 +47,7 @@ class ExportEmbed {
   int get hashCode =>
       assetId.hashCode ^
       pdf.hashCode ^
+      pdfWindowHeight.hashCode ^
       text.hashCode ^
       pageWidth.hashCode ^
       left.hashCode ^
@@ -63,6 +66,7 @@ class ExportEmbed {
           runtimeType == other.runtimeType &&
           assetId == other.assetId &&
           pdf == other.pdf &&
+          pdfWindowHeight == other.pdfWindowHeight &&
           text == other.text &&
           pageWidth == other.pageWidth &&
           left == other.left &&

@@ -92,6 +92,7 @@ impl Default for Session {
                 needs_initial_fit: false,
             },
             tools: Tools {
+                pen_kind: canvas_model::stroke::PenKind::Pressure,
                 tool: Tool::Draw,
                 pen: (StrokeStyle::DEFAULT_PEN.color, PEN_WIDTH_PX),
                 highlighter: (DEFAULT_HIGHLIGHTER_COLOR, HIGHLIGHTER_WIDTH_PX),

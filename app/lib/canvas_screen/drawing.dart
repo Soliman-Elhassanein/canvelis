@@ -102,12 +102,14 @@ class CanvasDrawing {
   void _applyBrushes() {
     final settings = _host.settings;
     _host.controller.applyBrushes(
+      ballpoint: settings.penKind == PenKind.ballpoint,
       pen: (color: settings.penColor, widthPx: settings.penWidth),
       highlighter: (color: settings.highlighterColor, widthPx: settings.highlighterWidth),
     );
   }
 
   bool get _nativeInkDrawsBrush => !handSelected && tool == Tool.draw &&
+      switch (_host.settings.penKind) { PenKind.fountain || PenKind.ballpoint => false } &&
       (_uiScale - defaultUiScale).abs() < 1e-4 &&
       _host.settings.penColor == DrawingPresets.pen.defaultColor &&
       _host.settings.penWidth == DrawingPresets.pen.defaultWidth;
@@ -231,6 +233,7 @@ class CanvasDrawing {
       eraserMode: settings.eraserMode,
       canUndo: canUndo,
       canRedo: canRedo,
+      penKind: settings.penKind,
       pen: (settings.penColor, settings.penWidth),
       highlighter: (settings.highlighterColor, settings.highlighterWidth),
       onSelectTool: _tools.select,
@@ -261,13 +264,14 @@ class CanvasDrawing {
     scale: View.of(context).devicePixelRatio.round().clamp(1, 4),
   );
 
-  Widget brushCursor(ValueNotifier<Offset?> position, CanvasCursorKind? kind) => Positioned.fill(
+  Widget brushCursor(ValueNotifier<Offset?> position, CanvasCursorKind? kind, {required bool erasing}) => Positioned.fill(
     child: BrushCursorOverlay(
       key: const ValueKey('brush-cursor-overlay'),
       position: position,
       kind: kind,
       diameter: _cursorDiameter,
       visible: kind != null,
+      forceOverlay: erasing,
     ),
   );
 

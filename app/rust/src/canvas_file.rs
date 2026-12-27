@@ -1600,6 +1600,8 @@ mod tests {
 
         #[test]
         fn all_crash_points_recover_completely_across_modes() {
+            let old = include_bytes!("../../test/fixtures/corpus/infinite_ink_bookmarks.cnvl").as_slice();
+            let new = include_bytes!("../../test/fixtures/corpus/images_pinned_floating.cnvl").as_slice();
             let crash_matrix: [(&str, Caps, &[SavePoint]); 3] = [
                 ("exchange", MODES[0].1, &[SavePoint::Journaled, SavePoint::Exchanged]),
                 (
@@ -1619,7 +1621,7 @@ mod tests {
                     let sb = Sandbox::new(&format!("crash-{mode_name}"));
                     let expected_decoys = plant_decoys(&sb.folder);
                     let target = sb.folder.join("x.cnvl");
-                    let h0 = create_inner(&target, b"OLD", &sb.journal, caps, &mut |_| {}).unwrap();
+                    let h0 = create_inner(&target, old, &sb.journal, caps, &mut |_| {}).unwrap();
                     let crashed = std::cell::Cell::new(false);
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let mut hook = |pt: SavePoint| {
@@ -1628,17 +1630,20 @@ mod tests {
                                 panic!("simulated crash");
                             }
                         };
-                        save_inner(&h0, b"NEW", &sb.journal, caps, &mut hook)
+                        save_inner(&h0, new, &sb.journal, caps, &mut hook)
                     }));
                     assert!(result.is_err() && crashed.get());
 
                     let log = recover_inner(&sb.journal, caps);
                     assert!(!log.is_empty(), "{mode_name} left empty recovery log");
                     let content = fs::read(&target).unwrap();
-                    assert!(content == b"OLD" || content == b"NEW");
+                    assert!(content == old || content == new);
+                    canvas_format::parse(&content).unwrap();
                     check_decoys(&sb.folder, &expected_decoys);
                     assert_eq!(snapshot(&sb.folder).len(), expected_decoys.len() + 1);
                     assert!(snapshot(&sb.journal).is_empty());
+                    assert!(recover_inner(&sb.journal, caps).is_empty());
+                    assert_eq!(fs::read(&target).unwrap(), content);
                     tested += 1;
                 }
             }

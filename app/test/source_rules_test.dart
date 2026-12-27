@@ -28,6 +28,7 @@ List<String> _trackedFiles() {
   return (result.stdout as String)
       .split('\n')
       .where((path) => !path.startsWith('app/vendor/wgpu-hal/'))
+      .where((path) => !(path.startsWith('app/rust/lists/') && path.endsWith('.txt')))
       .where((path) => path.isNotEmpty && !_binary.any(path.endsWith))
       .map((path) => '../$path')
       .where((path) => FileSystemEntity.typeSync(path, followLinks: false) == FileSystemEntityType.file)
@@ -62,7 +63,7 @@ List<String> _outsideLibraries(String entry) {
 
 void main() {
   test('the controller replay and autosave tests stay plain Dart, off Flutter and the Rust library', () {
-    final outside = _outsideLibraries('test/canvas_controller_test.dart');
+    final outside = _outsideLibraries('test/canvas/app/canvas_controller_test.dart');
     expect(outside.where((line) => !_plainLibraries.contains(line.split(': ').last)), isEmpty);
     expect(outside, contains('test/support/controller_replay.dart: package:fake_async/fake_async.dart'));
     expect(_outsideLibraries('test/support/recording_engine.dart'), contains(contains('package:flutter/')),
@@ -148,6 +149,8 @@ void main() {
 
   test('library files use LibraryPaths instead of raw path separators or slash splitting', () {
     final errors = _libraryPathErrors({
+      for (final file in Directory('lib/screens/canvases').listSync().whereType<File>())
+        if (file.path.endsWith('.dart')) file.path: file.readAsStringSync(),
       for (final path in _libraryPathFiles) path: File(path).readAsStringSync(),
     });
     expect(errors, isEmpty,

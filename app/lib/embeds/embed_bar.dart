@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
 
-import '../canvas/render/pinned_card.dart' show embedBarHeight, pageZoomOf;
+import '../canvas/render/pinned_card.dart' show embedBarHeight, pageZoomOf, pinnedUseWidth;
 import '../theme/brand.dart';
 import 'embed_title.dart';
 
 const pinnedEmbedGroup = #pinnedEmbed;
 
 class PinnedUse {
-  const PinnedUse({required this.on, required this.start, required this.leave});
+  const PinnedUse({required this.on, required this.start, required this.leave, this.grow});
 
   final bool on;
   final VoidCallback start;
   final VoidCallback leave;
+  final VoidCallback? grow;
 }
 
 Widget scaledEmbedBar(Rect bar, Widget child) => FittedBox(
@@ -55,7 +56,12 @@ class EmbedBar extends StatelessWidget {
     return Container(
       height: embedBarHeight,
       color: t.surface,
-      child: Row(children: [if (named) ...[?leading, Expanded(child: title)], ...children, if (pinned case final pinned?) _useButton(t, pinned)]),
+      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        ?leading,
+        if (named) Expanded(child: title),
+        ...children,
+        if (pinned case final pinned?) SizedBox(width: pinnedUseWidth, child: _useButton(t, pinned)),
+      ]),
     );
   }
 
@@ -66,7 +72,7 @@ class EmbedBar extends StatelessWidget {
         backgroundColor: pinned.on ? selectionColor : t.ink,
         foregroundColor: pinned.on ? Colors.white : t.onInk,
         minimumSize: const Size(64, 40),
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,

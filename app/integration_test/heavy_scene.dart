@@ -262,7 +262,7 @@ Future<Uint8List> _picture(int index) async {
   return bytes.buffer.asUint8List();
 }
 
-Uint8List heavyPdfBytes(int pages) {
+Uint8List heavyPdfBytes(int pages, {int? chapter}) {
   final out = BytesBuilder();
   final offsets = <int>[];
   void write(String text) => out.add(latin1.encode(text));
@@ -272,12 +272,15 @@ Uint8List heavyPdfBytes(int pages) {
   }
 
   write('%PDF-1.4\n');
-  object('<< /Type /Catalog /Pages 2 0 R >>');
+  final outline = 4 + pages * 2;
+  final contents = chapter == null ? '' : '/Outlines $outline 0 R';
+  final link = chapter == null ? '' : '/Annots [<< /Subtype /Link /Rect [40 700 555 800] /Dest [${4 + chapter * 2} 0 R /Fit] >>]';
+  object('<< /Type /Catalog /Pages 2 0 R $contents>>');
   object('<< /Type /Pages /Count $pages /Kids [${[for (var i = 0; i < pages; i++) '${4 + i * 2} 0 R'].join(' ')}] >>');
   object('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
   for (var page = 0; page < pages; page++) {
     object('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> '
-        '/Contents ${5 + page * 2} 0 R >>');
+        '/Contents ${5 + page * 2} 0 R $link>>');
     final random = math.Random(heavySeed + page);
     final text = StringBuffer('0.9 0.93 1 rg 40 700 515 100 re f 0 0 0 rg BT /F1 28 Tf 50 745 Td (Page ${page + 1}) Tj ET\n');
     for (var line = 0; line < 44; line++) {
@@ -285,6 +288,10 @@ Uint8List heavyPdfBytes(int pages) {
       text.write('BT /F1 11 Tf 50 ${675 - line * 14} Td (${words.join(' ')}) Tj ET\n');
     }
     object('<< /Length ${text.length} >>\nstream\n${text}endstream');
+  }
+  if (chapter != null) {
+    object('<< /Type /Outlines /First ${outline + 1} 0 R /Last ${outline + 1} 0 R /Count 1 >>');
+    object('<< /Title (Chapter) /Parent $outline 0 R /Dest [${4 + chapter * 2} 0 R /Fit] >>');
   }
   final start = out.length;
   write('xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n');

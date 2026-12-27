@@ -52,8 +52,11 @@ class CanvasPrefs {
 
   void adopt(DeviceSettings incoming) {
     settings = incoming.copyWith(
-      penColor: settings.penColor,
-      penWidth: settings.penWidth,
+      penKind: settings.penKind,
+      penColor: settings.fountainColor,
+      penWidth: settings.fountainWidth,
+      ballpointColor: settings.ballpointColor,
+      ballpointWidth: settings.ballpointWidth,
       highlighterColor: settings.highlighterColor,
       highlighterWidth: settings.highlighterWidth,
       highlighterOverlap: settings.highlighterOverlap,
@@ -76,7 +79,9 @@ class CanvasPrefs {
   void setBrush(int color, double width) {
     settings = highlighting()
         ? settings.copyWith(highlighterColor: color, highlighterWidth: width)
-        : settings.copyWith(penColor: color, penWidth: width);
+        : settings.penKind == PenKind.ballpoint
+            ? settings.copyWith(ballpointColor: color, ballpointWidth: width)
+            : settings.copyWith(penColor: color, penWidth: width);
     _saveBrushesLater();
   }
 

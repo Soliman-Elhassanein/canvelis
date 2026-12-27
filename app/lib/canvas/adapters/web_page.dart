@@ -40,6 +40,7 @@ abstract class WebPage extends ChangeNotifier {
   bool get canGoForward => _canGoForward;
   bool get microphoneOn => _microphoneOn;
   bool get asking => _answer != null;
+  bool get choosingFiles => false;
   bool get disposed => _disposed;
   WebTrouble? get trouble => _trouble;
 

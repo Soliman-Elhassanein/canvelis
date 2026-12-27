@@ -20,6 +20,8 @@ class CanvasToast extends StatefulWidget {
     this.token,
     this.duration,
     this.progress = false,
+    this.persistent = false,
+    this.waitForSave = false,
   });
 
   static const double maxWidth = 360.0;
@@ -34,6 +36,8 @@ class CanvasToast extends StatefulWidget {
   final Duration? duration;
 
   final bool progress;
+  final bool persistent;
+  final bool waitForSave;
 
   bool get hasAction => actionLabel != null && onAction != null;
 
@@ -43,10 +47,14 @@ class CanvasToast extends StatefulWidget {
 
 class _CanvasToastState extends State<CanvasToast> {
   Timer? _timer;
+  bool _visible = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = ModalRoute.isCurrentOf(context) ?? true;
+    if (visible == _visible) return;
+    _visible = visible;
     _scheduleDismiss();
   }
 
@@ -57,6 +65,7 @@ class _CanvasToastState extends State<CanvasToast> {
         oldWidget.message != widget.message ||
         oldWidget.actionLabel != widget.actionLabel ||
         oldWidget.duration != widget.duration ||
+        oldWidget.persistent != widget.persistent ||
         oldWidget.progress != widget.progress) {
       _scheduleDismiss();
     }
@@ -70,7 +79,7 @@ class _CanvasToastState extends State<CanvasToast> {
 
   void _scheduleDismiss() {
     _timer?.cancel();
-    if (widget.progress) return;
+    if (!_visible || widget.progress || widget.persistent) return;
     final timeout = widget.duration ??
         (widget.hasAction ? CanvasToast.actionDuration : CanvasToast.defaultDuration);
     _timer = Timer(timeout, () {
@@ -85,7 +94,7 @@ class _CanvasToastState extends State<CanvasToast> {
 
   void _triggerAction() {
     _timer?.cancel();
-    widget.onDismiss();
+    if (!widget.waitForSave) widget.onDismiss();
     widget.onAction!();
   }
 
@@ -191,28 +200,58 @@ class _ProgressBar extends StatelessWidget {
 }
 
 class CanvasToasts extends ChangeNotifier {
-  int _nextId = 0;
   bool _disposed = false;
-  ({int id, String message, String? actionLabel, VoidCallback? onAction, bool progress, Duration? duration})?
-      _current;
+  CanvasToast? _current;
+  CanvasToast? _saveFailure;
+  final _updates = <CanvasToast>[];
+
+  CanvasToast? get shown => _current ?? _saveFailure;
 
   void show(String message, {String? actionLabel, VoidCallback? onAction, bool progress = false,
-      Duration? duration}) {
+      Duration? duration, bool persistent = false, bool enqueue = false}) {
     if (_disposed) return;
-    _current = (
-      id: _nextId++,
+    final toast = CanvasToast(
+      key: const ValueKey('canvas-toast'),
+      token: Object(),
       message: message,
       actionLabel: actionLabel,
       onAction: onAction,
       progress: progress,
       duration: duration,
+      persistent: persistent,
+      onDismiss: hide,
     );
+    if (enqueue && _current != null) {
+      _updates.add(toast);
+      return;
+    }
+    _current = toast;
+    notifyListeners();
+  }
+
+  void saveFailed(VoidCallback retry) {
+    if (_disposed) return;
+    _saveFailure = CanvasToast(
+      key: const ValueKey('canvas-toast'),
+      message: "Couldn't save your ink. We'll try again on your next edit.",
+      actionLabel: 'Try again',
+      onAction: retry,
+      persistent: true,
+      waitForSave: true,
+      onDismiss: clearSaveFailure,
+    );
+    notifyListeners();
+  }
+
+  void clearSaveFailure() {
+    if (_disposed || _saveFailure == null) return;
+    _saveFailure = null;
     notifyListeners();
   }
 
   void hide() {
     if (_disposed || _current == null) return;
-    _current = null;
+    _current = _updates.isEmpty ? null : _updates.removeAt(0);
     notifyListeners();
   }
 
@@ -225,18 +264,28 @@ class CanvasToasts extends ChangeNotifier {
     _disposed = true;
     super.dispose();
   }
+}
 
-  Widget? get shown => switch (_current) {
-    final toast? => CanvasToast(
-        key: const ValueKey('canvas-toast'),
-        token: toast.id,
-        message: toast.message,
-        actionLabel: toast.actionLabel,
-        onAction: toast.onAction,
-        progress: toast.progress,
-        duration: toast.duration,
-        onDismiss: hide,
+class PageToastArea extends StatelessWidget {
+  const PageToastArea({super.key, required this.toasts, required this.child});
+
+  final CanvasToasts toasts;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      child,
+      Positioned(
+        top: 8,
+        left: 8,
+        right: 8,
+        child: ListenableBuilder(
+          listenable: toasts,
+          builder: (context, _) => Align(alignment: AlignmentDirectional.topStart, child: toasts.shown),
+        ),
       ),
-    null => null,
-  };
+    ],
+  );
 }

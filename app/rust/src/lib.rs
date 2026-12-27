@@ -1,3 +1,5 @@
+#[cfg(feature = "blocking")]
+mod blocking;
 pub mod api;
 pub mod canvas_file;
 pub mod export;

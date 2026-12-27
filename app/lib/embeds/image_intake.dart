@@ -42,13 +42,18 @@ class ImageIntake {
   final void Function() busyChanged;
 
   bool external = false;
-  bool get acceptsImages => external && defaultTargetPlatform == TargetPlatform.linux;
+  bool get acceptsImageDrops => external && defaultTargetPlatform == TargetPlatform.linux;
+  bool get acceptsImages => acceptsImageDrops || external && defaultTargetPlatform == TargetPlatform.android;
 
   AddImages? _adding;
   bool get busy => _adding != null;
 
   Future<void> pick() async {
-    const group = XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg']);
+    const group = XTypeGroup(
+      label: 'Images',
+      extensions: ['png', 'jpg', 'jpeg'],
+      uniformTypeIdentifiers: ['public.png', 'public.jpeg'],
+    );
     try {
       final files = await openFiles(acceptedTypeGroups: [group]);
       if (files.isEmpty) return;

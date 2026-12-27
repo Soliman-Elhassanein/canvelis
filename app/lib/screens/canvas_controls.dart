@@ -10,7 +10,9 @@ import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../settings.dart';
 import '../src/rust/api.dart' show EmbedKind, EmbedListItem, LayerRoom, LayerStep, SelectMode, ShapeKind;
 import 'canvas_dock.dart' show DockToolKind, DockToolPainter;
+import 'color_picker_panel.dart';
 import 'instant_dropdown.dart';
+import 'settings_sheet.dart' show OneFingerChoice;
 import '../theme/brand.dart';
 
 class CanvasTopBar extends StatelessWidget {
@@ -136,7 +138,11 @@ String _px(double width) =>
     width == width.roundToDouble() ? width.toStringAsFixed(0) : width.toStringAsFixed(1);
 
 class DrawingStylePopover extends StatefulWidget {
+  final DeviceSettings? pens;
+  final ValueChanged<PenKind>? onPen;
   const DrawingStylePopover({
+    this.pens,
+    this.onPen,
     super.key,
     required this.presets,
     required this.color,
@@ -803,7 +809,9 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                 ),
                                 const SizedBox(height: 6),
                               ],
-                              if (!forSelection) ExcludeSemantics(
+                              if (widget.pens case final pens?)
+                                _PenSamples(pens, widget.onPen!)
+                              else if (!forSelection) ExcludeSemantics(
                                 child: Container(
                                   key: const ValueKey('sample-stroke'),
                                   height: 32,
@@ -900,155 +908,6 @@ class _DashedCircle extends CustomPainter {
 
   @override
   bool shouldRepaint(_DashedCircle old) => old.color != color;
-}
-
-class ColorPickerPanel extends StatefulWidget {
-  const ColorPickerPanel({super.key, required this.initial, required this.onAdd, required this.onCancel});
-
-  final Color initial;
-  final ValueChanged<Color> onAdd;
-  final VoidCallback onCancel;
-
-  @override
-  State<ColorPickerPanel> createState() => _ColorPickerPanelState();
-}
-
-class _ColorPickerPanelState extends State<ColorPickerPanel> {
-  late HSVColor _hsv = HSVColor.fromColor(widget.initial.withValues(alpha: 1));
-  late final _hex = TextEditingController(text: _hexOf(_hsv.toColor()));
-
-  static String _hexOf(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
-
-  @override
-  void dispose() {
-    _hex.dispose();
-    super.dispose();
-  }
-
-  void _set(HSVColor next) => setState(() {
-    _hsv = next;
-    _hex.text = _hexOf(next.toColor());
-  });
-
-  void _typed(String text) {
-    final digits = text.trim().replaceFirst('#', '');
-    if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(digits)) return;
-    setState(() => _hsv = HSVColor.fromColor(Color(int.parse(digits, radix: 16)).withValues(alpha: 1)));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
-    final color = _hsv.toColor();
-    Widget knob(Color fill) => Container(
-      width: 18,
-      height: 18,
-      decoration: BoxDecoration(
-        color: fill,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 2),
-        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 1, spreadRadius: 0.5)],
-      ),
-    );
-    return Column(key: const ValueKey('color-picker'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      LayoutBuilder(builder: (context, box) {
-        const height = 120.0;
-        void pick(Offset at) => _set(_hsv
-            .withSaturation((at.dx / box.maxWidth).clamp(0.0, 1.0))
-            .withValue(1 - (at.dy / height).clamp(0.0, 1.0)));
-        return Semantics(
-          label: 'Color shade',
-          child: GestureDetector(
-            key: const ValueKey('color-picker-shade'),
-            onPanDown: (d) => pick(d.localPosition),
-            onPanUpdate: (d) => pick(d.localPosition),
-            child: SizedBox(
-              height: height,
-              child: Stack(clipBehavior: Clip.none, children: [
-                Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  color: HSVColor.fromAHSV(1, _hsv.hue, 1, 1).toColor(),
-                ))),
-                Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  gradient: const LinearGradient(colors: [Colors.white, Colors.transparent]),
-                ))),
-                Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  gradient: const LinearGradient(
-                    begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Colors.black, Colors.transparent]),
-                ))),
-                Positioned(left: _hsv.saturation * box.maxWidth - 9, top: (1 - _hsv.value) * height - 9, child: knob(color)),
-              ]),
-            ),
-          ),
-        );
-      }),
-      LayoutBuilder(builder: (context, box) {
-        void pick(Offset at) => _set(_hsv.withHue((at.dx / box.maxWidth).clamp(0.0, 1.0) * 360));
-        return Semantics(
-          label: 'Hue',
-          child: GestureDetector(
-            key: const ValueKey('color-picker-hue'),
-            onPanDown: (d) => pick(d.localPosition),
-            onPanUpdate: (d) => pick(d.localPosition),
-            child: SizedBox(
-              height: 32,
-              child: Stack(alignment: Alignment.centerLeft, clipBehavior: Clip.none, children: [
-                Container(height: 14, decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(7),
-                  gradient: LinearGradient(colors: [
-                    for (var hue = 0.0; hue <= 360; hue += 60) HSVColor.fromAHSV(1, hue, 1, 1).toColor(),
-                  ]),
-                )),
-                Positioned(left: _hsv.hue / 360 * box.maxWidth - 9, child: knob(HSVColor.fromAHSV(1, _hsv.hue, 1, 1).toColor())),
-              ]),
-            ),
-          ),
-        );
-      }),
-      Row(children: [
-        Container(
-          width: 28,
-          height: 28,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(color: t.graphite.withValues(alpha: 0.6), width: 1.5),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(child: TextField(
-          key: const ValueKey('color-picker-hex'),
-          controller: _hex,
-          onChanged: _typed,
-          style: TextStyle(fontSize: 13, color: t.ink, fontFamily: 'monospace'),
-          decoration: InputDecoration(
-            isDense: true,
-            labelText: 'Hex',
-            filled: true,
-            fillColor: t.desk,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-          ),
-        )),
-        const SizedBox(width: 6),
-        OutlinedButton(
-          onPressed: widget.onCancel,
-          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 10),
-            foregroundColor: t.ink, side: BorderSide(color: t.line)),
-          child: const Text('Cancel'),
-        ),
-        const SizedBox(width: 6),
-        FilledButton(
-          key: const ValueKey('color-picker-add'),
-          onPressed: () => widget.onAdd(_hsv.toColor()),
-          style: FilledButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12),
-            backgroundColor: t.ink, foregroundColor: t.onInk),
-          child: const Text('Add'),
-        ),
-      ]),
-    ]);
-  }
 }
 
 class _SampleStroke extends CustomPainter {
@@ -1301,34 +1160,18 @@ Widget canvasViewSection({
   );
 });
 
-Future<void> showPenDetectedDialog({
+Future<({bool palmRejection, bool fingerToPan})?> showPenDetectedDialog({
   required BuildContext context,
   required bool initialPalmRejection,
-  required bool initialFingerToPan,
-  required Future<void> Function({required bool palmRejection, required bool fingerToPan})
-  onChanged,
-}) {
-  return showDialog<void>(
-    context: context,
-    builder: (context) => _PenDetectedDialog(
-      initialPalmRejection: initialPalmRejection,
-      initialFingerToPan: initialFingerToPan,
-      onChanged: onChanged,
-    ),
-  );
-}
+}) => showDialog<({bool palmRejection, bool fingerToPan})>(
+  context: context,
+  builder: (context) => _PenDetectedDialog(initialPalmRejection),
+);
 
 class _PenDetectedDialog extends StatefulWidget {
-  const _PenDetectedDialog({
-    required this.initialPalmRejection,
-    required this.initialFingerToPan,
-    required this.onChanged,
-  });
+  const _PenDetectedDialog(this.initialPalmRejection);
 
   final bool initialPalmRejection;
-  final bool initialFingerToPan;
-  final Future<void> Function({required bool palmRejection, required bool fingerToPan})
-  onChanged;
 
   @override
   State<_PenDetectedDialog> createState() => _PenDetectedDialogState();
@@ -1336,7 +1179,7 @@ class _PenDetectedDialog extends StatefulWidget {
 
 class _PenDetectedDialogState extends State<_PenDetectedDialog> {
   late bool _palmRejection = widget.initialPalmRejection;
-  late bool _fingerToPan = widget.initialFingerToPan;
+  bool _fingerToPan = true;
 
   @override
   Widget build(BuildContext context) {
@@ -1344,7 +1187,7 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1384,29 +1227,12 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Palm rejection'),
                 subtitle: const Text('Ignore touch while your pen is active'),
-                activeThumbColor: BrandTokens.of(context).ink,
                 value: _palmRejection,
-                onChanged: (value) async {
-                  setState(() => _palmRejection = value);
-                  await widget.onChanged(
-                    palmRejection: value,
-                    fingerToPan: _fingerToPan,
-                  );
-                },
+                onChanged: (value) => setState(() => _palmRejection = value),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Finger to pan'),
-                subtitle: const Text('Drag with one finger to pan the canvas'),
-                activeThumbColor: BrandTokens.of(context).ink,
-                value: _fingerToPan,
-                onChanged: (value) async {
-                  setState(() => _fingerToPan = value);
-                  await widget.onChanged(
-                    palmRejection: _palmRejection,
-                    fingerToPan: value,
-                  );
-                },
+              OneFingerChoice(
+                selected: _fingerToPan,
+                onSelected: (value) => setState(() => _fingerToPan = value),
               ),
               const SizedBox(height: 12),
               Align(
@@ -1417,7 +1243,10 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                   child: Tooltip(
                     message: 'Done',
                     child: FilledButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: () => Navigator.of(context).pop((
+                        palmRejection: _palmRejection,
+                        fingerToPan: _fingerToPan,
+                      )),
                       style: FilledButton.styleFrom(
                         backgroundColor: BrandTokens.of(context).ink,
                         minimumSize: const Size(88, 48),
@@ -1824,3 +1653,78 @@ class OneTimeHint extends StatelessWidget {
   }
 }
 
+
+class _PenSamples extends StatelessWidget {
+  const _PenSamples(this.settings, this.select);
+
+  final DeviceSettings settings;
+  final ValueChanged<PenKind> select;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = BrandTokens.of(context);
+    return LayoutBuilder(builder: (context, constraints) {
+      final columns = ((constraints.maxWidth + 4) / 88).floor().clamp(1, PenKind.values.length);
+      return Wrap(spacing: 4, runSpacing: 4, children: [
+        for (final kind in PenKind.values)
+          SizedBox(
+            width: (constraints.maxWidth + 4) / columns - 4,
+            height: 48,
+            child: Semantics(
+              selected: settings.penKind == kind,
+              child: OutlinedButton(
+                onPressed: () => select(kind),
+                style: OutlinedButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  side: BorderSide(color: settings.penKind == kind ? tokens.ink : tokens.line),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                  foregroundColor: tokens.ink,
+                ),
+                child: Stack(children: [
+                  Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    CustomPaint(size: const Size(62, 19), painter: _PenSample(kind,
+                      Color(kind == PenKind.fountain ? settings.fountainColor : settings.ballpointColor),
+                      kind == PenKind.fountain ? settings.fountainWidth : settings.ballpointWidth)),
+                    const SizedBox(height: 2),
+                    Text(kind.label, style: const TextStyle(fontSize: 12)),
+                  ])),
+                  if (settings.penKind == kind)
+                    const Positioned(left: 4, top: 2, child: Icon(Icons.check, size: 13)),
+                ]),
+              ),
+            ),
+          ),
+      ]);
+    });
+  }
+}
+
+class _PenSample extends CustomPainter {
+  const _PenSample(this.kind, this.color, this.width);
+
+  final PenKind kind;
+  final Color color;
+  final double width;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = math.min(width, 10.0);
+    canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(5)),
+      Paint()..color = color.computeLuminance() > .85 ? const Color(PaperPalette.darkCharcoal) : Colors.white);
+    final paint = Paint()..color = color;
+    if (kind == PenKind.fountain) {
+      canvas.drawPath(Path()
+        ..moveTo(6, 13)
+        ..quadraticBezierTo(17, 4 - w, 31, 10 - w * .45)
+        ..quadraticBezierTo(45, 16 - w, 56, 6)
+        ..quadraticBezierTo(45, 16 + w, 31, 10 + w * .45)
+        ..quadraticBezierTo(17, 4 + w, 6, 13), paint);
+    } else {
+      canvas.drawPath(Path()..moveTo(6, 12)..quadraticBezierTo(19, 5, 31, 10)..quadraticBezierTo(43, 15, 56, 7),
+        paint..style = PaintingStyle.stroke..strokeCap = StrokeCap.round..strokeWidth = w);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PenSample old) => old.kind != kind || old.width != width || old.color != color;
+}
