@@ -7,10 +7,10 @@ import 'package:canvelis/canvas/app/values.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:test/test.dart';
 
-import 'support/controller_replay.dart';
-import 'support/controller_sequences.dart';
-import 'support/fake_engine.dart';
-import 'support/memory_store.dart';
+import '../../support/controller_replay.dart';
+import '../../support/controller_sequences.dart';
+import '../../support/fake_engine.dart';
+import '../../support/memory_store.dart';
 
 void main() {
   final scenarios = [

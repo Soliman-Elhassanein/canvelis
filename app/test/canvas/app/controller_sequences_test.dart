@@ -8,16 +8,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/controller_sequences.dart';
-import 'support/memory_store.dart';
-import 'support/recording_engine.dart';
+import '../../support/controller_sequences.dart';
+import '../../support/memory_store.dart';
+import '../../support/recording_engine.dart';
 
 const _write = String.fromEnvironment('SEQUENCES_WRITE') == '1';
 
 const _provenance = 'Recorded from CanvasScreen through RecordingEngine (test/support/recording_engine.dart) '
     'by test/controller_sequences_test.dart, before any command moved into CanvasController: the screen '
     'called the bridge one-to-one through RustEngine. Rewrite only for an intended change of engine calls: '
-    'flutter test test/controller_sequences_test.dart --dart-define=SEQUENCES_WRITE=1';
+    'flutter test test/canvas/app/controller_sequences_test.dart --dart-define=SEQUENCES_WRITE=1';
 
 const _settings = DeviceSettings(
   penPopupShown: true,
