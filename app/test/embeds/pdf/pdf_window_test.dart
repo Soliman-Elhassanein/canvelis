@@ -17,8 +17,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pdf_windows.dart';
-import 'support/pump.dart';
+import '../../support/pdf_windows.dart';
+import '../../support/pump.dart';
 
 double _zoom(WidgetTester tester, int id) => tester.getRect(window(id)).width / tester.getSize(find.byType(PdfWindow)).width;
 

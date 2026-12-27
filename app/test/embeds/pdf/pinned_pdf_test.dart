@@ -12,9 +12,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pdf_windows.dart';
-import 'support/pump.dart';
-import 'support/web_pages.dart' show webPicture, webPicturePng;
+import '../../support/pdf_windows.dart';
+import '../../support/pump.dart';
+import '../../support/web_pages.dart' show webPicture, webPicturePng;
 
 final _ring = find.byKey(const ValueKey('pinned-ring'));
 

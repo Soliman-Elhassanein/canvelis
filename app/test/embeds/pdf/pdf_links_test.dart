@@ -8,7 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pdf_windows.dart';
+import '../../support/pdf_windows.dart';
 
 void _linkPage() {
   final book = file();

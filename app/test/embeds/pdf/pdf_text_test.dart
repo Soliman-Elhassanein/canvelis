@@ -6,7 +6,7 @@ import 'package:canvelis/canvas/app/pdf_pages.dart';
 import 'package:canvelis/canvas/app/pdf_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pdfium.dart';
+import '../../support/pdfium.dart';
 
 const _book = 'test/fixtures/pdf/reading.pdf';
 

@@ -13,8 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../integration_test/heavy_scene.dart';
-import 'support/pdf_windows.dart';
+import '../../../integration_test/heavy_scene.dart';
+import '../../support/pdf_windows.dart';
 
 const stride = 516 * 842 / 595 + 12;
 

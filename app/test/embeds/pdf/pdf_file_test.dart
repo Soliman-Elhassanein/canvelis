@@ -8,7 +8,7 @@ import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pdfium.dart';
+import '../../support/pdfium.dart';
 
 const _line = (left: 0.1, top: 0.1, right: 0.6, bottom: 0.15);
 const _marks = <PdfMark>[

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:code_assets/code_assets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../hook/build.dart';
+import '../../../hook/build.dart';
 
 void main() {
   test('every engine Canvelis can be built with has a pinned hash', () {

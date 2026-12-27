@@ -20,8 +20,8 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/frames.dart';
-import 'support/pdfium.dart';
+import '../../support/frames.dart';
+import '../../support/pdfium.dart';
 
 void main() {
   setUpAll(() async {
