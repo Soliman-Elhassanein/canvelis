@@ -182,7 +182,10 @@ void main() {
     await tester.tap(find.byTooltip('Search'));
     await pumpUntilFound(tester, find.text('Search all'));
     await tester.enterText(find.byType(TextField), 'untitled');
-    await settle(tester);
+    await pumpUntilFound(tester, find.text('Untitled canvas'));
+    await tester.tap(find.text('Search all'));
+    await pumpUntilFound(tester, find.text('Searching in Science'));
+    await pumpUntilFound(tester, find.text('No matches in Science'));
     expect(find.text('No matches in Science'), findsOneWidget);
 
     await tester.tap(find.text('Search all folders'));

@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../test/support/pump.dart';
+
 double _percentile(List<int> values, double fraction) {
   final sorted = List<int>.from(values)..sort();
   return sorted[((sorted.length - 1) * fraction).round()].toDouble();
@@ -130,7 +132,7 @@ void main() {
   }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
   for (final scenario in ['move', 'rename', 'delete', 'readOnly', 'replace']) {
-    testWidgets('lost or changed file ($scenario) fails closed with Try again', (tester) async {
+    testWidgets('lost or changed file ($scenario) protects the original and offers recovery', (tester) async {
       final dataCanvas = '${dataDir.path}/canvas.cnvl';
       await createSampleCanvas(dataCanvas, strokes: 1);
       final dataBefore = _snapshotFiles(dataDir);
@@ -177,16 +179,23 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      expect(
-        find.text("Couldn't save your ink. We'll try again on your next edit."),
-        findsOneWidget,
-      );
-      final retry = find.text('Try again');
-      expect(retry, findsOneWidget);
-
-      await tester.tap(retry);
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      await tester.pump();
+      final retry = scenario == 'readOnly';
+      final message = switch (scenario) {
+        'readOnly' => "Couldn't save your ink. We'll try again on your next edit.",
+        'replace' => 'This canvas changed elsewhere.',
+        _ => 'This canvas was moved or deleted.',
+      };
+      expect(find.text(message), findsOneWidget);
+      final action = find.text(retry ? 'Try again' : 'Save a copy');
+      expect(action, findsOneWidget);
+      if (retry) {
+        final attempts = outcomes.length;
+        await tester.tap(action);
+        await pumpUntil(tester, () => outcomes.length > attempts && session.hasUnsavedChanges);
+      } else {
+        await session.flush();
+        await tester.pump();
+      }
 
       final expectedOutcome = switch (scenario) {
         'move' || 'rename' || 'delete' => core.SaveStatus.gone,
@@ -197,6 +206,14 @@ void main() {
       expect(outcomes.where((o) => o == expectedOutcome).length, greaterThanOrEqualTo(2));
       expect(session.hasUnsavedChanges, isTrue);
       expect(_snapshotFiles(dataDir), dataBefore);
+
+      if (!retry) {
+        await tester.tap(action);
+        await pumpUntil(tester, () => outcomes.last == core.SaveStatus.saved);
+        expect(session.hasUnsavedChanges, isFalse);
+        expect(session.path, isNot(targetPath));
+        expect(File(session.path!).existsSync(), isTrue);
+      }
 
       if (scenario == 'move' || scenario == 'rename' || scenario == 'delete') {
         expect(File(targetPath).existsSync(), isFalse);
