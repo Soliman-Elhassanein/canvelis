@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/text_marks.dart';
 import 'package:canvelis/export/markdown_page.dart';
@@ -17,31 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/pills.dart';
 import '../support/pump.dart';
 import '../support/text_boxes.dart';
-
-Future<Uint8List> _makePng(WidgetTester tester, int width, int height, Color color) async {
-  return (await tester.runAsync(() async {
-    final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(recorder);
-    canvas.drawRect(Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()), Paint()..color = color);
-    canvas.drawLine(
-      Offset(0, height * 0.5),
-      Offset(width.toDouble(), height * 0.5),
-      Paint()
-        ..color = BrandTokens.light.penTip
-        ..strokeWidth = 6,
-    );
-    final image = await recorder.endRecording().toImage(width, height);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    return data!.buffer.asUint8List();
-  }))!;
-}
-
-Future<int> _registerPng(WidgetTester tester, Uint8List bytes) async {
-  final budget = core.pageImageBudget();
-  final intake = (await tester.runAsync(() => core.intakeBytes(bytes: bytes, budgetLeft: budget)))!;
-  return core.registerPageImages(items: [intake.item!]).single;
-}
+import '../support/typed_page_images.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -84,8 +59,8 @@ void main() {
     core.newCanvas();
     final dir = Directory.systemTemp.createTempSync('canvelis_md_img_');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final png = await _makePng(tester, 200, 120, BrandTokens.light.ink);
-    final assetId = await _registerPng(tester, png);
+    final png = await makePng(tester, 200, 120, BrandTokens.light.ink);
+    final assetId = await registerPng(tester, png);
 
     final oldFolder = Directory('${dir.path}/Wave notes_images')..createSync();
     final sentinel = File('${oldFolder.path}/keep.txt')..writeAsStringSync('user file');
@@ -141,8 +116,8 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final mdPath = '${dir.path}/Notes.md';
     File(mdPath).writeAsStringSync('ORIGINAL');
-    final pngA = await _makePng(tester, 80, 60, BrandTokens.light.ink);
-    final pngB = await _makePng(tester, 90, 70, BrandTokens.light.penTip);
+    final pngA = await makePng(tester, 80, 60, BrandTokens.light.ink);
+    final pngB = await makePng(tester, 90, 70, BrandTokens.light.penTip);
 
     var writes = 0;
     final failed = (await tester.runAsync(() => saveMarkdownPage(
@@ -208,8 +183,8 @@ void main() {
     final outside = Directory('${root.path}/outside')..createSync();
     final chosen = Directory('${root.path}/chosen')..createSync();
     final sub = Directory('${chosen.path}/sub')..createSync();
-    final pngA = await _makePng(tester, 120, 80, BrandTokens.light.ink);
-    final pngB = await _makePng(tester, 120, 80, BrandTokens.light.penTip);
+    final pngA = await makePng(tester, 120, 80, BrandTokens.light.ink);
+    final pngB = await makePng(tester, 120, 80, BrandTokens.light.penTip);
 
     final outsidePng = File('${outside.path}/secret.png')..writeAsBytesSync(pngA);
     File('${sub.path}/local.png').writeAsBytesSync(pngA);

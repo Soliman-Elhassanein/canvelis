@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/text_marks.dart';
 import 'package:canvelis/canvas/render/typed_page_layout.dart';
@@ -22,31 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/pills.dart';
 import '../support/pump.dart';
 import '../support/text_boxes.dart';
-
-Future<Uint8List> _makePng(WidgetTester tester, int width, int height, Color color) async {
-  return (await tester.runAsync(() async {
-    final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(recorder);
-    canvas.drawRect(Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()), Paint()..color = color);
-    canvas.drawLine(
-      Offset(0, height * 0.5),
-      Offset(width.toDouble(), height * 0.5),
-      Paint()
-        ..color = BrandTokens.light.penTip
-        ..strokeWidth = 6,
-    );
-    final image = await recorder.endRecording().toImage(width, height);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    return data!.buffer.asUint8List();
-  }))!;
-}
-
-Future<int> _registerPng(WidgetTester tester, Uint8List bytes) async {
-  final budget = core.pageImageBudget();
-  final intake = (await tester.runAsync(() => core.intakeBytes(bytes: bytes, budgetLeft: budget)))!;
-  return core.registerPageImages(items: [intake.item!]).single;
-}
+import '../support/typed_page_images.dart';
 
 String _longDocument(int paragraphs) => [
   '# Wave notes',
@@ -189,7 +164,7 @@ void main() {
     const channel = MethodChannel('ink_layer');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async => null);
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
-    final png = await _makePng(tester, 320, 180, BrandTokens.light.ink);
+    final png = await makePng(tester, 320, 180, BrandTokens.light.ink);
     final pasted = (await tester.runAsync(() => AddImages().takeForPage([ImageBytes(png)])))!;
     expect(pasted, hasLength(1));
     expect(pasted.single.$1, 'image');
@@ -270,7 +245,7 @@ void main() {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
     final tmp = Directory.systemTemp.createTempSync('canvelis_page_img_');
     addTearDown(() => tmp.deleteSync(recursive: true));
-    final png = await _makePng(tester, 1600, 1200, BrandTokens.light.ink);
+    final png = await makePng(tester, 1600, 1200, BrandTokens.light.ink);
     final imgFile = File('${tmp.path}/wave.png')..writeAsBytesSync(png);
 
     core.newCanvas();
@@ -347,8 +322,8 @@ void main() {
 
   testWidgets('far-away page hides controls and thumbnail/PNG/PDF/SVG export include A4 page and image', (tester) async {
     await openCanvas(tester);
-    final png = await _makePng(tester, 400, 240, BrandTokens.light.ink);
-    final assetId = await _registerPng(tester, png);
+    final png = await makePng(tester, 400, 240, BrandTokens.light.ink);
+    final assetId = await registerPng(tester, png);
     final size = typedPagePresetSize(PageSizePreset.a4);
     final text = '# Period\n\nTime one cycle from peak to peak.\n\n![wave](asset:$assetId)';
     final id = core.addTypedPage(
@@ -415,8 +390,8 @@ void main() {
       await key(tester, LogicalKeyboardKey.escape);
 
       await openCanvas(tester, size: view, settings: const DeviceSettings(penPopupShown: true));
-      final png = await _makePng(tester, 480, 260, BrandTokens.light.ink);
-      final assetId = await _registerPng(tester, png);
+      final png = await makePng(tester, 480, 260, BrandTokens.light.ink);
+      final assetId = await registerPng(tester, png);
       final a4 = typedPagePresetSize(PageSizePreset.a4);
       final pageWidth = width < 500 ? 343.0 : math.min(a4.width, width - 120);
       final breakText = '${_longDocument(16)}\n\n![wave](asset:$assetId)\n\nAfter the picture.';
@@ -454,7 +429,7 @@ void main() {
       await keep(tester, 'step3-a4-break-${width.toInt()}');
 
       await openCanvas(tester, size: view, settings: const DeviceSettings(penPopupShown: true));
-      final imgAsset = await _registerPng(tester, png);
+      final imgAsset = await registerPng(tester, png);
       final imgPageW = width < 500 ? 343.0 : 520.0;
       final imgText = '# Period\n\nTime one cycle from peak to peak.\n\n![wave](asset:$imgAsset)\n\nThe period is T = 1/f.';
       final imgLayout = TypedPageLayout.light(
@@ -480,7 +455,7 @@ void main() {
       await keep(tester, 'step3-inline-image-${width.toInt()}');
 
       await openCanvas(tester, size: view, settings: const DeviceSettings(penPopupShown: true));
-      final farAsset = await _registerPng(tester, png);
+      final farAsset = await registerPng(tester, png);
       final farId = core.addTypedPage(
         name: 'Wave notes',
         text: imgText,

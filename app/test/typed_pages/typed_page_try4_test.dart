@@ -20,31 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/pills.dart';
 import '../support/pump.dart';
 import '../support/text_boxes.dart';
-
-Future<Uint8List> _makePng(WidgetTester tester, int width, int height, Color color) async {
-  return (await tester.runAsync(() async {
-    final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(recorder);
-    canvas.drawRect(Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()), Paint()..color = color);
-    canvas.drawLine(
-      Offset(0, height * 0.5),
-      Offset(width.toDouble(), height * 0.5),
-      Paint()
-        ..color = BrandTokens.light.penTip
-        ..strokeWidth = 6,
-    );
-    final image = await recorder.endRecording().toImage(width, height);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    return data!.buffer.asUint8List();
-  }))!;
-}
-
-Future<int> _registerPng(WidgetTester tester, Uint8List bytes) async {
-  final budget = core.pageImageBudget();
-  final intake = (await tester.runAsync(() => core.intakeBytes(bytes: bytes, budgetLeft: budget)))!;
-  return core.registerPageImages(items: [intake.item!]).single;
-}
+import '../support/typed_page_images.dart';
 
 String _longPageWithTarget() => [
   '# Wave notes',
@@ -208,8 +184,8 @@ void main() {
 
   testWidgets('copy area renders typed page words and inline pictures', (tester) async {
     await openCanvas(tester, size: const Size(1280, 800), settings: const DeviceSettings(penPopupShown: true));
-    final png = await _makePng(tester, 240, 120, BrandTokens.light.ink);
-    final assetId = await _registerPng(tester, png);
+    final png = await makePng(tester, 240, 120, BrandTokens.light.ink);
+    final assetId = await registerPng(tester, png);
     core.addTypedPage(
       name: 'Area page',
       text: '# Period\n\nCopy these words.\n\n![wave](asset:$assetId)',
