@@ -14,7 +14,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/frames.dart';
-import 'render_contract_test.dart' show infinite, page, paged, selected, spread, square, styled, tile, triangles, wide;
+import 'support/render_frames.dart' show infinite, page, paged, selected, spread, square, styled, tile, triangles, wide;
 
 class _Surface implements VelloSurface {
   _Surface(this.width, this.height, this.color);

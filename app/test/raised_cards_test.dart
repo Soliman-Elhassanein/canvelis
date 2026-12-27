@@ -11,7 +11,7 @@ import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/scene.dart' show VisibleTile;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'render_contract_test.dart' show tile, styled, square, infinite, white, page, paged;
+import 'support/render_frames.dart' show tile, styled, square, infinite, white, page, paged;
 import 'support/frames.dart' show Frames;
 import 'support/text_boxes.dart' show loadTextFonts;
 

@@ -3,18 +3,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'embed_floating_layer_test.dart' as fixture;
-
-Future<int> floatAt(WidgetTester tester, double x, double y) async {
-  final id = await fixture.addImage(tester, zoom: 1);
-  expect(core.floatEmbed(id: id), isTrue);
-  expect(
-    core.moveFloatingEmbed(id: id, rect: [x, y, 128, 96], commit: true),
-    isTrue,
-  );
-  await tester.pump();
-  return id;
-}
+import 'support/floating_embeds.dart' as fixture;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -26,7 +15,7 @@ void main() {
       await fixture.onLinux(() async {
         await fixture.openCanvas(tester);
         await tester.tap(find.byTooltip('Select'));
-        final first = await floatAt(tester, 320, 250);
+        final first = await fixture.floatAt(tester, 320, 250);
         final chosen = fixture.pictureRect(tester, first);
         await tester.tapAt(chosen.center);
         await tester.tapAt(chosen.center);
@@ -40,7 +29,7 @@ void main() {
         await tester.pump();
         expect(fixture.pictureRect(tester, first), chosen);
 
-        final second = await floatAt(tester, 520, 360);
+        final second = await fixture.floatAt(tester, 520, 360);
         for (final id in [first, second]) {
           core.setFloatingEmbedState(
             id: id,

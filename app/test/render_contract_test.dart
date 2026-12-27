@@ -19,14 +19,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/analytic_presenter.dart';
 import 'support/frames.dart';
+import 'support/render_frames.dart';
 
-const _inks = [0xFF4E342E, 0xFFC62828, 0xFF2E7D32, 0xFF6A1B9A, 0xFFEF6C00, 0xFF0277BD];
-const _liveColor = 0xFF00897B;
-const _floatingColor = 0xFFAD1457;
 const _imageColors = [0xFF1B5E20, 0xFFFFB300];
 const _canvasPixels = 64;
-
-int _inkColor(BigInt tile) => _inks[(tile % BigInt.from(_inks.length)).toInt()];
 
 final _assetColors = <int, int>{};
 late final List<int> _assets;
@@ -105,8 +101,8 @@ class _FlutterProbe extends Probe {
       _name(page.paper.paperColor, Layer.paper);
     }
     _name(presenter.deskColor.toARGB32(), Layer.desk);
-    _name(_liveColor, Layer.live);
-    _name(_floatingColor, Layer.floating);
+    _name(liveColor, Layer.live);
+    _name(floatingColor, Layer.floating);
     _name(selectionColor.toARGB32(), Layer.chrome);
     final selection = frame.selection;
     for (final tile in [
@@ -114,8 +110,8 @@ class _FlutterProbe extends Probe {
       for (final page in frame.pages) ...page.tiles,
       ...?selection?.lifted,
     ]) {
-      _name(_inkColor(tile.id), ink(tile.id));
-      _name(highlighterInk(_inkColor(tile.id)).toARGB32(), ink(tile.id));
+      _name(inkColor(tile.id), ink(tile.id));
+      _name(highlighterInk(inkColor(tile.id)).toARGB32(), ink(tile.id));
     }
     for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds]) {
       _name(_assetColors[embed.assetId]!, image(embed.id));
@@ -387,159 +383,7 @@ void expectTop(View view, Map<(num, num), Layer?> expected, [String step = '']) 
   }
 }
 
-Float32List f32(List<double> values) => Float32List.fromList(values);
-
-Mesh triangles(List<double> positions) => Mesh(
-  vertices: f32(positions),
-  indices: Uint32List.fromList(List.generate(positions.length ~/ 2, (i) => i)),
-  outlinePoints: Float32List(0),
-  outlineCounts: Uint32List(0),
-);
-
 Mesh box(double l, double t, double r, double b) => triangles([l, t, r, t, l, b, r, t, r, b, l, b]);
-
-Mesh square(double l, double t, double r, double b, {int copies = 1}) => Mesh(
-  vertices: Float32List(0),
-  indices: Uint32List(0),
-  outlinePoints: f32([for (var i = 0; i < copies; i++) ...[l, t, r, t, r, b, l, b]]),
-  outlineCounts: Uint32List.fromList(List.filled(copies, 4)),
-);
-
-const wide = ui.Size(2048, 1200);
-
-Mesh spread(double left, double top, {double right = 620, double bottom = 0}) {
-  final low = bottom == 0 ? 360 - top : bottom;
-  final [first, second] = [square(left, top, left + 10, top + 10), square(right - 10, low - 10, right, low)];
-  return Mesh(
-    vertices: Float32List(0),
-    indices: Uint32List(0),
-    outlinePoints: f32([...first.outlinePoints, ...second.outlinePoints]),
-    outlineCounts: Uint32List.fromList([4, 4]),
-  );
-}
-
-StyleRun styled(Mesh mesh, int color, {bool highlighter = false}) => StyleRun(
-  color: color,
-  isHighlighter: highlighter,
-  indexStart: 0,
-  indexCount: mesh.outlineCounts.isEmpty ? mesh.indices.length : 0,
-  outlineStart: 0,
-  outlineCount: mesh.outlineCounts.length,
-  outlinePointStart: 0,
-  bounds: f32([-100, -100, 200, 200]),
-);
-
-final _bases = <BigInt, int>{};
-
-VisibleTile tile(Object id, {Mesh? mesh, double x = 0, double y = 0, double scale = 1, bool highlighter = false, int? base}) {
-  final key = id is BigInt ? id : BigInt.from(id as int);
-  if (base != null || mesh != null) _bases[key] = base ?? (_bases[key] ?? 0) + 1;
-  return VisibleTile(
-    id: key,
-    transform: Transform(scale: scale, translateX: x, translateY: y),
-    changedMesh: mesh,
-    changedStyles: mesh == null ? null : [styled(mesh, _inkColor(key), highlighter: highlighter)],
-    bounds: Float32List(4),
-    base: BigInt.from(_bases[key] ?? 1),
-  );
-}
-
-EmbedFrame pinned(int id, int asset, List<double> ltwh) =>
-    EmbedFrame(id: id, assetId: asset, name: '', rect: Float64List.fromList(ltwh), kind: EmbedKind.image, textStamp: 0, pageWidth: 340, damaged: false, selected: false, fullLength: false, seeThrough: false);
-
-SelectionOut selected({
-  Mesh? mesh,
-  List<VisibleTile>? lifted,
-  required List<double> bounds,
-  required List<double> pivot,
-  List<double> outline = const [],
-  double dx = 0,
-  double dy = 0,
-  double angle = 0,
-  double scale = 1,
-  Stretch? stretch,
-}) => SelectionOut(
-  hasEmbed: false,
-  hasInk: true,
-  outline: f32(outline),
-  bounds: f32(pivot.isEmpty ? bounds : [
-    for (final (i, side) in bounds.indexed) pivot[i % 2] + [dx, dy][i % 2] + scale * (side - pivot[i % 2]),
-  ]),
-  mesh: mesh,
-  styles: mesh == null ? null : [styled(mesh, _floatingColor)],
-  lifted: lifted,
-  pivot: f32(pivot),
-  scale: scale,
-  angle: angle,
-  stretch: stretch,
-  moved: f32([dx, dy]),
-);
-
-const white = PaperSpecOut(pattern: PaperPattern.blank, paperColor: 0xFFFFFFFF,
-  basePattern: PaperPattern.blank, spacingMm: 8, marginEnabled: false, marginMm: 25,
-  lineColor: 0xFFD6DCE6, imageCoverFit: true);
-const _still = Transform(scale: 1, translateX: 0, translateY: 0);
-
-FrameOut infinite(
-  List<VisibleTile> tiles, {
-  List<EmbedFrame> images = const [],
-  SelectionOut? selection,
-  Mesh? live,
-  PaperSpecOut? paper = white,
-  InfinitePatternFrame? pattern,
-  int? view,
-  RestedInk? rested,
-  InkMark? mark,
-  ChangedInk? changed,
-}) => FrameOut(
-  changed: changed,
-  mark: mark ?? markOf(tiles),
-  viewRevision: view,
-  rested: rested,
-  floatingEmbeds: const [],
-  pinnedEmbeds: images,
-  tiles: tiles,
-  activeMesh: live ?? triangles([]),
-  activeStyle: live == null ? null : styled(live, _liveColor),
-  activeTransform: live == null ? null : _still,
-  selection: selection,
-  infinitePaper: paper,
-  infinitePattern: pattern,
-  spaceKind: SpaceKind.infinite,
-  pages: const [],
-  activePageIndex: 0,
-  pageCount: 0,
-);
-
-PageFrameOut page(int id, List<double> ltrb, List<VisibleTile> tiles,
-        {List<EmbedFrame> images = const [], Mesh? live, bool overflow = false, PaperSpecOut paper = white}) =>
-    PageFrameOut(
-      pinnedEmbeds: images,
-      pageId: BigInt.from(id),
-      pageNumber: id,
-      rectScreen: f32(ltrb),
-      paper: paper,
-      tiles: tiles,
-      activeMesh: live ?? triangles([]),
-      activeStyle: live == null ? null : styled(live, _liveColor),
-      activeTransform: live == null ? null : _still,
-      hasOverflow: overflow,
-    );
-
-FrameOut paged(List<PageFrameOut> pages, {SelectionOut? selection, InkMark? mark, int? view, ChangedInk? changed}) => FrameOut(
-  changed: changed,
-  viewRevision: view,
-  mark: mark ?? markOf(const []),
-  floatingEmbeds: const [],
-  pinnedEmbeds: const [],
-  tiles: const [],
-  activeMesh: triangles([]),
-  selection: selection,
-  spaceKind: SpaceKind.pages,
-  pages: pages,
-  activePageIndex: 0,
-  pageCount: pages.length,
-);
 
 BigInt pageTile(int page, int tile) => BigInt.from(page) << 32 | BigInt.from(tile);
 
@@ -854,7 +698,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     if (plain != null) {
       expect(plain, await p.colorAt(moved, overlap), reason: 'after the move the screen paint matches vectors');
       expect(plain, isNot(blended), reason: 'the image left the highlighter, so the pixel changed');
-      expect(plain, highlighterInk(_inkColor(BigInt.one)).toARGB32() & 0xFFFFFF);
+      expect(plain, highlighterInk(inkColor(BigInt.one)).toARGB32() & 0xFFFFFF);
     }
     final bare = over([]);
     p.update(bare);
@@ -1145,7 +989,7 @@ final scenarios = <String, Future<void> Function(Probe)>{
     for (final ratio in [null, 1.0, 2.0]) {
       expectTop(await p.look(faint, pixelRatio: ratio, scale: 1), inside, 'overflow at $ratio');
       if (ratio != null) p.expectVello('overflow at $ratio');
-      for (final (point, over) in [((4.0, 25.0), _inkColor(id)), ((45.0, 45.0), _imageColors[0])]) {
+      for (final (point, over) in [((4.0, 25.0), inkColor(id)), ((45.0, 45.0), _imageColors[0])]) {
         final color = await p.colorAt(faint, ui.Offset(point.$1, point.$2), pixelRatio: ratio, scale: 1);
         if (color == null) continue;
         final want = mix(desk, over);
@@ -1169,9 +1013,9 @@ final scenarios = <String, Future<void> Function(Probe)>{
     await p.decoded(_assets);
     for (final ratio in [null, 1.0, 2.0]) {
       for (final (frame, at) in [
-        (open, {(8, 8): _imageColors[0], (25, 8): _inkColor(BigInt.one), (40, 40): 0xFFFFFFFF}),
+        (open, {(8, 8): _imageColors[0], (25, 8): inkColor(BigInt.one), (40, 40): 0xFFFFFFFF}),
         (sheet, {(2, 2): BrandTokens.light.desk.toARGB32(), (18, 18): _imageColors[1],
-            (35, 35): _inkColor(pageTile(1, 2)), (28, 20): 0xFFFFFFFF}),
+            (35, 35): inkColor(pageTile(1, 2)), (28, 20): 0xFFFFFFFF}),
       ]) {
         p.update(frame);
         for (final MapEntry(key: (x, y), value: color) in at.entries) {

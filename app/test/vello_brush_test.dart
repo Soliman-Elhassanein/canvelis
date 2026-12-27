@@ -14,7 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/frames.dart';
 import '../integration_test/vello_parity.dart';
-import 'render_contract_test.dart' show infinite, page, paged, white;
+import 'support/render_frames.dart' show infinite, page, paged, white;
 
 class _Ink {
   final _points = <double>[];

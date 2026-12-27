@@ -22,7 +22,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/frames.dart';
-import 'render_contract_test.dart' show infinite, page, paged, pinned, selected, spread, square, styled, tile, triangles, white, wide;
+import 'support/render_frames.dart' show infinite, page, paged, pinned, selected, spread, square, styled, tile, triangles, white, wide;
 
 class _Render {
   _Render(this.target, this.generation, this.changed, this.keep, this.picture);
