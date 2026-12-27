@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import '../../src/rust/api.dart' show PaperPattern;
+import '../../theme/brand.dart' show pageTemplateAccentDark, pageTemplateAccentLight, pageTemplateInkDark, pageTemplateInkLight;
 
 void paintPageTemplate(Canvas canvas, Rect page, Rect visible, PaperPattern pattern, double scale, bool dark) {
   if (!scale.isFinite || scale <= 0) return;
@@ -11,8 +12,8 @@ void paintPageTemplate(Canvas canvas, Rect page, Rect visible, PaperPattern patt
   final x1 = (visible.right - page.left) / scale;
   final y0 = (visible.top - page.top) / scale;
   final y1 = (visible.bottom - page.top) / scale;
-  final ink = dark ? const Color(0xFF7F8DA6) : const Color(0xFF93A3BA);
-  final accent = dark ? const Color(0xFFE78196) : const Color(0xFFD57685);
+  final ink = dark ? pageTemplateInkDark : pageTemplateInkLight;
+  final accent = dark ? pageTemplateAccentDark : pageTemplateAccentLight;
   final rule = Paint()..color = ink.withValues(alpha: .65)..strokeWidth = (.17 * scale).clamp(.8, 2);
   final strong = Paint()..color = ink..strokeWidth = (.24 * scale).clamp(1, 3);
   final red = Paint()..color = accent..strokeWidth = strong.strokeWidth;

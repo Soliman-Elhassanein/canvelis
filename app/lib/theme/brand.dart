@@ -26,6 +26,24 @@ const pdfCurrentHitColor = Color(0xFFFF9F4A);
 const pdfLineColor = Color(0xFFC0392B);
 const pdfNoteColor = Color(0xFFC98A00);
 const pdfSelectionColor = Color(0x503F51B5);
+const pageTemplateInkLight = Color(0xFF93A3BA);
+const pageTemplateInkDark = Color(0xFF7F8DA6);
+const pageTemplateAccentLight = Color(0xFFD57685);
+const pageTemplateAccentDark = Color(0xFFE78196);
+const paperShortcutInfiniteTint = Color(0xFFDFEAFF);
+const paperShortcutBlankTint = Color(0xFFFAE9D8);
+const paperShortcutLinedTint = Color(0xFFE9E4F9);
+const paperShortcutGridTint = Color(0xFFDCEFE9);
+const paperShortcutInk = Color(0xFF162C45);
+const paperShortcutSubtitle = Color(0xFF435871);
+const paperShortcutShadowFar = Color(0x55FFFFFF);
+const paperShortcutShadowNear = Color(0x91FFFFFF);
+const paperShortcutShadowDrop = Color(0x1717334C);
+const paperShortcutBlankRule = Color(0xFFE8DFD2);
+const paperShortcutDotRule = Color(0xFF96ABC4);
+const paperShortcutGridRule = Color(0xFFB6D6CA);
+const paperShortcutLinedRule = Color(0xFFC7D3EC);
+const paperShortcutLinedMargin = Color(0xFFE9B0AD);
 const _instrumentSerif = 'InstrumentSerif';
 
 @immutable
