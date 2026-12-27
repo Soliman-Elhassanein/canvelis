@@ -192,7 +192,85 @@ Map<String, String> _libSources() => {
       file.path.substring('lib/'.length).replaceAll(r'\', '/'): file.readAsStringSync(),
 };
 
+final _dependency = RegExp(r'''^\s*(?:import|export)\s+([^;]+);''', multiLine: true);
+final _dartPath = RegExp(r'''['"]([^'"]+\.dart)['"]''');
+
+Iterable<String> _dependencies(String file, String source) sync* {
+  for (final directive in _dependency.allMatches(source)) {
+    for (final path in _dartPath.allMatches(directive[1]!)) {
+      final target = _resolve(file, path[1]!);
+      if (target != null) yield target;
+    }
+  }
+}
+
+Iterable<String> suiteImports(String file, String source) => [
+  for (final target in _dependencies(file, source))
+    if (target.endsWith('_test.dart') && (_under(target, 'test/') || _under(target, 'integration_test/')))
+      '$file imports or exports $target. Move shared helpers to a support file.',
+];
+
+List<String> dependencyCycles(Map<String, String> sources) {
+  final done = <String>{};
+  final path = <String>[];
+  final cycles = <String>[];
+  void visit(String file) {
+    if (done.contains(file) || file.startsWith('src/rust/')) return;
+    final start = path.indexOf(file);
+    if (start >= 0) {
+      cycles.add([...path.skip(start), file].join(' -> '));
+      return;
+    }
+    path.add(file);
+    for (final target in _dependencies(file, sources[file]!)) {
+      if (sources.containsKey(target)) visit(target);
+    }
+    path.removeLast();
+    done.add(file);
+  }
+  sources.keys.forEach(visit);
+  return cycles;
+}
+
 void main() {
+  test('handwritten libraries have no import or export cycles', () {
+    expect(dependencyCycles(_libSources()), isEmpty,
+        reason: 'Move shared code below its callers or keep a single owner for the state.');
+  });
+
+  test('cycles follow package imports and conditional exports but ignore parts and generated bindings', () {
+    expect(dependencyCycles({
+      'a.dart': "import 'package:canvelis/f/b.dart';",
+      'f/b.dart': "export '../c.dart' if (dart.library.io) '../a.dart';",
+      'c.dart': "part 'a.dart';",
+      'src/rust/api.dart': "import 'api.dart';",
+    }), ['a.dart -> f/b.dart -> a.dart']);
+  });
+
+  test('test suites never import or export another test entry point', () {
+    final errors = [
+      for (final root in ['test', 'integration_test'])
+        for (final file in Directory(root).listSync(recursive: true).whereType<File>())
+          if (file.path.endsWith('.dart'))
+            ...suiteImports(file.path.replaceAll(r'\', '/'), file.readAsStringSync()),
+    ];
+    expect(errors, isEmpty, reason: errors.join('\n'));
+  });
+
+  test('suite checks include conditional exports and ignore packages and parts', () {
+    const source = '''
+import 'package:flutter_test/flutter_test.dart';
+import '../other_test.dart' as other;
+export 'helpers.dart'
+    if (dart.library.io) '../../integration_test/real_test.dart';
+part of 'owner_test.dart';
+''';
+    expect(suiteImports('test/nested/one.dart', source), [
+      contains('test/other_test.dart'),
+      contains('integration_test/real_test.dart'),
+    ]);
+  });
+
   test('short messages use CanvasToasts so they share one dismissible slot', () {
     for (final MapEntry(key: file, value: source) in _libSources().entries) {
       expect(source.contains('SnackBar'), isFalse, reason: 'Use CanvasToasts instead of SnackBar in lib/$file');

@@ -873,6 +873,11 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         builder: (context, status, _) => _buildUpdates(updates, status),
       ),
     ],
+    ListTile(
+      title: const Text('Licences'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => showLicensePage(context: context, applicationName: 'Canvelis'),
+    ),
   ];
 
   Widget _sectionRail(BrandTokens t) => ListView(

@@ -29,6 +29,7 @@
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		AA0010150000000000000001 /* VelloTexture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0010150000000000000002 /* VelloTexture.swift */; };
 		AA0010150000000000000011 /* Speech.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0010150000000000000012 /* Speech.swift */; };
+		AA0010250000000000000011 = {isa = PBXBuildFile; fileRef = AA0010250000000000000012; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 /* End PBXBuildFile section */
 
@@ -75,6 +76,7 @@
 		33CC11122044BFA00003C045 /* MainFlutterWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainFlutterWindow.swift; sourceTree = "<group>"; };
 		AA0010150000000000000002 /* VelloTexture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VelloTexture.swift; sourceTree = "<group>"; };
 		AA0010150000000000000012 /* Speech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Speech.swift; path = "../../ios/Runner/Speech.swift"; sourceTree = "<group>"; };
+		AA0010250000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WebBlocking.swift; path = "../../ios/Runner/WebBlocking.swift"; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
 		33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Release.xcconfig"; sourceTree = "<group>"; };
 		33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Flutter-Generated.xcconfig"; path = "ephemeral/Flutter-Generated.xcconfig"; sourceTree = "<group>"; };
@@ -174,6 +176,7 @@
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				AA0010150000000000000002 /* VelloTexture.swift */,
 				AA0010150000000000000012 /* Speech.swift */,
+				AA0010250000000000000012,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -363,6 +366,7 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				AA0010150000000000000001 /* VelloTexture.swift in Sources */,
 				AA0010150000000000000011 /* Speech.swift in Sources */,
+				AA0010250000000000000011,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);
@@ -497,6 +501,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				INFOPLIST_FILE = Runner/Info.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = "../ios/Runner/WebBlocking.h";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -629,6 +634,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				INFOPLIST_FILE = Runner/Info.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = "../ios/Runner/WebBlocking.h";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -649,6 +655,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				INFOPLIST_FILE = Runner/Info.plist;
+				SWIFT_OBJC_BRIDGING_HEADER = "../ios/Runner/WebBlocking.h";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

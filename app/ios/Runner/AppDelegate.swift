@@ -27,6 +27,10 @@ import webview_flutter_wkwebview
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OpenUrl") {
       FlutterMethodChannel(name: "canvelis/updates", binaryMessenger: registrar.messenger())
         .setMethodCallHandler { call, result in
+          if call.method == "websiteDirectory" {
+            result(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path)
+            return
+          }
           guard call.method == "openUrl" else {
             result(FlutterMethodNotImplemented)
             return
@@ -42,9 +46,14 @@ import webview_flutter_wkwebview
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WebPicture") {
       FlutterMethodChannel(name: "canvelis/web_page", binaryMessenger: registrar.messenger())
         .setMethodCallHandler { call, result in
-          guard let id = (call.arguments as? NSNumber)?.int64Value,
+          let options = call.arguments as? [String: Any]
+          guard let id = ((options?["id"] ?? call.arguments) as? NSNumber)?.int64Value,
                 let page = FWFWebViewFlutterWKWebViewExternalAPI.webView(forIdentifier: id, withPluginRegistrar: registrar) else {
             result(nil)
+            return
+          }
+          if call.method == "configureBlocking", let options = options {
+            WebBlocking.configure(page, options, result)
             return
           }
           guard call.method == "take" else {

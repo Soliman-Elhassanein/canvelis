@@ -21,6 +21,9 @@ class SystemWebPage extends WebPage {
 
   late final controller = WebViewController(onPermissionRequest: _permission);
 
+  PageBlocking? _blocking;
+  bool _preparing = true;
+
   Future<void> _prepare() async {
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
     await controller.setOnJavaScriptAlertDialog((_) async {});
@@ -41,6 +44,16 @@ class SystemWebPage extends WebPage {
       webBlocking.addListener(_updateBlocking);
       if (webBlocking.enabled) await _updateBlocking();
     }
+    if (includesBlocking && !disposed && controller.platform is WebKitWebViewController) {
+      final blocking = PageBlocking(
+        (mask, paused) => configureWebKitBlocking(_id, mask, paused),
+        () => Uri.parse(currentAddress).host,
+        reload,
+      );
+      _blocking = blocking;
+      await blocking.start();
+    }
+    _preparing = false;
     if (!disposed) go(address);
   }
 
@@ -100,6 +113,7 @@ class SystemWebPage extends WebPage {
   @override
   void go(String address) {
     requested(address);
+    if (_preparing && controller.platform is WebKitWebViewController) return;
     started();
     final referer = webReferer(address);
     unawaited(controller.loadRequest(
@@ -143,8 +157,16 @@ class SystemWebPage extends WebPage {
 
   @override
   void dispose() {
+    _blocking?.dispose();
     if (includesBlocking && controller.platform is AndroidWebViewController) webBlocking.removeListener(_updateBlocking);
     unawaited(controller.loadRequest(Uri.parse('about:blank')));
     super.dispose();
   }
 }
+
+Future<void> configureWebKitBlocking(int id, int mask, List<String> paused) =>
+    const MethodChannel('canvelis/web_page').invokeMethod<void>('configureBlocking', {
+      'id': id,
+      'mask': mask,
+      'paused': paused,
+    });

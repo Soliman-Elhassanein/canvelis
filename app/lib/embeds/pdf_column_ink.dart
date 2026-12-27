@@ -8,7 +8,6 @@ import '../canvas/app/values.dart';
 import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
 import '../theme/brand.dart' show selectionColor;
 import 'pdf_mark_painter.dart';
-import 'pdf_marking.dart';
 import 'pdf_pages_view.dart';
 import 'pdf_reading.dart';
 
