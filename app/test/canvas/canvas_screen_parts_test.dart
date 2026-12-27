@@ -21,7 +21,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' show Clip, Material, MaterialApp, Scaffold, ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/fake_engine.dart';
+import '../support/fake_engine.dart';
 
 void main() {
   group('CanvasPrefs', () {

@@ -12,7 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pump.dart';
+import '../support/pump.dart';
 
 CommandItem _item(String label, CommandKind kind, {List<String> keywords = const [], int? recent}) =>
     CommandItem(kind: kind, label: label, keywords: keywords, recencyIndex: recent, run: () {});

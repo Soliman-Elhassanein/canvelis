@@ -24,7 +24,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pump.dart';
+import '../support/pump.dart';
 
 void _expectImmediateFrame(WidgetTester tester, Finder item) {
   expect(item, findsOneWidget);

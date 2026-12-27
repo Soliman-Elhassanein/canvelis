@@ -13,7 +13,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/pump.dart';
+import '../support/pump.dart';
 
 const _sizes = [Size(375, 740), Size(820, 1180), Size(1440, 900)];
 

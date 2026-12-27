@@ -25,10 +25,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/fake_engine.dart';
-import 'support/frames.dart';
-import 'support/text_boxes.dart' as boxes;
-import 'support/web_pages.dart';
+import '../support/fake_engine.dart';
+import '../support/frames.dart';
+import '../support/text_boxes.dart' as boxes;
+import '../support/web_pages.dart';
 
 const _tick = Duration(milliseconds: 16);
 const _paper = Offset(700, 450);
