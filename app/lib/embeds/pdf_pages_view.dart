@@ -14,7 +14,6 @@ import '../theme/brand.dart';
 import '../screens/hold_to_straighten.dart';
 import '../screens/brush_cursor.dart' show eraserCursorDiameterPx;
 import 'pdf_mark_painter.dart';
-import 'pdf_marking.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
 

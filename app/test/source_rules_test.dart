@@ -63,7 +63,7 @@ List<String> _outsideLibraries(String entry) {
 
 void main() {
   test('the controller replay and autosave tests stay plain Dart, off Flutter and the Rust library', () {
-    final outside = _outsideLibraries('test/canvas_controller_test.dart');
+    final outside = _outsideLibraries('test/canvas/app/canvas_controller_test.dart');
     expect(outside.where((line) => !_plainLibraries.contains(line.split(': ').last)), isEmpty);
     expect(outside, contains('test/support/controller_replay.dart: package:fake_async/fake_async.dart'));
     expect(_outsideLibraries('test/support/recording_engine.dart'), contains(contains('package:flutter/')),

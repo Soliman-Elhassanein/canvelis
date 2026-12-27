@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import '../canvas/app/pdf_marks.dart';
 import '../theme/brand.dart';
-import 'pdf_marking.dart';
 import 'pdf_reading.dart';
 import 'pdf_row_menu.dart';
 import 'pdf_search_bar.dart';

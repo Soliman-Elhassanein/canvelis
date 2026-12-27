@@ -1,3 +1,8 @@
+#[cfg(any(test, target_vendor = "apple"))]
+mod apple;
+#[cfg(any(test, target_os = "windows", target_vendor = "apple"))]
+mod script;
+
 use adblock::{request::Request, Engine, FilterSet};
 use std::ffi::{c_char, CStr};
 use std::sync::OnceLock;
