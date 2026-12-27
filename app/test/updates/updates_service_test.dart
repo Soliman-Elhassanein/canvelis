@@ -8,7 +8,7 @@ import 'package:canvelis/updates/update_state.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/failure_log.dart';
+import '../support/failure_log.dart';
 
 String _sha256(List<int> bytes) {
   final dir = Directory.systemTemp.createTempSync('canvelis-sha-');

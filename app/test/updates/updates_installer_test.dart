@@ -9,7 +9,7 @@ import 'package:canvelis/updates/update_state.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'support/failure_log.dart';
+import '../support/failure_log.dart';
 
 void main() {
   late Directory root;
