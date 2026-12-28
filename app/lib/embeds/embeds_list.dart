@@ -226,6 +226,7 @@ class _EmbedsListState extends State<EmbedsList> {
   Widget _sortButton(BuildContext context) {
     final t = BrandTokens.of(context);
     return PopupMenuButton<_EmbedSort>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       tooltip: 'Sort embeds: ${_sort.label}',
       position: PopupMenuPosition.under,
       color: t.surface,

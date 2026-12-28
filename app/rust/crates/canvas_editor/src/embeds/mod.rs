@@ -407,12 +407,12 @@ mod tests {
         s.clear_selection();
         s.start_select(1, center);
         s.finish_select();
-        assert_eq!(s.interaction.select.embeds(), [below]);
+        assert_eq!(s.interaction().selected_embeds, [below]);
         s.clear_selection();
         s.start_select(2, [0.0, 0.0]);
         for point in [[w, 0.0], [w, h], [0.0, h], [0.0, 0.0]] { s.select_to(point); }
         s.finish_select();
-        assert_eq!(s.interaction.select.embeds(), [below]);
+        assert_eq!(s.interaction().selected_embeds, [below]);
     }
 
     #[test]
@@ -428,13 +428,13 @@ mod tests {
                 s.set_tool(Tool::Select);
                 s.pointer_down(2, 500.0, 400.0, None, 0);
                 s.pointer_up(2, 100);
-                assert_eq!(s.interaction.select.strokes().len(), usize::from(hidden));
-                assert_eq!(s.interaction.select.embeds().contains(&id), !hidden);
+                assert_eq!(s.interaction().selection.len(), usize::from(hidden));
+                assert_eq!(s.interaction().selected_embeds.contains(&id), !hidden);
                 s.clear_selection();
                 s.start_select(3, [450.0, 380.0]);
                 for point in [[550.0, 380.0], [550.0, 420.0], [450.0, 420.0], [450.0, 380.0]] { s.select_to(point); }
                 s.finish_select();
-                assert_eq!(s.interaction.select.strokes().len(), usize::from(hidden));
+                assert_eq!(s.interaction().selection.len(), usize::from(hidden));
                 for tool in [Tool::ErasePart, Tool::EraseStroke] {
                     s.set_tool(tool);
                     let steps = s.history.undo.len();
