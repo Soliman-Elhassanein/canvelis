@@ -73,6 +73,48 @@ void main() {
     tall.dispose();
   });
 
+  test('legacy infinite thumbnails recover custom paper and reuse it on cache hits', () async {
+    const paper = core.PaperSpecOut(
+      pattern: core.PaperPattern.customPattern,
+      basePattern: core.PaperPattern.grid,
+      paperColor: 0xFF252932,
+      lineColor: 0xFFE2E8F0,
+      spacingMm: 6.5,
+      marginEnabled: false,
+      marginMm: 25,
+      imageCoverFit: false,
+    );
+    expect(core.setPaper(spec: paper, allPages: true), isNull);
+    final file = File('${root.path}/grid.cnvl');
+    final bytes = await core.saveDocument(canvasId: LocalStore.newCanvasId());
+    await file.writeAsBytes(bytes);
+    final cache = PreviewCache(cacheDirectory: cacheDir.path);
+    final cold = await cache.getPreview(file.path);
+    final meta = cacheDir.listSync().whereType<File>().singleWhere((f) => f.path.endsWith('.meta'));
+    final png = cacheDir.listSync().whereType<File>().singleWhere((f) => f.path.endsWith('.png'));
+    final stale = await File('test/fixtures/embeds/clean/opaque.png').readAsBytes();
+    expect(stale, isNot(equals(cold.pngBytes)));
+    await png.writeAsBytes(stale);
+    await meta.writeAsString('infinite:0:0:${cold.aspect}');
+    final refreshed = await cache.getPreview(file.path);
+    expect(await png.readAsBytes(), cold.pngBytes);
+    expect((await meta.readAsString()).split(':').length, greaterThan(4));
+    final stamp = DateTime(2020);
+    await meta.setLastModified(stamp);
+    final warm = await cache.getPreview(file.path);
+    expect(await meta.lastModified(), stamp);
+    for (final result in [cold, refreshed, warm]) {
+      final spec = result.infinitePaper!;
+      expect(spec.pattern, paper.pattern);
+      expect(spec.basePattern, paper.basePattern);
+      expect(spec.paperColor, paper.paperColor);
+      expect(spec.lineColor, paper.lineColor);
+      expect(spec.spacingMm, paper.spacingMm);
+      expect(result.pngBytes, cold.pngBytes);
+    }
+    expect(await file.readAsBytes(), bytes);
+  });
+
   test('renders and caches preview PNGs, rebuilds on mtime/content change, and handles errors', () async {
     final cache = PreviewCache(cacheDirectory: cacheDir.path);
     final path = '${root.path}/sketch.cnvl';

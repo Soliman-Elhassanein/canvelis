@@ -149,7 +149,7 @@ extension _Desk on _CanvasesScreenState {
         if (state.icon case final icon?)
           Icon(icon, size: 28, color: state.color(t))
         else if (preview?.status == PreviewStatus.ready && preview?.pngBytes != null)
-          Image.memory(preview!.pngBytes!, fit: BoxFit.contain, gaplessPlayback: true,
+          previewImage(preview!,
             cacheWidth: ((_listView ? 85 : cell) * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(1, PreviewCache.longSidePx)),
         if (!_listView && state.showsBadge(preview))
           Positioned(right: 10, bottom: 10, child: SpaceBadge(preview: preview!)),
