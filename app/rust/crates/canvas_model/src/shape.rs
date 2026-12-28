@@ -39,6 +39,13 @@ impl Mesh {
         }
     }
 
+    pub(crate) fn rewind(&mut self, mark: MeshMark) {
+        self.indices.truncate(mark.index_start);
+        self.vertices.truncate(mark.vertex_start * 2);
+        self.outline_counts.truncate(mark.outline_start);
+        self.outline_points.truncate(mark.outline_point_start);
+    }
+
     pub fn append(&mut self, other: &Mesh) -> MeshMark {
         let mark = self.mark();
         let base = u32::try_from(mark.vertex_start).expect("mesh too large");
@@ -123,16 +130,18 @@ impl Mesh {
 
     pub fn append_ink(&mut self, points: &[Point], offset: [f32; 2], dash: Option<crate::dash::Dash>, outlines_only: bool) {
         if let Some(dash) = dash {
-            dash.runs(points, |run| {
-                let normals = normals(run);
-                if !outlines_only { self.append_triangles(run, &normals, offset); }
-                self.append_curve_outline(run, &normals, offset);
-            });
+            dash.runs(points, |run| self.append_run(run, offset, outlines_only));
         } else if outlines_only {
             self.append_outline(points, offset);
         } else {
             self.append_points(points, offset);
         }
+    }
+
+    pub(crate) fn append_run(&mut self, run: &[Point], offset: [f32; 2], outlines_only: bool) {
+        let normals = normals(run);
+        if !outlines_only { self.append_triangles(run, &normals, offset); }
+        self.append_curve_outline(run, &normals, offset);
     }
 
     pub fn append_points(&mut self, points: &[Point], offset: [f32; 2]) {
@@ -339,15 +348,16 @@ fn normals(points: &[Point]) -> Vec<[f32; 2]> {
     }).collect()
 }
 
+pub(crate) fn push_unique(unique: &mut Vec<Point>, p: Point) {
+    match unique.last_mut() {
+        Some(last) if last.x == p.x && last.y == p.y => *last = p,
+        _ => unique.push(p),
+    }
+}
+
 fn dedup_points(points: &[Point]) -> Vec<Point> {
     let mut unique = Vec::with_capacity(points.len());
-    for &p in points {
-        if unique.last().is_some_and(|last: &Point| last.x == p.x && last.y == p.y) {
-            *unique.last_mut().unwrap() = p;
-        } else {
-            unique.push(p);
-        }
-    }
+    for &p in points { push_unique(&mut unique, p); }
     unique
 }
 
@@ -457,42 +467,39 @@ fn union_point_bounds(bounds: &mut [f32; 4], p: Point, offset: [f32; 2]) {
     bounds[3] = bounds[3].max(p.y + p.width / 2.0 + offset[1]);
 }
 
+fn sharp_corner(unique: &[Point], i: usize) -> bool {
+    i > 0 && i + 1 < unique.len()
+        && turn_angle(unique[i - 1], unique[i], unique[i + 1]) + 1e-5 >= SHARP_CORNER_TURN
+}
+
+pub(crate) fn append_spans(unique: &[Point], spans: std::ops::Range<usize>, curve: &mut Vec<Point>) {
+    let mut push = |p: Point| {
+        if curve.last().is_none_or(|last| last.x != p.x || last.y != p.y) {
+            curve.push(p);
+        }
+    };
+    let mut starts_chain = spans.start == 0 || sharp_corner(unique, spans.start);
+    for j in spans {
+        let ends_chain = j + 2 >= unique.len() || sharp_corner(unique, j + 1);
+        if starts_chain && ends_chain {
+            push(unique[j]);
+            push(unique[j + 1]);
+        } else {
+            let from = if starts_chain { j } else { j - 1 };
+            let to = if ends_chain { j + 1 } else { j + 2 };
+            push_catmull_span(&unique[from..=to], j - from, &mut push);
+        }
+        starts_chain = ends_chain;
+    }
+}
+
 pub(crate) fn curved(points: &[Point]) -> Vec<Point> {
     let unique = dedup_points(points);
     if unique.len() < 3 {
         return unique;
     }
     let mut curve = Vec::with_capacity(unique.len());
-    let mut push = |p: Point| {
-        if curve.last().is_none_or(|last: &Point| last.x != p.x || last.y != p.y) {
-            curve.push(p);
-        }
-    };
-    let mut start = 0usize;
-    while start < unique.len() {
-        let mut end = start + 1;
-        while end + 1 < unique.len() {
-            if turn_angle(unique[end - 1], unique[end], unique[end + 1]) + 1e-5 >= SHARP_CORNER_TURN {
-                break;
-            }
-            end += 1;
-        }
-        let end = end.min(unique.len() - 1);
-        let chain = &unique[start..=end];
-        if chain.len() < 3 {
-            for &p in chain {
-                push(p);
-            }
-        } else {
-            for j in 0..chain.len() - 1 {
-                push_catmull_span(chain, j, &mut push);
-            }
-        }
-        if end == unique.len() - 1 {
-            break;
-        }
-        start = end;
-    }
+    append_spans(&unique, 0..unique.len() - 1, &mut curve);
     curve
 }
 
@@ -596,6 +603,54 @@ mod tests {
             for offset in [[0.0, 0.0], [-7.25, 1.0e6]] {
                 assert_eq!(curve_bounds(points, offset).map(f32::to_bits), through_curve(points, offset).map(f32::to_bits),
                     "{points:?} at {offset:?}");
+            }
+        }
+    }
+
+    fn curve_by_whole_chains(points: &[Point]) -> Vec<Point> {
+        let unique = dedup_points(points);
+        if unique.len() < 3 { return unique; }
+        let mut curve: Vec<Point> = Vec::new();
+        let mut push = |p: Point| {
+            if curve.last().is_none_or(|last: &Point| last.x != p.x || last.y != p.y) { curve.push(p); }
+        };
+        let mut start = 0;
+        while start < unique.len() {
+            let mut end = start + 1;
+            while end + 1 < unique.len() {
+                if turn_angle(unique[end - 1], unique[end], unique[end + 1]) + 1e-5 >= SHARP_CORNER_TURN { break; }
+                end += 1;
+            }
+            let end = end.min(unique.len() - 1);
+            let chain = &unique[start..=end];
+            if chain.len() < 3 {
+                chain.iter().copied().for_each(&mut push);
+            } else {
+                for j in 0..chain.len() - 1 { push_catmull_span(chain, j, &mut push); }
+            }
+            if end == unique.len() - 1 { break; }
+            start = end;
+        }
+        curve
+    }
+
+    #[test]
+    fn spans_match_whole_chains_through_corners_repeats_and_pressure() {
+        let bits = |line: &[Point]| line.iter().map(|p| [p.x, p.y, p.width].map(f32::to_bits)).collect::<Vec<_>>();
+        for turn in [0.0_f32, 5.0, 40.0, 74.999, 75.0, 75.001, 120.0, 180.0] {
+            for every in [1, 2, 3, 7] {
+                let mut points: Vec<Point> = Vec::new();
+                let (mut x, mut y, mut angle) = (0.0_f32, 0.0_f32, 0.3_f32);
+                for i in 0..60 {
+                    let width = 1.0 + (i % 5) as f32 * 0.5;
+                    points.push(Point { x, y, width });
+                    if i % 11 == 4 { points.push(Point { x, y, width: width + 0.25 }); }
+                    assert_eq!(bits(&curved(&points)), bits(&curve_by_whole_chains(&points)), "{turn}, {every}, {i}");
+                    let degrees = if i % every == 0 { turn } else { 9.0 };
+                    angle += degrees.to_radians();
+                    x += angle.cos() * (0.5 + (i % 4) as f32 * 3.0);
+                    y += angle.sin() * (0.5 + (i % 4) as f32 * 3.0);
+                }
             }
         }
     }

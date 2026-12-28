@@ -1,5 +1,5 @@
 use canvas_model::coords::Camera;
-use canvas_model::dash::Dash;
+use canvas_model::dash::{Dash, LiveDashes};
 use canvas_model::figure::Figure;
 use canvas_model::scene::{AffineMap, EraseMode, Scene};
 use canvas_model::shape::Mesh;
@@ -55,6 +55,38 @@ fn completed_runs_follow_the_shared_curve_and_stay_outside_the_mutable_tail() {
         let mut lifted = Mesh::default();
         stroke.mesh(&mut lifted, None);
         assert_eq!(lifted, live);
+    }
+}
+
+#[test]
+fn live_ink_matches_a_full_rebuild_through_smoothing_prediction_lift_and_new_strokes() {
+    let mut live = LiveDashes::default();
+    for smoothing in [0, 1, 4, MAX_SMOOTHING, MAX_SMOOTHING + 5] {
+        for kind in [PenKind::Dashed, PenKind::Pressure, PenKind::Fountain, PenKind::Dashed] {
+            let mut stroke = Stroke::new(Default::default(), 3.0, 1.0).smoothed(smoothing).with_pen(kind);
+            let check = |live: &mut LiveDashes, stroke: &Stroke| {
+                for prediction in [Some(16_667), None, Some(8_333)] {
+                    let mut full = Mesh::default();
+                    stroke.mesh_ink(&mut full, prediction, true);
+                    assert_eq!(live.draw(stroke, prediction), &full, "{smoothing}, {kind:?}, {}", stroke.points().len());
+                }
+            };
+            check(&mut live, &stroke);
+            for i in 0..200_u64 {
+                let t = (i - u64::from(i % 19 == 3)) as f32;
+                let corner = (t * 0.05).fract() * 60.0;
+                stroke.push(t * 1.7 + corner, 40.0 * (t * 0.11).sin() - corner, Some((t * 0.2).sin().abs()), i * 4167);
+                if i % 3 == 0 { check(&mut live, &stroke); }
+            }
+            stroke.finish();
+            check(&mut live, &stroke);
+            for figure in [Figure::Line([0.0; 2], [105.0, 0.0]), Figure::Arrow([0.0; 2], [105.0, 40.0])] {
+                stroke.redraw(Some(&figure));
+                check(&mut live, &stroke);
+            }
+            stroke.redraw(None);
+            check(&mut live, &stroke);
+        }
     }
 }
 

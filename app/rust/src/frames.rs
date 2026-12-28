@@ -323,7 +323,8 @@ pub(crate) struct Frames {
     list: Option<u64>,
     sheets: Vec<(u64, Vec<VisibleTile>)>,
     patches: PatchCache,
-    pub(crate) active_mesh: Mesh,
+    active_mesh: Mesh,
+    dashes: Option<canvas_model::dash::LiveDashes>,
     outlines_only: bool,
     presentation_scene_epoch: u64,
     shown_view: Option<(Camera, [f64; 2])>,
@@ -415,7 +416,12 @@ impl Frames {
     fn live_ink(&mut self, live: &LiveStroke, frame_interval_us: u64) -> (Mesh, Option<StyleRun>) {
         let mesh = &mut self.active_mesh;
         let needs_bounds = live.stroke.style.kind == canvas_model::stroke::BrushKind::Highlight;
-        live.stroke.mesh_ink(mesh, live.prediction.then_some(frame_interval_us), self.outlines_only && !needs_bounds);
+        let prediction = live.prediction.then_some(frame_interval_us);
+        if self.outlines_only && !needs_bounds && live.stroke.style.dash.is_some() {
+            let outlines = self.dashes.get_or_insert_default().draw(&live.stroke, prediction);
+            return (outlines.clone(), live_style(outlines, live));
+        }
+        live.stroke.mesh_ink(mesh, prediction, self.outlines_only && !needs_bounds);
         let mut style = live_style(mesh, live);
         if let Some(run) = style.as_mut().filter(|run| self.outlines_only && needs_bounds && run.outline_count > 0) {
             mesh.vertices.clear();
@@ -564,6 +570,9 @@ impl Frames {
         let drag = interaction.drag.as_ref().map(|drag| (drag.pivot, drag.scale, drag.moved));
         let marks: EmbedMarks = (interaction.selection_page, &interaction.selected_embeds, drag);
         let live = interaction.live.as_ref();
+        if live.is_none_or(|active| active.stroke.style.dash.is_none()) {
+            self.dashes = None;
+        }
 
         if document.space_kind == SpaceKind::Infinite {
             let tiles: Vec<VisibleTile> = plan.scenes.iter_mut().flat_map(|scene| scene.tiles.drain(..)).map(VisibleTile::from).collect();
@@ -929,6 +938,72 @@ mod tests {
     }
 
     #[test]
+    fn active_geometry_capacity() {
+        use canvas_model::stroke::PenKind;
+        use std::time::Instant;
+
+        if std::env::var("CANVELIS_ACTIVE_GEOMETRY").as_deref() != Ok("1") { return; }
+        if cfg!(debug_assertions) { panic!("use --release"); }
+        for (tool, kind) in [(Tool::Draw, PenKind::Pressure), (Tool::Draw, PenKind::Dashed),
+            (Tool::Highlight, PenKind::Pressure)] {
+            for mut canvas in [endless(), pages()] {
+                let paged = canvas.space_kind() == SpaceKind::Pages;
+                if paged { canvas.jump_to_page(1, 1); }
+                canvas.set_tool(tool);
+                canvas.tools.pen_kind = kind;
+                canvas.pointer_down(1, 500.0, 400.0, Some(0.5), 0);
+                let mut renderers = [Frames::default(), Frames::for_painter()];
+                let mut raw = Mesh::default();
+                let mut i = 1_u64;
+                for target in [1000, 10000, 100000] {
+                    let mut times = [Vec::new(), Vec::new(), Vec::new()];
+                    let mut bytes = [0; 3];
+                    while i < target {
+                        let t = i as f64 * 0.025;
+                        canvas.pointer_move(1, 500.0 + 120.0 * t.sin(), 400.0 + 100.0 * (t * 1.5).sin(),
+                            Some(0.5 + 0.3 * t.cos() as f32), i * 4000);
+                        i += 1;
+                        if target - i > 30 { continue; }
+                        let read = FrameRead::for_frame(&mut canvas.session, W, H);
+                        let live = read.interaction.live.as_ref().unwrap();
+                        let mut pair = [Mesh::default(), Mesh::default(), Mesh::default()];
+                        for offset in 0..3 {
+                            let j = (i as usize + offset) % 3;
+                            let start = Instant::now();
+                            let (mesh, style) = if j == 2 {
+                                let highlight = live.stroke.style.kind == canvas_model::stroke::BrushKind::Highlight;
+                                live.stroke.mesh_ink(&mut raw, live.prediction.then_some(8333), !highlight);
+                                let style = live_style(&raw, live);
+                                raw.vertices.clear();
+                                raw.indices.clear();
+                                (raw.clone(), style)
+                            } else {
+                                renderers[j].live_ink(live, 8333)
+                            };
+                            times[j].push(start.elapsed().as_nanos());
+                            assert!(style.is_some());
+                            bytes[j] = 4 * (mesh.vertices.len() + mesh.indices.len() +
+                                mesh.outline_counts.len() + mesh.outline_points.len());
+                            pair[j] = mesh;
+                        }
+                        assert!(!pair[1].outline_points.is_empty());
+                        for mesh in &pair[1..] {
+                            assert_eq!(pair[0].outline_points, mesh.outline_points);
+                            assert_eq!(pair[0].outline_counts, mesh.outline_counts);
+                        }
+                    }
+                    for (j, samples) in times.iter_mut().enumerate() {
+                        let first = samples.remove(0);
+                        samples.sort_unstable();
+                        println!("active paged={paged} tool={tool:?} kind={kind:?} inputs={} path={} bytes={} first_ns={first} n=30 p50_ns={} p95_ns={}",
+                            i, ["full", "painter", "outline_rebuild"][j], bytes[j], samples[14], samples[28]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn painter_active_outlines_match_full_frames_through_prediction_and_turns() {
         use canvas_model::stroke::PenKind;
 
@@ -992,6 +1067,7 @@ mod tests {
                 }
                 canvas.cancel_stroke();
                 let cleared = painter.frame(FrameRead::for_frame(&mut canvas.session, W, H), 8_333, None);
+                assert!(painter.dashes.is_none());
                 assert_eq!(cleared.active_mesh, Mesh::default());
                 assert!(cleared.pages.iter().all(|page| page.active_mesh == Mesh::default()));
             }
