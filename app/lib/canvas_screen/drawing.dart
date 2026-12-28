@@ -155,14 +155,16 @@ class CanvasDrawing {
   }
 
   void selectHand() {
-    if (!handSelected) activate(null);
+    if (!handSelected || _host.laserSelected) activate(null);
   }
 
-  void activate(Tool? tool) {
+  void activate(Tool? tool, {bool laser = false}) {
     if (tool != null && isEraserTool(tool) && (handSelected || !isEraserTool(this.tool))) {
       _previous = handSelected ? null : this.tool;
     }
     toolChanging();
+    _host.laserSelected = laser;
+    if (laser) ring = null;
     if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app, dashed: _host.settings.shapeDashed);
     _host.controller.activateTool(tool?.app);
     _tools
@@ -251,7 +253,9 @@ class CanvasDrawing {
     final dock = CanvasDock(
       position: layout.toolPosition,
       selectedTool: tool,
-      handSelected: handSelected || !layout.compact && panning,
+      handSelected: handSelected && !_host.laserSelected || !layout.compact && panning,
+      laserSelected: _host.laserSelected && (layout.compact || !panning),
+      onSelectLaser: () => activate(null, laser: true),
       onSelectHand: selectHand,
       selectMode: settings.selectMode,
       shapeKind: settings.shapeKind,
@@ -295,7 +299,7 @@ class CanvasDrawing {
     required bool grabbing,
     required bool quickSelecting,
   }) => canvasCursorFor(
-    overlayOpen: overlayOpen || popoverOpen,
+    overlayOpen: overlayOpen || popoverOpen || _host.laserSelected && !grabbing,
     grabbing: grabbing,
     hand: handSelected,
     selecting: quickSelecting || tool == Tool.select,

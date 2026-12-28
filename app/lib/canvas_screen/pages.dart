@@ -43,7 +43,7 @@ class CanvasPages {
   }
 
   void pan(double dx, double dy) {
-    final active = _host.space.pages && !_host.input.lockPan && !_host.input.handPanning;
+    final active = _host.space.pages && !_host.laserSelected && !_host.input.lockPan && !_host.input.handPanning;
     final travel = _pull.step(dx, dy, active: active, viewportHeight: _host.feed.viewport?.height);
     _host.controller.pan(dx, travel, pullFraction: _pull.progress * PagePull.fraction);
   }

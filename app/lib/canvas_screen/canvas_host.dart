@@ -88,6 +88,7 @@ class CanvasHost {
 
   DeviceSettings get settings => prefs.settings;
   bool compact = false;
+  bool laserSelected = false;
 
   FlutterPresenter? get pictures => switch (presenter) {
     final FlutterPresenter pictures => pictures,

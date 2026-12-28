@@ -114,13 +114,9 @@ class CompactDock extends StatelessWidget {
         ),
       ),
     );
-    void choose(Tool? tool) {
+    void choose(VoidCallback select) {
       controls.close();
-      if (tool == null) {
-        dock.onSelectHand();
-      } else {
-        dock.onSelectTool(tool);
-      }
+      select();
     }
 
     final eraser = tools.firstWhere((t) => t.$1 != null && isEraserTool(t.$1!));
@@ -226,7 +222,7 @@ class CompactDock extends StatelessWidget {
                                   cell(
                                     name,
                                     tip(kind, color, selected),
-                                    () => choose(tool),
+                                    () => choose(dock.actionFor(tool, kind)),
                                     selected: selected,
                                     autofocus: selected,
                                     menu: true,
