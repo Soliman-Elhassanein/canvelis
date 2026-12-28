@@ -427,7 +427,7 @@ impl Session {
     }
 
     pub fn has_uncommitted_edit(&self) -> bool {
-        self.interaction.eraser.is_erasing() || self.interaction.embeds.is_dragging()
+        !self.interaction.eraser.changes().is_empty() || self.interaction.embeds.is_dragging()
     }
 
     pub fn live_snapshot(&self) -> Arc<DocumentSnapshot> {

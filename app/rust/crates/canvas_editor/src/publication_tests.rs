@@ -2,8 +2,11 @@ use std::sync::Arc;
 
 use canvas_model::asset::{sha256, ImageMime};
 use canvas_model::embed::{EmbedPlace, FloatingState};
+use canvas_model::paper::SpaceKind;
+use canvas_model::scene::Scene;
 
 use crate::embeds::images::{AddAt, IntakeItem};
+use crate::pages::{CanvasConfig, CoverRequest};
 use crate::{Session, Tool};
 
 const W: f64 = 1280.0;
@@ -124,6 +127,141 @@ fn held_erase_keeps_the_committed_snapshot_until_release() {
     assert_eq!(s.publishes, n + 1);
     assert!(!s.snapshot().scene.has_ink());
     assert!(s.snapshot().revision > committed.revision);
+}
+
+fn shares_every_tile(a: &Scene, b: &Scene) -> bool {
+    a.tiles().len() == b.tiles().len() && a.tiles().iter().zip(b.tiles()).all(|(a, b)| Arc::ptr_eq(a, b))
+}
+
+#[test]
+fn an_erase_sweep_shares_the_published_snapshot_until_its_first_cut() {
+    for tool in [Tool::ErasePart, Tool::EraseStroke] {
+        let mut s = session();
+        stroke(&mut s, 1, 300.0);
+        let committed = s.snapshot();
+        let n = s.publishes;
+        s.set_tool(tool);
+
+        s.pointer_down(2, 200.0, 600.0, None, 0);
+        for i in 1..=4 {
+            s.pointer_move(2, 200.0 + 50.0 * i as f64, 600.0, None, i * 4000);
+            assert!(Arc::ptr_eq(&s.live_snapshot(), &committed), "{tool:?}");
+        }
+        s.undo();
+        assert!(Arc::ptr_eq(&s.live_snapshot(), &committed), "{tool:?}");
+        s.pointer_up(2, 20_000);
+        assert!(Arc::ptr_eq(&s.live_snapshot(), &committed), "{tool:?}");
+
+        s.pointer_down(3, 300.0, 600.0, None, 0);
+        assert!(Arc::ptr_eq(&s.live_snapshot(), &committed), "{tool:?}");
+        s.pointer_move(3, 300.0, 250.0, None, 4000);
+        let first = s.live_snapshot();
+        assert!(first.revision > committed.revision, "{tool:?}");
+        assert!(shares_every_tile(&first.scene, s.infinite_scene()), "{tool:?}");
+        assert!(!shares_every_tile(&first.scene, &committed.scene), "{tool:?}");
+        unchanged(&s, &committed, n);
+        s.cancel_stroke();
+        let restored = s.live_snapshot();
+        assert!(Arc::ptr_eq(&restored, &s.snapshot()), "{tool:?}");
+        assert!(restored.revision > first.revision, "{tool:?}");
+        assert!(shares_every_tile(&restored.scene, s.infinite_scene()), "{tool:?}");
+        assert!(restored.scene.has_ink(), "{tool:?}");
+
+        s.undo();
+        assert!(Arc::ptr_eq(&s.live_snapshot(), &s.snapshot()), "{tool:?}");
+        assert!(!s.live_snapshot().scene.has_ink(), "{tool:?}");
+    }
+}
+
+#[test]
+fn every_new_cut_reaches_the_live_snapshot() {
+    let mut s = session();
+    stroke(&mut s, 1, 300.0);
+    s.set_tool(Tool::ErasePart);
+    s.pointer_down(2, 260.0, 600.0, None, 0);
+    s.pointer_move(2, 260.0, 250.0, None, 4000);
+    let first = s.live_snapshot();
+    s.pointer_move(2, 440.0, 250.0, None, 8000);
+    assert!(shares_every_tile(&s.live_snapshot().scene, &first.scene));
+    s.pointer_move(2, 440.0, 350.0, None, 12_000);
+    let second = s.live_snapshot();
+    assert!(second.revision > first.revision);
+    assert!(shares_every_tile(&second.scene, s.infinite_scene()));
+    assert!(!shares_every_tile(&second.scene, &first.scene));
+    s.pointer_up(2, 16_000);
+    assert!(Arc::ptr_eq(&s.live_snapshot(), &s.snapshot()));
+    assert!(shares_every_tile(&s.live_snapshot().scene, s.infinite_scene()));
+}
+
+#[test]
+fn an_unrelated_edit_replaces_the_snapshot_of_an_empty_sweep() {
+    let mut s = session();
+    stroke(&mut s, 1, 300.0);
+    s.set_tool(Tool::EraseStroke);
+    s.pointer_down(2, 200.0, 600.0, None, 0);
+    let old = Arc::downgrade(&s.live_snapshot());
+    assert!(s.save_bookmark("a".into()).is_none());
+    assert!(old.upgrade().is_none());
+    assert!(Arc::ptr_eq(&s.live_snapshot(), &s.snapshot()));
+    assert_eq!(s.live_snapshot().bookmarks.len(), 1);
+
+    s.load_scene(1, 10);
+    assert!(s.idle());
+    assert!(Arc::ptr_eq(&s.live_snapshot(), &s.snapshot()));
+    assert!(shares_every_tile(&s.live_snapshot().scene, s.infinite_scene()));
+}
+
+#[test]
+fn an_erase_sweep_carried_to_another_page_shows_the_cut_there() {
+    let mut s = session();
+    s.new_configured_canvas(CanvasConfig {
+        space_kind: SpaceKind::Pages, page_width_mm: 210.0, page_height_mm: 297.0, infinite_zoom: false,
+        default_paper: Default::default(),
+        cover: CoverRequest {
+            has_cover: false, built_in_design: None, show_title: false, image_asset_id: None, pdf_page_index: None,
+        },
+        assets: Vec::new(),
+    });
+    s.add_page(false);
+    for page in [1, 0] {
+        assert!(s.jump_to_page(page, 1));
+        s.pointer_down(1, 500.0, 300.0, None, 0);
+        s.pointer_move(1, 600.0, 300.0, None, 4000);
+        s.pointer_move(1, 700.0, 300.0, None, 8000);
+        s.pointer_up(1, 12_000);
+    }
+    let committed = s.snapshot();
+    assert!(committed.pages.iter().all(|page| page.scene.has_ink()));
+    s.set_tool(Tool::EraseStroke);
+    s.pointer_down(2, 500.0, 600.0, None, 0);
+    assert!(s.jump_to_page(1, 1));
+    s.pointer_move(2, 600.0, 600.0, None, 4000);
+    assert!(Arc::ptr_eq(&s.live_snapshot(), &committed));
+    s.pointer_move(2, 600.0, 250.0, None, 8000);
+    let live = s.live_snapshot();
+    assert!(live.pages[0].scene.has_ink() && !live.pages[1].scene.has_ink());
+    assert!(Arc::ptr_eq(&s.snapshot(), &committed));
+}
+
+#[test]
+fn a_floating_drag_during_an_empty_sweep_reaches_the_live_snapshot() {
+    let mut s = session();
+    let ticket = s.begin_add_images(AddAt::Center);
+    let id = s.add_images(&ticket, &[image()]).added[0];
+    assert!(s.float_embed(id));
+    let committed = s.snapshot();
+    let EmbedPlace::Floating { rect: start, .. } = committed.floating_embeds[0].place else {
+        panic!("not a floating embed");
+    };
+    s.set_tool(Tool::EraseStroke);
+    s.pointer_down(2, 200.0, 600.0, None, 0);
+    let moved = [start[0] + 50.0, start[1] + 30.0, start[2], start[3]];
+    assert!(s.move_floating_embed(id, moved, None, false));
+    assert!(matches!(s.live_snapshot().floating_embeds[0].place, EmbedPlace::Floating { rect, .. } if rect == moved));
+    assert!(Arc::ptr_eq(&s.snapshot(), &committed));
+    assert!(s.move_floating_embed(id, moved, None, true));
+    assert!(Arc::ptr_eq(&s.live_snapshot(), &s.snapshot()));
+    assert!(matches!(s.live_snapshot().floating_embeds[0].place, EmbedPlace::Floating { rect, .. } if rect == moved));
 }
 
 #[test]
