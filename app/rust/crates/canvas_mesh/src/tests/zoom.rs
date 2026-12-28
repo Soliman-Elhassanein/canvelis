@@ -116,7 +116,7 @@ fn shared_hit(producer: &mut MeshProducer, stroke: &TileStroke) -> bool {
     let root = stroke.shared_points().root();
     let key = (Arc::as_ptr(root) as *const Point as usize, root.len(), None);
     let hit = producer.shared_meshes.contains_key(&key);
-    producer.append_stroke_centered(&mut Mesh::default(), stroke, [0.0; 2]);
+    producer.append_stroke_centered(&mut Mesh::default(), stroke, [0.0; 2], None);
     hit
 }
 

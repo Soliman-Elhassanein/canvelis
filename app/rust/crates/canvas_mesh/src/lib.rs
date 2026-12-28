@@ -17,6 +17,7 @@ const MAX_CACHED_TILE_MESH_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SINGLE_TILE_MESH_BYTES: usize = 2 * 1024 * 1024;
 const MAX_WORKERS: usize = 8;
 const MIN_POINTS_PER_WORKER: usize = 4096;
+const MAX_SHARED_BATCH_POINTS: usize = MAX_WORKERS * MIN_POINTS_PER_WORKER;
 const FLOATING_PARTS: usize = 32;
 
 fn mesh_bytes(mesh: &Mesh) -> usize {
@@ -192,11 +193,13 @@ impl StrokeStamp {
 
 type StrokeKey = (usize, usize, Option<DashStamp>);
 
+type Prepared<'a> = HashMap<StrokeKey, Option<&'a Mesh>>;
+
 struct CachedStrokeMesh {
     points: Weak<[Point]>,
     mesh: Mesh,
     bytes: usize,
-    used: bool,
+    used: std::cell::Cell<bool>,
 }
 
 struct CachedTile {
@@ -284,11 +287,24 @@ enum TileHit {
     Append,
 }
 
+fn base_key(root: &Arc<[Point]>, dash: Option<Dash>) -> StrokeKey {
+    (Arc::as_ptr(root) as *const Point as usize, root.len(), dash_stamp(dash))
+}
+
+fn stroke_base(root: &[Point], dash: Option<Dash>, outlines_only: bool) -> Mesh {
+    let mut base = Mesh::default();
+    base.append_ink(root, [0.0; 2], dash, outlines_only);
+    base
+}
+
 fn shares_stroke_meshes(job: &TileJob<'_>) -> bool {
     job.strokes.iter().any(|&i| job.tile.strokes[i].shared_points().has_shared_source())
 }
 
 fn in_parallel<T: Send>(count: usize, points: usize, build: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    if count == 0 {
+        return Vec::new();
+    }
     let workers = std::thread::available_parallelism().map_or(1, usize::from)
         .min(count)
         .min(MAX_WORKERS)
@@ -343,6 +359,8 @@ pub struct MeshProducer {
     added_hits: usize,
     #[cfg(test)]
     rebuilds: usize,
+    #[cfg(test)]
+    prepared_bases: usize,
 }
 
 impl MeshProducer {
@@ -360,8 +378,8 @@ impl MeshProducer {
         {
             let key = self.shared_order.pop_front().expect("cached stroke");
             let entry = self.shared_meshes.get_mut(&key).expect("queued stroke");
-            if entry.used && entry.points.strong_count() > 0 {
-                entry.used = false;
+            if entry.used.get() && entry.points.strong_count() > 0 {
+                entry.used.set(false);
                 self.shared_order.push_back(key);
             } else {
                 self.shared_mesh_bytes -= entry.bytes;
@@ -455,6 +473,7 @@ impl MeshProducer {
         strokes: &[usize],
         center: [f32; 2],
         initial_group: Option<u32>,
+        prepared: Option<&Prepared<'_>>,
     ) -> (MeshTile, bool, Option<Vec<StrokeStamp>>) {
         let mut stamps = Some(Vec::with_capacity(strokes.len()));
         let mut tile = MeshTile::default();
@@ -463,7 +482,7 @@ impl MeshProducer {
         for &i in strokes {
             let stroke = &source.strokes[i];
             let mark = tile.mesh.mark();
-            self.append_stroke_centered(&mut tile.mesh, stroke, center);
+            self.append_stroke_centered(&mut tile.mesh, stroke, center, prepared);
             if let Some(records) = &mut stamps {
                 if let Some(stamp) = StrokeStamp::of(stroke, tile.mesh.mark()) {
                     records.push(stamp);
@@ -558,7 +577,7 @@ impl MeshProducer {
                 let initial_group = Some(job.tile.strokes[job.strokes[prefix_len - 1]].group);
                 let suffix_strokes = &job.strokes[prefix_len..];
                 let (suffix_tile, first_same_stroke, suffix_stamps) =
-                    self.build_centered_strokes(job.tile, suffix_strokes, center, initial_group);
+                    self.build_centered_strokes(job.tile, suffix_strokes, center, initial_group, None);
                 let base = entry.tile.mesh.mark();
                 merge_tile(&mut entry.tile, &suffix_tile, first_same_stroke);
                 match (&mut entry.stamps, &suffix_stamps) {
@@ -601,9 +620,9 @@ impl MeshProducer {
         out
     }
 
-    fn build(&mut self, job: &TileJob<'_>) -> (MeshTile, Option<Vec<StrokeStamp>>) {
+    fn build(&mut self, job: &TileJob<'_>, prepared: Option<&Prepared<'_>>) -> (MeshTile, Option<Vec<StrokeStamp>>) {
         if let Placement::Centered { center } = job.placement {
-            let (tile, _, stamps) = self.build_centered_strokes(job.tile, job.strokes, center, None);
+            let (tile, _, stamps) = self.build_centered_strokes(job.tile, job.strokes, center, None, prepared);
             return (tile, stamps);
         }
         let Placement::Exact(view) = job.placement else { unreachable!() };
@@ -688,31 +707,42 @@ impl MeshProducer {
         self.insert_tile_entry(job.id, entry);
     }
 
-    fn append_stroke_centered(&mut self, out: &mut Mesh, stroke: &canvas_model::scene::TileStroke, center: [f32; 2]) {
+    fn cached_base(&self, key: StrokeKey, root: &Arc<[Point]>) -> Option<&Mesh> {
+        let entry = self.shared_meshes.get(&key)?;
+        entry.used.set(true);
+        same_arc(&entry.points, key.1, root).then_some(&entry.mesh)
+    }
+
+    fn keep_base(&mut self, key: StrokeKey, root: &Arc<[Point]>, base: Mesh) {
+        let bytes = mesh_bytes(&base);
+        if bytes <= MAX_SINGLE_STROKE_MESH_BYTES {
+            self.prune_shared_meshes(bytes);
+            self.shared_mesh_bytes = self.shared_mesh_bytes.saturating_add(bytes);
+            self.shared_order.push_back(key);
+            self.shared_meshes.insert(key, CachedStrokeMesh {
+                points: Arc::downgrade(root), mesh: base, bytes, used: false.into(),
+            });
+        }
+    }
+
+    fn append_stroke_centered(
+        &mut self, out: &mut Mesh, stroke: &TileStroke, center: [f32; 2], prepared: Option<&Prepared<'_>>,
+    ) {
         if let Some((root, aff)) = stroke.shared_points().conformal_root() {
             if root.len() >= 2 && stroke.shared_points().has_shared_source() {
                 let det = aff.conformal_det().expect("conformal_root checked");
-                let key = (Arc::as_ptr(root) as *const Point as usize, root.len(), dash_stamp(stroke.style.dash));
+                let key = base_key(root, stroke.style.dash);
                 let translate = [
                     aff.translate[0] + f64::from(stroke.offset[0] - center[0]),
                     aff.translate[1] + f64::from(stroke.offset[1] - center[1]),
                 ];
-                if let Some(entry) = self.shared_meshes.get_mut(&key) {
-                    entry.used = true;
-                    out.append_transformed(&entry.mesh, aff.linear, translate, det < 0.0);
-                    return;
-                }
-                let mut base = Mesh::default();
-                base.append_ink(root, [0.0, 0.0], stroke.style.dash, self.outlines_only);
-                out.append_transformed(&base, aff.linear, translate, det < 0.0);
-                let bytes = mesh_bytes(&base);
-                if bytes <= MAX_SINGLE_STROKE_MESH_BYTES {
-                    self.prune_shared_meshes(bytes);
-                    self.shared_mesh_bytes = self.shared_mesh_bytes.saturating_add(bytes);
-                    self.shared_order.push_back(key);
-                    self.shared_meshes.insert(key, CachedStrokeMesh {
-                        points: Arc::downgrade(root), mesh: base, bytes, used: false,
-                    });
+                let cached = prepared.and_then(|bases| bases.get(&key).copied().flatten()).or_else(|| self.cached_base(key, root));
+                if let Some(base) = cached {
+                    out.append_transformed(base, aff.linear, translate, det < 0.0);
+                } else {
+                    let base = stroke_base(root, stroke.style.dash, self.outlines_only);
+                    out.append_transformed(&base, aff.linear, translate, det < 0.0);
+                    self.keep_base(key, root, base);
                 }
                 return;
             }
@@ -722,6 +752,62 @@ impl MeshProducer {
             [0, 1].map(|axis| stroke.offset[axis] - center[axis]),
             stroke.style.dash, self.outlines_only,
         );
+    }
+
+    fn build_batch(
+        &mut self, jobs: &[TileJob<'_>], batch: &[usize], shared_jobs: &[usize], points: usize, tiles: &mut [Option<MeshTile>],
+    ) {
+        if batch.len() == 1 && !shared_jobs.is_empty() {
+            return;
+        }
+        let mut prepared = HashMap::new();
+        let mut missing = Vec::new();
+        let mut missing_points = 0;
+        for &at in shared_jobs {
+            let job = &jobs[at];
+            for &i in job.strokes {
+                let stroke = &job.tile.strokes[i];
+                let shared = stroke.shared_points();
+                if !shared.has_shared_source() {
+                    continue;
+                }
+                let Some((root, _)) = shared.conformal_root() else { continue };
+                let key = base_key(root, stroke.style.dash);
+                if root.len() >= 2 {
+                    prepared.entry(key).or_insert_with(|| {
+                        let cached = self.cached_base(key, root);
+                        if cached.is_none() {
+                            missing_points += root.len();
+                            missing.push((key, root, stroke.style.dash));
+                        }
+                        cached
+                    });
+                }
+            }
+        }
+        let outlines_only = self.outlines_only;
+        let bases = in_parallel(missing.len(), missing_points, |n| {
+            let (_, root, dash) = missing[n];
+            stroke_base(root, dash, outlines_only)
+        });
+        for ((key, _, _), mesh) in missing.iter().zip(&bases) {
+            prepared.insert(*key, Some(mesh));
+        }
+        let built = in_parallel(batch.len(), points, |n| {
+            Self { outlines_only, ..Self::default() }.build(&jobs[batch[n]], Some(&prepared))
+        });
+        #[cfg(test)]
+        {
+            self.rebuilds += batch.len();
+            self.prepared_bases += bases.len();
+        }
+        for ((key, root, _), base) in missing.into_iter().zip(bases) {
+            self.keep_base(key, root, base);
+        }
+        for (&at, (tile, stamps)) in batch.iter().zip(built) {
+            self.keep_tile(&jobs[at], &tile, stamps);
+            tiles[at] = Some(tile);
+        }
     }
 }
 
@@ -736,32 +822,41 @@ impl TileProducer for MeshProducer {
         {
             self.rebuilds += 1;
         }
-        let (tile, stamps) = self.build(job);
+        let (tile, stamps) = self.build(job, None);
         self.keep_tile(job, &tile, stamps);
         tile
     }
 
     fn produce_all(&mut self, jobs: &[TileJob<'_>]) -> Vec<MeshTile> {
         let mut tiles: Vec<Option<MeshTile>> = jobs.iter().map(|job| self.reuse_or_extend(job)).collect();
-        let alone: Vec<usize> = (0..jobs.len())
-            .filter(|&at| tiles[at].is_none() && !shares_stroke_meshes(&jobs[at]))
-            .collect();
-        if !alone.is_empty() {
-            #[cfg(test)]
-            {
-                self.rebuilds += alone.len();
+        let mut batch = Vec::new();
+        let mut points = 0;
+        let mut shared_jobs = Vec::new();
+        let mut shared_points = 0;
+        for (at, job) in jobs.iter().enumerate() {
+            if tiles[at].is_some() {
+                continue;
             }
-            let points = alone.iter()
-                .map(|&at| jobs[at].strokes.iter().map(|&i| jobs[at].tile.strokes[i].point_count()).sum::<usize>())
-                .sum();
-            let outlines_only = self.outlines_only;
-            let built = in_parallel(alone.len(), points, |n| {
-                Self { outlines_only, ..Self::default() }.build(&jobs[alone[n]])
-            });
-            for (&at, (tile, stamps)) in alone.iter().zip(built) {
-                self.keep_tile(&jobs[at], &tile, stamps);
-                tiles[at] = Some(tile);
+            let count = job.strokes.iter().map(|&i| job.tile.strokes[i].point_count()).sum::<usize>();
+            if matches!(job.placement, Placement::Centered { .. }) && shares_stroke_meshes(job) {
+                if count > MAX_SHARED_BATCH_POINTS {
+                    continue;
+                }
+                if shared_points + count > MAX_SHARED_BATCH_POINTS {
+                    self.build_batch(jobs, &batch, &shared_jobs, points, &mut tiles);
+                    batch.clear();
+                    shared_jobs.clear();
+                    points = 0;
+                    shared_points = 0;
+                }
+                shared_jobs.push(at);
+                shared_points += count;
             }
+            batch.push(at);
+            points += count;
+        }
+        if !batch.is_empty() {
+            self.build_batch(jobs, &batch, &shared_jobs, points, &mut tiles);
         }
         jobs.iter().zip(tiles).map(|(job, tile)| tile.unwrap_or_else(|| self.produce(job))).collect()
     }

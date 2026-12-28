@@ -631,6 +631,12 @@ fn mesh_producer_cache_stays_within_byte_budgets_and_skips_oversized_strokes() {
     let (stroke_bytes, tile_bytes) = producer.cached_mesh_bytes();
     assert_eq!(stroke_bytes, 0);
     assert!(tile_bytes <= MAX_CACHED_TILE_MESH_BYTES);
+    let jobs = [tile_job(1, tile, [0.0; 2], &[0]), tile_job(2, tile, [0.0; 2], &[0])];
+    for copy in producer.produce_all(&jobs) {
+        assert_mesh_tile_bits_eq(&copy, &produced, "oversized batch base");
+    }
+    assert_eq!(producer.prepared_bases, 1);
+    assert_eq!(producer.cached_mesh_bytes().0, 0);
 }
 
 #[test]
@@ -1116,6 +1122,41 @@ fn scheduler_append_and_edits_match_fresh_producer_and_keep_no_snapshot_refs() {
         check_frame(&scene, true, "undo last append");
         scene.apply(&last_change, true);
         check_frame(&scene, true, "redo last append");
+    }
+}
+
+#[test]
+fn shared_batches_prepare_each_root_and_dash_once_and_release_on_clear() {
+    use canvas_model::scene::{PointMap, SharedPoints};
+    for outlines in [false, true] {
+        let points: Arc<[Point]> = (0..256).map(|i| Point {
+            x: i as f32, y: (i % 7) as f32, width: 2.0,
+        }).collect();
+        let weak = Arc::downgrade(&points);
+        let mut scene = Scene::default();
+        let shared = SharedPoints::from(points)
+            .mapped(PointMap::Paste { scale: 1.25, base: [0.25, -1.5], zoom: 1.0 });
+        scene.insert_shared(&CanvasPos::default(), RED, 1, 1.0, shared, &mut Vec::new());
+        let plain = &scene.tiles()[0];
+        let mut dashed = plain.as_ref().clone();
+        dashed.strokes[0].style.dash = Some(Dash::default());
+        let mut producer = if outlines { MeshProducer::outlines_only() } else { MeshProducer::default() };
+        for round in 0..2 {
+            let jobs: Vec<_> = (0..36).map(|i| tile_job(
+                i + round * 36, if i % 2 == 0 { plain } else { &dashed }, [i as f32 + 0.125, -0.25], &[0],
+            )).collect();
+            for (job, got) in jobs.iter().zip(producer.produce_all(&jobs)) {
+                assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines, job), "parallel shared bases");
+            }
+            assert_eq!(producer.prepared_bases, 2);
+            assert_eq!(producer.shared_meshes.len(), 2);
+        }
+        drop(dashed);
+        drop(scene);
+        assert!(weak.upgrade().is_none());
+        producer.clear();
+        assert_eq!(producer.cached_mesh_bytes(), (0, 0));
+        assert!(producer.shared_meshes.is_empty());
     }
 }
 
