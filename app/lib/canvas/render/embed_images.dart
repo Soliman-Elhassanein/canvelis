@@ -56,7 +56,7 @@ extension FloatingPicture on FloatingEmbedOut {
 
 class EmbedImages implements PictureHolder {
   EmbedImages(this._read, {this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
-    this.memory.join(this);
+    this.memory.join(this, onResume: _startWaiting, onWarning: _onWarning);
   }
 
   static const _largest = 4096;
@@ -77,6 +77,11 @@ class EmbedImages implements PictureHolder {
   final _least = <int, int>{};
   int _bytes = 0;
   int _making = 0;
+  int _pressure = 0;
+  int _inspectedKeys = 0;
+  int get debugInspectedKeys => _inspectedKeys;
+
+  void _onWarning() => _pressure++;
   late final _work = VelloScheduler<int>(frames?.work ?? WorkOrder(), _fill, maxActive: 1);
   Map<int, ui.Size>? _inView;
   int _cap = _largest;
@@ -127,6 +132,7 @@ class EmbedImages implements PictureHolder {
       _fit();
     }
     if (_making == 0 && memory.used > memory.limit) _shrinkOne();
+    if (_shrinking != null && !_tooLarge(_shrinking!)) _shrinking = null;
     _startWaiting();
   }
 
@@ -183,8 +189,14 @@ class EmbedImages implements PictureHolder {
   int _capOf(int id) => _inView != null && _isInView(id) ? _cap : _largest;
 
   int _best(int id, int target) {
+    if (_images.isEmpty) return 0;
+    if (target > 0) {
+      _inspectedKeys++;
+      if (_images.containsKey((id, target))) return target;
+    }
     var best = 0;
     for (final (asset, size) in _images.keys) {
+      _inspectedKeys++;
       if (asset != id) continue;
       if (best < target ? size > best : size >= target && size < best) {
         best = size;
@@ -193,8 +205,11 @@ class EmbedImages implements PictureHolder {
     return best;
   }
 
-  bool _tooLarge(int id) =>
-      _inView != null && _isInView(id) && !failed(id) && _best(id, _need(id, _cap)) > _need(id, _cap);
+  bool _tooLarge(int id) {
+    if (_inView == null || !_isInView(id) || failed(id)) return false;
+    final need = _need(id, _cap);
+    return _best(id, need) > need;
+  }
 
   Kept _rankOf(int id) => _inView?.containsKey(id) ?? false
       ? Kept.shown
@@ -207,6 +222,7 @@ class EmbedImages implements PictureHolder {
 
   @override
   void letGo(Kept rank, int bytes) {
+    _pressure++;
     final most = _bytes - bytes;
     for (final (id, size) in _images.keys.toList()) {
       if (_bytes <= most) return;
@@ -324,19 +340,61 @@ class EmbedImages implements PictureHolder {
       ..restore();
   }
 
+  bool _keepDecoded(int id, int target, int size, int imageBytes, {required bool pressured, required bool tighter}) {
+    if (_inView == null) return true;
+    final inView = _isInView(id);
+    final listed = _listed.contains(id);
+    if (!inView && !listed && id != _shrinking) return false;
+    if (inView) {
+      final need = _need(id, _cap);
+      if (target > need && size > need && (pressured || target > _capOf(id) || memory.used + imageBytes > memory.limit)) {
+        return false;
+      }
+      if (!pressured && !tighter && size <= target && size >= need) return true;
+      final best = _best(id, need);
+      final shrinking = id == _shrinking || best > need;
+      if (!_outdated.contains(id) && best >= need && size < best && !shrinking) return false;
+      if (shrinking && size < best) return true;
+      if (!pressured && !tighter && size <= target) return true;
+      return _makeRoom(id, imageBytes);
+    }
+    if (!pressured && !tighter && size <= target) return true;
+    return memory.room(imageBytes, Kept.near);
+  }
+
+  bool _retryAfterDiscard(int id, int target, int size) {
+    if (_inView == null || !_isInView(id)) return false;
+    final need = _need(id, _cap);
+    final best = _best(id, need);
+    if (target > need && size > need) {
+      if (_outdated.contains(id) || best < need || (best > need && memory.used + _bytesOf(id, need) > memory.limit)) {
+        _pending[id] = need;
+        return true;
+      }
+      _pending.remove(id);
+      return false;
+    }
+    if (!_outdated.contains(id) && best >= need && size < best && id != _shrinking && !_tooLarge(id)) {
+      _pending.remove(id);
+    }
+    return false;
+  }
+
   Future<void> _fill(int id) async {
     if (id == _shrinking) _shrinking = null;
-    while (!memory.hidden && (_isInView(id) || _listed.contains(id))) {
+    while (!memory.hidden && (_isInView(id) || _listed.contains(id) || id == _shrinking)) {
       if (_pending[id] == null) return;
       final target = math.min(_pending[id]!, _capOf(id));
       if (!_outdated.contains(id) && _images.containsKey((id, target))) {
         _pending.remove(id);
         return;
       }
-      final bytes = _bytesOf(id, target);
+      final bytes = _bytesOf(id, math.max(target, _least[id] ?? 0));
       if (!_makeRoom(id, bytes)) return;
+      final usedBefore = memory.used;
       _making = bytes;
       final known = _stored.containsKey(id);
+      final pressure = _pressure;
       ui.Image? image;
       try {
         image = id < 0 ? await _drawPdf(id, target) : await _decode(id, target);
@@ -348,20 +406,43 @@ class EmbedImages implements PictureHolder {
         image?.dispose();
         return;
       }
-      if (_drawnAgain.remove(id) || (_outdated.contains(id) && math.min(_pending[id]!, _capOf(id)) > target)) {
+      final wanted = _pending[id];
+      if (_drawnAgain.remove(id) || (_outdated.contains(id) && wanted != null && math.min(wanted, _capOf(id)) > target)) {
         image?.dispose();
         _failed.remove(id);
         continue;
       }
       if (image != null) {
-        if (_outdated.remove(id)) _held(id).forEach(_drop);
         final size = math.max(image.width, image.height);
+        final imageBytes = image.width * image.height * 4;
         if (size > target) _least[id] = size;
+        if (!_outdated.contains(id) && _images.containsKey((id, size))) {
+          image.dispose();
+          final current = _pending[id];
+          if (current == null || math.min(current, _capOf(id)) <= size || target >= _stored[id]!) {
+            _pending.remove(id);
+          }
+          if (!known) _fit();
+          _startWaiting();
+          return;
+        }
+        final pressured = _pressure != pressure;
+        final tighter = memory.used > usedBefore;
+        if (!_keepDecoded(id, target, size, imageBytes, pressured: pressured, tighter: tighter)) {
+          image.dispose();
+          if (!known) _fit();
+          if (_retryAfterDiscard(id, target, size)) continue;
+          _startWaiting();
+          return;
+        }
+        if (_outdated.remove(id)) _held(id).forEach(_drop);
+        if (_images.containsKey((id, size))) _drop((id, size));
         _images[(id, size)] = image;
-        _bytes += image.width * image.height * 4;
-        memory.room(0, Kept.shown);
+        _bytes += imageBytes;
+        memory.room(0, _isInView(id) ? Kept.shown : _rankOf(id));
       }
-      if (failed(id) || math.min(_pending[id]!, _capOf(id)) <= target || target >= _stored[id]!) {
+      final current = _pending[id];
+      if (failed(id) || current == null || math.min(current, _capOf(id)) <= target || target >= _stored[id]!) {
         _pending.remove(id);
       }
       if (!known) _fit();
@@ -373,7 +454,7 @@ class EmbedImages implements PictureHolder {
   Future<ui.Image?> _drawPdf(int id, int target) async {
     _stored[id] = _largest;
     final image = await drawPdf?.call(~id, target);
-    if (image == null) _failed.add(id);
+    if (image == null && !_disposed && !memory.hidden) _failed.add(id);
     return image;
   }
 
