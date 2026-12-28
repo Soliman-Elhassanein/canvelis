@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../canvas/adapters/rust_engine.dart';
+import '../canvas/render/flutter_presenter.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas_prefs.dart';
 import '../screens/canvas_toast.dart';
@@ -28,13 +29,16 @@ void openCanvasExport(
   required VoidCallback onPrefsChanged,
 }) {
   final settings = prefs.settings;
+  final snapshot = engine.exportSnapshot(viewport.width, viewport.height);
+  final useScreen = !pages && !engine.listEmbeds().any((embed) => !embed.floating);
+  final opening = useScreen && presenter is FlutterPresenter ? presenter.createExportPresenter() : null;
   final export = CanvasExport(
-    snapshot: engine.exportSnapshot(viewport.width, viewport.height),
+    snapshot: snapshot,
     pages: pages,
     overlap: settings.highlighterOverlap,
     drawPdf: drawPdf,
-    screenPng: !pages && !engine.listEmbeds().any((embed) => !embed.floating)
-        ? () => screenPng(presenter, frame, viewport, overlap: settings.highlighterOverlap)
+    screenPng: useScreen
+        ? () => screenPng(opening ?? presenter, frame, viewport, overlap: settings.highlighterOverlap)
         : null,
   );
   unawaited(showExportSheet(
@@ -61,5 +65,5 @@ void openCanvasExport(
       unawaited(prefs.keep(prefs.settings.copyWith(exportDirectory: directory)));
       onPrefsChanged();
     },
-  ));
+  ).whenComplete(() => opening?.dispose()));
 }

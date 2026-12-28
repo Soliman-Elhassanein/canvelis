@@ -31,6 +31,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/pills.dart';
 import '../support/pump.dart';
+import '../support/render_frames.dart' as frames;
 
 const _size = Size(1180, 820);
 
@@ -255,6 +256,37 @@ void main() {
 
   _embedExportComparison();
 
+  test('screen PNG keeps lifted ink above committed ink on the first drag frame', () async {
+    const size = Size(1200, 700);
+    final presenter = FlutterPresenter()..viewport = size;
+    addTearDown(presenter.dispose);
+    presenter.update(frames.infinite([
+      frames.tile(5, mesh: frames.square(87, 410, 103, 500)),
+      frames.tile(1, mesh: frames.square(35, 357, 225, 373)),
+    ]));
+    final dragged = frames.infinite(
+      [frames.tile(5)],
+      selection: frames.selected(
+        lifted: [frames.tile(1)],
+        bounds: [35, 357, 225, 373],
+        pivot: [130, 365],
+        dy: 85,
+      ),
+    );
+    presenter.update(dragged);
+    final codec = await ui.instantiateImageCodec(await screenPng(presenter, dragged, size));
+    addTearDown(codec.dispose);
+    final image = (await codec.getNextFrame()).image;
+    addTearDown(image.dispose);
+    expect((image.width, image.height), (2400, 1400));
+    final pixels = (await image.toByteData())!;
+    int rgba(int x, int y) => pixels.getUint32((2 * y * image.width + 2 * x) * 4);
+    expect(rgba(95, 450), 0xc62828ff);
+    expect(rgba(170, 450), 0xc62828ff);
+    expect(rgba(170, 365), 0xffffffff);
+    expect(rgba(95, 475), 0x0277bdff);
+  });
+
   test('PNG, PDF and SVG exports include a cleaned image without device markers', () async {
     core.loadScene(seed: BigInt.zero, strokes: 0);
     core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16667));
@@ -328,6 +360,23 @@ void main() {
     expect(core.listEmbeds().map((embed) => embed.state), unorderedEquals([
       null, core.FloatingState.open, core.FloatingState.minimized, core.FloatingState.closed,
     ]));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('screen PNG keeps ink that leaves the viewport while the export sheet is open', (tester) async {
+    await open(tester);
+    await path(tester, const [Offset(1030, 410), Offset(1070, 410), Offset(1110, 410)]);
+    await openSheet(tester);
+    CanvasPainter canvas() => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter).whereType<CanvasPainter>().single;
+    expect(canvas().frame.tiles, isNotEmpty);
+    tester.view.physicalSize = const Size(800, 820);
+    await tester.pump();
+    expect(canvas().frame.tiles, isEmpty);
+    await exportTo(tester, 'Opening.png');
+    final image = await decode(tester, '${root.path}/Opening.png');
+    expect((image.$1, image.$2), (2360, 1640));
+    expect(pixelAt(image, 2140, 820), 0x202020);
+    await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('What’s on screen saves the canvas at twice its size without any controls', (tester) async {
