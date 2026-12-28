@@ -523,7 +523,8 @@ class _View {
   ui.Image? shown;
   bool shownGpu = false;
 
-  bool get needed => wanted != null && !wanted!.same(shownScene) && !wanted!.same(failed);
+  bool needed({required bool knownMismatch}) =>
+      wanted != null && (knownMismatch || !wanted!.same(shownScene)) && !wanted!.same(failed);
 }
 
 class _Screen {
@@ -618,7 +619,7 @@ class VelloComposer implements PictureHolder {
       return true;
     }
     if (slot == screen) fallbackFrames++;
-    _start();
+    _start(knownMismatch: view);
     return false;
   }
 
@@ -655,10 +656,10 @@ class VelloComposer implements PictureHolder {
 
   int Function(ui.Image) get idOf => _idOf;
 
-  void _start() {
+  void _start({_View? knownMismatch}) {
     if (_busy != null || _disposed || memory.hidden) return;
     for (final MapEntry(key: slot, value: view) in _views.entries) {
-      if (!view.needed || (_writing && slot != screen)) continue;
+      if (!view.needed(knownMismatch: identical(view, knownMismatch)) || (_writing && slot != screen)) continue;
       final scene = view.wanted!;
       _busy = (slot, scene);
       unawaited(_run(slot, scene));
