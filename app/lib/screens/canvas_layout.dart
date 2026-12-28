@@ -17,6 +17,7 @@ class CanvasChromeLayout {
   CanvasChromeLayout({
     required this.viewport,
     required this.pages,
+    required bool flushHeader,
     this.compact = false,
     this.windowControls = false,
     this.cell = 44,
@@ -30,7 +31,9 @@ class CanvasChromeLayout {
     required this.hasMinimized,
     required this.inspectorOpen,
     required this.embedsOverTools,
-  }) : topSafe = padding.top + 8,
+  }) : topSafe = padding.top + (flushHeader ? 0 : 8),
+       headerBottomPadding = flushHeader ? 0 : 4,
+       _safeCenterY = (padding.top + viewport.height - padding.bottom) / 2,
        leftSafe = padding.left + 8,
        rightSafe = padding.right + 8,
        bottomSafe = padding.bottom + 8;
@@ -72,6 +75,8 @@ class CanvasChromeLayout {
   final bool embedsOverTools;
 
   final double topSafe;
+  final double headerBottomPadding;
+  final double _safeCenterY;
   final double leftSafe;
   final double rightSafe;
   final double bottomSafe;
@@ -90,7 +95,7 @@ class CanvasChromeLayout {
       (viewport.width - leftSafe - rightSafe - CanvasDock.length) / 2;
   late final double dockTop = compact ? topSafe : toolPosition == ToolPosition.top
       ? (_dockFitsTitleRow ? topSafe : titleBottom + 8)
-      : math.max(clearTop, (topSafe + viewport.height - bottomSafe - CanvasDock.length) / 2);
+      : math.max(clearTop, _safeCenterY - CanvasDock.length / 2);
   late final double clearTop = compact ? topSafe + _reach(ToolPosition.top) : toolPosition == ToolPosition.top ? dockTop + dockReach : titleBottom + 14;
   late final double clearBottom = bottomSafe + _reach(ToolPosition.bottom);
 

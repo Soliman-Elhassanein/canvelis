@@ -1128,7 +1128,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _recorder.follow(frame, viewport);
         final tokens = BrandTokens.of(context);
         _host.images.theme = tokens;
-        final dark = Theme.of(context).brightness == Brightness.dark;
+        final theme = Theme.of(context);
+        final dark = theme.brightness == Brightness.dark;
         final pagePaper = dark ? tokens.desk : Colors.white;
         final pageSheet = dark ? tokens.surface : tokens.sheetPlain;
         _feed
@@ -1140,11 +1141,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         final minimized = CanvasEmbeds.minimizedIn(frame);
         final toolPosition = _view.toolPosition;
         final compact = _host.compact = _settings.compact;
+        final showHeader = !compact && !_settings.keepHeaderHidden;
         final showMap = compact ? _drawing.panel == CompactPanel.map : _settings.minimapVisible;
         final gaugePosition = _view.gaugePosition(toolPosition);
         final layout = CanvasChromeLayout(
           pages: _host.space.pages,
-          windowControls: !compact && !_settings.keepHeaderHidden &&
+          flushHeader: showHeader && (theme.platform == TargetPlatform.android || theme.platform == TargetPlatform.iOS),
+          windowControls: showHeader &&
               viewport.width - padding.horizontal >= 360 && DesktopWindow.present(context),
           compact: compact,
           cell: 44 / AppScale.of(context).clamp(minUiScale, 1.0),

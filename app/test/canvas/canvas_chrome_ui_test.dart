@@ -11,6 +11,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/app_scale.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:canvelis/theme/endless_sheet.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,9 +41,10 @@ void main() {
     bool boldText = false,
     bool pages = false,
     double uiScale = 1,
+    double pixelRatio = 1,
   }) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = pixelRatio;
+    tester.view.physicalSize = size * pixelRatio;
     addTearDown(tester.view.reset);
     saved = settings;
     await tester.pumpWidget(const SizedBox.shrink());
@@ -55,7 +57,7 @@ void main() {
       theme: CanvelisTheme.light(),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
-            padding: padding, textScaler: TextScaler.linear(textScale), boldText: boldText),
+            padding: padding, viewPadding: padding, textScaler: TextScaler.linear(textScale), boldText: boldText),
         child: AppScaleWrapper(
           scale: uiScale,
           child: Directionality(textDirection: direction, child: child!),
@@ -515,6 +517,43 @@ void main() {
     );
   }
 
+  const mobile = {TargetPlatform.android, TargetPlatform.iOS};
+  const platforms = TargetPlatformVariant({...mobile, TargetPlatform.linux, TargetPlatform.windows, TargetPlatform.macOS});
+
+  testWidgets('the canvas header reserves the top inset once across display densities and UI scales', (tester) async {
+    const tablet = Size(1280, 800);
+    final handheld = mobile.contains(defaultTargetPlatform);
+    for (final (size, ratio, scale, padding) in const [
+      (phone, 3.0, 1.0, EdgeInsets.only(top: 47, bottom: 34)),
+      (tablet, 1.5, 0.75, EdgeInsets.only(top: 24, bottom: 48)),
+      (tablet, 2.0, 1.25, EdgeInsets.only(left: 32, top: 40, bottom: 24)),
+      (tablet, 2.0, 1.0, EdgeInsets.zero),
+      (desktop, 1.0, 1.0, EdgeInsets.zero),
+    ]) {
+      final why = '$size at DPR $ratio and scale $scale with $padding';
+      await open(tester, size, docked(ToolPosition.bottom), onBack: () {},
+          pixelRatio: ratio, uiScale: scale, padding: padding);
+      final bar = tester.getRect(find.byType(CanvasTopBar));
+      final row = header(tester);
+      expect(bar.top, 0, reason: why);
+      expect(bar.bottom, closeTo(padding.top + (handheld ? 48 : 60) * scale, 0.001), reason: why);
+      expect(row.title.top, closeTo(padding.top + (handheld ? 0 : 8) * scale, 0.001), reason: why);
+      expect(row.title.height, closeTo(48 * scale, 0.001), reason: why);
+      expect(tester.getSize(find.byKey(const ValueKey('inspector-button'))), const Size.square(48), reason: why);
+      expect(row.options.center.dy, closeTo(row.title.center.dy, 0.001), reason: why);
+      expect(row.title.left, greaterThanOrEqualTo(padding.left), reason: why);
+    }
+  }, variant: platforms);
+
+  testWidgets('hidden and compact mobile headers keep their top clearance', (tester) async {
+    const padding = EdgeInsets.only(top: 24);
+    await open(tester, phone, docked(ToolPosition.top).copyWith(keepHeaderHidden: true), padding: padding);
+    expect(tester.getRect(find.byType(CanvasTopBar)).bottom, 84);
+    await open(tester, phone, compact.copyWith(defaultToolPosition: ToolPosition.top), padding: padding);
+    expect(find.byType(CanvasTopBar), findsNothing);
+    expect(tester.getTopLeft(find.byTooltip('Tools, Pen')).dy, 32);
+  }, variant: const TargetPlatformVariant(mobile));
+
   testWidgets('a side toolbar is centred in the safe height and stays under the title row', (tester) async {
     for (final size in placeSizes) {
       for (final position in [ToolPosition.left, ToolPosition.right]) {
@@ -535,7 +574,7 @@ void main() {
         }
       }
     }
-  });
+  }, variant: const TargetPlatformVariant(mobile));
 
   testWidgets('a top toolbar shares the title row when title, toolbar and options fit side by side', (tester) async {
     for (final (size, title, fits) in const [
@@ -557,7 +596,7 @@ void main() {
           if (fits) {
             expect(dock.width, CanvasDock.length, reason: why);
             expect(dock.top, row.title.top, reason: why);
-            expect(dock.top, padding.top + 8, reason: why);
+            expect(dock.top, padding.top + (mobile.contains(defaultTargetPlatform) ? 0 : 8), reason: why);
           } else {
             expect(dock.top, row.title.bottom + 8, reason: why);
           }
@@ -566,7 +605,7 @@ void main() {
         }
       }
     }
-  });
+  }, variant: platforms);
 
   testWidgets('the toolbar keeps its place at a larger UI scale', (tester) async {
     const size = Size(1280, 900);
