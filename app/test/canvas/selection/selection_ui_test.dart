@@ -185,6 +185,9 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
+  CanvasPainter painter(WidgetTester tester) => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+      .map((widget) => widget.painter).whereType<CanvasPainter>().single;
+
   testWidgets('one pump after Clone the move handle and ink follow the entire drag at 0.45158x',
       (tester) => onLinux(() async {
     await open(tester, desktop, settings);
@@ -204,14 +207,22 @@ void main() {
     expect((tester.getCenter(move) - start - delta).distance, lessThan(0.01));
     final after = core.visibleTiles().last.bounds;
     expect((Offset(after[0] - before[0], after[1] - before[1]) - delta).distance, lessThan(0.01));
+    Rect selectionBounds() {
+      final [left, top, right, bottom] = painter(tester).frame.selection!.bounds;
+      return Rect.fromLTRB(left, top, right, bottom);
+    }
+
+    final committed = selectionBounds();
     final next = tester.getCenter(move);
     final interrupted = await tester.startGesture(next, kind: PointerDeviceKind.mouse);
     await tester.pump();
     await interrupted.moveTo(next + displacement(25));
     await tester.pump();
+    expect((selectionBounds().center - committed.center - displacement(25)).distance, lessThan(0.01));
     await interrupted.cancel();
     await tester.pump();
-    expect((tester.getCenter(move) - next - displacement(25)).distance, lessThan(0.01));
+    expect(selectionBounds(), committed);
+    expect(tester.getCenter(move), next);
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
@@ -233,14 +244,12 @@ void main() {
     expect(core.selectionCount(), 64);
     await tester.tap(find.byTooltip('Clone (Ctrl+D)'));
     await tester.pump();
-    CanvasPainter painter() => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
-        .map((widget) => widget.painter).whereType<CanvasPainter>().single;
-    final pictures = painter().presenter as FlutterPresenter;
+    final pictures = painter(tester).presenter as FlutterPresenter;
     final drag = await tester.startGesture(const Offset(724, 474), kind: PointerDeviceKind.mouse);
     await tester.pump();
     await drag.moveBy(const Offset(20, 10));
     await tester.pump();
-    expect(painter().frame.selection?.moved, orderedEquals([20.0, 10.0]));
+    expect(painter(tester).frame.selection?.moved, orderedEquals([20.0, 10.0]));
     final before = pictures.debugLiftedReused;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();

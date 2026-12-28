@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/embeds/embed_corner.dart';
@@ -18,6 +19,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/memory_store.dart';
 import '../../support/pills.dart';
 import '../../support/pump.dart';
 
@@ -43,7 +45,7 @@ void main() {
     }
   });
 
-  Future<void> open(WidgetTester tester, {Size size = _desktop, double uiScale = 1}) async {
+  Future<void> open(WidgetTester tester, {Size size = _desktop, double uiScale = 1, Autosave? autosave}) async {
     scale = uiScale;
     view = size / uiScale;
     tester.view
@@ -56,6 +58,7 @@ void main() {
       builder: (_, child) => AppScaleWrapper(scale: uiScale, child: child!),
       home: CanvasScreen(
         inkLayer: false,
+        autosave: autosave,
         settings: const DeviceSettings(
           penPopupShown: true,
           defaultToolPosition: ToolPosition.left,
@@ -213,9 +216,84 @@ void main() {
       final gesture = await pull(tester, corner, const Offset(-60, -60));
       expect(frame().selection?.pivot ?? const [], isEmpty, reason: 'a press outside the box starts a new selection');
       await gesture.cancel();
+      await tester.pump();
+      expect(box(), b, reason: 'cancelling a new rectangle preserves the previous selection');
       await select(tester, b.inflate(10));
     }
   });
+
+  onLinux('cancelling a selection transform restores bounds and ink without adding an undo step', (tester) async {
+    await open(tester);
+    await hook(tester, const Offset(700, 400));
+    final home = box();
+    final before = await saved(tester);
+    final history = core.debugSessionStats().undoLen;
+    for (final (name, from, delta) in [
+      ('move', home.center, const Offset(40, 20)),
+      ('rotate', rotateHandle(home).center, const Offset(40, 20)),
+      ('resize', tester.getCenter(_size), const Offset(-40, 20)),
+      ('reshape', tester.getCenter(_shape), const Offset(40, 20)),
+    ]) {
+      final gesture = await pull(tester, from, delta);
+      final held = frame().selection!;
+      expect(held.pivot, hasLength(2), reason: name);
+      if (name == 'rotate') {
+        expect(held.angle, isNot(0));
+      } else {
+        expect(box(), isNot(home), reason: name);
+      }
+      await gesture.cancel();
+      await tester.pump();
+      expect(frame().selection!.pivot, isEmpty, reason: name);
+      expect(box(), home, reason: name);
+      expect(core.selectionCount(), 1, reason: name);
+      expect(await saved(tester), before, reason: name);
+      expect(core.debugSessionStats().undoLen, history, reason: name);
+    }
+    core.undo();
+    expect(frame().tiles, isEmpty);
+  });
+
+  for (final cornerFirst in [true, false]) {
+    onLinux('a second finger cannot cancel a selection ${cornerFirst ? 'reshape' : 'move'}', (tester) async {
+      await open(tester);
+      await hook(tester, const Offset(700, 400));
+      final home = box();
+      final before = await saved(tester);
+      final history = core.debugSessionStats().undoLen;
+      final corner = tester.getCenter(_shape);
+      final owner = await tester.startGesture(cornerFirst ? corner : home.center);
+      final other = await tester.startGesture(cornerFirst ? home.center : corner);
+      await tester.pump();
+      const by = Offset(40, 20);
+      await owner.moveBy(by);
+      await tester.pump();
+      final held = box();
+      expect(held, near(cornerFirst ? home.topLeft & (home.size + by) : home.shift(by)));
+      await other.cancel();
+      await tester.pump();
+      expect(frame().selection!.pivot, hasLength(2));
+      expect(box(), held);
+      final retry = await tester.startGesture(cornerFirst ? held.center : tester.getCenter(_shape));
+      await retry.moveBy(const Offset(-30, -10));
+      await tester.pump();
+      await retry.up();
+      await tester.pump();
+      expect(frame().selection!.pivot, hasLength(2));
+      expect(box(), held);
+      expect(core.debugSessionStats().undoLen, history);
+      await owner.moveBy(const Offset(20, 10));
+      await tester.pump();
+      final target = box();
+      expect(target, isNot(held));
+      await owner.up();
+      await tester.pump();
+      expect(box(), near(target));
+      expect(core.debugSessionStats().undoLen, history + BigInt.one);
+      core.undo();
+      expect(await saved(tester), before);
+    });
+  }
 
   onLinux('a cancelled pull puts the ink back, and losing focus ends a pull where it is', (tester) async {
     await open(tester);
@@ -240,6 +318,47 @@ void main() {
     core.undo();
     expect(await saved(tester), before);
   });
+
+  for (final corner in [false, true]) {
+    onLinux('a pull interrupted by focus loss cannot block or end a new ${corner ? 'resize' : 'move'}', (tester) async {
+      for (final cancel in [true, false]) {
+        final store = MemoryStore();
+        final autosave = Autosave(store);
+        await open(tester, autosave: autosave);
+        await hook(tester, const Offset(700, 400));
+        await autosave.flush();
+        final saves = store.saved;
+        final history = core.debugSessionStats().undoLen;
+        final old = await pull(tester, tester.getCenter(_shape), const Offset(60, 30));
+        final shown = box();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        expect(box(), near(shown));
+        expect(core.debugSessionStats().undoLen, history + BigInt.one);
+        expect(store.saved, saves + 1);
+        final fresh = await pull(tester, corner ? tester.getCenter(_size) : shown.center, const Offset(-40, 20));
+        final held = box();
+        expect(frame().selection!.pivot, hasLength(2));
+        expect(held, isNot(near(shown)));
+        await old.moveBy(const Offset(80, 60));
+        if (cancel) {
+          await old.cancel();
+        } else {
+          await old.up();
+        }
+        await tester.pump();
+        expect(frame().selection!.pivot, hasLength(2));
+        expect(box(), held);
+        expect(core.debugSessionStats().undoLen, history + BigInt.one);
+        await fresh.up();
+        await tester.pump();
+        expect(frame().selection!.pivot, isEmpty);
+        expect(box(), near(held));
+        expect(core.debugSessionStats().undoLen, history + BigInt.two);
+      }
+    });
+  }
 
   onLinux('both marks can be reached on tiny and thin selections, clear of the handles and the action bar', (tester) async {
     for (final size in const [Size(375, 740), Size(820, 1180), _desktop]) {

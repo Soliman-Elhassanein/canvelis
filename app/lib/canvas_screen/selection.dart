@@ -102,6 +102,15 @@ class CanvasSelection {
   }
 
   int? _pulling;
+  bool get pulling => _pulling != null;
+  void releasePull() => _pulling = null;
+
+  void finishPull(int timeUs) {
+    final pointer = _pulling;
+    if (pointer == null) return;
+    releasePull();
+    _host.controller.endPull(pointer, timeUs);
+  }
 
   PointerSample _sample(PointerEvent event) => PointerSample(
     pointer: event.pointer,
@@ -126,10 +135,10 @@ class CanvasSelection {
 
   void _pullEnd(PointerEvent event) {
     if (_pulling != event.pointer) return;
-    _pulling = null;
     if (event is PointerUpEvent) {
-      _host.controller.endPull(event.pointer, event.timeStamp.inMicroseconds);
+      finishPull(event.timeStamp.inMicroseconds);
     } else {
+      releasePull();
       _host.controller.cancelStroke();
     }
     _host.frames.changed(FrameReason.selection);
@@ -148,6 +157,7 @@ class CanvasSelection {
   }
 
   void clear() {
+    releasePull();
     _host.controller.clearSelection();
     _host.feed.invalidatePresentation();
     _host.frames.changed(FrameReason.selection);
