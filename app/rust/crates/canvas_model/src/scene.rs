@@ -501,6 +501,7 @@ impl TileData {
         (self.origin.level, &self.origin.cell, self.origin.offset.map(f32::to_bits), &self.order).hash(&mut hash);
         for TileStroke { style, group, points, offset, bounds, .. } in self.strokes.get(..strokes)? {
             (style.color, style.kind == BrushKind::Highlight, group).hash(&mut hash);
+            style.dash.map(|dash| (dash.phase.to_bits(), dash.solid_from, dash.fitted)).hash(&mut hash);
             (points.1, points.len(), offset.map(f32::to_bits), bounds.map(f32::to_bits)).hash(&mut hash);
         }
         Some(hash.finish())

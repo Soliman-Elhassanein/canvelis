@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
+use canvas_model::dash::Dash;
+use canvas_model::scene::{TileData, TileRevision, TileStroke};
 use canvas_model::shape::{Mesh, MeshMark};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 use canvas_render::{PlacedStroke, Placement, TileJob, TileProducer, Transform};
@@ -93,28 +95,164 @@ pub struct MeshTile {
     pub runs: Vec<StyleRun>,
 }
 
-type TileMeshKey = (u64, canvas_model::scene::TileRevision, usize, u32, u32);
-type CachedStrokeMesh = (Weak<[Point]>, Mesh, usize);
-type CachedTileMesh = (Weak<[Point]>, MeshTile, usize);
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct DashStamp {
+    phase: u64,
+    solid_from: Option<u32>,
+    fitted: bool,
+}
 
-fn tile_cache_key<'a>(job: &TileJob<'a>) -> Option<(TileMeshKey, &'a Arc<[Point]>)> {
-    match job.placement {
-        Placement::Centered { center }
-            if job.strokes.len() == job.tile.strokes.len() && !job.tile.strokes.is_empty() =>
-        {
-            Some((
-                (
-                    job.id,
-                    job.tile.geometry_revision,
-                    job.tile.strokes.len(),
-                    center[0].to_bits(),
-                    center[1].to_bits(),
-                ),
-                job.tile.strokes[0].shared_points().root(),
-            ))
+fn dash_stamp(dash: Option<Dash>) -> Option<DashStamp> {
+    dash.map(|d| DashStamp {
+        phase: d.phase.to_bits(),
+        solid_from: d.solid_from,
+        fitted: d.fitted,
+    })
+}
+
+fn same_arc(weak: &Weak<[Point]>, len: usize, arc: &Arc<[Point]>) -> bool {
+    len == arc.len() && weak.upgrade().is_some_and(|w| Arc::ptr_eq(&w, arc))
+}
+
+#[derive(Clone)]
+struct StrokeStamp {
+    points: Weak<[Point]>,
+    len: usize,
+    shared_source: bool,
+    linear: [u64; 4],
+    translate: [u64; 2],
+    width_scale: u64,
+    offset: [u32; 2],
+    color: u32,
+    kind: BrushKind,
+    dash: Option<DashStamp>,
+    group: u32,
+}
+
+impl StrokeStamp {
+    fn of(stroke: &TileStroke) -> Option<Self> {
+        let shared = stroke.shared_points();
+        let shared_source = shared.has_shared_source();
+        let (root, aff) = shared.conformal_root()?;
+        if (shared_source && root.len() < 2) || !aff.translate.iter().all(|v| v.is_finite()) {
+            return None;
         }
-        _ => None,
+        Some(Self {
+            points: Arc::downgrade(root),
+            len: root.len(),
+            shared_source,
+            linear: aff.linear.map(f64::to_bits),
+            translate: aff.translate.map(f64::to_bits),
+            width_scale: aff.width_scale.to_bits(),
+            offset: stroke.offset.map(f32::to_bits),
+            color: stroke.style.color,
+            kind: stroke.style.kind,
+            dash: dash_stamp(stroke.style.dash),
+            group: stroke.group,
+        })
     }
+
+    fn matches(&self, stroke: &TileStroke) -> bool {
+        if self.color != stroke.style.color
+            || self.kind != stroke.style.kind
+            || self.group != stroke.group
+            || self.offset != stroke.offset.map(f32::to_bits)
+            || self.dash != dash_stamp(stroke.style.dash)
+        {
+            return false;
+        }
+        let shared = stroke.shared_points();
+        let shared_source = shared.has_shared_source();
+        if self.shared_source != shared_source {
+            return false;
+        }
+        let Some((root, aff)) = shared.conformal_root() else {
+            return false;
+        };
+        if (shared_source && root.len() < 2) || !aff.translate.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        self.linear == aff.linear.map(f64::to_bits)
+            && self.translate == aff.translate.map(f64::to_bits)
+            && self.width_scale == aff.width_scale.to_bits()
+            && same_arc(&self.points, self.len, root)
+    }
+}
+
+type CachedStrokeMesh = (Weak<[Point]>, Mesh, usize);
+
+struct CachedTile {
+    geometry_revision: TileRevision,
+    center: [u32; 2],
+    stroke_count: usize,
+    full_tile: bool,
+    first_root: Weak<[Point]>,
+    first_len: usize,
+    stamps: Option<Vec<StrokeStamp>>,
+    tile: MeshTile,
+    bytes: usize,
+}
+
+impl CachedTile {
+    fn is_alive(&self) -> bool {
+        match &self.stamps {
+            Some(stamps) => stamps.iter().all(|s| s.points.strong_count() > 0),
+            None => self.first_root.strong_count() > 0,
+        }
+    }
+}
+
+struct CachedAdded {
+    id: u64,
+    center: [u32; 2],
+    stamps: Vec<StrokeStamp>,
+    tile: MeshTile,
+    bytes: usize,
+}
+
+fn cached_tile_bytes(tile: &MeshTile, stamps_capacity: usize) -> usize {
+    tile_mesh_bytes(tile) + stamps_capacity * std::mem::size_of::<StrokeStamp>()
+}
+
+fn is_full_sequential(job: &TileJob<'_>) -> bool {
+    job.strokes.len() == job.tile.strokes.len()
+        && job.strokes.iter().enumerate().all(|(pos, &idx)| pos == idx)
+}
+
+fn collect_stamps(tile: &TileData, strokes: &[usize]) -> Option<Vec<StrokeStamp>> {
+    let mut stamps = Vec::with_capacity(strokes.len());
+    for &i in strokes {
+        stamps.push(StrokeStamp::of(&tile.strokes[i])?);
+    }
+    Some(stamps)
+}
+
+fn stamps_match(stamps: &[StrokeStamp], tile: &TileData, strokes: &[usize]) -> bool {
+    stamps.len() <= strokes.len()
+        && stamps.iter().zip(strokes).all(|(stamp, &i)| stamp.matches(&tile.strokes[i]))
+}
+
+fn merge_tile(base: &mut MeshTile, suffix: &MeshTile, first_same_stroke: bool) {
+    let mark = base.mesh.append(&suffix.mesh);
+    let mut same_stroke = first_same_stroke;
+    for run in &suffix.runs {
+        join_run(&mut base.runs, StyleRun {
+            color: run.color,
+            is_highlighter: run.is_highlighter,
+            index_start: run.index_start + mark.index_start as u32,
+            index_count: run.index_count,
+            outline_start: run.outline_start + mark.outline_start as u32,
+            outline_count: run.outline_count,
+            outline_point_start: run.outline_point_start + mark.outline_point_start as u32,
+            bounds: run.bounds.clone(),
+        }, same_stroke);
+        same_stroke = false;
+    }
+}
+
+enum TileHit {
+    Exact,
+    Append,
 }
 
 fn shares_stroke_meshes(job: &TileJob<'_>) -> bool {
@@ -161,10 +299,19 @@ pub struct MeshProducer {
     outlines_only: bool,
     stroke: Mesh,
     points: Vec<Point>,
-    shared_meshes: HashMap<(usize, usize), CachedStrokeMesh>,
+    shared_meshes: HashMap<(usize, usize, Option<DashStamp>), CachedStrokeMesh>,
     shared_mesh_bytes: usize,
-    tile_meshes: HashMap<TileMeshKey, CachedTileMesh>,
+    tile_meshes: HashMap<u64, CachedTile>,
+    last_added: Option<CachedAdded>,
     tile_mesh_bytes: usize,
+    #[cfg(test)]
+    exact_hits: usize,
+    #[cfg(test)]
+    append_hits: usize,
+    #[cfg(test)]
+    added_hits: usize,
+    #[cfg(test)]
+    rebuilds: usize,
 }
 
 impl MeshProducer {
@@ -200,16 +347,62 @@ impl MeshProducer {
         }
     }
 
+    fn clear_last_added(&mut self) {
+        if let Some(added) = self.last_added.take() {
+            self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_sub(added.bytes);
+        }
+    }
+
+    fn take_last_added(&mut self, job: &TileJob<'_>, center: [u32; 2]) -> Option<MeshTile> {
+        let hit = self.last_added.as_ref().is_some_and(|added| {
+            added.id == job.id
+                && added.center == center
+                && added.stamps.len() == job.strokes.len()
+                && stamps_match(&added.stamps, job.tile, job.strokes)
+        });
+        if !hit {
+            return None;
+        }
+        let added = self.last_added.take().expect("checked above");
+        self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_sub(added.bytes);
+        Some(added.tile)
+    }
+
+    fn store_last_added(&mut self, id: u64, center: [u32; 2], stamps: Vec<StrokeStamp>, tile: MeshTile) {
+        self.clear_last_added();
+        let bytes = cached_tile_bytes(&tile, stamps.capacity());
+        if bytes <= MAX_SINGLE_TILE_MESH_BYTES
+            && self.tile_mesh_bytes.saturating_add(bytes) <= MAX_CACHED_TILE_MESH_BYTES
+        {
+            self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_add(bytes);
+            self.last_added = Some(CachedAdded { id, center, stamps, tile, bytes });
+        }
+    }
+
+    fn remove_tile_entry(&mut self, id: u64) -> Option<CachedTile> {
+        let removed = self.tile_meshes.remove(&id)?;
+        self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_sub(removed.bytes);
+        Some(removed)
+    }
+
+    fn insert_tile_entry(&mut self, id: u64, entry: CachedTile) {
+        self.remove_tile_entry(id);
+        self.prune_tile_meshes(entry.bytes);
+        self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_add(entry.bytes);
+        self.tile_meshes.insert(id, entry);
+    }
+
     fn prune_tile_meshes(&mut self, incoming: usize) {
         if self.tile_meshes.len() < MAX_CACHED_MESH_TILES
             && self.tile_mesh_bytes.saturating_add(incoming) <= MAX_CACHED_TILE_MESH_BYTES
         {
             return;
         }
+        self.clear_last_added();
         let mut kept_bytes = 0usize;
-        self.tile_meshes.retain(|_, (w, _, bytes)| {
-            if w.strong_count() > 0 {
-                kept_bytes = kept_bytes.saturating_add(*bytes);
+        self.tile_meshes.retain(|_, entry| {
+            if entry.is_alive() {
+                kept_bytes = kept_bytes.saturating_add(entry.bytes);
                 true
             } else {
                 false
@@ -224,28 +417,127 @@ impl MeshProducer {
         }
     }
 
-    fn cached_tile(&self, job: &TileJob<'_>) -> Option<MeshTile> {
-        let (key, first_root) = tile_cache_key(job)?;
-        let (weak, cached, _) = self.tile_meshes.get(&key)?;
-        weak.upgrade().is_some_and(|w| Arc::ptr_eq(&w, first_root)).then(|| cached.clone())
+    fn build_centered_strokes(
+        &mut self,
+        source: &TileData,
+        strokes: &[usize],
+        center: [f32; 2],
+        initial_group: Option<u32>,
+    ) -> (MeshTile, bool) {
+        let mut tile = MeshTile::default();
+        let mut last_group = initial_group;
+        let mut first_same_stroke = false;
+        for &i in strokes {
+            let stroke = &source.strokes[i];
+            let mark = tile.mesh.mark();
+            self.append_stroke_centered(&mut tile.mesh, stroke, center);
+            let before = tile.runs.len();
+            let same = last_group == Some(stroke.group);
+            add_run(&mut tile.runs, &tile.mesh, stroke.style, same, mark);
+            if before == 0 && !tile.runs.is_empty() {
+                first_same_stroke = same;
+            }
+            last_group = Some(stroke.group);
+        }
+        (tile, first_same_stroke)
+    }
+
+    fn reuse_or_extend(&mut self, job: &TileJob<'_>) -> Option<MeshTile> {
+        let Placement::Centered { center } = job.placement else { return None; };
+        if job.strokes.is_empty() {
+            return None;
+        }
+        let center_bits = center.map(f32::to_bits);
+        if let Some(added) = self.take_last_added(job, center_bits) {
+            #[cfg(test)]
+            {
+                self.added_hits += 1;
+            }
+            return Some(added);
+        }
+        let hit = self.tile_meshes.get(&job.id).and_then(|entry| {
+            if entry.center != center_bits {
+                return None;
+            }
+            if let Some(stamps) = &entry.stamps {
+                if !stamps_match(stamps, job.tile, job.strokes) {
+                    return None;
+                }
+                if job.strokes.len() == stamps.len() {
+                    Some(TileHit::Exact)
+                } else {
+                    Some(TileHit::Append)
+                }
+            } else if entry.geometry_revision != TileRevision::default()
+                && entry.geometry_revision == job.tile.geometry_revision
+                && entry.full_tile
+                && is_full_sequential(job)
+                && same_arc(&entry.first_root, entry.first_len, job.tile.strokes[0].shared_points().root())
+            {
+                Some(TileHit::Exact)
+            } else {
+                None
+            }
+        })?;
+        match hit {
+            TileHit::Exact => {
+                #[cfg(test)]
+                {
+                    self.exact_hits += 1;
+                }
+                Some(self.tile_meshes.get(&job.id).expect("checked above").tile.clone())
+            }
+            TileHit::Append => {
+                let mut entry = self.remove_tile_entry(job.id).expect("checked above");
+                let prefix_len = entry.stamps.as_ref().expect("append requires stamps").len();
+                let initial_group = Some(job.tile.strokes[job.strokes[prefix_len - 1]].group);
+                let suffix_strokes = &job.strokes[prefix_len..];
+                let (suffix_tile, first_same_stroke) =
+                    self.build_centered_strokes(job.tile, suffix_strokes, center, initial_group);
+                merge_tile(&mut entry.tile, &suffix_tile, first_same_stroke);
+                let suffix_stamps = collect_stamps(job.tile, suffix_strokes);
+                match (&mut entry.stamps, &suffix_stamps) {
+                    (Some(stamps), Some(added_stamps)) => stamps.extend(added_stamps.iter().cloned()),
+                    _ => entry.stamps = None,
+                }
+                entry.geometry_revision = job.tile.geometry_revision;
+                entry.stroke_count = job.strokes.len();
+                entry.full_tile = is_full_sequential(job);
+                entry.bytes = cached_tile_bytes(&entry.tile, entry.stamps.as_ref().map_or(0, Vec::capacity));
+                #[cfg(test)]
+                {
+                    self.append_hits += 1;
+                }
+                let out = if entry.bytes <= MAX_SINGLE_TILE_MESH_BYTES {
+                    let cloned = entry.tile.clone();
+                    self.insert_tile_entry(job.id, entry);
+                    cloned
+                } else {
+                    entry.tile
+                };
+                if let Some(stamps) = suffix_stamps {
+                    self.store_last_added(job.id, center_bits, stamps, suffix_tile);
+                } else {
+                    self.clear_last_added();
+                }
+                Some(out)
+            }
+        }
     }
 
     fn build(&mut self, job: &TileJob<'_>) -> MeshTile {
+        if let Placement::Centered { center } = job.placement {
+            return self.build_centered_strokes(job.tile, job.strokes, center, None).0;
+        }
+        let Placement::Exact(view) = job.placement else { unreachable!() };
         let mut tile = MeshTile::default();
         let mut last_group = None;
         for &i in job.strokes {
             let stroke = &job.tile.strokes[i];
             let mark = tile.mesh.mark();
-            match job.placement {
-                Placement::Centered { center } => {
-                    self.append_stroke_centered(&mut tile.mesh, stroke, center);
-                }
-                Placement::Exact(view) => {
-                    self.stroke.clear();
-                    self.stroke.append_ink(stroke.points_in(&mut self.points), stroke.offset, stroke.style.dash, false);
-                    view.append_clipped(&self.stroke, &mut tile.mesh);
-                }
-            }
+            self.stroke.clear();
+            self.stroke.append_ink(stroke.points_in(&mut self.points), stroke.offset, stroke.style.dash, false);
+            view.append_clipped(&self.stroke, &mut tile.mesh);
             add_run(&mut tile.runs, &tile.mesh, stroke.style, last_group == Some(stroke.group), mark);
             last_group = Some(stroke.group);
         }
@@ -253,24 +545,48 @@ impl MeshProducer {
     }
 
     fn keep_tile(&mut self, job: &TileJob<'_>, tile: &MeshTile) {
-        let Some((key, first_root)) = tile_cache_key(job) else { return; };
-        let bytes = tile_mesh_bytes(tile);
-        if bytes > MAX_SINGLE_TILE_MESH_BYTES {
+        let Placement::Centered { center } = job.placement else { return; };
+        if job.strokes.is_empty() {
             return;
         }
-        if let Some((_, _, old_bytes)) = self.tile_meshes.remove(&key) {
-            self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_sub(old_bytes);
+        if self.tile_meshes.get(&job.id).is_some_and(|existing| {
+            existing.geometry_revision != TileRevision::default()
+                && existing.geometry_revision == job.tile.geometry_revision
+                && existing.stroke_count > job.strokes.len()
+        }) {
+            return;
         }
-        self.prune_tile_meshes(bytes);
-        self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_add(bytes);
-        self.tile_meshes.insert(key, (Arc::downgrade(first_root), tile.clone(), bytes));
+        if self.last_added.as_ref().is_some_and(|added| added.id == job.id) {
+            self.clear_last_added();
+        }
+        let stamps = collect_stamps(job.tile, job.strokes);
+        let stamps_cap = stamps.as_ref().map_or(0, Vec::capacity);
+        let stored = tile.clone();
+        let bytes = cached_tile_bytes(&stored, stamps_cap);
+        if bytes > MAX_SINGLE_TILE_MESH_BYTES {
+            self.remove_tile_entry(job.id);
+            return;
+        }
+        let first_root = job.tile.strokes[job.strokes[0]].shared_points().root();
+        let entry = CachedTile {
+            geometry_revision: job.tile.geometry_revision,
+            center: center.map(f32::to_bits),
+            stroke_count: job.strokes.len(),
+            full_tile: is_full_sequential(job),
+            first_root: Arc::downgrade(first_root),
+            first_len: first_root.len(),
+            stamps,
+            tile: stored,
+            bytes,
+        };
+        self.insert_tile_entry(job.id, entry);
     }
 
     fn append_stroke_centered(&mut self, out: &mut Mesh, stroke: &canvas_model::scene::TileStroke, center: [f32; 2]) {
         if let Some((root, aff)) = stroke.shared_points().conformal_root() {
             if root.len() >= 2 && stroke.shared_points().has_shared_source() {
                 let det = aff.conformal_det().expect("conformal_root checked");
-                let key = (Arc::as_ptr(root) as *const Point as usize, root.len());
+                let key = (Arc::as_ptr(root) as *const Point as usize, root.len(), dash_stamp(stroke.style.dash));
                 let translate = [
                     aff.translate[0] + f64::from(stroke.offset[0] - center[0]),
                     aff.translate[1] + f64::from(stroke.offset[1] - center[1]),
@@ -311,8 +627,12 @@ impl TileProducer for MeshProducer {
     type Content = MeshTile;
 
     fn produce(&mut self, job: &TileJob<'_>) -> MeshTile {
-        if let Some(cached) = self.cached_tile(job) {
+        if let Some(cached) = self.reuse_or_extend(job) {
             return cached;
+        }
+        #[cfg(test)]
+        {
+            self.rebuilds += 1;
         }
         let tile = self.build(job);
         self.keep_tile(job, &tile);
@@ -320,20 +640,26 @@ impl TileProducer for MeshProducer {
     }
 
     fn produce_all(&mut self, jobs: &[TileJob<'_>]) -> Vec<MeshTile> {
-        let mut tiles: Vec<Option<MeshTile>> = jobs.iter().map(|job| self.cached_tile(job)).collect();
+        let mut tiles: Vec<Option<MeshTile>> = jobs.iter().map(|job| self.reuse_or_extend(job)).collect();
         let alone: Vec<usize> = (0..jobs.len())
             .filter(|&at| tiles[at].is_none() && !shares_stroke_meshes(&jobs[at]))
             .collect();
-        let points = alone.iter()
-            .map(|&at| jobs[at].strokes.iter().map(|&i| jobs[at].tile.strokes[i].point_count()).sum::<usize>())
-            .sum();
-        let outlines_only = self.outlines_only;
-        let built = in_parallel(alone.len(), points, |n| {
-            Self { outlines_only, ..Self::default() }.build(&jobs[alone[n]])
-        });
-        for (&at, tile) in alone.iter().zip(built) {
-            self.keep_tile(&jobs[at], &tile);
-            tiles[at] = Some(tile);
+        if !alone.is_empty() {
+            #[cfg(test)]
+            {
+                self.rebuilds += alone.len();
+            }
+            let points = alone.iter()
+                .map(|&at| jobs[at].strokes.iter().map(|&i| jobs[at].tile.strokes[i].point_count()).sum::<usize>())
+                .sum();
+            let outlines_only = self.outlines_only;
+            let built = in_parallel(alone.len(), points, |n| {
+                Self { outlines_only, ..Self::default() }.build(&jobs[alone[n]])
+            });
+            for (&at, tile) in alone.iter().zip(built) {
+                self.keep_tile(&jobs[at], &tile);
+                tiles[at] = Some(tile);
+            }
         }
         jobs.iter().zip(tiles).map(|(job, tile)| tile.unwrap_or_else(|| self.produce(job))).collect()
     }
@@ -371,6 +697,7 @@ impl TileProducer for MeshProducer {
         self.shared_meshes.clear();
         self.shared_mesh_bytes = 0;
         self.tile_meshes.clear();
+        self.last_added = None;
         self.tile_mesh_bytes = 0;
     }
 }
