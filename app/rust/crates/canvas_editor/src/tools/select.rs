@@ -1000,6 +1000,47 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_drags_keep_the_ink_and_each_partial_transform_is_one_undo_step() {
+        let ink = |session: &Session| session.infinite_scene().tiles().iter().flat_map(|tile| &tile.strokes)
+            .map(|s| format!("{:?}", (s.group, s.offset, s.bounds, s.drawn_zoom, s.iter_points().collect::<Vec<_>>())))
+            .collect::<Vec<_>>();
+        let contiguous: Vec<_> = (20..120).map(|index| (0, index)).collect();
+        let interleaved: Vec<_> = (0..200).step_by(2).map(|index| (0, index)).chain([(1, 3), (1, 4)]).collect();
+        for places in [contiguous, interleaved] {
+            let mut session = selected_ink(600, 0);
+            session.moved_ink(places.clone());
+            session.publish();
+            let mut states = vec![ink(&session)];
+            for (scale, angle, by) in [(1.0, 0.0, [17.3, -4.1]), (1.0, 0.7, [0.0; 2]), (1.9, 0.0, [0.0; 2])] {
+                let document = session.snapshot();
+                let steps = session.history.undo.len();
+                session.grab(1, [0.0; 2], Drag::Move, [0.0; 2]);
+                session.select_to([40.0, 25.0]);
+                session.cancel_stroke();
+                assert!(Arc::ptr_eq(&document, &session.snapshot()));
+                assert_eq!(session.history.undo.len(), steps);
+
+                session.transform_selection([400.0, 300.0], scale, angle, by);
+                assert_eq!(session.history.undo.len(), steps + 1);
+                assert_eq!(**session.interaction.select.strokes(), *places);
+                let now = ink(&session);
+                assert_ne!(Some(&now), states.last());
+                states.push(now);
+            }
+            for state in states.iter().rev().skip(1) {
+                session.undo();
+                assert_eq!(&ink(&session), state);
+            }
+            assert!(!session.can_undo());
+            for state in &states[1..] {
+                session.redo();
+                assert_eq!(&ink(&session), state);
+            }
+            assert!(!session.can_redo());
+        }
+    }
+
+    #[test]
     fn profile_selection_bounds() {
         if std::env::var_os("CANVELIS_PROFILE_SELECTION_BOUNDS").is_none() { return; }
         let session = selected_ink(100_000, 10_419);
