@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show setEquals, visibleForTesting;
 import 'package:flutter/material.dart' show Colors, IconData, Icons;
 import 'package:flutter/rendering.dart';
 
+import 'drag_backdrop.dart';
 import 'edge_slices.dart';
 import 'embed_images.dart';
 import 'frame_presenter.dart';
@@ -68,6 +69,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   final RetainedInk _ink;
+  late final _backdrop = DragBackdrop(embeds.memory);
   VelloTiles? get vello => _ink.vello;
   final VelloComposer? composer;
   late final ScreenUpload screenUpload;
@@ -240,13 +242,17 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   @override
   Map<int, ui.Image> assets = const {};
 
+  bool _tileReady(core.VisibleTile tile, double ratio, {required bool interim}) {
+    final cache = vello;
+    return cache != null && !cache.coversCommittedWithTexture && cache.canPaint(tile, ratio, interim: interim);
+  }
+
   void _paintTiles(ui.Canvas canvas, List<core.VisibleTile> tiles, bool dark, double ratio,
       {ScreenInk? ink, bool rough = false}) {
     final cache = vello;
     final interim = rough || cache?.moving == true;
     for (final tile in tiles) {
-      if (canvas is! VelloCanvas && cache != null &&
-          (ink == null || !cache.coversCommittedWithTexture && cache.canPaint(tile, ratio, interim: interim))) {
+      if (canvas is! VelloCanvas && cache != null && (ink == null || _tileReady(tile, ratio, interim: interim))) {
         ink?.flush(canvas);
         _withTransform(canvas, tile.transform, () => cache.paint(canvas, tile, ratio, interim: interim));
         continue;
@@ -328,6 +334,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     _lastCompositionPath = CompositionPresentationPath.unknown;
     composer?.writing = frame.activeTransform != null || frame.pages.any((page) => page.activeTransform != null);
     _ink.update(frame, pixelRatio);
+    if (!_dragsOverStillInk(frame)) _backdrop.clear();
     if (vello != null) {
       if (_patchPicture != null && (_patch == null || frame.changed != null || _ink.lastChangedMeshTiles != 0)) {
         _dropPatch();
@@ -386,6 +393,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
 
   @override
   void invalidateScreen() {
+    _backdrop.clear();
     _dropPatch();
     _raised.clear();
     screenUpload.invalidate();
@@ -551,6 +559,40 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     return false;
   }
 
+  bool _dragsOverStillInk(FrameOut frame) =>
+      vello?.coversCommittedWithTexture != true && vello?.directEligible != true &&
+      frame.spaceKind == SpaceKind.infinite && _hasFloatingInk(frame) &&
+      frame.activeTransform == null && !RaisedCards.hasRaised(frame);
+
+  List<BackdropRun> _stillRuns(FrameOut frame, ScreenInk ink) {
+    final FrameOut(:tiles) = frame;
+    final ratio = ink.ratio;
+    final dark = selectionDark(frame);
+    final interim = vello?.moving ?? false;
+    final runs = <BackdropRun>[];
+    var first = 0;
+    while (first < tiles.length) {
+      final ready = _tileReady(tiles[first], ratio, interim: interim);
+      var end = first + 1;
+      while (end < tiles.length && _tileReady(tiles[end], ratio, interim: interim) == ready) {
+        end++;
+      }
+      final run = tiles.sublist(first, end);
+      runs.add((
+        content: ready ? null : [
+          viewport, ratio, overlap, dark,
+          for (final tile in run) ...[tile.transform, _ink[tile.id]],
+        ],
+        draw: (canvas) {
+          _paintTiles(canvas, run, dark, ratio, ink: ink);
+          ink.flush(canvas);
+        },
+      ));
+      first = end;
+    }
+    return runs;
+  }
+
   bool _paintSyncScreen(
     ui.Canvas canvas,
     FrameOut frame,
@@ -586,7 +628,12 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       if (infinite) {
         composed = _paintInfiniteBase(base, frame, ratio);
         if (!direct) {
-          _paintSheet(under, frame, null, frame.tiles, selectionDark(frame), ratio, live, ink: ink, rough: rough, aligned: deviceAligned);
+          if (!rough && !_exporting && _dragsOverStillInk(frame)) {
+            _backdrop.paint(under, ink, _stillRuns(frame, ink));
+          } else {
+            _paintSheet(under, frame, null, frame.tiles, selectionDark(frame), ratio, live,
+                ink: ink, rough: rough, aligned: deviceAligned);
+          }
         }
       } else {
         _paintPages(base, frame, over: under, onInk: direct ? null : (canvas, page, shown, dark, {isDesk = false}) {
@@ -1335,6 +1382,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   void relieve() {
+    _backdrop.clear();
     for (final image in _damagedImages.values) {
       image.dispose();
     }
@@ -1649,6 +1697,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     }
     texts.dispose();
     screenUpload.dispose();
+    _backdrop.dispose();
     if (_ownsEmbeds) embeds.dispose();
     relieve();
   }

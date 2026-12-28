@@ -7,6 +7,8 @@ import 'vello_tiles.dart' show InkPoints, VelloInk;
 
 typedef InkPlacement = ({double a, double b, double c, double d, double x, double y});
 
+typedef InkCost = ({int pixels, int runs});
+
 class ScreenInkBudgetExceeded implements Exception {
   const ScreenInkBudgetExceeded();
 }
@@ -31,6 +33,15 @@ class ScreenInk {
   int _pixels = 0;
   int _runs = 0;
   bool rendered = false;
+
+  InkCost get cost => (pixels: _pixels, runs: _runs);
+
+  void charge(InkCost replayed) {
+    _pixels += replayed.pixels;
+    _runs += replayed.runs;
+    if (_pixels > maxPixels || _runs > maxRuns) throw const ScreenInkBudgetExceeded();
+    if (replayed.runs > 0) rendered = true;
+  }
 
   void add(ui.Canvas canvas, VelloInk ink, InkPlacement placement, {List<(ui.Path, ui.Paint)>? marks}) {
     final (a: a, b: b, c: c, d: d, x: tx, y: ty) = placement;
