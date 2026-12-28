@@ -30,9 +30,10 @@ void main() {
         kind: PointerDeviceKind.stylus);
       await gesture.moveBy(const Offset(40, 20));
       await tester.pump();
-      expect(frame().activeMesh.indices, isNotEmpty);
+      expect(frame().activeMesh.outlinePoints, isNotEmpty);
       await gesture.up();
       await tester.pump();
+      expect(frame().activeMesh.outlinePoints, isEmpty);
       expect(frame().activeMesh.indices, isEmpty);
       expect(frame().tiles, isNotEmpty);
     }
@@ -51,9 +52,10 @@ void main() {
     final finger = await tester.startGesture(center);
     await finger.moveBy(const Offset(10, 15));
     await tester.pump();
-    expect(frame().activeMesh.indices, isNotEmpty);
+    expect(frame().activeMesh.outlinePoints, isNotEmpty);
     final secondFinger = await tester.startGesture(center + const Offset(75, 0));
     await tester.pump();
+    expect(frame().activeMesh.outlinePoints, isEmpty);
     expect(frame().activeMesh.indices, isEmpty);
     expect(frame().tiles, isEmpty);
     await secondFinger.up();
@@ -76,6 +78,7 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
+    expect(frame().activeMesh.outlinePoints, isEmpty);
     expect(frame().activeMesh.indices, isEmpty);
     await live.up();
 

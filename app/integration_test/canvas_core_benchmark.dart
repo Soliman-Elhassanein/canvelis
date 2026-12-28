@@ -265,7 +265,7 @@ class FixtureAudit {
     }
     paintedBounds = painted;
     return Object.hash(pose, active?.scale, active?.translateX,
-      active?.translateY, frame.activeMesh.indices.length);
+      active?.translateY, frame.activeMesh.outlinePoints.length);
   }
 
   bool inside(Rect bounds, double scale, double x, double y) =>

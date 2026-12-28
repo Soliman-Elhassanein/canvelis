@@ -84,6 +84,7 @@ void main() {
       for (final line in frames) {
         line.addAll({'depth': depth, 'run_phase': phase,
           'visible_tiles': frame.tiles.length,
+          'active_outline_values': frame.activeMesh.outlinePoints.length,
           'active_indices': frame.activeMesh.indices.length,
           'hidden_strokes': ?hiddenStrokes});
       }
@@ -146,6 +147,7 @@ void main() {
           hiddenStrokes: count);
         expect(frame.tiles, isEmpty,
           reason: '$count deep strokes must add no drawing work at 1x');
+        expect(frame.activeMesh.outlinePoints, isEmpty);
         expect(frame.activeMesh.indices, isEmpty);
       }
     }
@@ -275,6 +277,7 @@ void main() {
       await interrupted.up();
       await tester.pump(interval);
       final painter = tester.widget<CustomPaint>(canvas).painter! as CanvasPainter;
+      expect(painter.frame.activeMesh.outlinePoints, isEmpty);
       expect(painter.frame.activeMesh.indices, isEmpty);
 
       final frames = records.lines.where((r) => r['kind'] == 'frame').toList();

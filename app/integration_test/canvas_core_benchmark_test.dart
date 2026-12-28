@@ -294,7 +294,7 @@ class _Window with WidgetsBindingObserver {
           late final int activePoints;
           try {
             await step(true, null);
-            if (frame.activeMesh.indices.isEmpty) {
+            if (frame.activeMesh.outlinePoints.isEmpty) {
               throw StateError('Draw action did not start a visible stroke');
             }
             for (var i = 1; i < points.length; i++) {
@@ -309,7 +309,7 @@ class _Window with WidgetsBindingObserver {
           await gesture.up(timeStamp: cadence * points.length);
           await step(true, null);
           final committed = audit.committedPoints - committedBefore;
-          if (frame.activeLast != null || frame.activeMesh.indices.isNotEmpty ||
+          if (frame.activeLast != null || frame.activeMesh.indices.isNotEmpty || frame.activeMesh.outlinePoints.isNotEmpty ||
               activePoints == 0 || committed != activePoints) {
             throw StateError('Draw action did not commit all visible ink '
               '(expected $activePoints outline values, added $committed)');
@@ -419,7 +419,7 @@ void main() {
     try {
       await window.run(Operation.draw, 1, audit, (_, _) async {
         await window.tester.pump(window.cadence);
-        startedInk = window.frame.activeMesh.indices.isNotEmpty;
+        startedInk = window.frame.activeMesh.outlinePoints.isNotEmpty;
         binding._simulateLifecycle(AppLifecycleState.inactive);
         binding._simulateLifecycle(AppLifecycleState.resumed);
         await window.tester.pump(window.cadence);
@@ -430,6 +430,7 @@ void main() {
     }
     expect(interruption?.message, 'Canvas replay interrupted by lifecycle state inactive');
     expect(startedInk, isTrue);
+    expect(window.frame.activeMesh.outlinePoints, isEmpty);
     expect(window.frame.activeMesh.indices, isEmpty);
     expect(audit.committedOutlines, greaterThan(committedBefore));
     expect(window.records.lines.last['phase'], 'cancel');
@@ -899,6 +900,7 @@ void main() {
           'deferred_before': deferredBefore,
           'deferred_after': raster.deferred.length,
           'from_cache': raster.shift(window.frame) != null,
+          'active_ink_outline_values': window.frame.activeMesh.outlinePoints.length,
           'active_ink_indices': window.frame.activeMesh.indices.length,
         };
         if (draw) {
@@ -908,7 +910,7 @@ void main() {
         await gesture.up();
         await tester.pump();
         result['committed_mesh'] = window.frame.tiles.any((tile) => tile.changedMesh != null);
-        result['active_ink_after_up'] = window.frame.activeMesh.indices.length;
+        result['active_ink_after_up'] = window.frame.activeMesh.outlinePoints.length + window.frame.activeMesh.indices.length;
         result['pending_after_up'] = raster.pending.length;
         result['patched_after_up'] = raster.patches.length;
         result['deferred_after_up'] = raster.deferred.length;
@@ -1101,7 +1103,7 @@ void main() {
         await close(drawn);
         final drawGesture = drawOpen['at_first_frame']! as Map<String, Object?>;
         final drawnInk = (drawOpen['parity_after_swap']! as Map)['exact_ink_pixels'] as int;
-        if (drawGesture['from_cache'] != true || drawGesture['active_ink_indices'] == 0 ||
+        if (drawGesture['from_cache'] != true || drawGesture['active_ink_outline_values'] == 0 ||
             drawGesture['pending_after_up'] != 0 || drawGesture['patched_after_up'] == 0 ||
             drawOpen['rebuilt_regions'] != drawGesture['patched_after_up'] || drawnInk <= exactBefore ||
             drawGesture['committed_mesh'] != true || drawGesture['active_ink_after_up'] != 0) {
