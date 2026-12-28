@@ -3,6 +3,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/embed_corner.dart';
+import 'package:canvelis/embeds/embed_pill.dart';
 import 'package:canvelis/embeds/embed_title.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
 import 'package:canvelis/settings.dart';
@@ -12,7 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../support/floating_embeds.dart' show addImage, openCanvas, pictureRect;
+import '../support/floating_embeds.dart' show addImage, openCanvas, pictureRect, settings;
 import '../support/pdf_windows.dart' as pdf;
 import '../support/pills.dart';
 import '../support/pump.dart';
@@ -117,6 +118,42 @@ void main() {
       expect(tester.getSize(find.byTooltip('Minimize to Embeds')), const Size(34, 32));
     });
   }
+
+  for (final size in const [Size(375, 812), Size(820, 1180), Size(1440, 900)]) {
+    testWidgets('recorder pill matches the image offset and drags at ${size.width}', (tester) async {
+      await openCanvas(tester, size: size, deviceSettings: settings.copyWith(floatingPaletteVisible: false));
+      final picture = await image(tester, x: size.width / 2 - 120);
+      final frame = core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero);
+      final offset = tester.getCenter(faceOf(picture)) - frame.pinned.single.pictureRect.topCenter;
+      final id = core.addRecorder()!;
+      coreChanged(tester);
+      await settle(tester);
+      final recorder = find.byKey(ValueKey('pinned-recorder-$id'));
+      final before = tester.getRect(recorder);
+      expect(tester.getCenter(faceOf(id)) - before.topCenter, offset);
+      const by = Offset(0, 64);
+      await tester.dragFrom(tester.getCenter(faceOf(id)), by, kind: PointerDeviceKind.mouse);
+      await settle(tester);
+      expect(tester.getRect(recorder), before.shift(by));
+      expect(grip(id), findsNothing);
+    });
+  }
+
+  testWidgets('recorder pill clears the palette when only the top of the hit area overlaps', (tester) async {
+    await openCanvas(tester, size: const Size(375, 812));
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await settle(tester);
+    final palette = tester.widget<EmbedPill>(find.byType(EmbedPill)).palette!;
+    final box = tester.getRect(find.byKey(ValueKey('pinned-recorder-$id')));
+    final centered = Rect.fromCenter(center: box.topCenter.translate(0, -24), width: 64, height: 48);
+    expect(palette.overlaps(centered), isTrue);
+    expect(palette.bottom, lessThan(centered.center.dy));
+    final target = tester.getRect(pill(id));
+    expect(target.size, centered.size);
+    expect(target.overlaps(palette), isFalse);
+    expect(pill(id).hitTestable(), findsOneWidget);
+  });
 
   for (final width in [375.0, 820.0]) {
     testWidgets('floating clipboard controls fit at $width', (tester) async {
