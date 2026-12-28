@@ -51,6 +51,7 @@ class CompactDock extends StatelessWidget {
       FocusNode? node,
       bool autofocus = false,
       bool menu = false,
+      TextSpan? tooltip,
     }) => Semantics(
       button: true,
       enabled: press != null,
@@ -60,7 +61,8 @@ class CompactDock extends StatelessWidget {
       excludeSemantics: true,
       onTap: press,
       child: Tooltip(
-        message: label,
+        message: tooltip == null ? label : null,
+        richMessage: tooltip,
         child: InkWell(
           focusNode: node,
           autofocus: autofocus,
@@ -230,6 +232,7 @@ class CompactDock extends StatelessWidget {
                                     selected: selected,
                                     autofocus: selected,
                                     menu: true,
+                                    tooltip: kind == DockToolKind.hand ? dock.handTooltip : null,
                                   ),
                               ],
                             ),

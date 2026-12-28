@@ -173,9 +173,10 @@ class CanvasDrawing {
     _syncInk();
   }
 
-  void shortcut(Tool tool) {
+  void shortcut(Tool? tool) {
     final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
     if (typing) return;
+    if (tool == null) return selectHand();
     if (tool == Tool.text) {
       _tools.select(Tool.text);
       return;
@@ -249,6 +250,8 @@ class CanvasDrawing {
       required VoidCallback onUndo, required VoidCallback onRedo}) {
     final settings = _host.settings;
     final dock = CanvasDock(
+      handKeys: AppShortcuts.effective(AppShortcuts.hand, settings.shortcutOverrides).keys
+          .map((key) => AppShortcuts.capNames(key).join(' ')).join(' / '),
       position: layout.toolPosition,
       selectedTool: tool,
       handSelected: handSelected || !layout.compact && panning,
