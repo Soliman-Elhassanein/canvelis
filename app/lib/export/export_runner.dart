@@ -487,10 +487,37 @@ Future<void> paintExportPage(
     return paper != null && isDarkPaper(paper.paperColor);
   }
 
+  final reach = crop?.inflate(2 / ratio);
+  bool outsideCrop(geo.ExportStroke run) {
+    if (reach == null || run.highlighter) return false;
+    final b = run.bounds;
+    if (b.length != 4) return false;
+    final left = b[2] < reach.left, right = b[0] > reach.right;
+    final above = b[3] < reach.top, below = b[1] > reach.bottom;
+    if (!left && !right && !above && !below) return false;
+    if (run.outlineCount == 0) return true;
+    final horizontal = left || right;
+    final before = horizontal ? left : above;
+    final limit = horizontal
+        ? (left ? reach.left : reach.right)
+        : (above ? reach.top : reach.bottom);
+    final points = page.mesh.outlinePoints;
+    var at = run.outlinePointStart + (horizontal ? 0 : 1);
+    for (var i = 0; i < run.outlineCount; i++) {
+      final end = at + 2 * page.mesh.outlineCounts[run.outlineStart + i];
+      for (; at < end; at += 2) {
+        final value = points[at];
+        if (!value.isFinite || (before ? value >= limit : value <= limit)) return false;
+      }
+    }
+    return true;
+  }
+
   void inkRange(int from, int to, int? sheet, {required bool overflow, required bool darkPaper}) {
     final runs = [
       for (var i = from; i < to; i++)
-        if (page.strokes[i].sheet == sheet && (!overflow || page.strokes[i].overflow))
+        if (page.strokes[i].sheet == sheet && (!overflow || page.strokes[i].overflow) &&
+            !outsideCrop(page.strokes[i]))
           StyleRun(
             color: page.strokes[i].color,
             isHighlighter: page.strokes[i].highlighter,

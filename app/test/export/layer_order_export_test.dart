@@ -5,13 +5,17 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/adapters/pdf_engine.dart';
 import 'package:canvelis/canvas/adapters/pdf_reader.dart';
+import 'package:canvelis/canvas/render/vello_screen_ink.dart';
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/image_import.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
+import 'package:canvelis/src/rust/export.dart' as geo;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/src/rust/stroke.dart' show Mesh;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -52,8 +56,8 @@ void _stroke(int id, double x0, double y0, double x1, double y1, {required int c
   core.frame(width: 1000, height: 1292, frameIntervalUs: BigInt.zero);
 }
 
-Future<int> _addSolidCard(double x, double y, double w, double h) async {
-  final bytes = await _solidPng(_cardBlue);
+Future<int> _addSolidCard(double x, double y, double w, double h, {int color = _cardBlue}) async {
+  final bytes = await _solidPng(color);
   final ticket = core.beginAddImages(at: (x + w / 2, y + h / 2));
   final intake = await core.intakeBytes(bytes: bytes, budgetLeft: core.addBudget(ticket: ticket));
   final id = core.addImages(ticket: ticket, items: [intake.item!]).added.single;
@@ -119,12 +123,80 @@ void main() {
     await RustLib.init();
   });
 
+  test('area ink skips distant outlines while retaining crossing outlines and highlight boundaries', () async {
+    const crop = Rect.fromLTWH(10, 10, 40, 40);
+    const probe = bool.fromEnvironment('CANVELIS_EXPORT_PROBE');
+    const count = probe ? 8192 : 128;
+    final page = geo.ExportPage(
+      width: 500,
+      height: 500,
+      left: 0,
+      top: 0,
+      sheets: const [],
+      embeds: const [],
+      mesh: Mesh(
+        vertices: Float32List(0),
+        indices: Uint32List(0),
+        outlineCounts: Uint32List.fromList(List.filled(count, 4)),
+        outlinePoints: Float32List.fromList([
+          for (var i = 0; i < count; i++)
+            if (i == 0 || i == 2) ...[45, 20, 60, 20, 60, 40, 45, 40] else ...[55, 20, 60, 20, 60, 40, 55, 40],
+        ]),
+      ),
+      strokes: [
+        for (var i = 0; i < count; i++)
+          geo.ExportStroke(
+            color: i.isEven ? 0x80FF0000 : _highlighterGreen,
+            highlighter: i == 1,
+            overflow: false,
+            indexStart: 0,
+            indexCount: 0,
+            outlineStart: i,
+            outlineCount: 1,
+            outlinePointStart: i * 8,
+            bounds: Float32List.fromList([55, 20, 60, 40]),
+          ),
+      ],
+    );
+    Future<(int, int, Uint8List)> render(Rect? area) async {
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      final ink = ScreenInk(const Size(500, 500), 1, region: crop);
+      final timer = Stopwatch()..start();
+      await paintExportPage(canvas, page, 1, HighlighterOverlap.blend, {}, ink, null, true, 1,
+          () async => canvas, area);
+      timer.stop();
+      if (probe) {
+        debugPrint('area filter=${area != null} runs=$count visited=${ink.debugVisitedContours} paint_us=${timer.elapsedMicroseconds}');
+      }
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(64, 64);
+      picture.dispose();
+      final bytes = await image.toByteData();
+      image.dispose();
+      return (ink.debugVisitedContours, ink.debugFlushes, Uint8List.sublistView(bytes!));
+    }
+    for (var trial = 0; trial < (probe ? 6 : 1); trial++) {
+      final first = await render(trial.isEven ? null : crop);
+      final second = await render(trial.isEven ? crop : null);
+      final (reference, actual) = trial.isEven ? (first, second) : (second, first);
+      expect(actual.$3, reference.$3);
+      expect(actual.$2, reference.$2);
+      expect(actual.$2, 2);
+      expect(reference.$1, count);
+      expect(actual.$1, 3);
+    }
+  });
+
   test('area PNG preserves mixed layers at fractional zoom against a screen crop', () async {
     core.newConfiguredCanvas(config: CanvasSetupDefaults(spaceKind: core.SpaceKind.infinite).toNewCanvasConfig());
     core.frame(width: _viewW, height: _viewH, frameIntervalUs: BigInt.zero);
     _stroke(1, 200, 520, 800, 520, color: _red, width: 44);
     await _addSolidCard(340, 420, 320, 360);
     _stroke(2, 200, 680, 800, 680, color: _red, width: 44);
+    _stroke(3, 100, 360, 850, 360, color: 0x80FF0000, width: 30);
+    await _addSolidCard(620, 480, 180, 150, color: 0x8022CCFF);
+    _stroke(4, 100, 475, 850, 475, color: _highlighterGreen, width: 30, highlight: true);
     core.zoomAt(x: 500, y: 600, factor: 1.25);
     final snapshot = core.exportSnapshot(viewportW: _viewW, viewportH: _viewH);
     final full = await CanvasExport(snapshot: snapshot, pages: false, overlap: HighlighterOverlap.blend,
