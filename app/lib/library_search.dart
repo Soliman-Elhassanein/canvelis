@@ -176,6 +176,8 @@ class _Source {
   }
 }
 
+typedef _CacheUsage = (_Stamp, Set<String>);
+
 class _Shard {
   _Shard(this.canvasId, this.sources);
   final String? canvasId;
@@ -195,29 +197,46 @@ class _Shard {
   }
 
   static Future<void> _pending = Future.value();
+  static var _batch = <String, _CacheUsage>{};
+
+  static void startBatch() => _batch = {};
 
   Future<void> write(File file, String revision) {
     return _pending = _pending.then((_) async {
+      final batch = _batch;
+      final known = batch.remove(file.parent.path);
       try {
-        await Isolate.run(() => _replace(file, revision));
+        batch[file.parent.path] = await Isolate.run(() => _replace(file, revision, known));
       } on FileSystemException {
         return;
       }
     });
   }
 
-  void _replace(File file, String revision) {
+  static _Stamp _stamp(Directory cache) {
+    final stat = cache.statSync();
+    return (stat.size, stat.modified, stat.changed);
+  }
+
+  _CacheUsage _replace(File file, String revision, _CacheUsage? known) {
     final body = jsonEncode([revision, canvasId, sources]);
     final bytes = utf8.encode('${_digest(body)}$body');
-    file.parent.createSync(recursive: true);
+    final cache = file.parent..createSync(recursive: true);
+    final stamp = _stamp(cache);
+    final paths = known != null && known.$1 == stamp
+        ? known.$2
+        : {for (final entry in cache.listSync(followLinks: false).whereType<File>()) entry.path};
     var remaining = 256 * 1024 * 1024;
-    for (final other in file.parent.listSync(followLinks: false).whereType<File>()) {
-      if (other.path != file.path) remaining -= other.lengthSync();
+    for (final path in paths) {
+      if (path != file.path) remaining -= File(path).lengthSync();
+      if (remaining < bytes.length) return (stamp, paths);
     }
-    if (remaining < bytes.length) return;
+    if (remaining < bytes.length) return (stamp, paths);
     final stage = File('${file.path}.${CanvasFolder.randomToken()}.part');
     stage.writeAsBytesSync(bytes);
     stage.renameSync(file.path);
+    paths.add(file.path);
+    return (_stamp(cache), paths);
   }
 
   List<LibraryHit> find(SearchMatch entry, String needle, String revision, Set<SearchKind> kinds) {
@@ -347,6 +366,17 @@ class LibrarySearch {
     }
   }
 
+  final _walks = <String, Future<List<SearchMatch>>>{};
+
+  Future<List<SearchMatch>> _entries(String scope) => _walks.putIfAbsent(scope, () {
+    late final Future<List<SearchMatch>> walk;
+    walk = Future.microtask(() {
+      if (identical(_walks[scope], walk)) _walks.remove(scope);
+      return _listLibrary(root, scope);
+    });
+    return walk;
+  });
+
   StreamSubscription<FileSystemEvent>? _watch;
   Timer? _refresh;
   int _generation = 0;
@@ -363,11 +393,13 @@ class LibrarySearch {
 
   void refresh() {
     if (_closed) return;
+    _walks.clear();
     _refresh?.cancel();
     _refresh = Timer(const Duration(seconds: 1), () => unawaited(reconcile()));
   }
 
   Future<void> reconcile() async {
+    _walks.clear();
     final gen = ++_generation;
     try {
       await _scan('', background: true, wanted: () => gen == _generation && !_closed).drain<void>();
@@ -380,6 +412,7 @@ class LibrarySearch {
 
   void dispose() {
     _closed = true;
+    _walks.clear();
     _refresh?.cancel();
     _loaded.clear();
     unawaited(_watch?.cancel());
@@ -417,7 +450,8 @@ class LibrarySearch {
     }
     final entries = canvasOnly
         ? [SearchMatch(name: '', path: activePath ?? '', relativeParent: '', isFolder: false, modified: DateTime.now())]
-        : await _listLibrary(root, scope ?? root);
+        : await _entries(scope ?? root);
+    if (!current()) return;
     final live = <String>{};
     final names = <LibraryHit>[];
     for (final entry in entries) {
@@ -434,6 +468,7 @@ class LibrarySearch {
         !kinds.contains(SearchKind.pdf)) {
       return;
     }
+    _Shard.startBatch();
     for (final entry in entries) {
       if (!current()) return;
       if (entry.isFolder) continue;
