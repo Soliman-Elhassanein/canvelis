@@ -38,8 +38,18 @@ pub struct Page {
     pub scene: Scene,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaserSample {
+    pub key: u64,
+    pub at: u64,
+    pub phase: u8,
+    pub page: u64,
+    pub pos: CanvasPos,
+}
+
 #[derive(Clone)]
 pub struct DocumentSnapshot {
+    pub laser: std::sync::Arc<Vec<LaserSample>>,
     pub revision: DocumentRevision,
     pub space_kind: SpaceKind,
     pub infinite_zoom: bool,

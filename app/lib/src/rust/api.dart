@@ -118,6 +118,14 @@ bool silentAudio() => RustLib.instance.api.crateApiSilentAudio();
 
 AudioState audioState() => RustLib.instance.api.crateApiAudioState();
 
+void recordLaser({required int phase, required double x, required double y}) =>
+    RustLib.instance.api.crateApiRecordLaser(phase: phase, x: x, y: y);
+
+List<(int, BigInt, double, double)> laserReplay({
+  required BigInt key,
+  required BigInt at,
+}) => RustLib.instance.api.crateApiLaserReplay(key: key, at: at);
+
 Future<AudioState> pressRecord({required int id}) =>
     RustLib.instance.api.crateApiPressRecord(id: id);
 

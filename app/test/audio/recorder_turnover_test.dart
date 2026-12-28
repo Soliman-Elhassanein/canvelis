@@ -21,11 +21,15 @@ class _Embed extends Fake implements EmbedFrame {
 }
 
 class _Take extends _Embed {
+  _Take([this.key = 42]);
+
+  final int key;
+
   @override
   int get id => 2;
 
   @override
-  (BigInt, BigInt) get sound => (BigInt.from(42), BigInt.from(48000));
+  (BigInt, BigInt) get sound => (BigInt.from(key), BigInt.from(48000));
 }
 
 class _Engine extends RustEngine {
@@ -211,6 +215,20 @@ void main() {
       }
     });
   }
+
+  testWidgets('a replacement take on the same recorder starts without the previous cue', (tester) async {
+    final engine = _Engine(false);
+    final recorder = CanvasRecorder(_Host(engine), () => null);
+    addTearDown(recorder.dispose);
+    final original = recorder.box(_Take()) as RecorderBox;
+    original.onSeek(BigInt.from(9000));
+    final replacement = recorder.box(_Take(43)) as RecorderBox;
+    expect(replacement.mode, AudioMode.idle);
+    replacement.onMain();
+    await tester.pump();
+    expect(engine.playTarget, BigInt.zero);
+    await recorder.stop();
+  });
 
   testWidgets('a paused seek reply cannot restore a replaced take', (tester) async {
     final engine = _Engine(false);

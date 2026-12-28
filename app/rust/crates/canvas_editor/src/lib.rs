@@ -1,5 +1,6 @@
 pub mod embeds;
 mod history;
+mod laser;
 pub mod navigation;
 pub mod pages;
 #[cfg(test)]
