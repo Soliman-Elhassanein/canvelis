@@ -1,3 +1,45 @@
+#[cfg(feature = "direct-probes")]
+#[derive(Default, Debug)]
+struct Timing {
+    calls: AtomicU64,
+    ns: AtomicU64,
+    longest_ns: AtomicU64,
+}
+
+#[cfg(feature = "direct-probes")]
+impl Timing {
+    fn record(&self, start: std::time::Instant) {
+        let ns = start.elapsed().as_nanos() as u64;
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.ns.fetch_add(ns, Ordering::Relaxed);
+        self.longest_ns.fetch_max(ns, Ordering::Relaxed);
+    }
+}
+
+#[cfg(feature = "direct-probes")]
+#[derive(Default, Debug)]
+struct Probe {
+    presentation_lock: Timing,
+    fence: Timing,
+    peak_reserved_bytes: AtomicU64,
+}
+
+macro_rules! measure_direct {
+    ($timer:expr, $work:expr) => {{
+        #[cfg(feature = "direct-probes")]
+        {
+            let start = std::time::Instant::now();
+            let result = $work;
+            $timer.record(start);
+            result
+        }
+        #[cfg(not(feature = "direct-probes"))]
+        {
+            $work
+        }
+    }};
+}
+
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "android")]

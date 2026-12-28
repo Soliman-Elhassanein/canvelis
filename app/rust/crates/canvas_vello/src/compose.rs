@@ -52,11 +52,32 @@ struct Stored {
 struct Registry {
     images: HashMap<u64, Stored>,
     next: u64,
+    #[cfg(all(feature = "reuse-uploads", not(target_arch = "wasm32")))]
+    uploads: [crate::gpu::Uploads; 2],
 }
 
 fn registry() -> &'static Mutex<Registry> {
     static IMAGES: OnceLock<Mutex<Registry>> = OnceLock::new();
     IMAGES.get_or_init(Default::default)
+}
+
+#[cfg(all(feature = "reuse-uploads", not(target_arch = "wasm32")))]
+pub(crate) fn take_uploads() -> [crate::gpu::Uploads; 2] {
+    std::mem::take(&mut registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner).uploads)
+}
+
+#[cfg(all(feature = "reuse-uploads", not(target_arch = "wasm32")))]
+pub(crate) fn keep_uploads(mut uploads: [crate::gpu::Uploads; 2]) {
+    let mut registry = registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for view in &mut uploads {
+        view.retain(|id, (serial, _)| registry.images.get(id).is_some_and(|stored| stored.serial == *serial));
+    }
+    registry.uploads = uploads;
+}
+
+#[cfg(all(test, feature = "reuse-uploads", not(target_arch = "wasm32")))]
+pub(crate) fn upload_count() -> usize {
+    registry().lock().unwrap().uploads.iter().map(HashMap::len).sum()
 }
 
 pub fn put_image(id: u64, width: u16, height: u16, premultiplied: Vec<u8>) -> bool {
@@ -73,12 +94,25 @@ pub fn put_image(id: u64, width: u16, height: u16, premultiplied: Vec<u8>) -> bo
     registry.next += 1;
     let serial = registry.next;
     registry.images.insert(id, Stored { pixmap: Arc::new(pixmap), serial });
+    #[cfg(all(feature = "reuse-uploads", not(target_arch = "wasm32")))]
+    let retired = registry.uploads.each_mut().map(|view| view.remove(&id));
+    drop(registry);
+    #[cfg(all(feature = "reuse-uploads", not(target_arch = "wasm32")))]
+    drop(retired);
+    #[cfg(feature = "upload-probes")]
+    eprintln!("registration id={id} serial={serial} bytes={}", u64::from(width) * u64::from(height) * 4);
     true
 }
 
 pub fn drop_image(id: u64) {
     if let Ok(mut registry) = registry().lock() {
         registry.images.remove(&id);
+        #[cfg(all(feature = "reuse-uploads", not(target_arch = "wasm32")))]
+        {
+            let retired = registry.uploads.each_mut().map(|view| view.remove(&id));
+            drop(registry);
+            drop(retired);
+        }
     }
 }
 
@@ -534,6 +568,32 @@ mod tests {
         let outside = [Op::Image { image, source: [0., 0., 2., 1.], transform: ID }];
         assert!(compose(&Composition { width: 4, height: 4, ops: &outside, points: &[], counts: &[] }, false).is_none());
         drop_image(image);
+    }
+
+    #[cfg(all(feature = "reuse-uploads", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_prepared_frame_cannot_repopulate_a_retired_upload() {
+        let _alone = crate::gpu::testing::exclusive();
+        trim();
+        let image = 0x5eed_0112;
+        let ops = [Op::Image { image, source: [0., 0., 1., 1.], transform: [4., 0., 0., 4., 0., 0.] }];
+        let c = Composition { width: 4, height: 4, ops: &ops, points: &[], counts: &[] };
+        assert!(put_image(image, 1, 1, vec![255, 0, 0, 255]));
+        let late = prepare(&c).unwrap();
+        assert!(put_image(image, 1, 1, vec![0, 0, 255, 255]));
+        let Ok(pixels) = crate::gpu::compose(late) else {
+            assert!(std::env::var_os("CANVELIS_REQUIRE_GPU").is_none());
+            drop_image(image);
+            return;
+        };
+        assert_eq!(&pixels[40..44], &[255, 0, 0, 255]);
+        assert_eq!(upload_count(), 0);
+        let fresh = compose(&c, true).unwrap();
+        assert!(fresh.gpu);
+        assert_eq!(at(&fresh, 2, 2), [0, 0, 255, 255]);
+        assert_eq!(upload_count(), 1);
+        drop_image(image);
+        assert_eq!(upload_count(), 0);
     }
 
     #[test]

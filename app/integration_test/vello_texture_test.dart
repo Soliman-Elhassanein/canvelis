@@ -33,6 +33,46 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
   testWidgets(
+    'desktop transport rejects a mismatched adapter before registering slots',
+    (tester) async {
+      const renderer = RustDirectCore();
+      final transport = ChannelInkTransport.shared;
+      final target = await renderer.open();
+      final id = target.id.toInt();
+      var registered = false;
+      try {
+        final mismatch = core.VelloDirectTarget(
+          id: target.id,
+          slots: target.slots,
+          adapter: target.adapter,
+          deviceUuid: Uint8List(16)..fillRange(0, 16, 0xff),
+          driverUuid: target.driverUuid,
+          entry: target.entry,
+          maxSide: target.maxSide,
+          budgetBytes: target.budgetBytes,
+        );
+        try {
+          await transport.open(mismatch);
+          registered = true;
+          fail('a different device registered the renderer slots');
+        } on DirectUnavailable catch (error) {
+          expect(error.reason, contains(Platform.isMacOS ? 'GPU matching' : 'another GPU'));
+        }
+        final slots = await transport.open(target);
+        registered = true;
+        expect(slots, hasLength(target.slots));
+      } finally {
+        try {
+          if (registered) await transport.close(id);
+        } finally {
+          await renderer.close(id);
+        }
+      }
+    },
+    skip: _skip || !(Platform.isLinux || Platform.isWindows || Platform.isMacOS),
+  );
+
+  testWidgets(
     'Vello ink reaches the screen through a shared GPU texture',
     (tester) async {
       for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
