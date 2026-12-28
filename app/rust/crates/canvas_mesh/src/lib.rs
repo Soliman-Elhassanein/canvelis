@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
 use canvas_model::dash::Dash;
+use canvas_model::exact::ExactView;
 use canvas_model::scene::{TileData, TileRevision, TileStroke};
 use canvas_model::shape::{Mesh, MeshMark};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
@@ -118,6 +119,11 @@ fn same_arc(weak: &Weak<[Point]>, len: usize, arc: &Arc<[Point]>) -> bool {
     len == arc.len() && weak.upgrade().is_some_and(|w| Arc::ptr_eq(&w, arc))
 }
 
+struct ExactPlacement {
+    view: ExactView,
+    strokes: Box<[usize]>,
+}
+
 #[derive(Clone)]
 struct StrokeStamp {
     end: MeshMark,
@@ -184,11 +190,20 @@ impl StrokeStamp {
     }
 }
 
-type CachedStrokeMesh = (Weak<[Point]>, Mesh, usize);
+type StrokeKey = (usize, usize, Option<DashStamp>);
+
+struct CachedStrokeMesh {
+    points: Weak<[Point]>,
+    mesh: Mesh,
+    bytes: usize,
+    used: bool,
+}
 
 struct CachedTile {
+    last_used: u64,
     geometry_revision: TileRevision,
     center: [u32; 2],
+    exact: Option<Box<ExactPlacement>>,
     stroke_count: usize,
     full_tile: bool,
     first_root: Weak<[Point]>,
@@ -313,9 +328,11 @@ pub struct MeshProducer {
     outlines_only: bool,
     stroke: Mesh,
     points: Vec<Point>,
-    shared_meshes: HashMap<(usize, usize, Option<DashStamp>), CachedStrokeMesh>,
+    shared_meshes: HashMap<StrokeKey, CachedStrokeMesh>,
+    shared_order: VecDeque<StrokeKey>,
     shared_mesh_bytes: usize,
     tile_meshes: HashMap<u64, CachedTile>,
+    tile_access: u64,
     last_added: Option<CachedAdded>,
     tile_mesh_bytes: usize,
     #[cfg(test)]
@@ -338,26 +355,18 @@ impl MeshProducer {
     }
 
     fn prune_shared_meshes(&mut self, incoming: usize) {
-        if self.shared_meshes.len() < MAX_CACHED_STROKE_MESHES
-            && self.shared_mesh_bytes.saturating_add(incoming) <= MAX_SHARED_STROKE_MESH_BYTES
-        {
-            return;
-        }
-        let mut kept_bytes = 0usize;
-        self.shared_meshes.retain(|_, (w, _, bytes)| {
-            if w.strong_count() > 0 {
-                kept_bytes = kept_bytes.saturating_add(*bytes);
-                true
-            } else {
-                false
-            }
-        });
-        self.shared_mesh_bytes = kept_bytes;
-        if self.shared_meshes.len() >= MAX_CACHED_STROKE_MESHES
+        while self.shared_meshes.len() >= MAX_CACHED_STROKE_MESHES
             || self.shared_mesh_bytes.saturating_add(incoming) > MAX_SHARED_STROKE_MESH_BYTES
         {
-            self.shared_meshes.clear();
-            self.shared_mesh_bytes = 0;
+            let key = self.shared_order.pop_front().expect("cached stroke");
+            let entry = self.shared_meshes.get_mut(&key).expect("queued stroke");
+            if entry.used && entry.points.strong_count() > 0 {
+                entry.used = false;
+                self.shared_order.push_back(key);
+            } else {
+                self.shared_mesh_bytes -= entry.bytes;
+                self.shared_meshes.remove(&key);
+            }
         }
     }
 
@@ -399,10 +408,19 @@ impl MeshProducer {
         Some(removed)
     }
 
-    fn insert_tile_entry(&mut self, id: u64, entry: CachedTile) {
+    fn cached_tile(&mut self, id: u64) -> MeshTile {
+        let entry = self.tile_meshes.get_mut(&id).expect("checked above");
+        self.tile_access = self.tile_access.wrapping_add(1);
+        entry.last_used = self.tile_access;
+        entry.tile.clone()
+    }
+
+    fn insert_tile_entry(&mut self, id: u64, mut entry: CachedTile) {
         self.remove_tile_entry(id);
         self.prune_tile_meshes(entry.bytes);
         self.tile_mesh_bytes = self.tile_mesh_bytes.saturating_add(entry.bytes);
+        self.tile_access = self.tile_access.wrapping_add(1);
+        entry.last_used = self.tile_access;
         self.tile_meshes.insert(id, entry);
     }
 
@@ -423,11 +441,11 @@ impl MeshProducer {
             }
         });
         self.tile_mesh_bytes = kept_bytes;
-        if self.tile_meshes.len() >= MAX_CACHED_MESH_TILES
+        while self.tile_meshes.len() >= MAX_CACHED_MESH_TILES
             || self.tile_mesh_bytes.saturating_add(incoming) > MAX_CACHED_TILE_MESH_BYTES
         {
-            self.tile_meshes.clear();
-            self.tile_mesh_bytes = 0;
+            let (&oldest, _) = self.tile_meshes.iter().min_by_key(|(_, entry)| entry.last_used).expect("cached tile");
+            self.remove_tile_entry(oldest);
         }
     }
 
@@ -465,7 +483,18 @@ impl MeshProducer {
     }
 
     fn reuse_or_extend(&mut self, job: &TileJob<'_>) -> Option<MeshTile> {
-        let Placement::Centered { center } = job.placement else { return None; };
+        let center = match job.placement {
+            Placement::Centered { center } => center,
+            Placement::Exact(view) => {
+                let entry = self.tile_meshes.get(&job.id)?;
+                let exact = entry.exact.as_ref()?;
+                return (entry.geometry_revision == job.tile.geometry_revision
+                    && &exact.view == view
+                    && exact.strokes.as_ref() == job.strokes
+                    && stamps_match(entry.stamps.as_ref()?, job.tile, job.strokes))
+                    .then(|| self.cached_tile(job.id));
+            }
+        };
         if job.strokes.is_empty() {
             return None;
         }
@@ -478,7 +507,7 @@ impl MeshProducer {
             return Some(added);
         }
         let hit = self.tile_meshes.get(&job.id).and_then(|entry| {
-            if entry.center != center_bits {
+            if entry.exact.is_some() || entry.center != center_bits {
                 return None;
             }
             if let Some(stamps) = &entry.stamps {
@@ -513,7 +542,7 @@ impl MeshProducer {
                 {
                     self.exact_hits += 1;
                 }
-                Some(self.tile_meshes.get(&job.id).expect("checked above").tile.clone())
+                Some(self.cached_tile(job.id))
             }
             TileHit::Recolor => {
                 let mut entry = self.remove_tile_entry(job.id).expect("checked above");
@@ -578,14 +607,31 @@ impl MeshProducer {
             return (tile, stamps);
         }
         let Placement::Exact(view) = job.placement else { unreachable!() };
+        let outlines_only = self.outlines_only
+            && job.strokes.iter().all(|&i| job.tile.strokes[i].style.kind != BrushKind::Highlight);
+        self.build_clipped(job, view, outlines_only)
+    }
+
+    fn build_clipped(&mut self, job: &TileJob<'_>, view: &ExactView, outlines_only: bool)
+        -> (MeshTile, Option<Vec<StrokeStamp>>)
+    {
         let mut tile = MeshTile::default();
         let mut last_group = None;
         for &i in job.strokes {
             let stroke = &job.tile.strokes[i];
             let mark = tile.mesh.mark();
             self.stroke.clear();
-            self.stroke.append_ink(stroke.points_in(&mut self.points), stroke.offset, stroke.style.dash, false);
+            let points = stroke.points_in(&mut self.points);
+            self.stroke.append_ink(points, stroke.offset, stroke.style.dash, outlines_only);
             view.append_clipped(&self.stroke, &mut tile.mesh);
+            if outlines_only && tile.mesh.outline_counts.len() == mark.outline_start {
+                self.stroke.clear();
+                self.stroke.append_ink(points, stroke.offset, stroke.style.dash, false);
+                view.append_clipped(&self.stroke, &mut tile.mesh);
+                if tile.mesh.indices.len() > mark.index_start {
+                    return self.build_clipped(job, view, false);
+                }
+            }
             add_run(&mut tile.runs, &tile.mesh, stroke.style, last_group == Some(stroke.group), mark);
             last_group = Some(stroke.group);
         }
@@ -593,12 +639,22 @@ impl MeshProducer {
     }
 
     fn keep_tile(&mut self, job: &TileJob<'_>, tile: &MeshTile, stamps: Option<Vec<StrokeStamp>>) {
-        let Placement::Centered { center } = job.placement else { return; };
         if job.strokes.is_empty() {
             return;
         }
-        if self.tile_meshes.get(&job.id).is_some_and(|existing| {
-            existing.geometry_revision != TileRevision::default()
+        let (center, exact, stamps) = match job.placement {
+            Placement::Centered { center } => (center, None, stamps),
+            Placement::Exact(view) => {
+                let Some(records) = job.strokes.iter()
+                    .map(|&i| StrokeStamp::of(&job.tile.strokes[i], tile.mesh.mark()))
+                    .collect::<Option<Vec<_>>>() else { return; };
+                let exact = ExactPlacement { view: view.clone(), strokes: job.strokes.into() };
+                ([0.0; 2], Some(Box::new(exact)), Some(records))
+            }
+        };
+        if exact.is_none() && self.tile_meshes.get(&job.id).is_some_and(|existing| {
+            existing.exact.is_none()
+                && existing.geometry_revision != TileRevision::default()
                 && existing.geometry_revision == job.tile.geometry_revision
                 && existing.stroke_count > job.strokes.len()
         }) {
@@ -609,15 +665,18 @@ impl MeshProducer {
         }
         let stamps_cap = stamps.as_ref().map_or(0, Vec::capacity);
         let stored = tile.clone();
-        let bytes = cached_tile_bytes(&stored, stamps_cap);
+        let bytes = cached_tile_bytes(&stored, stamps_cap)
+            + exact.as_ref().map_or(0, |key| std::mem::size_of::<ExactPlacement>() + std::mem::size_of_val(&*key.strokes));
         if bytes > MAX_SINGLE_TILE_MESH_BYTES {
             self.remove_tile_entry(job.id);
             return;
         }
         let first_root = job.tile.strokes[job.strokes[0]].shared_points().root();
         let entry = CachedTile {
+            last_used: 0,
             geometry_revision: job.tile.geometry_revision,
             center: center.map(f32::to_bits),
+            exact,
             stroke_count: job.strokes.len(),
             full_tile: is_full_sequential(job),
             first_root: Arc::downgrade(first_root),
@@ -638,13 +697,9 @@ impl MeshProducer {
                     aff.translate[0] + f64::from(stroke.offset[0] - center[0]),
                     aff.translate[1] + f64::from(stroke.offset[1] - center[1]),
                 ];
-                let hit = self
-                    .shared_meshes
-                    .get(&key)
-                    .is_some_and(|(weak, _, _)| weak.upgrade().is_some_and(|w| Arc::ptr_eq(&w, root)));
-                if hit {
-                    let (_, cached, _) = self.shared_meshes.get(&key).expect("checked above");
-                    out.append_transformed(cached, aff.linear, translate, det < 0.0);
+                if let Some(entry) = self.shared_meshes.get_mut(&key) {
+                    entry.used = true;
+                    out.append_transformed(&entry.mesh, aff.linear, translate, det < 0.0);
                     return;
                 }
                 let mut base = Mesh::default();
@@ -652,12 +707,12 @@ impl MeshProducer {
                 out.append_transformed(&base, aff.linear, translate, det < 0.0);
                 let bytes = mesh_bytes(&base);
                 if bytes <= MAX_SINGLE_STROKE_MESH_BYTES {
-                    if let Some((_, _, old_bytes)) = self.shared_meshes.remove(&key) {
-                        self.shared_mesh_bytes = self.shared_mesh_bytes.saturating_sub(old_bytes);
-                    }
                     self.prune_shared_meshes(bytes);
                     self.shared_mesh_bytes = self.shared_mesh_bytes.saturating_add(bytes);
-                    self.shared_meshes.insert(key, (Arc::downgrade(root), base, bytes));
+                    self.shared_order.push_back(key);
+                    self.shared_meshes.insert(key, CachedStrokeMesh {
+                        points: Arc::downgrade(root), mesh: base, bytes, used: false,
+                    });
                 }
                 return;
             }
@@ -742,6 +797,7 @@ impl TileProducer for MeshProducer {
         self.stroke.clear();
         self.points.clear();
         self.shared_meshes.clear();
+        self.shared_order = VecDeque::new();
         self.shared_mesh_bytes = 0;
         self.tile_meshes.clear();
         self.last_added = None;

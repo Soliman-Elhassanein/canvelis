@@ -1183,3 +1183,5 @@ fn recoloring_rotated_and_appended_strokes_reuses_geometry_and_matches_fresh_run
         assert_eq!(producer.append_hits, 2);
     }
 }
+
+mod zoom;
