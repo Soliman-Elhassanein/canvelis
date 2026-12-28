@@ -86,6 +86,19 @@ class CanvasRecorder {
 
   void _refresh() => host.frames.changed(FrameReason.tools);
 
+  void recordLaser(int phase, Offset at) {
+    if (recording && _active != null && _stopping == null && !_closed) {
+      host.engine.recordLaser(phase, at.dx, at.dy);
+    }
+  }
+
+  Widget? laserLayer(FrameOut frame, Widget? Function(List<(int, BigInt, double, double)>, BigInt) paint) {
+    final replay = host.engine.replay;
+    final at = _cue?.$3 ?? _state?.samples;
+    if (frame.replay == null || replay == null || at == null || _stopping != null) return null;
+    return paint(host.engine.laserReplay(replay.$2, at), at);
+  }
+
   void prepare() {
     final state = _state;
     final key = _active;
@@ -333,6 +346,7 @@ class CanvasRecorder {
 
   Future<void> stop() {
     _epoch++;
+    if (_cue != null && _alive) _refresh();
     _cue = null;
     if (!_busy && _state == null && _stopping == null) return Future.value();
     return _stopping ??= host.engine.stopAudio().then(_finish).whenComplete(() => _stopping = null);
@@ -348,7 +362,7 @@ class CanvasRecorder {
     final epoch = _epoch;
     final same = _state?.id == embed.id && key == _active;
     final pause = same && _state?.mode == AudioMode.playing;
-    final at = same ? _state!.samples : _cue?.$1 == embed.id ? _cue!.$3 : BigInt.zero;
+    final at = same ? _state!.samples : _cue?.$1 == embed.id && _cue?.$2 == key ? _cue!.$3 : BigInt.zero;
     _cue = null;
     _busy = true;
     try {
@@ -383,10 +397,10 @@ class CanvasRecorder {
       if (_alive) _refresh();
       return;
     }
-    if (_state?.id == embed.id && !recording && _active != null) {
+    if (_state?.id == embed.id && !recording && _active != null && _active == embed.sound!.$1) {
       final epoch = _epoch;
       final next = await host.engine.seekAudio(at);
-      if (!_alive || epoch != _epoch || next.id != embed.id) return;
+      if (!_alive || epoch != _epoch || next.id != embed.id || _active != embed.sound!.$1) return;
       if (next.mode == AudioMode.idle) return _finish(next);
       _state = next;
     } else {

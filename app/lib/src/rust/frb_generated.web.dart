@@ -487,6 +487,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(int, int)> dco_decode_list_record_u_32_u_32(dynamic raw);
 
   @protected
+  List<(int, BigInt, double, double)> dco_decode_list_record_u_8_u_64_f_64_f_64(
+    dynamic raw,
+  );
+
+  @protected
   List<ReplayGroup> dco_decode_list_replay_group(dynamic raw);
 
   @protected
@@ -777,6 +782,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (BigInt, BigInt) dco_decode_record_u_64_u_64(dynamic raw);
+
+  @protected
+  (int, BigInt, double, double) dco_decode_record_u_8_u_64_f_64_f_64(
+    dynamic raw,
+  );
 
   @protected
   RenameFileOut dco_decode_rename_file_out(dynamic raw);
@@ -1431,6 +1441,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<(int, BigInt, double, double)> sse_decode_list_record_u_8_u_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ReplayGroup> sse_decode_list_replay_group(SseDeserializer deserializer);
 
   @protected
@@ -1789,6 +1804,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (BigInt, BigInt) sse_decode_record_u_64_u_64(SseDeserializer deserializer);
+
+  @protected
+  (int, BigInt, double, double) sse_decode_record_u_8_u_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RenameFileOut sse_decode_rename_file_out(SseDeserializer deserializer);
@@ -2593,6 +2613,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_u_8_u_64_f_64_f_64(
+    List<(int, BigInt, double, double)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_replay_group(
     List<ReplayGroup> self,
     SseSerializer serializer,
@@ -3061,6 +3087,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_u_64_u_64(
     (BigInt, BigInt) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_u_8_u_64_f_64_f_64(
+    (int, BigInt, double, double) self,
     SseSerializer serializer,
   );
 

@@ -83,6 +83,7 @@ impl Recording {
 
 pub struct Session {
     pub recording: Option<Arc<Recording>>,
+    pub(crate) laser: crate::laser::LaserTrack,
     pub document: Document,
     pub view: View,
     pub tools: Tools,
@@ -103,6 +104,7 @@ impl Default for Session {
     fn default() -> Self {
         let mut session = Self {
             recording: None,
+            laser: Default::default(),
             document: Document::default(),
             view: View {
                 camera: Camera::default(),
@@ -149,6 +151,7 @@ impl Default for Session {
                 floating_embeds: Vec::new(),
                 assets: Vec::new(),
                 bookmarks: Vec::new(),
+                laser: Arc::default(),
             }),
             scene_events: Vec::new(),
             #[cfg(test)]
@@ -481,6 +484,7 @@ impl Session {
             floating_embeds,
             assets,
             bookmarks: self.document.bookmarks.clone(),
+            laser: self.laser.samples.clone(),
         }
     }
 
@@ -566,6 +570,7 @@ impl Session {
 
     pub(crate) fn reset_canvas_state(&mut self) {
         self.recording = None;
+        self.laser = Default::default();
         let sounds: HashSet<_> = self.clipboard.iter().filter_map(|clip| match clip {
             Clip::Embed { content: crate::ClipContent::Sound { key, .. }, .. } => Some(*key),
             _ => None,
@@ -605,6 +610,7 @@ impl Session {
         self.document.assets = document.assets;
         self.reset_canvas_state();
         self.document.bookmarks = document.bookmarks;
+        self.laser = crate::laser::LaserTrack::load(document.laser);
 
         match document.space_kind {
             SpaceKind::Infinite => {

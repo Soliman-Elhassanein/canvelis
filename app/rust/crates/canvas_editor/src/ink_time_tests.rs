@@ -102,3 +102,99 @@ fn recovered_length_clips_ink_on_both_sides_of_a_layer_change() {
     s.redo();
     assert_eq!(s.infinite_scene().drawing_tiles().flat_map(|tile| &tile.strokes).next().unwrap().time, t);
 }
+
+#[test]
+fn laser_uses_capture_clock_and_saves_without_ink_or_history() {
+    let (mut s, _, clock) = setup();
+    let published = s.snapshot();
+    let undo = s.history.undo.len();
+    clock.update(720);
+    s.record_laser(0, 410., 320.);
+    let saved = s.snapshot_to_save();
+    clock.update(900);
+    s.record_laser(1, 420., 340.);
+    clock.update(1200);
+    s.record_laser(2, 0., 0.);
+    clock.stop(1200);
+    s.record_laser(0, 0., 0.);
+    assert!(Arc::ptr_eq(&published, &s.snapshot()));
+    assert_eq!(saved.laser.len(), 1);
+    assert_eq!(s.document_now().laser.len(), 3);
+    assert!(s.finish_sound(17, 1200));
+    assert_eq!(s.snapshot().laser.len(), 3);
+    assert_eq!(s.history.undo.len(), undo);
+    assert!(times(&s).is_empty());
+    let mut loaded = Session::default();
+    loaded.set_viewport(1000., 800.);
+    loaded.load(s.view.camera.clone(), (*s.snapshot()).clone());
+    loaded.view.camera.zoom = 2.;
+    loaded.view.camera.pan(10., -10.);
+    let replay = loaded.laser_replay(17, 1200);
+    assert_eq!(replay, [(0, 720, 530., 430.), (1, 900, 550., 470.), (2, 1200, 550., 470.)]);
+    assert_eq!(loaded.laser_replay(17, 1200), replay);
+    assert!(loaded.laser_replay(17, 1200 + 15360).is_empty());
+    assert_eq!(loaded.laser_replay(17, 899), replay[..1]);
+    assert!(loaded.laser_replay(17, 719).is_empty());
+    loaded.load_scene(0, 0);
+    assert!(loaded.laser_replay(17, 900).is_empty());
+    assert!(loaded.snapshot_to_save().laser.is_empty());
+}
+
+#[test]
+fn laser_seek_keeps_only_the_latest_trail_and_stationary_head() {
+    let (mut s, _, clock) = setup();
+    s.record_laser(0, 10., 10.);
+    clock.update(1);
+    s.record_laser(1, 20., 20.);
+    clock.update(20000);
+    s.record_laser(1, 30., 30.);
+    assert_eq!(s.laser_replay(17, 20000), [(0, 1, 20., 20.), (1, 20000, 30., 30.)]);
+    assert_eq!(s.laser_replay(17, 40000), [(0, 20000, 30., 30.)]);
+    clock.update(40000);
+    s.record_laser(2, 0., 0.);
+    assert_eq!(s.laser_replay(17, 40001), [(0, 20000, 30., 30.), (2, 40000, 30., 30.)]);
+    s.record_laser(0, 40., 40.);
+    assert_eq!(s.laser_replay(17, 40000), [(0, 40000, 40., 40.)]);
+    clock.update(40001);
+    s.record_laser(3, 0., 0.);
+    assert!(s.laser_replay(17, 40001).is_empty());
+    s.recording = Some(Arc::new(Recording::new(5)));
+    s.record_laser(1, 60., 60.);
+    assert!(s.laser_replay(5, 0).is_empty());
+    s.record_laser(0, 50., 50.);
+    assert_eq!(s.laser_replay(5, 0), [(0, 0, 50., 50.)]);
+    assert_eq!(s.laser_replay(17, 40000), [(0, 40000, 40., 40.)]);
+    assert!(s.finish_sound(5, 0));
+    assert_eq!(s.snapshot().laser, s.document_now().laser);
+}
+
+#[test]
+fn laser_clear_ends_release_fade_and_recovery_clips_to_audio_length() {
+    let (mut s, _, clock) = setup();
+    s.record_laser(0, 400., 300.);
+    clock.update(100);
+    s.record_laser(2, 0., 0.);
+    clock.update(200);
+    s.record_laser(3, 0., 0.);
+    clock.stop(200);
+    assert_eq!(s.laser_replay(17, 199).len(), 2);
+    assert!(s.laser_replay(17, 200).is_empty());
+    assert!(s.finish_sound(17, 150));
+    let saved = s.snapshot();
+    assert_eq!(saved.laser[2].at, 150);
+    assert_eq!(saved.laser[2].pos, saved.laser[0].pos);
+    assert!(s.laser_replay(17, 150).is_empty());
+}
+
+#[test]
+fn laser_replay_bounds_a_burst_at_a_single_clock_tick() {
+    let (mut s, _, _) = setup();
+    s.record_laser(0, 400., 300.);
+    for i in 0..16000 {
+        s.record_laser(1, f64::from(i), 300.);
+    }
+    let replay = s.laser_replay(17, 0);
+    assert!(replay.len() <= 15362);
+    assert_eq!(replay[0].0, 0);
+    assert_eq!(replay.last(), Some(&(1, 0, 15999., 300.)));
+}

@@ -1118,8 +1118,10 @@ void main() {
     expect(tabletRight.menu.right, tabletRight.dock.left - 8);
     expect(tabletRight.menu.bottom, closeTo(tabletRight.more.bottom, 1.0));
 
-    const justFits = Size(820, 1040);
+    const justFits = Size(820, 1084);
     for (final pos in [ToolPosition.left, ToolPosition.right]) {
+      final beside = await openMoreAt(const Size(820, 1040), pos);
+      expect(beside.menu.bottom, closeTo(beside.more.bottom, 1.0));
       final edge = await openMoreAt(justFits, pos);
       expect(edge.menu.top, edge.dock.bottom + 8);
       expect(edge.menu.bottom, lessThanOrEqualTo(justFits.height - 8));

@@ -119,6 +119,117 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Laser gestures reach the recorder and leave Stop accessible', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('laser-tool-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    addTearDown(() => core.stopAudio().timeout(_audioTimeout));
+    await openCanvas(tester, settings: DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true));
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await frames(tester);
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await settleAudio(tester, core.AudioMode.recording);
+    await tester.tap(find.byKey(const ValueKey('dock-tip-laser')));
+    await frames(tester);
+    final pointer = await tester.startGesture(const Offset(220, 240), kind: PointerDeviceKind.stylus);
+    await pointer.moveTo(const Offset(320, 260));
+    await pointer.up();
+    final at = core.audioState().samples;
+    await frames(tester);
+    await tester.tap(find.byKey(const ValueKey('recorder-stop-away')));
+    await settleAudio(tester, core.AudioMode.idle);
+    final key = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667)).pinnedEmbeds.single.sound!.$1;
+    final events = core.laserReplay(key: key, at: at);
+    expect(events.map((e) => e.$1), [0, 1, 2]);
+    expect(events[1].$3, 320);
+    expect(core.debugSessionStats().strokeCount, BigInt.zero);
+  });
+
+  testWidgets('laser follows the saved audio clock across seeks without adding ink or undo steps', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('laser-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    addTearDown(() => core.stopAudio().timeout(_audioTimeout));
+    core.newCanvas();
+    final interval = BigInt.from(16667);
+    core.frame(width: 1280, height: 800, frameIntervalUs: interval);
+    Future<T> run<T extends Object>(Future<T> Function() operation) async =>
+        (await tester.runAsync(() => operation().timeout(_audioTimeout)))!;
+    Future<int> record(BigInt key) async {
+      final id = core.addRecorder()!;
+      final ask = await run(() => core.pressRecord(id: id));
+      final state = await run(() => core.answerRecord(request: ask.request, allow: true, folder: folder.path, key: key));
+      expect(state.mode, core.AudioMode.recording);
+      expect(core.setRecorderSound(id: id, key: key, samples: BigInt.zero), isTrue);
+      await pumpUntil(tester, () => core.audioState().samples > BigInt.zero);
+      return id;
+    }
+
+    Future<BigInt> stop(BigInt key) async {
+      final end = await run(core.stopAudio);
+      expect(end.mode, core.AudioMode.idle);
+      expect(core.finishSound(key: key, samples: end.samples), isTrue);
+      return end.samples;
+    }
+
+    final key = BigInt.one;
+    final id = await record(key);
+    final down = core.audioState().samples;
+    core.pointerDown(id: BigInt.one, x: 200, y: 150, tUs: BigInt.zero);
+    final target = core.audioState().samples + BigInt.from(960);
+    await pumpUntil(tester, () => core.audioState().samples >= target);
+    core.pointerMove(id: BigInt.one, x: 300, y: 160, tUs: BigInt.from(20000));
+    core.pointerUp(id: BigInt.one, tUs: BigInt.from(30000));
+    final undo = core.debugSessionStats().undoLen;
+    final before = core.audioState().samples;
+    core.recordLaser(phase: 0, x: 220, y: 240);
+    final start = core.audioState().samples;
+    await pumpUntil(tester, () => core.audioState().samples > start);
+    final middle = core.audioState().samples;
+    await pumpUntil(tester, () => core.audioState().samples > middle);
+    final move = core.audioState().samples;
+    core.recordLaser(phase: 1, x: 320, y: 260);
+    core.recordLaser(phase: 2, x: 0, y: 0);
+    final released = core.audioState().samples + BigInt.from(960);
+    await pumpUntil(tester, () => core.audioState().samples > released + BigInt.from(15360));
+    final length = await stop(key);
+    expect(core.debugSessionStats().undoLen, undo);
+    final trail = core.laserReplay(key: key, at: released);
+    expect(trail.map((e) => e.$1), [0, 1, 2]);
+    expect(trail.first.$2, allOf(greaterThanOrEqualTo(before), lessThanOrEqualTo(middle)));
+    expect(trail[1].$2, allOf(greaterThanOrEqualTo(move), lessThanOrEqualTo(trail.last.$2)));
+    expect(trail.take(2).map((e) => (e.$3, e.$4)), [(220.0, 240.0), (320.0, 260.0)]);
+
+    final other = BigInt.two;
+    await record(other);
+    core.recordLaser(phase: 0, x: 100, y: 100);
+    final active = core.audioState().samples + BigInt.from(960);
+    await pumpUntil(tester, () => core.audioState().samples > active);
+    core.recordLaser(phase: 3, x: 0, y: 0);
+    final cancelled = await stop(other);
+    expect(core.laserReplay(key: other, at: active).single.$3, 100);
+    expect(core.laserReplay(key: other, at: cancelled), isEmpty);
+    final bytes = await run(() => core.saveDocument(canvasId: List.filled(16, 7)));
+    core.newCanvas();
+    await run(() => core.openDocument(bytes: bytes));
+    final frame = core.frame(width: 1280, height: 800, frameIntervalUs: interval, replay: (id, key));
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    final ink = core.replayStrokes(group: frame.replay!.single.index).single;
+    expect(ink.start, greaterThanOrEqualTo(down));
+    expect(ink.end, greaterThan(ink.start));
+    expect(ink.end, allOf(greaterThanOrEqualTo(target), lessThanOrEqualTo(trail.first.$2)));
+    expect(core.laserReplay(key: other, at: cancelled), isEmpty);
+    final path = '${folder.path}/${core.recorderSound(id: id)!.$1}';
+    await run(() => core.playAudio(id: id, path: path, at: BigInt.zero));
+    expect((await run(core.pauseAudio)).mode, core.AudioMode.paused);
+    for (final (at, count) in [(released, 3), (trail.first.$2 - BigInt.one, 0), (middle, 1), (released, 3), (length, 0)]) {
+      final seek = await run(() => core.seekAudio(at: at));
+      expect(seek.samples, at);
+      expect(core.laserReplay(key: key, at: seek.samples), trail.take(count));
+    }
+  });
+
   testWidgets('capture across edits and saves reopens with ordered ink and resumes replay after interruption', (tester) async {
     if (skipCapture()) return;
     final folder = Directory.systemTemp.createTempSync('ink-capture-');

@@ -2,7 +2,12 @@ import 'dart:collection';
 
 import 'package:flutter/widgets.dart';
 
+import '../theme/brand.dart' show laserBeam, laserRim, laserCore;
+
 class LaserTrail extends ChangeNotifier {
+  LaserTrail({this.onSample});
+
+  final void Function(int phase, Offset at)? onSample;
   static const _lifetime = Duration(milliseconds: 320);
   static const _limit = 96;
 
@@ -17,6 +22,7 @@ class LaserTrail extends ChangeNotifier {
     _tail.clear();
     _head = at;
     _released = null;
+    onSample?.call(0, at);
     notifyListeners();
   }
 
@@ -30,17 +36,24 @@ class LaserTrail extends ChangeNotifier {
       _tail.add((at: at - step * (i / count), time: _time));
     }
     _head = at;
+    onSample?.call(1, at);
     notifyListeners();
   }
 
   void release() {
     if (_head == null || _released != null) return;
     _released = _time;
+    onSample?.call(2, Offset.zero);
     notifyListeners();
   }
 
   void clear() {
     if (_head == null) return;
+    onSample?.call(3, Offset.zero);
+    _reset();
+  }
+
+  void _reset() {
     _head = null;
     _released = null;
     _tail.clear();
@@ -53,7 +66,7 @@ class LaserTrail extends ChangeNotifier {
       _tail.removeFirst();
     }
     if (_released case final released? when _time - released >= _lifetime) {
-      clear();
+      _reset();
     } else {
       notifyListeners();
     }
@@ -66,6 +79,32 @@ class LaserOverlay extends StatefulWidget {
   const LaserOverlay({super.key, required this.trail});
 
   final LaserTrail trail;
+
+  static Widget? replay(List<(int, BigInt, double, double)> samples, BigInt at) {
+    if (samples.isEmpty) return null;
+    final trail = LaserTrail();
+    for (final (phase, time, x, y) in samples) {
+      if (time > at) break;
+      final age = (at - time).toInt();
+      trail._time = Duration(microseconds: -(age * Duration.microsecondsPerSecond ~/ 48000));
+      switch (phase) {
+        case 0:
+          trail.start(Offset(x, y));
+        case 1:
+          trail.move(Offset(x, y));
+        case 2:
+          trail.release();
+        case 3:
+          trail.clear();
+      }
+    }
+    trail._advance(-trail._time);
+    return trail._head == null ? null : _paint(trail);
+  }
+
+  static Widget _paint(LaserTrail trail) => IgnorePointer(
+    child: RepaintBoundary(child: CustomPaint(painter: _LaserPainter(trail))),
+  );
 
   @override
   State<LaserOverlay> createState() => _LaserOverlayState();
@@ -115,9 +154,7 @@ class _LaserOverlayState extends State<LaserOverlay> with SingleTickerProviderSt
   }
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: RepaintBoundary(child: CustomPaint(painter: _LaserPainter(widget.trail))),
-  );
+  Widget build(BuildContext context) => LaserOverlay._paint(widget.trail);
 }
 
 class _LaserPainter extends CustomPainter {
@@ -137,18 +174,18 @@ class _LaserPainter extends CustomPainter {
       final taper = index / tail.length;
       final strength = trail._strength(sample.time) * (0.1 + 0.9 * taper);
       paint
-        ..color = const Color(0xFFFF1639).withValues(alpha: 0.9 * strength)
+        ..color = laserBeam.withValues(alpha: 0.9 * strength)
         ..strokeWidth = 0.5 + 5 * strength;
       canvas.drawLine(sample.at, next, paint);
     }
     final opacity = trail._strength(trail._released ?? trail._time);
-    paint.color = const Color(0xFFFF1639).withAlpha((68 * opacity).round());
+    paint.color = laserBeam.withAlpha((68 * opacity).round());
     canvas.drawCircle(head, 11, paint);
-    paint.color = const Color(0xFFC00020).withValues(alpha: opacity);
+    paint.color = laserRim.withValues(alpha: opacity);
     canvas.drawCircle(head, 7, paint);
-    paint.color = const Color(0xFFFF1639).withValues(alpha: opacity);
+    paint.color = laserBeam.withValues(alpha: opacity);
     canvas.drawCircle(head, 6, paint);
-    paint.color = const Color(0xFFFFFFFF).withValues(alpha: opacity);
+    paint.color = laserCore.withValues(alpha: opacity);
     canvas.drawCircle(head, 3, paint);
   }
 

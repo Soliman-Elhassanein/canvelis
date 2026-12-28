@@ -172,7 +172,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     show: () => _openInspector(InspectorSection.bookmarks),
     close: _closeInspector,
   );
-  final _laser = LaserTrail();
+  late final _laser = LaserTrail(onSample: _recorder.recordLaser);
   late final CanvasDrawing _drawing = CanvasDrawing(
     _host,
     inkSelected: () => _selection.hasInk,
@@ -1014,11 +1014,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     }
     _feed.pause(away: away);
     if (away) {
-      _recorder.background(inactive: state == AppLifecycleState.inactive);
       _embeds.actions.cancelWindowDrag();
       _cancelArea();
       _finishPick(null);
       _pointers.drain();
+      _recorder.background(inactive: state == AppLifecycleState.inactive);
       if (state != AppLifecycleState.inactive) _texts.finish();
       _embeds.settlePdfs();
       unawaited(_embeds.savePdfs());
@@ -1372,8 +1372,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               images: _prepared ? _snapshots! : const {}, child: content,
             )),
           ))),
+          if (!_picking && _copyArea == null) ?_recorder.laserLayer(frame, LaserOverlay.replay),
           if (_host.laserSelected && !_picking && _copyArea == null)
-            Positioned.fill(child: IgnorePointer(child: LaserOverlay(trail: _laser))),
+            Positioned.fill(child: LaserOverlay(trail: _laser)),
           if (_copyArea != null) CopyArea(key: ObjectKey(_copyArea), cancel: _cancelArea, copy: _copyPicture),
           if (_picking) CanvasPicker(boundary: _content, prepared: _prepared,
               canvasChanged: reasons.any((reason) => !reason.leavesCanvas),
@@ -1386,7 +1387,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         ]);
         return Stack(fit: StackFit.expand, children: [
           canvasView,
-          ?_recorder.indicator(layout, covered: _picking),
+          ?_recorder.indicator(layout, covered: _picking || _host.laserSelected),
         ]);
       }),
     ))));
