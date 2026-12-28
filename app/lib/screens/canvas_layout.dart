@@ -4,7 +4,6 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/render/flutter_presenter.dart' show selectionRotateHandle;
 import '../embeds/embed_corner.dart' show EmbedCornerMark;
-import '../embeds/minimized_button.dart';
 import '../settings.dart';
 import 'canvas_controls.dart' show CanvasTopBar, SelectionActionBar;
 import 'canvas_dock.dart' show CanvasDock;
@@ -27,7 +26,6 @@ class CanvasChromeLayout {
     required this.rtl,
     required this.minimapVisible,
     required this.minimapPosition,
-    required this.hasMinimized,
     required this.inspectorOpen,
     required this.embedsOverTools,
   }) : topSafe = padding.top + 8,
@@ -67,7 +65,6 @@ class CanvasChromeLayout {
   final bool minimapVisible;
   final MinimapPosition minimapPosition;
 
-  final bool hasMinimized;
   final bool inspectorOpen;
   final bool embedsOverTools;
 
@@ -108,8 +105,7 @@ class CanvasChromeLayout {
   EdgeInsets _minimapInsets() {
     final map = CanvasMinimapOverlay.compactSizeForWidth(viewport.width);
     final beside = (viewport.width - leftSafe - rightSafe - CanvasDock.length) / 2;
-    final minimized = hasMinimized && !_minimapOnLeft ? MinimizedButton.height + 8 : 0.0;
-    double bottom(double inset) => (beside >= map.width + 14 + inset ? bottomSafe : clearBottom) + minimized;
+    double bottom(double inset) => beside >= map.width + 14 + inset ? bottomSafe : clearBottom;
     final crossesGauge = _minimapOnTop
         ? clearTop + map.height + 12 > gaugeTop
         : viewport.height - bottom(0) - map.height - 12 < gaugeTop + gaugeHeight;
@@ -143,11 +139,7 @@ class CanvasChromeLayout {
 
   Rect get areaWithoutInspector => _areas.withoutInspector;
 
-  double get minimizedBottom => _areas.minimizedBottom;
-
-  bool get showMinimized => _areas.showMinimized;
-
-  ({Rect floating, Rect withoutInspector, double minimizedBottom, bool showMinimized}) _floatingAreas() {
+  ({Rect floating, Rect withoutInspector}) _floatingAreas() {
     var area = embedsOverTools
         ? Rect.fromLTRB(leftSafe, compact ? topSafe : titleBottom + 14, viewport.width - rightSafe, viewport.height - bottomSafe)
         : Rect.fromLTRB(clearLeft, clearTop, viewport.width - clearRight, viewport.height - clearBottom);
@@ -156,11 +148,7 @@ class CanvasChromeLayout {
           ? Rect.fromLTRB(math.max(area.left, gaugeReach), area.top, area.right, area.bottom)
           : Rect.fromLTRB(area.left, area.top, math.min(area.right, viewport.width - gaugeReach), area.bottom);
     }
-    const minimizedRoom = MinimizedButton.height + 8;
-    var withoutInspector = area;
-    if (hasMinimized && area.height >= minimizedRoom) {
-      withoutInspector = Rect.fromLTRB(area.left, area.top, area.right, area.bottom - minimizedRoom);
-    }
+    final withoutInspector = area;
     if (inspectorOpen) {
       area = !wide
           ? Rect.fromLTRB(area.left, area.top, area.right, math.min(area.bottom, viewport.height * 0.4 - 8))
@@ -169,11 +157,7 @@ class CanvasChromeLayout {
               : Rect.fromLTRB(area.left, area.top, math.min(area.right, viewport.width - Inspector.width - 8),
                   area.bottom);
     }
-    final minimizedBottom = area.bottom;
-    final showMinimized = hasMinimized && area.height >= minimizedRoom;
-    if (showMinimized) area = Rect.fromLTRB(area.left, area.top, area.right, area.bottom - minimizedRoom);
-    return (floating: area, withoutInspector: withoutInspector, minimizedBottom: minimizedBottom,
-        showMinimized: showMinimized);
+    return (floating: area, withoutInspector: withoutInspector);
   }
 
   double get actionScale => compact ? math.max(1, cell / 48) : 1;
@@ -190,7 +174,7 @@ class CanvasChromeLayout {
     var maxX = right - bar.width;
     if (maxX < minX) (minX, maxX) = (leftSafe + 8, viewport.width - rightSafe - 8 - bar.width);
     final minY = clearTop;
-    final bottom = compact || image && showMinimized ? floatingArea.bottom : viewport.height - clearBottom;
+    final bottom = compact ? floatingArea.bottom : viewport.height - clearBottom;
     final maxY = bottom - bar.height;
     final above = box.top - (image ? 0 : selectionRotateHandle) - 16 - 8 - bar.height;
     final below = box.bottom + 16;

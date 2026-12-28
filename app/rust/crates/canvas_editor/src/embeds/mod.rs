@@ -113,11 +113,12 @@ impl Session {
             for e in list.iter().rev() {
                 let state = match e.place {
                     EmbedPlace::Floating { state, .. } => Some(state),
+                    EmbedPlace::Pinned { .. } if self.view.minimized_recorders.contains(&e.id) => Some(FloatingState::Minimized),
                     EmbedPlace::Pinned { .. } => None,
                 };
                 let (layer_index, layer_count) = if open(e) { above += 1; (above - 1, count) } else { (0, 1) };
                 items.push(EmbedListItem {
-                    id: e.id, name: e.name.clone(), floating: state.is_some(),
+                    id: e.id, name: e.name.clone(), floating: pinned.is_none(),
                     page_index: page.filter(|_| matches!(self.document.space, Space::Pages { .. })),
                     state, asset_id: e.content.asset_id().unwrap_or(0), kind: e.content.kind(), damaged: e.damaged, layer_index, layer_count,
                 });
@@ -306,6 +307,7 @@ impl Session {
             self.interaction.embeds.typed_page = None;
         }
         self.deselect_embed(id);
+        self.show_recorder(id);
         let embed = self.embed_list_mut(scene).remove(index);
         self.record_action(UndoAction::Edit {
             strokes: vec![], embeds: vec![EmbedChange::Removed(scene, index, embed)],
@@ -391,6 +393,59 @@ mod tests {
             s.paste(500.0, 400.0);
             assert_eq!(s.list_embeds().len(), 2);
             for item in s.list_embeds() { assert_eq!(s.sound(item.id), Some((11, 1234))); }
+        }
+    }
+
+    #[test]
+    fn hidden_recorder_passes_taps_and_lassos_to_visible_content() {
+        let mut s = session();
+        let below = s.add_recorder().unwrap();
+        let above = s.add_recorder().unwrap();
+        let [w, h] = s.view.viewport;
+        let center = [w / 2.0, h / 2.0];
+        assert!(s.set_floating_embed_state(above, FloatingState::Minimized));
+        s.clear_selection();
+        s.start_select(1, center);
+        s.finish_select();
+        assert_eq!(s.interaction.select.embeds(), [below]);
+        s.clear_selection();
+        s.start_select(2, [0.0, 0.0]);
+        for point in [[w, 0.0], [w, h], [0.0, h], [0.0, 0.0]] { s.select_to(point); }
+        s.finish_select();
+        assert_eq!(s.interaction.select.embeds(), [below]);
+    }
+
+    #[test]
+    fn only_visible_recorders_shield_older_ink_from_selection_and_erasing() {
+        for mut s in [session(), pages_session()] {
+            draw_line(&mut s, 1, 470.0, 400.0, 530.0, 400.0);
+            let id = s.add_recorder().unwrap();
+            let page = s.find_embed(id).unwrap().0.unwrap();
+            for state in [None, Some(FloatingState::Minimized), Some(FloatingState::Open)] {
+                if let Some(next) = state { assert!(s.set_floating_embed_state(id, next)); }
+                let hidden = state == Some(FloatingState::Minimized);
+                if page == 0 { assert_eq!(s.ink_above_embed(500.0, 400.0), hidden); }
+                s.set_tool(Tool::Select);
+                s.pointer_down(2, 500.0, 400.0, None, 0);
+                s.pointer_up(2, 100);
+                assert_eq!(s.interaction.select.strokes().len(), usize::from(hidden));
+                assert_eq!(s.interaction.select.embeds().contains(&id), !hidden);
+                s.clear_selection();
+                s.start_select(3, [450.0, 380.0]);
+                for point in [[550.0, 380.0], [550.0, 420.0], [450.0, 420.0], [450.0, 380.0]] { s.select_to(point); }
+                s.finish_select();
+                assert_eq!(s.interaction.select.strokes().len(), usize::from(hidden));
+                for tool in [Tool::ErasePart, Tool::EraseStroke] {
+                    s.set_tool(tool);
+                    let steps = s.history.undo.len();
+                    s.pointer_down(4, 500.0, 400.0, None, 0);
+                    s.pointer_up(4, 100);
+                    assert_eq!(s.history.undo.len(), steps + usize::from(hidden));
+                    let strokes = s.scene_by_id(page).unwrap().drawing_tiles().map(|tile| tile.strokes.len()).sum::<usize>();
+                    assert_eq!(strokes, if !hidden { 1 } else if tool == Tool::ErasePart { 2 } else { 0 });
+                    if hidden { s.undo(); }
+                }
+            }
         }
     }
 

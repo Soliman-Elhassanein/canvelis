@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
-import 'package:canvelis/embeds/minimized_button.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
@@ -614,7 +613,7 @@ void main() {
     expect(pictureRect(tester, id), start);
   }));
 
-  testWidgets('phone Clone stays clear of the palette, side dock, gauge and minimized button through undo',
+  testWidgets('phone Clone stays clear of the palette, side dock and gauge through undo',
       (tester) => onLinux(() async {
     const size = Size(375, 740);
     await openCanvas(tester, size: size);
@@ -633,7 +632,7 @@ void main() {
       await tester.tapAt(at);
       await tester.pump();
       final bar = tester.getRect(pillOf(id));
-      for (final control in [CanvasDock, DepthGauge, FloatingPalette, MinimizedButton]) {
+      for (final control in [CanvasDock, DepthGauge, FloatingPalette]) {
         final finder = find.byType(control);
         if (finder.evaluate().isNotEmpty) expect(bar.overlaps(tester.getRect(finder)), isFalse, reason: '$control');
       }

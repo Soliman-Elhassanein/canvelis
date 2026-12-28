@@ -86,6 +86,17 @@ void main() {
                 layerIndex: 0,
                 layerCount: 1,
               ),
+              core.EmbedListItem(
+                id: 3,
+                name: 'notes.pdf',
+                floating: true,
+                state: core.FloatingState.minimized,
+                assetId: 0,
+                kind: core.EmbedKind.pdf,
+                damaged: false,
+                layerIndex: 0,
+                layerCount: 1,
+              ),
             ],
             images: images,
             onGoTo: (_) {},
@@ -105,10 +116,13 @@ void main() {
       find.bySemanticsLabel('Image, whiteboard.jpg, floating, open'),
       findsOneWidget,
     );
+    expect(find.bySemanticsLabel('PDF, notes.pdf, floating, minimized'), findsOneWidget);
+    for (final action in ['Hide whiteboard.jpg', 'Show notes.pdf']) {
+      expect(tester.getSemantics(find.byTooltip(action)).tooltip, action);
+    }
     for (final label in [
       'Go to whiteboard.jpg',
       'Float on screen',
-      'Close whiteboard.jpg',
       'Pin to canvas',
       'Layer of whiteboard.jpg',
       'Delete whiteboard.jpg',
@@ -245,7 +259,11 @@ void main() {
       await settlePill(tester);
       expect(picture(copy), findsNothing);
       expect(spoken, contains('$name minimized.'));
-      await tabTo(tester, find.byTooltip('Restore $name'));
+      await command(tester, 'Embeds');
+      await tabTo(tester, find.descendant(
+        of: find.byKey(ValueKey('embed-list-row-$copy')),
+        matching: find.byTooltip('Show $name'),
+      ));
       await press(tester, LogicalKeyboardKey.enter);
       expect(focusInside(picture(copy)), isTrue);
       expect(spoken, contains('$name restored.'));

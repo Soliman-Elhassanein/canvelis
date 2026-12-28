@@ -1137,7 +1137,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               pageLine: tokens.line, pageSubtleInk: tokens.graphite)
           ..record(frame, taken, reasons: reasons, refreshHz: refreshRate, prediction: _prefs.prediction);
 
-        final minimized = CanvasEmbeds.minimizedIn(frame);
         final toolPosition = _view.toolPosition;
         final compact = _host.compact = _settings.compact;
         final showMap = compact ? _drawing.panel == CompactPanel.map : _settings.minimapVisible;
@@ -1159,7 +1158,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           rtl: Directionality.of(context) == TextDirection.rtl,
           minimapVisible: showMap,
           minimapPosition: _settings.minimapCorner,
-          hasMinimized: minimized.isNotEmpty,
           inspectorOpen: _inspector == InspectorSection.help,
           embedsOverTools: _settings.embedsOverTools,
         );
@@ -1278,7 +1276,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (_texts.typing) ?dropRegion,
           if (!layout.embedsOverTools) ...floating,
           if (!_picking) ...[
-          if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           if (!compact) _view.topBar(
             layout,
             title: widget.title,
@@ -1334,6 +1331,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           ?(_embeds.inkHint(layout) ?? (compact ? null : _drawing.menuHint(layout))),
           if (_inspector case final section?)
             Positioned(
+              key: const ValueKey('inspector-slot'),
               top: compact && toolPosition == ToolPosition.top ? layout.clearTop : layout.wide && !compact ? layout.titleBottom + 14 : 0,
               bottom: compact && toolPosition == ToolPosition.bottom ? layout.clearBottom : 0,
               right: layout.rtl && layout.wide ? null : compact && toolPosition == ToolPosition.right ? layout.clearRight : 0,

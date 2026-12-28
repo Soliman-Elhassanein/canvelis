@@ -897,12 +897,12 @@ impl Scene {
         changes
     }
 
-    fn tile_shields(&self, tile: &TileData, camera: Option<&Camera>, out: &mut Vec<[f64; 4]>) {
+    fn tile_shields(&self, tile: &TileData, camera: Option<&Camera>, visible: &impl Fn(u32) -> bool, out: &mut Vec<[f64; 4]>) {
         out.clear();
         if self.embeds.last().is_none_or(|e| e.order <= tile.order) { return; }
         let start = self.embeds.partition_point(|e| e.order <= tile.order);
         for embed in &self.embeds[start..] {
-            if embed.content.kind() == EmbedKind::Text { continue; }
+            if embed.content.kind() == EmbedKind::Text || !visible(embed.id) { continue; }
             let EmbedPlace::Pinned { origin, size, .. } = &embed.place else { continue; };
             if let Some(camera) = camera {
                 if size[0].max(size[1]) * cell_scale(origin.level, camera.view_level, camera.zoom) < 1.0 { continue; }
@@ -917,12 +917,12 @@ impl Scene {
         }
     }
 
-    fn shield_at(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], tile_order: &OrderKey) -> bool {
+    fn shield_at(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], tile_order: &OrderKey, visible: &impl Fn(u32) -> bool) -> bool {
         if self.embeds.last().is_none_or(|e| &e.order <= tile_order) { return false; }
         let start = self.embeds.partition_point(|e| &e.order <= tile_order);
         let at_pos = camera.screen_to_canvas(at[0], at[1], viewport[0], viewport[1]);
         for embed in &self.embeds[start..] {
-            if embed.content.kind() == EmbedKind::Text { continue; }
+            if embed.content.kind() == EmbedKind::Text || !visible(embed.id) { continue; }
             let EmbedPlace::Pinned { origin, size, .. } = &embed.place else { continue; };
             if size[0].max(size[1]) * cell_scale(origin.level, camera.view_level, camera.zoom) < 1.0 { continue; }
             let tl = at_pos.relative_to(origin, camera.view_level, camera.zoom);
@@ -935,6 +935,11 @@ impl Scene {
     }
 
     pub fn select(&self, camera: &Camera, viewport: [f64; 2], polygon: &[[f64; 2]]) -> Vec<(usize, usize)> {
+        self.select_with_visibility(camera, viewport, polygon, |_| true)
+    }
+
+    pub fn select_with_visibility(&self, camera: &Camera, viewport: [f64; 2], polygon: &[[f64; 2]],
+        visible: impl Fn(u32) -> bool) -> Vec<(usize, usize)> {
         let mut picked = Vec::new();
         if polygon.len() < 3 { return picked; }
         let mut scratch = Vec::new();
@@ -946,7 +951,7 @@ impl Scene {
             let area = local.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
                 |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
             if !overlaps(tile.bounds, area) { continue; }
-            self.tile_shields(tile, None, &mut shields);
+            self.tile_shields(tile, None, &visible, &mut shields);
             if shields.iter().any(|&r| inside_rect(tile.bounds, r)) { continue; }
             for (index, stroke) in tile.strokes.iter().enumerate() {
                 if !overlaps(stroke.bounds, area) || shields.iter().any(|&r| inside_rect(stroke.bounds, r)) { continue; }
@@ -959,6 +964,11 @@ impl Scene {
     }
 
     pub fn pick_at(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], radius_px: f64) -> Option<(usize, usize)> {
+        self.pick_at_with_visibility(camera, viewport, at, radius_px, |_| true)
+    }
+
+    pub fn pick_at_with_visibility(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], radius_px: f64,
+        visible: impl Fn(u32) -> bool) -> Option<(usize, usize)> {
         let mut scratch = Vec::new();
         let mut shields = Vec::new();
         let mut local_shields = Vec::new();
@@ -967,8 +977,8 @@ impl Scene {
             let eraser = Eraser { a: p, b: p, radius: radius_px / scale };
             if !(p.iter().all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
             if !overlaps(self.tiles[id].bounds, eraser.bounds()) { continue; }
-            if self.shield_at(camera, viewport, at, &self.tiles[id].order) { continue; }
-            self.tile_shields(&self.tiles[id], Some(camera), &mut shields);
+            if self.shield_at(camera, viewport, at, &self.tiles[id].order, &visible) { continue; }
+            self.tile_shields(&self.tiles[id], Some(camera), &visible, &mut shields);
             for (index, stroke) in self.tiles[id].strokes.iter().enumerate().rev() {
                 if !large_enough(stroke.bounds, scale) || !overlaps(stroke.bounds, eraser.bounds()) { continue; }
                 if !shields.is_empty() {
@@ -1327,8 +1337,13 @@ impl Scene {
         (changes, new_sel)
     }
 
-    pub fn erase(&mut self, camera: &Camera, [width, height]: [f64; 2], sweep: [[f64; 2]; 2],
+    pub fn erase(&mut self, camera: &Camera, viewport: [f64; 2], sweep: [[f64; 2]; 2],
         radius_px: f64, mode: EraseMode, changes: &mut Vec<Change>) {
+        self.erase_with_visibility(camera, viewport, sweep, (radius_px, mode), |_| true, changes);
+    }
+
+    pub fn erase_with_visibility(&mut self, camera: &Camera, [width, height]: [f64; 2], sweep: [[f64; 2]; 2],
+        (radius_px, mode): (f64, EraseMode), visible: impl Fn(u32) -> bool, changes: &mut Vec<Change>) {
         let ends = sweep.map(|[x, y]| camera.screen_to_canvas(x, y, width, height));
         let mut scratch = Vec::new();
         let mut shields = Vec::new();
@@ -1341,7 +1356,7 @@ impl Scene {
             let eraser = Eraser { a, b, radius: radius_px / scale };
             if !(a.iter().chain(&b).all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
             if !overlaps(tile.bounds, eraser.bounds()) { continue; }
-            self.tile_shields(tile, Some(camera), &mut shields);
+            self.tile_shields(tile, Some(camera), &visible, &mut shields);
             let mut index = 0;
             while index < self.tiles[id].strokes.len() {
                 let stroke = &self.tiles[id].strokes[index];
@@ -1581,11 +1596,15 @@ impl Scene {
         }).collect()
     }
 
-    pub fn embed_at(&self, camera: &Camera, viewport: [f64; 2], [px, py]: [f64; 2]) -> Option<u32> {
-        let hits: Vec<_> = self.visible_embeds(camera, viewport).into_iter()
-            .filter(|(_, [x, y, w, h])| px >= *x && px <= x + w && py >= *y && py <= y + h)
-            .map(|(embed, _)| embed.id).collect();
-        hits.last().copied()
+    pub fn embed_at(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2]) -> Option<u32> {
+        self.embed_at_with_visibility(camera, viewport, at, |_| true)
+    }
+
+    pub fn embed_at_with_visibility(&self, camera: &Camera, viewport: [f64; 2], [px, py]: [f64; 2],
+        visible: impl Fn(u32) -> bool) -> Option<u32> {
+        self.visible_embeds(camera, viewport).into_iter().rev()
+            .find(|(e, [x, y, w, h])| px >= *x && px <= x + w && py >= *y && py <= y + h && visible(e.id))
+            .map(|(embed, _)| embed.id)
     }
 
     fn content_origins(&self) -> impl Iterator<Item = &CanvasPos> {

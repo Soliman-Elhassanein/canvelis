@@ -243,10 +243,11 @@ impl Session {
             return;
         }
         self.clear_selection();
+        let wanted = |id: u32| ids.contains(&id) && !self.view.minimized_recorders.contains(&id);
         let Some((Some(pid), list)) = embed_lists(&self.document.space, &[])
-            .find(|(_, list)| list.iter().any(|e| ids.contains(&e.id)))
+            .find(|(_, list)| list.iter().any(|e| wanted(e.id)))
         else { return; };
-        self.interaction.select.embeds = list.iter().filter(|e| ids.contains(&e.id)).map(|e| e.id).collect();
+        self.interaction.select.embeds = list.iter().filter(|e| wanted(e.id)).map(|e| e.id).collect();
         self.interaction.select.page_id = pid;
         self.bump_nav();
     }
@@ -341,7 +342,8 @@ impl Session {
 
     pub fn ink_above_embed(&self, x: f64, y: f64) -> bool {
         self.scene_by_id(0).is_some_and(|scene| {
-            scene.pick_at(&self.view.camera, self.view.viewport, [x, y], TAP_PX).is_some()
+            scene.pick_at_with_visibility(&self.view.camera, self.view.viewport, [x, y], TAP_PX,
+                |id| !self.view.minimized_recorders.contains(&id)).is_some()
         })
     }
 
@@ -358,19 +360,20 @@ impl Session {
                     points
                 };
                 let viewport = self.view.viewport;
+                let visible = |id| !self.view.minimized_recorders.contains(&id);
                 let hits = |scene: &Scene, cam: &Camera| {
                     if tap {
-                        let ink: Vec<_> = scene.pick_at(cam, viewport, start, TAP_PX).into_iter().collect();
+                        let ink: Vec<_> = scene.pick_at_with_visibility(cam, viewport, start, TAP_PX, visible).into_iter().collect();
                         let embeds = if ink.is_empty() {
-                            scene.embed_at(cam, viewport, start).into_iter().collect()
+                            scene.embed_at_with_visibility(cam, viewport, start, visible).into_iter().collect()
                         } else {
                             vec![]
                         };
                         (ink, embeds)
                     } else {
-                        let ink = scene.select(cam, viewport, &poly);
+                        let ink = scene.select_with_visibility(cam, viewport, &poly, visible);
                         let embeds = scene.embed_rects(cam, viewport)
-                            .filter(|(_, rect)| canvas_model::embed::lasso_picks(&poly, *rect))
+                            .filter(|(e, rect)| visible(e.id) && canvas_model::embed::lasso_picks(&poly, *rect))
                             .map(|(embed, _)| embed.id)
                             .collect();
                         (ink, embeds)

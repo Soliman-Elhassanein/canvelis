@@ -44,11 +44,12 @@ impl Session {
         let Some(gesture) = &mut self.interaction.eraser.gesture else { return; };
         let before = gesture.changes.len();
         let sweep = [gesture.last, [x, y]];
-        let mode = gesture.mode;
+        let eraser = (ERASER_RADIUS_PX, gesture.mode);
+        let visible = |id| !self.view.minimized_recorders.contains(&id);
         match &mut self.document.space {
             Space::Infinite { scene, .. } => {
                 let mut local = Vec::new();
-                scene.erase(&self.view.camera, self.view.viewport, sweep, ERASER_RADIUS_PX, mode, &mut local);
+                scene.erase_with_visibility(&self.view.camera, self.view.viewport, sweep, eraser, visible, &mut local);
                 for ch in local {
                     gesture.changes.push((0, ch));
                 }
@@ -58,7 +59,7 @@ impl Session {
                 for (page, rect) in pages.iter_mut().zip(rects) {
                     let page_cam = page_camera_for(&self.view.camera, rect);
                     let mut local = Vec::new();
-                    page.scene.erase(&page_cam, self.view.viewport, sweep, ERASER_RADIUS_PX, mode, &mut local);
+                    page.scene.erase_with_visibility(&page_cam, self.view.viewport, sweep, eraser, visible, &mut local);
                     for ch in local {
                         gesture.changes.push((page.id, ch));
                     }
