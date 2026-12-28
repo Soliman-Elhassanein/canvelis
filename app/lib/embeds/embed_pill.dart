@@ -275,12 +275,9 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
       top = box.bottom + 24;
     }
     const hoverSize = Size(49, 6);
-    final offset = Offset(0, open ? 0 : widget.recorder ? 17 : 6);
+    final offset = Offset(0, open ? 0 : 6);
     final target = Rect.fromLTWH(left, top.toDouble(), hit, 48);
-    final bounds = widget.recorder && !open
-        ? Rect.fromCenter(center: target.center + offset, width: hoverSize.width, height: hoverSize.height)
-        : target;
-    if (widget.palette case final palette? when palette.overlaps(bounds)) {
+    if (widget.palette case final palette? when palette.overlaps(target)) {
       if (palette.right + hit + 4 <= area.right) {
         left = palette.right + 4;
       } else if (palette.left - hit - 4 >= area.left) {
