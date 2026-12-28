@@ -296,7 +296,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _host,
     systemClipboard: () => _embeds.external,
     pictureName: () => _embeds.selectedName,
-    accepts: _embeds.accepts,
+    accepts: (event) => !_pointers.held && !_host.input.drawing && _embeds.accepts(event),
   );
   late final CanvasViewOptions _view = CanvasViewOptions(_host, canvasIdHex: () => widget.canvasIdHex);
 
@@ -425,6 +425,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _host.ink,
         _texts,
         _embeds,
+        _selection,
         frames: _frames,
         drawing: _drawing,
         pixelRatio: () => _feed.pixelRatio,
@@ -895,6 +896,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   bool _pressTaken(PointerDownEvent event) {
+    if (_selection.pulling) return true;
     _embeds.unfocus();
     if (_embeds.accepts(event) && _texts.pressTaken(event)) {
       _embeds.pressTaken(event, event.localPosition, alone: !_pointers.held, draws: false);
@@ -1392,13 +1394,14 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 }
 
 class _CanvasInputSink implements InputSink {
-  _CanvasInputSink(this._controller, this._ink, this._texts, this._embeds,
+  _CanvasInputSink(this._controller, this._ink, this._texts, this._embeds, this._selection,
       {required this.frames, required this.drawing, required this.pixelRatio, this.onZoom, required this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
   final CanvasTexts _texts;
   final CanvasEmbeds _embeds;
+  final CanvasSelection _selection;
   final FrameOwner frames;
   final CanvasDrawing drawing;
   final double Function() pixelRatio;
@@ -1416,6 +1419,7 @@ class _CanvasInputSink implements InputSink {
     _touched();
     _embeds.cancelInk();
     _texts.cancel();
+    _selection.releasePull();
     _controller.cancelStroke();
     _ink.clear();
     drawing.strokeEnded();
@@ -1445,7 +1449,10 @@ class _CanvasInputSink implements InputSink {
     LibrarySearch.drawing = false;
     _touched();
     if (_texts.chosen) return _texts.up();
-    if (sample.kind == InputKind.cancel && (_controller.tool == CanvasTool.shape || _embeds.startedOnPage)) return cancel();
+    if (sample.kind == InputKind.cancel &&
+        (_controller.tool == CanvasTool.select || _controller.tool == CanvasTool.shape || _embeds.startedOnPage)) {
+      return cancel();
+    }
     if (!_embeds.finishInk()) _controller.pointerUp(sample.pointer, sample.timeUs);
     drawing.strokeEnded();
   }
@@ -1455,7 +1462,11 @@ class _CanvasInputSink implements InputSink {
     LibrarySearch.drawing = false;
     _touched();
     _texts.up();
-    if (!_embeds.finishInk()) _controller.finishStroke();
+    if (_selection.pulling) {
+      _selection.finishPull(nowUs());
+    } else if (!_embeds.finishInk()) {
+      _controller.finishStroke();
+    }
     drawing.strokeEnded();
   }
 
