@@ -116,7 +116,6 @@ Future<Uint8List> screenPng(
     isolated.roundEmbeds = false;
     if (overlap != null) isolated.overlap = overlap;
     if (deskColor != null) isolated.deskColor = deskColor;
-    isolated.update(frame);
     for (final page in frame.pages) {
       final id = page.paper.imageAssetId;
       if (id == null || styleAssets.containsKey(id)) continue;
