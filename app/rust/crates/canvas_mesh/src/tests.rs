@@ -929,7 +929,12 @@ fn prefix_edits_style_reorder_center_shift_undo_delete_and_eviction_rebuild_exac
         check_rebuild(&mut producer, &scene, center, "prefix offset shift");
 
         scene.edit(&camera, VIEW, &[(0, 1)], [0.0; 2], |s, _, _| StrokeEdit::Replace(s.restyled(BLUE)));
-        check_rebuild(&mut producer, &scene, center, "prefix color change");
+        let tile = &scene.tiles()[0];
+        let all: Vec<_> = (0..tile.strokes.len()).collect();
+        let job = tile_job(0, tile, center, &all);
+        let before = producer.rebuilds;
+        assert_mesh_tile_bits_eq(&producer.produce(&job), &fresh_centered(outlines_only, &job), "prefix color change");
+        assert_eq!(producer.rebuilds, before);
 
         scene.edit(&camera, VIEW, &[(0, 1)], [0.0; 2], |s, _, _| StrokeEdit::Replace(s.restyled(MARKER)));
         check_rebuild(&mut producer, &scene, center, "prefix kind change");
@@ -1133,5 +1138,48 @@ fn shared_mesh_rebuilds_when_only_the_dash_changes() {
         assert_mesh_tile_bits_eq(&actual, &fresh_centered(true, &job), "same points with a new dash");
         assert_ne!(previous, tile.fingerprint(1));
         previous = tile.fingerprint(1);
+    }
+}
+
+#[test]
+fn recoloring_rotated_and_appended_strokes_reuses_geometry_and_matches_fresh_runs() {
+    use canvas_model::scene::{AffineMap, StrokeEdit};
+
+    let camera = Camera::default();
+    for outlines_only in [false, true] {
+        let (mut scene, center) = framing_scene();
+        let mut producer = if outlines_only { MeshProducer::outlines_only() } else { MeshProducer::default() };
+        for y in [20.0, 40.0, 60.0] {
+            scene.add(curve_stroke(CanvasPos::default(), 20.0, y, RED));
+        }
+        scene.transform_affine(&camera, VIEW, &[(0, 1), (0, 2), (0, 3)], [500.0, 400.0], AffineMap {
+            linear: [0.0, -1.0, 1.0, 0.0], translate: [100.0, 0.0], width_scale: 1.0,
+        });
+        let check = |producer: &mut MeshProducer, scene: &Scene, label: &str| {
+            let tile = &scene.tiles()[0];
+            let all: Vec<_> = (0..tile.strokes.len()).collect();
+            let job = tile_job(0, tile, center, &all);
+            let got = producer.produce_all(&[job]).pop().unwrap();
+            assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines_only, &tile_job(0, tile, center, &all)), label);
+            assert_eq!(producer.rebuilds, 1, "{label}");
+            let entry = &producer.tile_meshes[&0];
+            let bytes = cached_tile_bytes(&entry.tile, entry.stamps.as_ref().unwrap().capacity());
+            assert_eq!(producer.cached_mesh_bytes().1, bytes + producer.last_added.as_ref().map_or(0, |a| a.bytes));
+            assert!(bytes <= MAX_SINGLE_TILE_MESH_BYTES);
+        };
+        check(&mut producer, &scene, "rotated");
+        scene.add(curve_stroke(CanvasPos::default(), 80.0, 75.0, MARKER));
+        check(&mut producer, &scene, "append");
+        let edits = scene.edit(&camera, VIEW, &[(0, 2), (0, 4)], [0.0; 2], |s, _, _| {
+            StrokeEdit::Replace(s.restyled(StrokeStyle { color: 0x7012_3456, ..s.style }))
+        });
+        check(&mut producer, &scene, "split pen and recolor highlight");
+        scene.apply_all(&edits, false);
+        check(&mut producer, &scene, "merge on undo");
+        scene.apply_all(&edits, true);
+        check(&mut producer, &scene, "redo");
+        scene.add(curve_stroke(CanvasPos::default(), 90.0, 90.0, BLUE));
+        check(&mut producer, &scene, "append after recolor");
+        assert_eq!(producer.append_hits, 2);
     }
 }

@@ -86,9 +86,13 @@ impl CachedTile {
         }
         let base = std::mem::replace(&mut self.base, tile.revision);
         let strokes = tile.strokes.len();
-        let now = Seen { revision: tile.revision, strokes, fingerprint: tile.fingerprint(strokes) };
+        let fingerprint = tile.fingerprint(strokes);
+        let now = Seen { revision: tile.revision, strokes, fingerprint };
         let added = match self.seen.replace(now) {
-            Some(before) => (tile.fingerprint(before.strokes) == before.fingerprint).then_some(Added { from: before.strokes, base }),
+            Some(before) => {
+                let prefix = if before.strokes == strokes { fingerprint } else { tile.fingerprint(before.strokes) };
+                (prefix == before.fingerprint).then_some(Added { from: before.strokes, base })
+            }
             None => Some(Added { from: 0, base: tile.revision }),
         };
         added.filter(|_| followed)
