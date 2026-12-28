@@ -217,11 +217,6 @@ void main() {
       core.keepPdfMarksInCanvas(id: id, stay: stay);
       await open(tester, settings: DeviceSettings(canvasFolder: folder.path, penWidth: 8,
           defaultPdfTool: PdfTool.canvas, penPopupShown: true, seenHints: const {'pinchExit'}));
-      if (!column) {
-        await revealControl(tester, find.text('Use'));
-        await tester.tap(find.text('Use'));
-        await wait(tester, 4);
-      }
       await stroke(tester, const Offset(506, 290), const Offset(506, 310));
       await stroke(tester, const Offset(580, 380), const Offset(580, 420));
       await stroke(tester, const Offset(440, 400), const Offset(560, 400));

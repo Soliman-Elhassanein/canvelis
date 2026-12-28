@@ -450,10 +450,10 @@ void main() {
         core.fitAll();
       }
       await _openScreen(tester, minimapVisible: trigger.startsWith('minimap'));
-      await revealControl(tester, find.text('Use'));
-      await tester.tap(find.text('Use'));
+      await openPill(tester, id);
+      await tester.tapAt(tester.getCenter(find.byType(PdfPagesView)), kind: PointerDeviceKind.mouse);
       await wait(tester, 5);
-      expect(find.text('Done'), findsOneWidget);
+      expect(find.byType(PdfPagesView), findsOneWidget);
       expect(_ring, findsOneWidget);
       await revealControl(tester, find.byTooltip('Contents and marks'));
       await tester.tap(find.byTooltip('Contents and marks'));
@@ -462,6 +462,7 @@ void main() {
       await tester.tap(find.byTooltip('Search'));
       await wait(tester, 3);
       await revealControl(tester, _toolBtn);
+      expect(_toolBtn.hitTestable(), findsOneWidget);
       await tester.tap(_toolBtn);
       await wait(tester, 3);
       expect(_rowMenu, findsOneWidget);
@@ -523,7 +524,7 @@ void main() {
       }
 
       expect(gripOf(id), findsNothing, reason: '$trigger closed the pill');
-      expect(find.text('Done'), findsNothing, reason: '$trigger closed Done');
+      expect(_pinnedWidget(tester).inUse.pdfs.focused, isNull);
       expect(_ring, findsNothing, reason: '$trigger removed focus ring');
       expect(_rowMenu, findsNothing, reason: '$trigger closed tool menu');
       expect(find.byType(PdfPanel), findsNothing, reason: '$trigger closed panel');
@@ -761,8 +762,8 @@ void main() {
   testWidgets('pure pan and inner PDF or website Ctrl+wheel do not let embeds go', (tester) async {
     final pdfId = await _addPdf(fullLength: false);
     await _openScreen(tester);
-    await revealControl(tester, find.text('Use'));
-    await tester.tap(find.text('Use'));
+    await openPill(tester, pdfId);
+    await tester.tapAt(tester.getCenter(find.byType(PdfPagesView)), kind: PointerDeviceKind.mouse);
     await wait(tester, 5);
     expect(_ring, findsOneWidget);
     final reading = _reading(tester, pdfId);
@@ -776,7 +777,7 @@ void main() {
     await wait(tester, 4);
     expect(reading.scroll!.zoom, greaterThan(pdfZoomBefore));
     expect(core.zoomGauge().currentLog10, closeTo(beforeZoom, 1e-9));
-    expect(find.text('Done'), findsOneWidget);
+    expect(find.byType(PdfPagesView), findsOneWidget);
     expect(_ring, findsOneWidget);
 
     await revealControl(tester, find.byTooltip('Contents and marks'));
@@ -789,7 +790,7 @@ void main() {
     await pan.moveBy(const Offset(60, 30));
     await pan.up();
     await wait(tester, 4);
-    expect(find.text('Done'), findsOneWidget);
+    expect(find.byType(PdfPagesView), findsOneWidget);
     expect(find.byType(PdfPanel), findsOneWidget);
     expect(_searchField, findsOneWidget);
     await close(tester);

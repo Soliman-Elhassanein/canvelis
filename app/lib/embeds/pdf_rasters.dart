@@ -24,7 +24,7 @@ Future<ui.Image> pdfAreaImage(Uint8List pixels, PdfRasterArea area) {
 
 class PdfRasters extends ChangeNotifier implements PictureFile {
   PdfRasters(this._render, this._sizes, this._order, {required this.memory}) {
-    memory.join(this, onResume: _startWaiting);
+    memory.join(this, onResume: _startWaiting, onWarning: () => _warnings++);
   }
 
   final RenderPdfArea _render;
@@ -39,6 +39,7 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
   late final _work = VelloScheduler<PdfRasterKey>(_order, _draw, maxActive: 1);
   int _bytes = 0;
   int _making = 0;
+  int _warnings = 0;
 
   @override
   int get bytes => _bytes + _making;
@@ -147,9 +148,10 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
         final trim = _wants.values.any((want) => want.trim);
         if (!memory.room(extra, shown ? Kept.shown : Kept.near) && !shown) return;
         _making = extra;
+        final warnings = _warnings;
         final image = await pdfAreaImage(await _render(area, wanted: () => !_disposed && !memory.hidden && _wanted(key)), area);
         _making = 0;
-        if (_disposed || memory.hidden || trim && !_wanted(key)) {
+        if (_disposed || memory.hidden || (trim || warnings != _warnings) && !_wanted(key)) {
           image.dispose();
           return;
         }

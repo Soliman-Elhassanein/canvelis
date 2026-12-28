@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/brand.dart';
-import 'embed_bar.dart';
 import 'embed_title.dart';
 import 'embed_pill.dart';
 import 'pdf_pages_view.dart';
@@ -26,12 +25,11 @@ class PdfWindow extends StatelessWidget {
 }
 
 class PdfBar extends StatelessWidget {
-  const PdfBar({super.key, required this.reading, required this.tool, required this.title, this.pinned, this.collapse});
+  const PdfBar({super.key, required this.reading, required this.tool, this.grow, this.collapse});
 
   final PdfReading reading;
   final PdfToolChoice tool;
-  final String title;
-  final PinnedUse? pinned;
+  final VoidCallback? grow;
   final VoidCallback? collapse;
 
   @override
@@ -51,7 +49,11 @@ class PdfBar extends StatelessWidget {
         if (extra != true) PdfHeaderButton(Icons.search, 'Search', ready ? reading.find : null),
         if (extra != true) PdfToolButton(choice: tool, reading: reading),
         if (extra != true && collapse != null) PdfHeaderButton(Icons.unfold_less, 'Back to window', collapse),
-        if (pinned case final use?) ...use.buttons(context, title),
+        if (extra == true && grow != null)
+          Tooltip(message: 'Show full length', child: MenuItemButton(
+            leadingIcon: const Icon(Icons.unfold_more, size: 17),
+            onPressed: grow, child: const Text('Show full length'),
+          )),
       ]);
     },
   );
@@ -155,51 +157,6 @@ class PdfPagesArea extends StatelessWidget {
         ),
     ]);
   }
-}
-
-class PdfRestingBar extends StatelessWidget {
-  const PdfRestingBar({super.key, required this.title, required this.page, required this.pinned, required this.reading,
-      required this.drawn, required this.tool});
-
-  final EmbedTitle title;
-  final int page;
-  final PinnedUse pinned;
-  final PdfReading? Function() reading;
-  final PdfToolChoice tool;
-  final Future<void> Function() drawn;
-
-  VoidCallback _inUse(void Function(PdfReading reading) act) => () async {
-    pinned.start();
-    await drawn();
-    final opened = reading();
-    await opened?.pdf.ready;
-    if (opened != null && opened == reading()) act(opened);
-  };
-
-  @override
-  Widget build(BuildContext context) => Flex(
-    direction: PillTools.of(context)?.extra == true ? Axis.vertical : Axis.horizontal,
-    mainAxisSize: MainAxisSize.min, children: [
-    if (PillTools.of(context)?.extra != true) PdfHeaderButton(Icons.toc, 'Contents and marks', _inUse((reading) => reading.panelOpen = true)),
-    if (PillTools.of(context)?.extra != false) PdfPageButton(page: page, go: (wanted) => _inUse((reading) => _goToPage(reading, wanted))()),
-    if (PillTools.of(context)?.extra != true) PdfHeaderButton(Icons.search, 'Search', _inUse((reading) => reading.find())),
-    if (PillTools.of(context)?.extra != true) PdfToolButton(choice: tool, reading: reading()),
-    ...pinned.buttons(context, title.name),
-  ]);
-}
-
-extension on PinnedUse {
-  List<Widget> buttons(BuildContext context, String name) => [
-    if (PillTools.of(context)?.extra == true && grow != null)
-      Tooltip(message: 'Show full length', child: MenuItemButton(
-        leadingIcon: const Icon(Icons.unfold_more, size: 17),
-        onPressed: grow, child: const Text('Show full length'),
-      )),
-    if (PillTools.of(context)?.extra != true) FilledButton(
-      onPressed: on ? leave : start,
-      child: Text(on ? 'Done' : 'Use', semanticsLabel: on ? 'Done using $name' : 'Use $name'),
-    ),
-  ];
 }
 
 const _narrow = 480.0;

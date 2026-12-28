@@ -34,11 +34,6 @@ Future<int> _pinned(WidgetTester tester, {String link = 'outline.pdf', List<(int
   return id;
 }
 
-Future<void> _use(WidgetTester tester) async {
-  await revealControl(tester, find.text('Use'));
-  await tester.tap(find.text('Use'));
-  await wait(tester);
-}
 
 Future<void> _pageInMenu(WidgetTester tester, int id, String page) async {
   await openSettings(tester, id);
@@ -76,7 +71,8 @@ void main() {
       if (pinned) expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
       expect(core.setPdfView(id: id, page: 3, down: .5, across: .2, zoom: 2), isTrue);
       await open(tester);
-      if (pinned) await _use(tester);
+      expect(find.byType(PdfPagesView), findsOneWidget);
+      expect(pdfs(tester).readingOf(id)!.focus.hasFocus, isFalse);
       final pages = find.byType(PdfPagesView);
       final scroll = tester.widget<PdfPagesView>(pages).reading.scroll!;
       final before = (tester.getRect(pages), scroll.place, scroll.spot(1));
@@ -167,8 +163,8 @@ void main() {
   });
 
   testWidgets('zooming with the PDF tool menu open keeps it attached or closes it', (tester) async {
-    await _pinned(tester);
-    await _use(tester);
+    final id = await _pinned(tester);
+    await openPill(tester, id);
     final button = find.byKey(const ValueKey('pdf-tool'));
     final menu = find.byKey(const ValueKey('pdf-row-menu'));
     await tester.tap(button);
@@ -196,7 +192,6 @@ void main() {
       await tester.tap(find.descendant(of: find.byKey(const ValueKey('pdf-row-menu')), matching: find.byTooltip(name)));
       await wait(tester, 3);
     }
-    await _use(tester);
     await choose('Select text');
     for (var i = 0; i < 2; i++) {
       await revealControl(tester, find.byTooltip('Show full length'));
@@ -208,7 +203,6 @@ void main() {
       await revealControl(tester, find.byTooltip('Back to window'));
       await tester.tap(find.byTooltip('Back to window'));
       await wait(tester);
-      if (find.text('Use').evaluate().isNotEmpty) await _use(tester);
       expect(find.byTooltip('Tool for this PDF: Select text'), findsOneWidget);
     }
     await close(tester);
@@ -236,7 +230,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('modified wheel zooms a resting PDF then the expanded canvas', (tester) async {
+  testWidgets('modified wheel zooms a pinned PDF then the expanded canvas', (tester) async {
     final id = await _pinned(tester);
     final before = _card(id).pictureRect;
     final start = tester.binding.clock.now();
@@ -251,7 +245,6 @@ void main() {
     expect(_card(id).pictureRect, before);
     expect(pdfs(tester).inUse(id), isFalse);
     await pumpWork(tester, () => core.pdfEmbed(id: id)!.zoom > 1);
-    await _use(tester);
     final reading = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading;
     final zoom = reading.scroll!.zoom;
     await modified(LogicalKeyboardKey.metaLeft);
@@ -263,6 +256,37 @@ void main() {
     final column = _card(id).pictureRect;
     await modified(LogicalKeyboardKey.controlLeft);
     expect(_card(id).pictureRect.width, greaterThan(column.width));
+    await close(tester);
+  });
+
+  testWidgets('opening pinned Contents from the pill keeps the panel across a pan without focusing the PDF', (tester) async {
+    final id = await _pinned(tester);
+    final windows = pdfs(tester);
+    final reading = windows.readingOf(id)!;
+    final rasters = reading.pdf.rasters!;
+    await openPill(tester, id);
+    await tester.tap(pillButton(id, 'Contents and marks'));
+    await wait(tester, 3);
+    expect(find.byType(PdfPanel), findsOneWidget);
+    expect(windows.focused, isNull);
+    expect(reading.focus.hasFocus, isFalse);
+    expect(rasters.shownBytes, greaterThan(0));
+
+    core.pan(dx: 3000, dy: 0);
+    coreChanged(tester);
+    await pumpWork(tester, () => rasters.shownBytes == 0);
+    expect(windows.readingOf(id), same(reading));
+    expect(reading.panelOpen, isTrue);
+    tester.binding.handleMemoryPressure();
+    await wait(tester);
+    expect(rasters.bytes, 0);
+
+    core.pan(dx: -3000, dy: 0);
+    coreChanged(tester);
+    await pumpWork(tester, () => reading.drawn && rasters.shownBytes > 0);
+    expect(find.byType(PdfPanel), findsOneWidget);
+    expect(windows.focused, isNull);
+    expect(reading.focus.hasFocus, isFalse);
     await close(tester);
   });
 
@@ -466,13 +490,12 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('the switch works in Use and warns before undoing growth over another note', (tester) async {
+  testWidgets('the switch works on a pinned PDF and warns before undoing growth over another note', (tester) async {
     final id = add(link: 'reading.pdf', pages: [(0, 12)]);
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
     expect(core.startText(x: 410, y: 1200), isTrue);
     expect(core.addText(text: 'Margin', color: 0xff000000, size: 20, wrap: 0, width: 100, height: 40), isNotNull);
     await open(tester);
-    await _use(tester);
     await revealControl(tester, find.byTooltip('Show full length'));
     await tester.tap(find.byTooltip('Show full length'));
     await wait(tester, 6);
@@ -511,6 +534,7 @@ void main() {
     await tester.tap(find.byTooltip('Back to window'));
     await wait(tester, 5);
     expect(core.pdfEmbed(id: id)!.page, 5);
+    expect(pdfs(tester).readingOf(id)!.place.page, 5);
     expect(_card(id).pictureRect.size, before.size);
     await close(tester);
   });
@@ -520,11 +544,18 @@ void main() {
     core.frame(width: desktop.width, height: desktop.height, frameIntervalUs: BigInt.zero);
     final id = add();
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
-    add();
+    final floating = core.addPdf(name: 'Second', original: false, link: 'outline.pdf', pages: [(2, 5)], rect: [880, 150, 300, 420])!;
     await open(tester);
-    await openPill(tester, id);
-    expect(pdfs(tester).inUse(id), isFalse);
-    expect(find.byTooltip('Show full length'), findsNothing);
+    expect(find.byType(PdfPagesView), findsNWidgets(2));
+    expect(pdfs(tester).focused, isNull);
+    for (final target in [id, floating]) {
+      await openSettings(tester, target);
+      expect(gripOf(target), findsOneWidget);
+      expect(find.text('Use'), findsNothing);
+      expect(find.byTooltip('Show full length'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settlePill(tester);
+    }
     await close(tester);
   });
 
@@ -585,10 +616,14 @@ void main() {
 
   for (final inside in [false, true]) {
     testWidgets('pointer decides Ctrl F with PDF in use inside $inside', (tester) async {
-      await _pinned(tester);
-      await _use(tester);
+      final id = await _pinned(tester);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: const Offset(10, 10));
+      final center = tester.getCenter(find.byType(PdfPagesView));
+      await mouse.addPointer(location: center);
+      await mouse.down(center);
+      await mouse.up();
+      await tester.pump();
+      expect(pdfs(tester).focused, id);
       await mouse.moveTo(Offset(inside ? 500 : 1050, 400));
       await findText(tester);
       expect(find.byKey(const ValueKey('pdf-search-field')), inside ? findsOneWidget : findsNothing);
@@ -600,7 +635,7 @@ void main() {
 
   testWidgets('outside touch targets canvas after using PDF', (tester) async {
     await _pinned(tester);
-    await _use(tester);
+    await click(tester, tester.getCenter(find.byType(PdfPagesView)));
     await tester.tapAt(const Offset(1050, 400));
     await findText(tester);
     expect(find.text('Search this canvas'), findsOneWidget);
@@ -647,7 +682,7 @@ void main() {
 
   testWidgets('pinned search closes on zoom and fits its window when reopened at each zoom', (tester) async {
     final id = await _pinned(tester);
-    await _use(tester);
+    await click(tester, tester.getCenter(find.byType(PdfPagesView)));
     await findText(tester);
     final field = find.byKey(const ValueKey('pdf-search-field'));
     await tester.enterText(field, 'test');
@@ -656,7 +691,7 @@ void main() {
       coreChanged(tester);
       await wait(tester, 3);
       expect(field, findsNothing);
-      await _use(tester);
+      await click(tester, tester.getCenter(find.byType(PdfPagesView)));
       await findText(tester);
       final title = _card(id).pictureRect;
       final search = tester.getRect(find.ancestor(of: field, matching: find.byType(Material)).first);
@@ -672,7 +707,7 @@ void main() {
 
   testWidgets('a pan outside and a tool choice keep search open, a pen stroke or pinch zoom dismisses it', (tester) async {
     await _pinned(tester);
-    await _use(tester);
+    await click(tester, tester.getCenter(find.byType(PdfPagesView)));
     await findText(tester);
     final field = find.byKey(const ValueKey('pdf-search-field'));
     final first = await tester.startGesture(const Offset(940, 320));
@@ -729,7 +764,7 @@ void main() {
 
   testWidgets('outside tap closes PDF search', (tester) async {
     await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
-    await _use(tester);
+    await click(tester, tester.getCenter(find.byType(PdfPagesView)));
     await findText(tester);
     final field = find.byKey(const ValueKey('pdf-search-field'));
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
@@ -741,7 +776,7 @@ void main() {
 
   testWidgets('search closes when its PDF leaves the viewport', (tester) async {
     final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
-    await _use(tester);
+    await click(tester, tester.getCenter(find.byType(PdfPagesView)));
     await findText(tester);
     final field = find.byKey(const ValueKey('pdf-search-field'));
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
@@ -767,7 +802,7 @@ void main() {
     final place = _card(id).pictureRect;
     final inner = Rect.fromLTRB(place.left + 20, place.top + 20, place.right - 60, place.bottom - 60);
     final first = await _pixels(tester, inner);
-    await _use(tester);
+    await click(tester, place.center);
     expect(_difference(first, await _pixels(tester, inner)), lessThan(2), reason: 'the picture showed the same page');
     expect(pdfs(tester).inUse(id), isTrue);
     expect(tester.getRect(find.byType(PdfPagesView)), rectMoreOrLessEquals(place, epsilon: 1));
@@ -777,16 +812,11 @@ void main() {
     expect(core.zoomReadout(), view);
     expect(_card(id).pictureRect, place, reason: 'the canvas stays still');
     final used = await _pixels(tester, inner);
-    await revealControl(tester, find.text('Done'));
-    await tester.tap(find.text('Done'));
-    await tester.pump();
-    while (find.text('Done').evaluate().isNotEmpty) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
-      await tester.pump();
-    }
+    await click(tester, const Offset(1050, 500));
+    expect(pdfs(tester).focused, isNull);
     expect(_difference(await _pixels(tester, inner), used), lessThan(5), reason: 'the new picture is there at once');
     await wait(tester);
-    expect(find.byType(PdfPagesView), findsNothing);
+    expect(find.byType(PdfPagesView), findsOneWidget);
     await _pageInMenu(tester, id, '4');
     final saved = core.pdfEmbed(id: id)!;
     expect((saved.page, saved.down > 0), (2, true), reason: 'the place is saved from the top edge');
@@ -811,17 +841,16 @@ void main() {
     await open(tester);
     await wait(tester);
     await _pageInMenu(tester, id, '4');
-    await _use(tester);
+    await click(tester, _card(id).pictureRect.center);
     await _pageInMenu(tester, id, '4');
     await close(tester);
   });
 
   testWidgets('text in a pinned PDF is selected and highlighted at any zoom, with the buttons beside it', (tester) async {
     final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], pdfTool: PdfTool.canvas);
-    await _use(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
     await wait(tester, 3);
-    expect(pdfs(tester).inUse(id), isTrue, reason: 'choosing a tool keeps the PDF in use');
+    expect(find.byType(PdfPagesView), findsOneWidget);
     final popup = find.byKey(const ValueKey('pdf-popup'));
     Future<double> lineAt(double zoom) async {
       final page = _card(id).pictureRect;
@@ -834,7 +863,6 @@ void main() {
     core.zoomAt(x: 570, y: 199, factor: 1.4);
     await wait(tester);
     expect(pdfs(tester).inUse(id), isFalse);
-    await _use(tester);
     expect(await lineAt(1.4), closeTo(line * 1.4, .5), reason: 'the buttons sit on the chosen line');
     final page = _card(id).pictureRect;
     await tester.tap(find.byTooltip('Highlight'));
@@ -847,10 +875,10 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Escape lets go of the text first and then gives the keyboard back; only Done ends the use', (tester) async {
+  testWidgets('Escape lets go of the text first and then gives the keyboard back while pages stay interactive', (tester) async {
     final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
     final page = _card(id).pictureRect;
-    await _use(tester);
+    await openPill(tester, id);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
     await selectSome(tester, page);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -861,10 +889,9 @@ void main() {
     await wait(tester, 3);
     expect(_ring, findsNothing);
     expect(pdfs(tester).inUse(id), isTrue);
-    await revealControl(tester, find.text('Done'));
-    await tester.tap(find.text('Done'));
-    await wait(tester);
-    expect(pdfs(tester).inUse(id), isFalse);
+    expect(pdfs(tester).focused, isNull);
+    await selectSome(tester, page);
+    expect(find.byKey(const ValueKey('pdf-popup')), findsOneWidget);
     await close(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
@@ -883,7 +910,7 @@ void main() {
         await pen.up();
         await wait(tester, 3);
       }
-      await _use(tester);
+      await click(tester, tester.getCenter(find.byType(PdfPagesView)));
       await revealControl(tester, find.byTooltip('Contents and marks'));
       await tester.tap(find.byTooltip('Contents and marks'));
       await wheel(tester, page.center * scale, 690);
@@ -897,10 +924,17 @@ void main() {
       await stroke(outside, page.centerRight + const Offset(60, 0) - outside);
       expect(strokes(), 2, reason: 'a stroke that crosses the PDF stays on the canvas');
       expect(await marksIn(tester, 3), isEmpty);
+      final reading = pdfs(tester).readingOf(id)!;
+      final rasters = reading.pdf.rasters!;
+      expect(rasters.shownBytes, greaterThan(0));
       core.pan(dx: 3000, dy: 0);
-      await wait(tester, 3);
+      coreChanged(tester);
+      await pumpWork(tester, () => rasters.shownBytes == 0);
+      expect(pdfs(tester).readingOf(id), same(reading));
       core.pan(dx: -3000, dy: 0);
-      await wait(tester, 3);
+      coreChanged(tester);
+      await pumpWork(tester, () => rasters.shownBytes > 0 && reading.drawn);
+      expect(pdfs(tester).focused, isNull);
       await undo(tester);
       await undo(tester, redo: true);
       expect(pdfs(tester).inUse(id), isTrue);
@@ -937,7 +971,8 @@ void main() {
     final rect = [on.dx - 40, on.dy - 60, 200.0, 200.0];
     final high = core.addWeb(name: 'high.example', address: 'https://high.example/', rect: rect)!;
     expect(core.pinWeb(id: high, shown: rect, png: await webPicturePng(tester)), isTrue);
-    await _use(tester);
+    coreChanged(tester);
+    await wait(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
     await wait(tester, 3);
     Future<Color> at(Offset point) async {
@@ -964,7 +999,7 @@ void main() {
       }
       expect(await at(on + const Offset(20, 40)), webPicture);
     }
-    expect(pdfs(tester).inUse(id), isTrue);
+    expect(find.byType(PdfPagesView), findsOneWidget);
     await close(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
@@ -974,14 +1009,9 @@ void main() {
     final second = add(link: 'outline.pdf', pages: [(0, 5)]);
     expect(core.pinEmbed(id: second, shown: [620, 130, 420, 430]), isTrue);
     await open(tester);
-    await openPill(tester, first);
-    await tester.tap(find.text('Use'));
-    await wait(tester);
-    await openPill(tester, second);
-    await tester.tap(find.text('Use'));
-    await wait(tester);
-    expect([first, second].every(pdfs(tester).inUse), isTrue);
-    expect(find.text('Done'), findsOneWidget);
+    expect(find.byType(PdfPagesView), findsNWidgets(2));
+    expect(pdfs(tester).focused, isNull);
+    expect(find.text('Done'), findsNothing);
     await tester.tap(find.byTooltip('Select'));
     await wait(tester, 3);
     await selectSome(tester, _card(first).pictureRect);
@@ -997,8 +1027,8 @@ void main() {
     expect(tester.widget<TextField>(note).controller!.text, 'half a thought');
     await openPill(tester, first);
     expect([first, second].every(pdfs(tester).inUse), isTrue);
-    expect(find.text('Done'), findsNWidgets(2), reason: 'the active bar and the note');
-    await tester.tap(find.descendant(of: pillOf(first), matching: find.text('Done')));
+    expect(find.text('Done'), findsOneWidget, reason: 'only the note');
+    await tester.tap(find.text('Done'));
     await wait(tester, 100);
     expect((await marksIn(tester, 2)).whereType<PdfNoteMark>().single.text, 'half a thought');
     expect(note, findsNothing);
@@ -1008,7 +1038,6 @@ void main() {
 
   testWidgets('leaving the canvas writes the marks and the open note of a PDF in use', (tester) async {
     final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], onBack: () {}, pdfTool: PdfTool.canvas);
-    await _use(tester);
     await tester.tap(find.byTooltip('Select'));
     await wait(tester, 3);
     await selectSome(tester, _card(id).pictureRect);
@@ -1023,32 +1052,34 @@ void main() {
     expect((await marksIn(tester, 2)).whereType<PdfNoteMark>().single.text, 'kept');
   });
 
-  testWidgets('Done with text still selected takes its buttons away too', (tester) async {
+  testWidgets('Zooming with text still selected takes its buttons away too', (tester) async {
     final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
-    await _use(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
     await selectSome(tester, _card(id).pictureRect);
     expect(find.byKey(const ValueKey('pdf-popup')), findsOneWidget);
-    await revealControl(tester, find.text('Done'));
-    await tester.tap(find.text('Done'));
+    core.zoomAt(x: 570, y: 400, factor: 1.2);
+    coreChanged(tester);
     await wait(tester);
     expect(find.byKey(const ValueKey('pdf-popup')), findsNothing);
     expect(pdfs(tester).inUse(id), isFalse);
     await close(tester);
   });
 
-  testWidgets('at rest the pen draws ink on the canvas over a pinned PDF', (tester) async {
-    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)]);
+  testWidgets('the first pen stroke draws ink in a pinned PDF', (tester) async {
+    final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], pdfTool: PdfTool.canvas);
     final original = file().readAsBytesSync();
+    expect(core.keepPdfMarksInCanvas(id: id, stay: true), isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
     await wait(tester, 3);
     await tester.dragFrom(_card(id).pictureRect.center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
     await wait(tester, 60);
-    expect(pdfs(tester).inUse(id), isFalse);
-    expect(file().readAsBytesSync(), original);
+    expect(pdfs(tester).focused, id);
+    expect(core.debugSessionStats().strokeCount, BigInt.zero);
     expect(core.canUndo(), isTrue);
-    expect(core.pdfMarks(id: id), isEmpty);
+    expect(core.pdfMarks(id: id).single.kind, core.PdfMarkKind.pen);
+    expect(file().readAsBytesSync(), original);
     await close(tester);
+    expect(file().readAsBytesSync(), original);
   });
 
   testWidgets('the lower corners of a selected pinned PDF resize it, each in one step', (tester) async {
@@ -1062,7 +1093,8 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('^Resize|^Reshape')), findsNWidgets(2), reason: 'one set of corners');
     await tester.drag(find.byKey(ValueKey('pinned-scale-$id')), const Offset(-108, 0), kind: PointerDeviceKind.mouse);
     await wait(tester, 5);
-    expect(find.text('Use'), findsOneWidget, reason: 'scaling needs no live pages');
+    expect(find.byType(PdfPagesView), findsOneWidget);
+    expect(pdfs(tester).focused, isNull);
     final scaled = _card(id);
     expect(scaled.pageWidth, 540);
     expect(scaled.pictureRect.right, closeTo(before.pictureRect.right, .01));
@@ -1073,7 +1105,7 @@ void main() {
     await wait(tester, 3);
     await tester.drag(find.byKey(ValueKey('pinned-resize-$id')), const Offset(120, -60), kind: PointerDeviceKind.mouse);
     await wait(tester);
-    expect(pdfs(tester).inUse(id), isTrue);
+    expect(pdfs(tester).focused, isNull);
     final wider = _card(id);
     expect(wider.pictureRect.topLeft, offsetMoreOrLessEquals(scaled.pictureRect.topLeft, epsilon: .01));
     expect(wider.pictureRect.width, closeTo(scaled.pictureRect.width + 120, .01));
@@ -1089,7 +1121,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   for (final scale in [1.0, 0.75]) {
-    testWidgets('a PDF at rest scrolls under the wheel and the touchpad without being used, at a UI scale of $scale', (tester) async {
+    testWidgets('a PDF scrolls under the wheel and the touchpad without taking focus, at a UI scale of $scale', (tester) async {
       final id = await _pinned(tester, link: 'reading.pdf', pages: [(2, 7)], uiScale: scale);
       final card = _card(id, uiScale: scale).pictureRect;
       final place = Rect.fromLTRB(card.left * scale, card.top * scale, card.right * scale, card.bottom * scale);
@@ -1101,8 +1133,8 @@ void main() {
       final mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(place.center);
       await tester.sendEventToBinding(mouse.scroll(const Offset(0, 690)));
       await tester.pump();
-      expect(await _pixels(tester, inner), first, reason: 'the picture stays until the pages are drawn');
-      await pumpWork(tester, () => pdfs(tester).shown(id) && pdfs(tester).readingOf(id)?.page == 3);
+      final immediate = await _pixels(tester, inner);
+      await pumpWork(tester, () => pdfs(tester).readingOf(id)!.drawn && pdfs(tester).readingOf(id)!.page == 3);
       await tester.pump();
       expect((core.zoomReadout(), core.canUndo()), state);
       expect(_card(id, uiScale: scale).pictureRect, card, reason: 'the canvas stays still');
@@ -1111,12 +1143,9 @@ void main() {
       expect(FocusManager.instance.primaryFocus, focus);
       final scrolled = await _pixels(tester, inner);
       expect(_difference(scrolled, first), greaterThan(5));
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
-      await tester.dragFrom(place.center, const Offset(80, 40), kind: PointerDeviceKind.mouse);
-      await tester.pump();
-      expect(core.debugSessionStats().strokeCount.toInt(), 1, reason: 'the pen still draws on the canvas');
-      core.undo();
-      await pumpWork(tester, () => find.byType(PdfPagesView).evaluate().isEmpty);
+      expect([_difference(immediate, first), _difference(immediate, scrolled)], contains(0),
+          reason: 'The first wheel frame shows either the previous page or the newly drawn page in full');
+      await pumpWork(tester, () => core.pdfEmbed(id: id)!.down > 0);
       final saved = core.pdfEmbed(id: id)!;
       expect((saved.page, saved.down > 0), (2, true));
       await tester.tap(pillOf(id), kind: PointerDeviceKind.mouse);
@@ -1132,15 +1161,37 @@ void main() {
       await tester.sendEventToBinding(pad.panZoomUpdate(place.center, pan: Offset(0, 1500 * scale)));
       await tester.sendEventToBinding(pad.panZoomEnd());
       await pumpWork(tester, () => core.pdfEmbed(id: id)!.down == 0);
-      await revealControl(tester, find.text('Use'));
-      await tester.tap(find.text('Use'));
-      await wait(tester);
-      expect(pdfs(tester).inUse(id), isTrue);
       await wait(tester, 150);
-      expect(pdfs(tester).inUse(id), isTrue, reason: 'the end of the scroll takes nothing out of use');
+      expect(find.byType(PdfPagesView), findsOneWidget);
+      expect(pdfs(tester).focused, isNull);
       await close(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   }
+
+  testWidgets('secondary click leaves focus alone and a clicked PDF releases its pages offscreen', (tester) async {
+    final id = await _pinned(tester);
+    final place = _card(id).pictureRect;
+    final windows = pdfs(tester);
+    await tester.tapAt(place.center, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    await tester.pump();
+    expect(windows.focused, isNull);
+    expect(windows.readingOf(id)!.focus.hasFocus, isFalse);
+    await click(tester, place.center);
+    expect(windows.focused, id);
+    core.pan(dx: 3000, dy: 0);
+    coreChanged(tester);
+    await wait(tester, 5);
+    expect(windows.focused, isNull);
+    expect(windows.readingOf(id), isNull);
+    expect(find.byType(PdfPagesView, skipOffstage: false), findsNothing);
+    core.pan(dx: -3000, dy: 0);
+    coreChanged(tester);
+    await wait(tester);
+    expect(windows.readingOf(id)!.focus.hasFocus, isFalse);
+    await click(tester, place.center);
+    expect(windows.focused, id);
+    await close(tester);
+  });
 
   testWidgets('a pinned PDF that cannot be shown leaves the wheel to the canvas', (tester) async {
     final id = await _pinned(tester, link: 'gone.pdf');
@@ -1152,7 +1203,6 @@ void main() {
 
   testWidgets('two fingers on a touchpad scroll a PDF in use', (tester) async {
     final id = await _pinned(tester);
-    await _use(tester);
     final place = _card(id).pictureRect;
     final pad = TestPointer(7, PointerDeviceKind.trackpad);
     await tester.sendEventToBinding(pad.panZoomStart(place.center));
@@ -1160,17 +1210,24 @@ void main() {
     await tester.sendEventToBinding(pad.panZoomEnd());
     await wait(tester);
     await _pageInMenu(tester, id, '4');
+    final zoom = pdfs(tester).readingOf(id)!.scroll!.zoom;
+    await tester.sendEventToBinding(pad.panZoomStart(place.center));
+    await tester.sendEventToBinding(pad.panZoomUpdate(place.center, scale: 1.3));
+    await tester.sendEventToBinding(pad.panZoomEnd());
+    await wait(tester);
+    expect(pdfs(tester).readingOf(id)!.scroll!.zoom, greaterThan(zoom));
+    expect(pdfs(tester).focused, isNull);
     expect(_card(id).pictureRect, place);
     await close(tester);
   });
 
-  testWidgets('Contents and Search on the resting bar first put the PDF in use', (tester) async {
+  testWidgets('Search opens directly from the pinned bar', (tester) async {
     await _pinned(tester);
     await revealControl(tester, find.byTooltip('Search'));
     await tester.tap(find.byTooltip('Search'));
     await wait(tester);
     expect(find.byKey(const ValueKey('pdf-search-field')), findsOneWidget);
-    expect(find.text('Done'), findsOneWidget);
+    expect(find.text('Done'), findsNothing);
     await close(tester);
   });
 }

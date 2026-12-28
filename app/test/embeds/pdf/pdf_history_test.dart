@@ -10,6 +10,7 @@ import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pdf_windows.dart';
+import 'package:canvelis/embeds/pinned_embeds.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:canvelis/settings.dart' show PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -20,7 +21,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/frames.dart';
 import '../../support/pdf_windows.dart';
-import '../../support/pills.dart';
 
 const _left = [40.0, 150.0, 400.0, 400.0];
 const _right = [620.0, 150.0, 400.0, 400.0];
@@ -381,6 +381,7 @@ void main() {
     pictures.drawn.clear();
     await pictures.undo();
     await pictures.settle();
+    expect(tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs.readingOf(id), isNull);
     expect(pictures.drawn, isEmpty);
     core.pan(dx: -5000, dy: 0);
     pictures.gate = Completer();
@@ -434,9 +435,6 @@ void main() {
     await open(tester, pdfTool: PdfTool.canvas);
     final pictures = _Pictures(tester, [id]);
     final plain = await pictures.pixels(id);
-    await revealControl(tester, find.text('Use'));
-    await tester.tap(find.text('Use'));
-    await wait(tester);
     await tester.dragFrom(tester.getRect(find.byType(PdfPagesView)).center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
     await wait(tester);
     expect(core.pdfMarks(id: id), hasLength(1));
@@ -446,10 +444,9 @@ void main() {
     _ink();
     await pictures.undo();
     expect(core.pdfMarks(id: id), hasLength(1));
-    await revealControl(tester, find.text('Done'));
-    await tester.tap(find.text('Done'));
+    tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs.leaveAll();
     await pictures.settle();
-    expect(find.text('Use'), findsOneWidget);
+    expect(find.byType(PdfPagesView), findsOneWidget);
     expect(await pictures.pixels(id), isNot(plain));
     expect(pictures.empty, isEmpty);
     await close(tester);
@@ -457,12 +454,12 @@ void main() {
 
   testWidgets('deleting and restoring a foreign note refreshes a pinned picture', (tester) async {
     File('test/fixtures/pdf/thread.pdf').copySync('${folder.path}/PDFs/thread.pdf');
-    add(link: 'thread.pdf', pages: [(0, 1)]);
+    final used = add(link: 'thread.pdf', pages: [(0, 1)]);
     final same = _pin(const [860, 100, 300, 300], link: 'thread.pdf', pages: [(0, 1)]);
     await open(tester);
     final pictures = _Pictures(tester, [same]);
     final before = await pictures.pixels(same);
-    final reading = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading;
+    final reading = tester.widget<PdfPagesView>(find.descendant(of: window(used), matching: find.byType(PdfPagesView))).reading;
     final sheet = reading.spotOf(0)!;
     final note = Offset(sheet.left + sheet.width * 140 / 300, sheet.top + sheet.height * 140 / 300);
     reading.marking.erase(note, note);
@@ -482,7 +479,7 @@ void main() {
     await open(tester, pdfTool: PdfTool.canvas);
     final pictures = _Pictures(tester, [same, other]);
     final plain = await pictures.pixels(same);
-    final page = tester.getRect(find.byType(PdfPagesView));
+    final page = tester.getRect(find.descendant(of: window(used), matching: find.byType(PdfPagesView)));
     Future<void> pen() => tester.dragFrom(page.center, const Offset(80, 40), kind: PointerDeviceKind.stylus);
     await pen();
     await wait(tester, 40);

@@ -5,8 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../canvas/render/frame_owner.dart';
+import '../canvas/render/retained_ink.dart' show pageRect;
 import '../settings.dart' show PdfTool;
-import '../src/rust/api.dart' show EmbedFrame, EmbedKind;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FrameOut;
 import 'pdf_pages_view.dart' show PdfPress;
 import 'pdf_reading.dart';
 import 'pinned_in_use.dart';
@@ -23,8 +24,25 @@ class PagePresses {
   static const _pinchSlop = 0.02;
 
   final _held = <int, ({_PageHit hit, PointerEvent last})>{};
-  ({void Function(PointerSignalEvent event)? to, bool zooms, Duration time, Offset at})? _scroll;
+  ({void Function(PointerSignalEvent event)? to, bool zooms, Duration time, Offset at, int? pdf})? _scroll;
   bool _maybePinch = false;
+
+  final _sheets = <int, Rect>{};
+
+  void followSheets(FrameOut frame) {
+    _sheets.clear();
+    for (final page in frame.pages) {
+      if (!page.hasOverflow) continue;
+      final sheet = pageRect(page);
+      for (final embed in page.pinnedEmbeds) {
+        if (embed.kind == EmbedKind.pdf && !embed.fullLength) _sheets[embed.id] = sheet;
+      }
+    }
+  }
+
+  Rect? sheetOf(int id) => _sheets[id];
+
+  bool onSheet(int id, Offset at) => sheetOf(id)?.contains(at) ?? true;
 
   bool owns(PointerEvent event) => inUse.visuals?.pad == event.pointer || _held.containsKey(event.pointer);
 
@@ -38,13 +56,15 @@ class PagePresses {
   static bool _zooms(PointerSignalEvent event) =>
       event is PointerScaleEvent || HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
 
-  bool takesSignal(PointerSignalEvent event, void Function(PointerSignalEvent event)? under) {
+  bool takesSignal(PointerSignalEvent event, void Function(PointerSignalEvent event)? under, {int? pdf}) {
     final last = _scroll;
+    final previousPdf = last?.pdf;
     final zooms = _zooms(event);
     final goesOn = last != null && last.zooms == zooms && event.timeStamp - last.time < _scrollPause &&
-        (event.localPosition - last.at).distance <= _scrollSlop;
+        (event.localPosition - last.at).distance <= _scrollSlop &&
+        (previousPdf == null || onSheet(previousPdf, event.localPosition));
     final to = goesOn ? last.to : under;
-    _scroll = (to: to, zooms: zooms, time: event.timeStamp, at: goesOn ? last.at : event.localPosition);
+    _scroll = (to: to, zooms: zooms, time: event.timeStamp, at: goesOn ? last.at : event.localPosition, pdf: goesOn ? previousPdf : pdf);
     if (to == null) return false;
     to(event);
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
@@ -55,6 +75,7 @@ class PagePresses {
 
   void _scrollPage(EmbedFrame page, _PageHit hit, PointerEvent event) {
     if (!hit.shown) return;
+    if (page.kind == EmbedKind.pdf) inUse.pdfs.lastTouched = page.id;
     if (inUse.id != page.id) inUse.keepAwake(page);
     hit.send(event);
   }
@@ -171,10 +192,12 @@ class PagePresses {
             event.kind == PointerDeviceKind.touch && _touch != null) {
           return;
         }
-        inUse.use(page);
+        if (page.kind != EmbedKind.pdf || event.kind != PointerDeviceKind.mouse || event.buttons & kPrimaryMouseButton != 0) {
+          inUse.use(page);
+        }
       case PointerPanZoomStartEvent():
         if (!_scrolls(page)) return;
-        _maybePinch = inUse.id != page!.id;
+        _maybePinch = page!.kind != EmbedKind.pdf && inUse.id != page.id;
       case PointerPanZoomUpdateEvent():
         if (!owns(event)) return;
         if (_maybePinch) {
@@ -182,7 +205,7 @@ class PagePresses {
           if (event.localPan.distance < _scrollSlop || !owns(event)) return;
           _maybePinch = false;
         }
-        _scrollPage(page!, hit, inUse.id == page.id ? event : event.copyWith(scale: 1));
+        _scrollPage(page!, hit, page.kind == EmbedKind.pdf || inUse.id == page.id ? event : event.copyWith(scale: 1));
         return;
       case PointerHoverEvent():
         if (page != null && inUse.takesPresses(page)) hit.send(event);
@@ -190,7 +213,8 @@ class PagePresses {
       case PointerSignalEvent():
         final scrolls = _scrolls(page) && (inUse.id == page!.id || !_zooms(event) ||
             page.kind == EmbedKind.pdf && event is PointerScrollEvent);
-        takesSignal(event, scrolls ? (event) => _scrollPage(page, hit, event) : null);
+        takesSignal(event, scrolls ? (event) => _scrollPage(page, hit, event) : null,
+            pdf: scrolls && page.kind == EmbedKind.pdf ? page.id : null);
         return;
       default:
         if (!owns(event)) return;

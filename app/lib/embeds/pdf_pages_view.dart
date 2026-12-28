@@ -17,7 +17,7 @@ import 'pdf_mark_painter.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
 
-enum PdfPress { ignore, scroll, select, draw, holdToErase, erase }
+enum PdfPress { ignore, scroll, hand, select, draw, holdToErase, erase }
 
 class PdfPagesView extends StatefulWidget {
   const PdfPagesView({super.key, required this.reading, required this.press, required this.cursor, required this.pen});
@@ -84,6 +84,11 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     _pressed = event.localPosition;
     _hold?.cancel();
     _reading.marking.dismiss();
+    if (_hand != null || press == PdfPress.hand) {
+      if (_hand == null) setState(() => _hand = event.kind);
+      _reading.picker.clear();
+      return _startScroll(event, pickWord: false);
+    }
     if (_held.isEmpty && event.buttons & kMiddleMouseButton == 0 && _reading.pressNote(_pressed, event.pointer)) {
       return;
     }
@@ -157,6 +162,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   int? _picking;
   int? _marking;
   bool _erasing = false;
+  PointerDeviceKind? _hand;
   bool _mayFollowLink = false;
   Offset _pressed = Offset.zero;
   Offset _pointer = Offset.zero;
@@ -242,6 +248,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _up(PointerEvent event) {
+    if (_hand != null && !mounted) return;
     if (event.pointer == _checking?.pointer) {
       if (_pendingMove == null || event is PointerCancelEvent) {
         _checking = null;
@@ -259,9 +266,14 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     _hold?.cancel();
     if (event is PointerUpEvent && _held.length == 1 &&
         (event.localPosition - _pressed).distance <= _slop) {
-      _click(event, twice: event.kind == PointerDeviceKind.touch);
+      if (_hand != null) {
+        if (_mayFollowLink) _reading.followLink(event.localPosition);
+      } else {
+        _click(event, twice: event.kind == PointerDeviceKind.touch);
+      }
     }
     _held.remove(event.pointer);
+    if (_held.isEmpty && _hand != null) setState(() => _hand = null);
     final speed = _speed?.getVelocity().pixelsPerSecond;
     _speed = null;
     if (_held.isNotEmpty || event is PointerCancelEvent || event.kind != PointerDeviceKind.touch) return;
@@ -320,13 +332,13 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
         }
       },
       child: MouseRegion(
-        cursor: widget.cursor,
+        cursor: _hand == PointerDeviceKind.mouse ? SystemMouseCursors.grabbing : widget.cursor,
         child: ListenableBuilder(
           listenable: _reading,
           child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading))),
           builder: (_, child) => Stack(fit: StackFit.expand, children: [
             child!,
-            if (widget.cursor != SystemMouseCursors.precise)
+            if (_hand == null && widget.cursor != SystemMouseCursors.precise)
               for (final hit in _reading.visibleLinks)
                 Positioned.fromRect(rect: hit.rect, child: const MouseRegion(cursor: SystemMouseCursors.click)),
           ]),
