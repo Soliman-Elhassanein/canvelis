@@ -1342,6 +1342,7 @@ impl Scene {
             if !(a.iter().chain(&b).all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
             if !overlaps(tile.bounds, eraser.bounds()) { continue; }
             self.tile_shields(tile, Some(camera), &mut shields);
+            let before = changes.len();
             let mut index = 0;
             while index < self.tiles[id].strokes.len() {
                 let stroke = &self.tiles[id].strokes[index];
@@ -1379,8 +1380,11 @@ impl Scene {
                     Change::Splice { inserted, .. } => inserted.len(),
                     Change::MoveTile { .. } | Change::ReorderTile { .. } => 0,
                 };
-                self.apply(&change, true);
+                self.splice(&change, true);
                 changes.push(change);
+            }
+            if changes.len() != before {
+                self.refresh(id);
             }
         }
     }
@@ -2096,6 +2100,60 @@ mod tests {
         stroke.push(0.0, 0.0, None, 0);
         stroke.push(length, 0.0, None, 10);
         stroke
+    }
+
+    #[test]
+    fn erase_refreshes_each_changed_tile_once_in_drawing_order() {
+        let o = CanvasPos::default();
+        let segment = |group, half: f32, y, zoom| {
+            let stroke = line(o.clone(), half * 2.0, 2.0);
+            TileStroke::new(stroke.style, group, stroke.into_points(), [-half, y], zoom)
+        };
+        let mut scene = Scene::from_tiles(
+            [
+                (o.clone(), k(&[0x83]), vec![segment(1, 3.0, 0.0, 1.0)]),
+                (o.clone(), k(&[0x80]), vec![segment(2, 3.0, 0.0, 1.0)]),
+                (o.clone(), k(&[0x82]), vec![
+                    segment(3, 50.0, 0.0, 1.0),
+                    segment(4, 3.0, 20.0, 8.0),
+                    segment(5, 50.0, 5.0, 2.0),
+                ]),
+            ],
+            vec![test_embed(1, o.shifted([-10.0; 2]), [20.0; 2], k(&[0x81]))],
+        );
+        let state = |scene: &Scene| scene.tiles.iter().map(|tile| {
+            let ink = tile.strokes.iter().map(|s| (s.group, s.offset, bits(s.iter_points()))).collect::<Vec<_>>();
+            (tile.bounds, tile.zoom_range, tile.non_empty_strokes, ink)
+        }).collect::<Vec<_>>();
+        let before = state(&scene);
+        let cam = Camera::default();
+        let vp = [800.0, 600.0];
+        let mut changes = Vec::new();
+        scene.erase(&cam, vp, [[400.0, 290.0], [400.0, 330.0]], 8.0, EraseMode::Part, &mut changes);
+        let cuts = changes.iter().map(|change| {
+            let Change::Splice { tile, index, removed, inserted } = change else { panic!() };
+            (*tile, *index, removed[0].group, inserted.len())
+        }).collect::<Vec<_>>();
+        assert_eq!(cuts, [(2, 0, 3, 2), (2, 2, 4, 0), (2, 2, 5, 2), (0, 0, 1, 0)]);
+        assert_eq!(scene.refreshed_strokes, 4);
+        let after = state(&scene);
+        assert_eq!(after, state(&scene.reloaded()));
+        assert_eq!(after[1], before[1]);
+        let area = [[300.0, 250.0], [500.0, 250.0], [500.0, 350.0], [300.0, 350.0]];
+        assert_eq!(scene.select(&cam, vp, &area), [(2, 0), (2, 1), (2, 2), (2, 3)]);
+
+        scene.erase(&cam, vp, [[400.0, 320.0]; 2], 2.0, EraseMode::Stroke, &mut changes);
+        assert_eq!(changes.len(), 4);
+        assert_eq!(scene.refreshed_strokes, 4);
+        scene.erase(&cam, vp, [[370.0, 300.0]; 2], 1.0, EraseMode::Stroke, &mut changes);
+        assert_eq!(changes.len(), 5);
+        assert_eq!(scene.refreshed_strokes, 7);
+        scene.apply(&changes[4], false);
+        assert_eq!(state(&scene), after);
+        scene.apply_all(&changes[..4], false);
+        assert_eq!(state(&scene), before);
+        scene.apply_all(&changes[..4], true);
+        assert_eq!(state(&scene), after);
     }
 
     #[test]
