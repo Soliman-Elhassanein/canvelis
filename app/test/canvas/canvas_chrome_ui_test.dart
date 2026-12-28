@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/highlighter_icon.dart';
 import '../support/pump.dart';
 
 void main() {
@@ -168,8 +169,10 @@ void main() {
     final tools = find.byTooltip(RegExp('^Tools, '));
     for (final tool in ['Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand', 'Pen']) {
       await tap(tools);
+      if (tool == 'Highlighter') expectHighlighterIcon(find.byTooltip(tool).last);
       await tap(find.byTooltip(tool).last);
       expect(find.byTooltip('Tools, $tool'), findsOneWidget);
+      if (tool == 'Highlighter') expectHighlighterIcon(tools);
     }
     await tap(find.byTooltip('Eraser'));
     expect(find.byTooltip('Tools, Eraser'), findsOneWidget);
@@ -341,6 +344,7 @@ void main() {
       await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
       final dock = tester.getRect(find.byType(CanvasDock));
       expect(dock.bottom, greaterThan(size.height - 80));
+      expectHighlighterIcon(find.byTooltip('Highlighter'), size: 21);
       const order = ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand'];
       final fixed = [find.byTooltip('Undo'), find.byTooltip('Redo'), find.byKey(const ValueKey('dock-more-options'))];
       final bounds = fixed.map(tester.getRect).toList();

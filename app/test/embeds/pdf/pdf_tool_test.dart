@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/highlighter_icon.dart';
 import '../../support/pdf_windows.dart';
 import '../../support/pills.dart';
 
@@ -31,6 +32,7 @@ Future<void> _choose(WidgetTester tester, String tool, {Finder? bar}) async {
   await revealControl(tester, _tool);
   await tester.tap(bar == null ? _tool : find.descendant(of: bar, matching: _tool));
   await wait(tester, 2);
+  if (tool == 'Highlighter') expectHighlighterIcon(_in(_row, tool));
   await tester.tap(_in(_row, tool));
   await wait(tester, 2);
 }
@@ -121,6 +123,7 @@ void main() {
 
       await _choose(tester, 'Highlighter');
       expect(_row, findsNothing);
+      expectHighlighterIcon(_tool);
       expect(_cursorAt(tester, page.center), SystemMouseCursors.precise);
       await _drag(tester, page.center);
       await _choose(tester, 'Pen');
@@ -173,17 +176,13 @@ void main() {
 
     expect(core.pinEmbed(id: pen, shown: [60, 150, 440, 500]), isTrue);
     await wait(tester, 3);
-    await revealControl(tester, find.text('Use'));
-    await tester.tap(find.text('Use'));
-    await wait(tester, 5);
+    await openPill(tester, pen);
     expect(_in(_pinnedBar(pen), 'Tool for this PDF: Pen'), findsOneWidget);
     await close(tester);
 
     settings = DeviceSettings.fromJson(jsonDecode(jsonEncode(settings.toJson())) as Map<String, Object?>);
     await show();
-    await revealControl(tester, find.text('Use'));
-    await tester.tap(find.text('Use'));
-    await wait(tester, 5);
+    await openPill(tester, pen);
     expect(_in(_pinnedBar(pen), 'Tool for this PDF: Pen'), findsOneWidget);
     await _drag(tester, tester.getRect(_pinnedBar(pen)).bottomCenter + const Offset(-60, 150));
     expect(_marks(pen).map((mark) => mark.$1), [core.PdfMarkKind.pen]);
@@ -191,6 +190,36 @@ void main() {
     await wait(tester, 5);
     await openPill(tester, pen);
     expect(toolOf(_windowBar(pen)), endsWith('Pen'));
+    await close(tester);
+  });
+
+  testWidgets('PDF Hand survives full length canvas tools and a settings reload', (tester) async {
+    final id = _addKept();
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    var settings = device();
+    await open(tester, settings: settings, onSettings: (next) => settings = next);
+    await _choose(tester, 'Hand');
+    await revealControl(tester, find.byTooltip('Show full length'));
+    await tester.tap(find.byTooltip('Show full length'));
+    await wait(tester);
+    expect(find.byTooltip('Tool for this PDF: Same tool as the canvas'), findsOneWidget);
+    await _choose(tester, 'Highlighter');
+    expect(find.byTooltip('Tool for this PDF: Highlighter'), findsOneWidget);
+    await revealControl(tester, find.byTooltip('Back to window'));
+    await tester.tap(find.byTooltip('Back to window'));
+    await wait(tester);
+    expect(find.byTooltip('Tool for this PDF: Hand'), findsOneWidget);
+    await close(tester);
+
+    final restored = DeviceSettings.fromJson(jsonDecode(jsonEncode(settings.toJson())) as Map<String, Object?>);
+    expect(restored.pdfTools['c1']?[id], PdfTool.hand);
+    await open(tester, settings: restored);
+    await openPill(tester, id);
+    expect(_in(_pinnedBar(id), 'Tool for this PDF: Hand'), findsOneWidget);
+    await tester.tap(_tool);
+    await wait(tester, 2);
+    final selected = find.byWidgetPredicate((widget) => widget is IconButton && widget.isSelected == true);
+    expect(tester.widget<IconButton>(find.descendant(of: _row, matching: selected)).tooltip, 'Hand');
     await close(tester);
   });
 
@@ -209,6 +238,58 @@ void main() {
     expect(settings.pdfTools, isEmpty);
     await close(tester);
   });
+
+  for (final pinned in [false, true]) {
+    testWidgets('PDF Hand pans only the document with the canvas pen active, pinned $pinned', (tester) async {
+      final id = _addKept();
+      if (pinned) expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+      await open(tester, settings: device());
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await openPill(tester, id);
+      await _choose(tester, 'Pen');
+      final page = _pages(tester);
+      await _drag(tester, page.center);
+      await openPill(tester, id);
+      await _choose(tester, 'Hand');
+      expect(_cursorAt(tester, page.center), SystemMouseCursors.grab);
+      final reading = tester.widget<PdfPagesView>(find.byType(PdfPagesView)).reading;
+      final scroll = reading.scroll!;
+      for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
+        final before = scroll.place.down;
+        final drag = await tester.startGesture(page.center, kind: kind);
+        await tester.pump(const Duration(milliseconds: 600));
+        if (kind == PointerDeviceKind.mouse) expect(_cursorAt(tester, page.center), SystemMouseCursors.grabbing);
+        await drag.moveBy(const Offset(0, -60));
+        await drag.up();
+        await wait(tester, 3);
+        expect(scroll.place.down, greaterThan(before));
+        expect(_pages(tester), page);
+        expect(reading.picker.isEmpty, isTrue);
+        expect(_popup, findsNothing);
+      }
+      expect(reading.focus.hasFocus, isTrue);
+      reading.zoomAt(page.size.center(Offset.zero), 2);
+      await wait(tester, 2);
+      final across = scroll.place.across;
+      await tester.dragFrom(page.center, const Offset(-60, 0), kind: PointerDeviceKind.mouse);
+      expect(scroll.place.across, greaterThan(across));
+      final down = scroll.place.down;
+      await wheel(tester, page.center, 40);
+      expect(scroll.place.down, greaterThan(down));
+      expect(_marks(id).single.$1, core.PdfMarkKind.pen);
+      expect(core.debugSessionStats().strokeCount, BigInt.zero);
+      await openPill(tester, id);
+      await revealControl(tester, _tool);
+      await tester.tap(_tool);
+      await wait(tester, 2);
+      final selected = find.byWidgetPredicate((widget) => widget is IconButton && widget.isSelected == true);
+      expect(tester.widget<IconButton>(find.descendant(of: _row, matching: selected)).tooltip, 'Hand');
+      await tester.tap(_in(_row, 'Select text'));
+      await wait(tester, 2);
+      expect(_cursorAt(tester, page.center), SystemMouseCursors.text);
+      await close(tester);
+    });
+  }
 
   testWidgets('a hand on the canvas scrolls only the PDFs that take its tool', (tester) async {
     final id = _addKept();
@@ -246,9 +327,7 @@ void main() {
     final id = _addKept();
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
     await open(tester);
-    await revealControl(tester, find.text('Use'));
-    await tester.tap(find.text('Use'));
-    await wait(tester, 5);
+    await openPill(tester, id);
     await _drag(tester, _pages(tester).topLeft + const Offset(60, 40));
     expect(_popup, findsOneWidget);
     await revealControl(tester, _tool);
@@ -259,7 +338,7 @@ void main() {
     await wait(tester, 2);
     expect(_row, findsNothing);
     expect(_popup, findsOneWidget);
-    expect(find.text('Done'), findsOneWidget);
+    expect(_tool, findsOneWidget);
 
     await revealControl(tester, _tool);
     await tester.tap(_tool);
@@ -317,9 +396,6 @@ void main() {
     final id = _addKept();
     expect(core.pinEmbed(id: id, shown: [300, -15, 540, 500]), isTrue);
     await open(tester, settings: device().copyWith(highlighterPalette: [0xFF123456, _green]));
-    await revealControl(tester, find.text('Use'));
-    await tester.tap(find.text('Use'));
-    await wait(tester, 5);
     await _drag(tester, _pages(tester).topLeft + const Offset(60, 30));
     final popup = tester.getRect(_popup);
     await tester.tap(find.byTooltip('Highlight color'));
@@ -331,7 +407,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Contents stays right of the name in every bar, and neither moves when the PDF comes into use', (tester) async {
+  testWidgets('Contents stays right of the name in every bar and dragging it leaves the PDF in place', (tester) async {
     final id = _addKept();
     await open(tester);
     void contentsFirst(Finder bar) {
@@ -357,7 +433,7 @@ void main() {
     await tester.dragFrom(tester.getCenter(_in(_pinnedBar(id), 'Contents and marks')), const Offset(80, 60), kind: PointerDeviceKind.mouse);
     await wait(tester, 3);
     expect(core.debugSessionStats().undoLen, undo, reason: 'nothing moved');
-    if (find.text('Use').evaluate().isNotEmpty) await tester.tap(find.text('Use'));
+    expect(find.text('Use'), findsNothing);
     await wait(tester, 5);
     expect(name().topLeft, resting.topLeft);
     await tester.tap(_in(_pinnedBar(id), 'Contents and marks'));
@@ -378,6 +454,8 @@ void main() {
       await tester.tap(_tool);
       await wait(tester, 2);
       expect(inside(_row), isTrue);
+      expect(inside(_in(_row, 'Hand')), isTrue);
+      expect(tester.getCenter(_in(_row, 'Hand')).dx, greaterThan(tester.getCenter(_in(_row, 'Select text')).dx));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await wait(tester, 2);
       if (find.byType(MenuItemButton).evaluate().isNotEmpty) {

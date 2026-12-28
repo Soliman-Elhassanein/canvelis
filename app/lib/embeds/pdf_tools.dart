@@ -79,6 +79,7 @@ class PdfTools {
     if (event.buttons & kMiddleMouseButton != 0) return PdfPress.scroll;
     return switch (_inHand(id)) {
       null => PdfPress.scroll,
+      PdfTool.hand => PdfPress.hand,
       PdfTool.select => PdfPress.select,
       _ when event.kind == PointerDeviceKind.touch => PdfPress.scroll,
       PdfTool.eraser => PdfPress.erase,
@@ -89,7 +90,7 @@ class PdfTools {
   }
 
   MouseCursor cursor(int id) => switch (_inHand(id)) {
-    null => SystemMouseCursors.grab,
+    null || PdfTool.hand => SystemMouseCursors.grab,
     PdfTool.select => SystemMouseCursors.text,
     _ => SystemMouseCursors.precise,
   };
