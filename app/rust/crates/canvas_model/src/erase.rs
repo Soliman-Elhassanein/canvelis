@@ -26,13 +26,13 @@ impl Eraser {
         self.distance([f64::from(p.x), f64::from(p.y)]) - self.radius - f64::from(p.width) / 2.0
     }
 
-    fn covered(&self, a: Point, b: Point) -> Option<(f64, f64)> {
+    fn out_of_reach(&self, e: [f64; 4], a: Point, b: Point) -> bool {
         let reach = self.radius + f64::from(a.width.max(b.width)) / 2.0;
-        let e = self.bounds();
-        if f64::from(a.x.max(b.x)) < e[0] - reach || f64::from(a.x.min(b.x)) > e[2] + reach
-            || f64::from(a.y.max(b.y)) < e[1] - reach || f64::from(a.y.min(b.y)) > e[3] + reach {
-            return None;
-        }
+        f64::from(a.x.max(b.x)) < e[0] - reach || f64::from(a.x.min(b.x)) > e[2] + reach
+            || f64::from(a.y.max(b.y)) < e[1] - reach || f64::from(a.y.min(b.y)) > e[3] + reach
+    }
+
+    fn lowest_t(&self, a: Point, b: Point) -> Option<f64> {
         let f = |t: f64| self.clearance(lerp(a, b, t));
         let (mut low, mut high) = (0.0, 1.0);
         const GOLDEN: f64 = 0.381_966_011_250_105;
@@ -44,6 +44,13 @@ impl Eraser {
         let lowest = [0.0, (low + high) / 2.0, 1.0].into_iter()
             .min_by(|&s, &t| f(s).total_cmp(&f(t))).unwrap();
         if f(lowest) >= 0.0 { return None; }
+        Some(lowest)
+    }
+
+    fn covered(&self, a: Point, b: Point) -> Option<(f64, f64)> {
+        if self.out_of_reach(self.bounds(), a, b) { return None; }
+        let lowest = self.lowest_t(a, b)?;
+        let f = |t: f64| self.clearance(lerp(a, b, t));
         let edge = |mut outside: f64, mut inside: f64| {
             for _ in 0..60 {
                 let middle = (outside + inside) / 2.0;
@@ -112,7 +119,12 @@ impl Eraser {
         match points {
             [] => false,
             [p] => self.erased_at(*p, shields),
-            _ if shields.is_empty() => points.windows(2).any(|pair| self.covered(pair[0], pair[1]).is_some()),
+            _ if shields.is_empty() => points.windows(2).any(|pair| {
+                let (a, b) = (pair[0], pair[1]);
+                !self.out_of_reach(self.bounds(), a, b)
+                    && (self.clearance(lerp(a, b, 0.0)) < 0.0 || self.clearance(lerp(a, b, 1.0)) < 0.0
+                        || self.lowest_t(a, b).is_some())
+            }),
             _ => {
                 let (mut cuts, mut slack_spans) = (Vec::new(), Vec::new());
                 points.windows(2).any(|pair| {
@@ -461,5 +473,290 @@ mod tests {
         let along = Eraser { a: [33.0, 40.0], b: [33.0, 100.0], radius: 6.0 };
         assert!(!along.hits(&hidden, &shields));
         assert!(along.cut(&hidden, &shields).is_none());
+    }
+
+    fn baseline_hits(eraser: &Eraser, points: &[Point], shields: &[[f64; 4]]) -> bool {
+        match points {
+            [] => false,
+            [p] => eraser.erased_at(*p, shields),
+            _ if shields.is_empty() => points.windows(2).any(|pair| eraser.covered(pair[0], pair[1]).is_some()),
+            _ => {
+                let (mut cuts, mut slack_spans) = (Vec::new(), Vec::new());
+                points.windows(2).any(|pair| {
+                    eraser.exposed_slack(pair[0], pair[1], shields, &mut cuts, &mut slack_spans).is_some()
+                })
+            }
+        }
+    }
+
+    fn assert_erasure_matches_baseline(eraser: &Eraser, points: &[Point], shields: &[[f64; 4]], label: &str) {
+        let expected = baseline_hits(eraser, points, shields);
+        assert_eq!(eraser.hits(points, shields), expected, "{label}: hits disagreed with baseline");
+        assert_eq!(eraser.cut(points, shields).is_some(), expected, "{label}: cut.is_some disagreed with baseline");
+    }
+
+    #[test]
+    fn hits_and_cut_match_baseline_on_tangent_and_near_tangent_segments() {
+        let horizontal = [Point { x: 0.0, y: 0.0, width: 2.0 }, Point { x: 100.0, y: 0.0, width: 2.0 }];
+        let dot_tangent = Eraser { a: [50.0, 5.0], b: [50.0, 5.0], radius: 4.0 };
+        assert!(!dot_tangent.hits(&horizontal, &[]));
+        assert_erasure_matches_baseline(&dot_tangent, &horizontal, &[], "dot tangent");
+
+        let dot_outside = Eraser { a: [50.0, 5.0 + 1e-9], b: [50.0, 5.0 + 1e-9], radius: 4.0 };
+        assert!(!dot_outside.hits(&horizontal, &[]));
+        assert_erasure_matches_baseline(&dot_outside, &horizontal, &[], "dot outside");
+
+        let dot_inside = Eraser { a: [50.0, 5.0 - 1e-9], b: [50.0, 5.0 - 1e-9], radius: 4.0 };
+        assert!(dot_inside.hits(&horizontal, &[]));
+        let dot_pieces = dot_inside.cut(&horizontal, &[]).unwrap();
+        assert_eq!(dot_pieces.len(), 2);
+        assert_erasure_matches_baseline(&dot_inside, &horizontal, &[], "dot inside");
+
+        let sweep_tangent = Eraser { a: [20.0, 5.0], b: [80.0, 5.0], radius: 4.0 };
+        assert!(!sweep_tangent.hits(&horizontal, &[]));
+        assert_erasure_matches_baseline(&sweep_tangent, &horizontal, &[], "sweep tangent");
+
+        let sweep_inside = Eraser { a: [20.0, 5.0 - 1e-9], b: [80.0, 5.0 - 1e-9], radius: 4.0 };
+        assert!(sweep_inside.hits(&horizontal, &[]));
+        assert_eq!(sweep_inside.cut(&horizontal, &[]).unwrap().len(), 2);
+        assert_erasure_matches_baseline(&sweep_inside, &horizontal, &[], "sweep inside");
+
+        for (x, expect_hit) in [(-5.0, false), (-5.0 + 1e-9, true), (105.0, false), (105.0 - 1e-9, true)] {
+            let e = Eraser { a: [x, 0.0], b: [x, 0.0], radius: 4.0 };
+            assert_eq!(e.hits(&horizontal, &[]), expect_hit, "endpoint x={x}");
+            assert_erasure_matches_baseline(&e, &horizontal, &[], "endpoint tangent");
+        }
+
+        let zero_reach_line = [Point { x: 0.0, y: 0.0, width: 0.0 }, Point { x: 100.0, y: 0.0, width: 0.0 }];
+        let zero_radius = Eraser { a: [50.0, -10.0], b: [50.0, 10.0], radius: 0.0 };
+        assert!(!zero_radius.hits(&zero_reach_line, &[]));
+        assert_erasure_matches_baseline(&zero_radius, &zero_reach_line, &[], "zero radius zero width crossing");
+
+        let inv_norm = 1.0 / 2.0_f64.hypot(1.0);
+        let normal = [-inv_norm, 2.0 * inv_norm];
+        let dir = [2.0 * inv_norm, inv_norm];
+        let offsets = [-1e-3, -1e-5, -1e-6, -1e-7, -1e-9, 0.0, 1e-9, 1e-7, 1e-6, 1e-5, 1e-3];
+        for [ox, oy] in [[0.0_f64, 0.0], [1.0e4, -1.0e4], [1.0e6, -1.0e6]] {
+            let diag = [
+                Point { x: ox as f32, y: oy as f32, width: 2.0 },
+                Point { x: (ox + 100.0) as f32, y: (oy + 50.0) as f32, width: 2.0 },
+            ];
+            let mid = [ox + 50.0, oy + 25.0];
+            for offset in offsets {
+                let d = 5.0 + offset;
+                let center = [mid[0] + normal[0] * d, mid[1] + normal[1] * d];
+                let dot = Eraser { a: center, b: center, radius: 4.0 };
+                assert_erasure_matches_baseline(&dot, &diag, &[], "diagonal dot near tangent");
+                let swept = Eraser {
+                    a: [center[0] - dir[0] * 10.0, center[1] - dir[1] * 10.0],
+                    b: [center[0] + dir[0] * 10.0, center[1] + dir[1] * 10.0],
+                    radius: 4.0,
+                };
+                assert_erasure_matches_baseline(&swept, &diag, &[], "diagonal sweep near tangent");
+            }
+        }
+    }
+
+    #[test]
+    fn hits_and_cut_match_baseline_on_zero_length_segments_and_erasers() {
+        let same = [Point { x: 10.0, y: 20.0, width: 4.0 }, Point { x: 10.0, y: 20.0, width: 4.0 }];
+        for (eraser, expect_hit) in [
+            (Eraser { a: [10.0, 24.0], b: [10.0, 24.0], radius: 3.0 }, true),
+            (Eraser { a: [10.0, 25.0], b: [10.0, 25.0], radius: 3.0 }, false),
+            (Eraser { a: [10.0, 25.0 - 1e-9], b: [10.0, 25.0 - 1e-9], radius: 3.0 }, true),
+            (Eraser { a: [10.0, 25.0 + 1e-9], b: [10.0, 25.0 + 1e-9], radius: 3.0 }, false),
+            (Eraser { a: [10.0, 29.0], b: [10.0, 29.0], radius: 3.0 }, false),
+            (Eraser { a: [0.0, 25.0], b: [20.0, 25.0], radius: 3.0 }, false),
+            (Eraser { a: [0.0, 22.0], b: [20.0, 22.0], radius: 3.0 }, true),
+        ] {
+            assert_eq!(eraser.hits(&same, &[]), expect_hit);
+            assert_erasure_matches_baseline(&eraser, &same, &[], "zero length identical");
+            if expect_hit {
+                assert!(eraser.cut(&same, &[]).unwrap().is_empty());
+            }
+        }
+
+        let grow = [Point { x: 10.0, y: 20.0, width: 1.0 }, Point { x: 10.0, y: 20.0, width: 8.0 }];
+        let shrink = [grow[1], grow[0]];
+        for pts in [&grow[..], &shrink[..]] {
+            for (y, expect_hit) in [(24.0, true), (26.0, false), (26.0 - 1e-9, true), (29.0, false)] {
+                let dot = Eraser { a: [10.0, y], b: [10.0, y], radius: 2.0 };
+                assert_eq!(dot.hits(pts, &[]), expect_hit);
+                assert_erasure_matches_baseline(&dot, pts, &[], "zero length variable width dot");
+                let swept = Eraser { a: [0.0, y], b: [20.0, y], radius: 2.0 };
+                assert_eq!(swept.hits(pts, &[]), expect_hit);
+                assert_erasure_matches_baseline(&swept, pts, &[], "zero length variable width sweep");
+            }
+        }
+
+        let repeated = [
+            Point { x: 0.0, y: 0.0, width: 2.0 },
+            Point { x: 0.0, y: 0.0, width: 2.0 },
+            Point { x: 50.0, y: 0.0, width: 2.0 },
+            Point { x: 50.0, y: 0.0, width: 2.0 },
+            Point { x: 100.0, y: 0.0, width: 2.0 },
+        ];
+        for eraser in [
+            Eraser { a: [25.0, 0.0], b: [25.0, 0.0], radius: 3.0 },
+            Eraser { a: [25.0, -10.0], b: [25.0, 10.0], radius: 3.0 },
+            Eraser { a: [50.0, 5.0], b: [50.0, 5.0], radius: 4.0 },
+            Eraser { a: [75.0, 10.0], b: [80.0, 10.0], radius: 2.0 },
+        ] {
+            assert_erasure_matches_baseline(&eraser, &repeated, &[], "repeated polyline");
+        }
+
+        let long_seg = [Point { x: 0.0, y: 0.0, width: 2.0 }, Point { x: 100.0, y: 0.0, width: 2.0 }];
+        let dot_mid = Eraser { a: [50.0, 3.0], b: [50.0, 3.0], radius: 4.0 };
+        assert!(dot_mid.hits(&long_seg, &[]));
+        let dot_pieces = dot_mid.cut(&long_seg, &[]).unwrap();
+        assert_eq!(dot_pieces.len(), 2);
+        assert!((dot_pieces[0][1].x - 46.0).abs() < 1e-4, "{dot_pieces:?}");
+        assert!((dot_pieces[1][0].x - 54.0).abs() < 1e-4, "{dot_pieces:?}");
+
+        let cross_mid = Eraser { a: [50.0, -20.0], b: [50.0, 20.0], radius: 4.0 };
+        assert!(cross_mid.hits(&long_seg, &[]));
+        let cross_pieces = cross_mid.cut(&long_seg, &[]).unwrap();
+        assert_eq!(cross_pieces.len(), 2);
+        assert!((cross_pieces[0][1].x - 45.0).abs() < 1e-4, "{cross_pieces:?}");
+        assert!((cross_pieces[1][0].x - 55.0).abs() < 1e-4, "{cross_pieces:?}");
+
+        assert!(!dot_mid.hits(&[], &[]));
+        assert!(dot_mid.cut(&[], &[]).is_none());
+        let single = [Point { x: 50.0, y: 0.0, width: 2.0 }];
+        assert!(dot_mid.hits(&single, &[]));
+        assert!(dot_mid.cut(&single, &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn hits_and_cut_match_baseline_on_variable_pressure_strokes() {
+        let ramp = [Point { x: 0.0, y: 0.0, width: 0.0 }, Point { x: 10.0, y: 0.0, width: 14.0 }];
+        let reverse_ramp = [ramp[1], ramp[0]];
+        let interior_hit = Eraser { a: [0.0, 5.0], b: [0.0, 5.0], radius: 3.6 };
+        let interior_miss = Eraser { a: [0.0, 5.0], b: [0.0, 5.0], radius: 3.5 };
+        for pts in [&ramp[..], &reverse_ramp[..]] {
+            assert!(interior_hit.clearance(pts[0]) > 0.0);
+            assert!(interior_hit.clearance(pts[1]) > 0.0);
+            assert!(interior_hit.hits(pts, &[]));
+            assert_erasure_matches_baseline(&interior_hit, pts, &[], "variable pressure interior hit");
+            let pieces = interior_hit.cut(pts, &[]).unwrap();
+            assert_eq!(pieces.len(), 2);
+            let cut_a = pieces[0][1];
+            let cut_b = pieces[1][0];
+            assert!(cut_a.width > 0.0 && cut_a.width < 14.0);
+            assert!(cut_b.width > 0.0 && cut_b.width < 14.0);
+            assert!(interior_hit.clearance(cut_a).abs() < 1e-3, "{cut_a:?}");
+            assert!(interior_hit.clearance(cut_b).abs() < 1e-3, "{cut_b:?}");
+
+            assert!(!interior_miss.hits(pts, &[]));
+            assert_erasure_matches_baseline(&interior_miss, pts, &[], "variable pressure interior miss");
+        }
+
+        let tapered = [Point { x: 0.0, y: 0.0, width: 0.5 }, Point { x: 100.0, y: 0.0, width: 16.0 }];
+        let cross = Eraser { a: [50.0, -30.0], b: [50.0, 30.0], radius: 2.0 };
+        assert!(cross.hits(&tapered, &[]));
+        let pieces = cross.cut(&tapered, &[]).unwrap();
+        assert_eq!(pieces.len(), 2);
+        assert!(cross.clearance(pieces[0][1]).abs() < 1e-3, "{:?}", pieces[0][1]);
+        assert!(cross.clearance(pieces[1][0]).abs() < 1e-3, "{:?}", pieces[1][0]);
+        assert!(pieces[0][1].width < pieces[1][0].width);
+
+        let wave: Vec<Point> = (0..=20).map(|i| Point {
+            x: i as f32 * 5.0,
+            y: if i % 2 == 0 { 0.0 } else { 4.0 },
+            width: if i % 3 == 0 { 0.5 } else if i % 3 == 1 { 6.0 } else { 12.0 },
+        }).collect();
+        for x in [12.0, 37.5, 62.0, 88.0] {
+            for y in [-8.0, -2.0, 2.0, 9.0, 14.0] {
+                let dot = Eraser { a: [x, y], b: [x, y], radius: 3.0 };
+                assert_erasure_matches_baseline(&dot, &wave, &[], "variable pressure wave dot");
+                let swept = Eraser { a: [x - 4.0, y - 3.0], b: [x + 4.0, y + 3.0], radius: 3.0 };
+                assert_erasure_matches_baseline(&swept, &wave, &[], "variable pressure wave sweep");
+            }
+        }
+    }
+
+    #[test]
+    fn hits_and_cut_match_baseline_on_covered_and_partially_covered_strokes() {
+        let shields = [[30.0, -10.0, 70.0, 10.0]];
+        let constant = line(0.0, 100.0, 10, 2.0);
+        let variable = [Point { x: 0.0, y: 0.0, width: 1.0 }, Point { x: 100.0, y: 0.0, width: 10.0 }];
+        let erasers = [
+            Eraser { a: [50.0, 0.0], b: [50.0, 0.0], radius: 6.0 },
+            Eraser { a: [40.0, -8.0], b: [60.0, 8.0], radius: 4.0 },
+            Eraser { a: [15.0, -5.0], b: [15.0, 5.0], radius: 4.0 },
+            Eraser { a: [32.0, -10.0], b: [32.0, 10.0], radius: 8.0 },
+            Eraser { a: [10.0, 0.0], b: [90.0, 0.0], radius: 3.0 },
+        ];
+        for eraser in erasers {
+            assert_erasure_matches_baseline(&eraser, &constant, &shields, "covered constant");
+            assert_erasure_matches_baseline(&eraser, &variable, &shields, "covered variable");
+            assert_erasure_matches_baseline(&eraser, &constant, &[], "unshielded constant");
+            assert_erasure_matches_baseline(&eraser, &variable, &[], "unshielded variable");
+        }
+
+        let hidden_only = Eraser { a: [50.0, -5.0], b: [50.0, 5.0], radius: 5.0 };
+        assert!(!hidden_only.hits(&constant, &shields));
+        assert!(hidden_only.cut(&constant, &shields).is_none());
+        assert!(hidden_only.hits(&constant, &[]));
+        assert_eq!(hidden_only.cut(&constant, &[]).unwrap().len(), 2);
+
+        let multi_shields = [[15.0, -10.0, 35.0, 10.0], [30.0, -10.0, 55.0, 10.0], [70.0, -10.0, 90.0, 10.0]];
+        let span = Eraser { a: [20.0, 0.0], b: [80.0, 0.0], radius: 4.0 };
+        assert_erasure_matches_baseline(&span, &constant, &multi_shields, "multi shields constant");
+        assert_erasure_matches_baseline(&span, &variable, &multi_shields, "multi shields variable");
+    }
+
+    #[test]
+    fn hits_matches_baseline_across_randomized_sweeps_and_cut_preserves_splits() {
+        let mut seed = 0xD1B5_4A32_D192_ED03_u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 11) as f64) / ((1u64 << 53) as f64)
+        };
+        let origins = [[0.0_f64, 0.0], [1.0e4, -1.0e4], [-1.0e6, 1.0e6]];
+        for case in 0..3_000usize {
+            let [ox, oy] = origins[case % origins.len()];
+            let count = match case % 5 {
+                0 => 1,
+                1 => 2,
+                2 => 3,
+                3 => 6,
+                _ => 12,
+            };
+            let mut pts = Vec::with_capacity(count);
+            for i in 0..count {
+                if i > 0 && case % 7 == 0 && i == 1 {
+                    pts.push(pts[0]);
+                    continue;
+                }
+                let x = (ox + (next() - 0.5) * 80.0) as f32;
+                let y = (oy + (next() - 0.5) * 80.0) as f32;
+                let width = if case % 4 == 0 {
+                    2.0
+                } else {
+                    (next() * 12.0) as f32
+                };
+                pts.push(Point { x, y, width });
+            }
+            let ax = ox + (next() - 0.5) * 90.0;
+            let ay = oy + (next() - 0.5) * 90.0;
+            let dot_eraser = case % 3 == 0;
+            let (bx, by) = if dot_eraser {
+                (ax, ay)
+            } else {
+                (ox + (next() - 0.5) * 90.0, oy + (next() - 0.5) * 90.0)
+            };
+            let radius = if case % 11 == 0 { 0.0 } else { 0.5 + next() * 14.0 };
+            let eraser = Eraser { a: [ax, ay], b: [bx, by], radius };
+            let shielded = case % 6 == 0;
+            let shields = if shielded {
+                let sx = ox + (next() - 0.5) * 60.0;
+                let sy = oy + (next() - 0.5) * 60.0;
+                vec![[sx - 20.0, sy - 20.0, sx + 20.0, sy + 20.0]]
+            } else {
+                Vec::new()
+            };
+            assert_erasure_matches_baseline(&eraser, &pts, &shields, "randomized sweep");
+        }
     }
 }
