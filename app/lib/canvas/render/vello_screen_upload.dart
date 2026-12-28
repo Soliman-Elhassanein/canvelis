@@ -19,8 +19,8 @@ class ScreenUpload implements PictureHolder {
   int _keptBytes = 0;
   int _making = 0;
   bool _retired = false;
-  final _pageImages = <String, ({ui.Image image, ui.Rect target})>{};
-  final _drawing = <String>{};
+  final _pageImages = <(String, ui.Rect), ({ui.Image image, ui.Rect target})>{};
+  final _drawing = <(String, ui.Rect)>{};
   final _pageRefs = <int, int>{};
   int _pageBytes = 0;
 
@@ -42,22 +42,23 @@ class ScreenUpload implements PictureHolder {
   void drawPageImage(String key, VelloCanvas canvas, ui.Size viewport, ui.Image Function(ui.Rect) make,
       {ui.Rect Function()? bounds}) {
     if (canvas.refused != null) return;
-    var cached = _pageImages.remove(key);
+    final screen = ui.Rect.fromLTWH(0, 0, canvas.width.toDouble(), canvas.height.toDouble());
+    final sx = viewport.width / canvas.width, sy = viewport.height / canvas.height;
+    var area = screen;
+    if (bounds != null) {
+      final visible = bounds().intersect(ui.Offset.zero & viewport);
+      if (visible.isEmpty) return;
+      final pixels = viewport * canvas.pixelRatio;
+      area = ui.Rect.fromLTRB(
+        pixels.width == canvas.width ? (visible.left / sx).floorToDouble() : 0,
+        pixels.height == canvas.height ? (visible.top / sy).floorToDouble() : 0,
+        (visible.right / sx).ceilToDouble(),
+        (visible.bottom / sy).ceilToDouble(),
+      ).intersect(screen);
+    }
+    final raster = (key, area);
+    var cached = _pageImages.remove(raster);
     if (cached == null) {
-      final screen = ui.Rect.fromLTWH(0, 0, canvas.width.toDouble(), canvas.height.toDouble());
-      final sx = viewport.width / canvas.width, sy = viewport.height / canvas.height;
-      var area = screen;
-      if (bounds != null) {
-        final visible = bounds().intersect(ui.Offset.zero & viewport);
-        if (visible.isEmpty) return;
-        final pixels = viewport * canvas.pixelRatio;
-        area = ui.Rect.fromLTRB(
-          pixels.width == canvas.width ? (visible.left / sx).floorToDouble() : 0,
-          pixels.height == canvas.height ? (visible.top / sy).floorToDouble() : 0,
-          (visible.right / sx).ceilToDouble(),
-          (visible.bottom / sy).ceilToDouble(),
-        ).intersect(screen);
-      }
       final size = area.width.toInt() * area.height.toInt() * 4;
       if (!memory.room(size, Kept.spare)) {
         letGo(Kept.spare, memory.used + size - memory.limit);
@@ -77,8 +78,8 @@ class ScreenUpload implements PictureHolder {
       _pageRefs[ids.idOf(image)] = 1;
       cached = (image: image, target: ui.Rect.fromLTWH(area.left * sx, area.top * sy, area.width * sx, area.height * sy));
     }
-    _drawing.add(key);
-    _pageImages[key] = cached;
+    _drawing.add(raster);
+    _pageImages[raster] = cached;
     final image = cached.image;
     canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()), cached.target, ui.Paint());
   }
@@ -90,7 +91,7 @@ class ScreenUpload implements PictureHolder {
     }
   }
 
-  void _dropPage(String key) {
+  void _dropPage((String, ui.Rect) key) {
     final image = _pageImages.remove(key)!.image;
     _releasePage(ids.idOf(image), image);
     image.dispose();

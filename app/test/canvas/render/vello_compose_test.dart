@@ -461,9 +461,61 @@ void main() {
       }
     });
 
+    test('page image reuse distinguishes equal sizes at different pixel origins', () {
+      const size = ui.Size(375, 300);
+      final upload = ScreenUpload(_FakeCompositor());
+      addTearDown(upload.dispose);
+      final areas = <ui.Rect>[];
+      ui.Image draw(double x) {
+        final canvas = VelloCanvas(size, 1, upload.ids.idOf, completeFrame: true);
+        upload.drawPageImage('page', canvas, size, (area) {
+          areas.add(area);
+          final recorder = ui.PictureRecorder();
+          ui.Canvas(recorder);
+          final picture = recorder.endRecording();
+          final image = picture.toImageSync(area.width.toInt(), area.height.toInt());
+          picture.dispose();
+          return image;
+        }, bounds: () => ui.Rect.fromLTWH(x, 12, 100, 50));
+        return canvas.finish()!.images.values.single;
+      }
+      final first = draw(10);
+      expect(draw(11), isNot(same(first)));
+      expect(draw(10), same(first));
+      expect(areas, [const ui.Rect.fromLTWH(10, 12, 100, 50), const ui.Rect.fromLTWH(11, 12, 100, 50)]);
+    });
+
+    test('partial typed page keeps full raster pixels at a fractional pixel ratio', () async {
+      const size = ui.Size(375, 300);
+      final rect = Float64List.fromList([10.25, 80.5, 320, 240]);
+      final id = addTypedPage(name: 'Page', text: 'Body', images: const [], rect: rect)!;
+      final page = EmbedFrame(id: id, name: 'Page', assetId: 0, textStamp: 1, kind: EmbedKind.page, pageWidth: 320,
+          damaged: false, selected: false, fullLength: false, seeThrough: false, rect: rect);
+      final frame = _paged([_page(1, [0, 0, 375, 300], _paper(PaperPattern.blank), [], images: [page])]);
+      final fake = _FakeCompositor();
+      final presenter = withUpload(PictureMemory(), fake, size)..update(frame);
+      addTearDown(presenter.dispose);
+      final recorder = ui.PictureRecorder();
+      presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1.5);
+      recorder.endRecording().dispose();
+      await pumpEventQueue();
+      final scene = fake.jobs.single.scene;
+      final crop = scene.images.values.single;
+      expect((crop.width, crop.height), (496, 330));
+      final full = presenter.texts.pagePicture(page, size, scene.width, scene.height,
+          ink: presenter.pageInk, paper: presenter.pagePaper, sheetColor: presenter.pageSheet,
+          lineColor: presenter.pageLine, subtleInk: presenter.pageSubtleInk);
+      final reference = await _image(crop.width, crop.height,
+          (canvas) => canvas.drawImage(full, const ui.Offset(0, -120), ui.Paint()));
+      expect((await _compare(crop, reference)).worst, 0);
+      reference.dispose();
+      full.dispose();
+      await fake.finish(0);
+    });
+
     test('a typed page reserves its raster before painting and releases it when hidden', () async {
       const size = ui.Size(375, 300);
-      const bytes = 375 * 300 * 4;
+      const bytes = 320 * 240 * 4;
       final rect = Float64List.fromList([10, 10, 320, 240]);
       final id = addTypedPage(name: 'Page', text: 'Body', images: const [], rect: rect)!;
       final frame = _paged([_page(1, [0, 0, 375, 300], _paper(PaperPattern.blank), [], images: [
@@ -476,7 +528,11 @@ void main() {
       addTearDown(presenter.dispose);
       final recorder = ui.PictureRecorder();
       final charges = <int>[];
-      ui.Image.onCreate = (image) => charges.add(memory.used);
+      final rasterPixels = <int>[];
+      ui.Image.onCreate = (image) {
+        charges.add(memory.used);
+        rasterPixels.add(image.width * image.height);
+      };
       try {
         presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
       } finally {
@@ -484,6 +540,7 @@ void main() {
         recorder.endRecording().dispose();
       }
       await presenter.screenUpload.whenIdle;
+      expect(rasterPixels.first, 320 * 240);
       expect(charges.first, bytes);
       expect(fake.put_, isEmpty);
       expect(fake.jobs, isEmpty);

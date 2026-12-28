@@ -298,6 +298,7 @@ class TextBoxes implements PictureFile {
     Size viewport,
     int width,
     int height, {
+    Rect? area,
     required Color ink,
     required Color paper,
     Color? sheetColor,
@@ -307,8 +308,10 @@ class TextBoxes implements PictureFile {
     bool farPreview = false,
   }) {
     final recorder = PictureRecorder();
+    final canvas = Canvas(recorder);
+    if (area != null) canvas.translate(-area.left, -area.top);
     paintPage(
-      Canvas(recorder)..scale(width / viewport.width, height / viewport.height),
+      canvas..scale(width / viewport.width, height / viewport.height),
       frame,
       viewport,
       ink: ink,
@@ -319,7 +322,7 @@ class TextBoxes implements PictureFile {
       imageOf: imageOf,
       farPreview: farPreview,
     );
-    return _imageOf(recorder, width, height);
+    return _imageOf(recorder, area?.width.toInt() ?? width, area?.height.toInt() ?? height);
   }
 
   TextBoxLayout? of(EmbedFrame frame) {

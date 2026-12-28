@@ -65,7 +65,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
        _ownsEmbeds = embeds == null,
        embeds = embeds ?? EmbedImages((id) => imageAssetBytes(assetId: id), memory: composer?.memory ?? vello?.memory) {
     this.screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false), memory: this.embeds.memory);
-    this.embeds.addListener(invalidateScreen);
+    this.embeds.addListener(_imagesChanged);
   }
 
   final RetainedInk _ink;
@@ -390,6 +390,13 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     pixelRatio, deskColor, embeds.damagedSurface, embeds.theme.shadow, selectionInk, pageInk, pagePaper, pageSheet, pageLine, pageSubtleInk, pageWidthMm, pageHeightMm, texts.typed,
     for (final MapEntry(:key, :value) in assets.entries) ...[key, value],
   ];
+
+  int _imageRevision = 0;
+
+  void _imagesChanged() {
+    _imageRevision++;
+    invalidateScreen();
+  }
 
   @override
   void invalidateScreen() {
@@ -1510,12 +1517,13 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     final (width, height) = (canvas.width, canvas.height);
     final key = 'page:${width}x$height:${viewport.width}x${viewport.height}:${frame.id} ${frame.name} ${frame.textStamp} ${frame.pageWidth} ${frame.rect} '
         '${pageInk.toARGB32()} ${pagePaper.toARGB32()} ${pageSheet.toARGB32()} ${pageLine.toARGB32()} '
-        '${pageSubtleInk.toARGB32()} $far ${embeds.bytes}';
-    screenUpload.drawPageImage(key, canvas, viewport, (_) => texts.pagePicture(
+        '${pageSubtleInk.toARGB32()} $far $pixelRatio $_imageRevision ${embeds.bytes}';
+    screenUpload.drawPageImage(key, canvas, viewport, (area) => texts.pagePicture(
       frame,
       viewport,
       width,
       height,
+      area: area,
       ink: pageInk,
       paper: pagePaper,
       sheetColor: pageSheet,
@@ -1523,7 +1531,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       subtleInk: pageSubtleInk,
       imageOf: imageOf,
       farPreview: far,
-    ));
+    ), bounds: roundEmbeds ? () => frame.pictureRect : null);
   }
 
   void _paintTexts(ui.Canvas canvas, List<EmbedFrame> frames) {
@@ -1679,7 +1687,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   @override
   void dispose() {
     _disposed = true;
-    embeds.removeListener(invalidateScreen);
+    embeds.removeListener(_imagesChanged);
     _screenAbove?.dispose();
     _screenAbove = null;
     _over?.dispose();
