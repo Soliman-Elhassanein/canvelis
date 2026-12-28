@@ -509,7 +509,9 @@ impl Session {
     }
 
     pub fn interaction(&self) -> InteractionSnapshot {
-        let (lasso, drag) = self.select_preview();
+        let (lasso, held) = self.select_preview();
+        let selection_box = self.shown_selection_box(held.as_ref());
+        let drag = held.map(|held| held.drag);
         let select = &self.interaction.select;
         let rested = if self.interaction.eraser.is_erasing() { None } else { select.rested(drag.as_ref()) };
         let hidden = if drag.is_some() { Arc::clone(select.strokes()) } else { Arc::default() };
@@ -519,7 +521,7 @@ impl Session {
             selection: Arc::clone(select.strokes()),
             selected_embeds: select.embeds().to_vec(),
             selection_page: select.page_id(),
-            selection_box: self.shown_selection_box(drag.as_ref()),
+            selection_box,
             drag,
             rested,
             hidden,

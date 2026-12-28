@@ -1,14 +1,15 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use canvas_model::coords::Camera;
-use canvas_model::document::Space;
+use canvas_model::document::{DocumentRevision, Space};
 use canvas_model::interaction::{DragState, Rest};
 use canvas_model::order::{self, OrderKey};
 use canvas_model::paper::page_camera_for;
-use canvas_model::scene::{AffineMap, Change, Scene, StrokeEdit, TileStroke};
+use canvas_model::scene::{AffineMap, Change, Scene, StrokeEdit, TileRevision, TileStroke};
 use canvas_model::shape::{curve, curve_bounds};
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
+use canvas_model::view::ViewState;
 
 use crate::embeds::{embed_lists, Clip, CLONE_SHIFT_PX};
 use crate::history::{EmbedChange, UndoAction};
@@ -33,38 +34,47 @@ pub enum Corner { Shape, Size }
 
 pub enum Drag { Move, Rotate, Size { size: [f64; 2] }, Shape { lines: Vec<Vec<Point>>, curves: Vec<Point> } }
 
+pub(crate) struct Held {
+    pub(crate) drag: DragState,
+    stretched: Option<[f64; 4]>,
+}
+
+impl From<DragState> for Held {
+    fn from(drag: DragState) -> Self { Self { drag, stretched: None } }
+}
+
 impl Drag {
-    fn state(&self, id: u64, pivot: [f64; 2], start: [f64; 2], now: [f64; 2]) -> DragState {
+    fn held(&self, id: u64, pivot: [f64; 2], start: [f64; 2], now: [f64; 2]) -> Held {
         let home = DragState::at_home(id, pivot);
         let by = [now[0] - start[0], now[1] - start[1]];
         let pulled = by[0].abs() + by[1].abs() > PULL_SLOP_PX;
         match self {
-            Self::Move => DragState { moved: by, ..home },
+            Self::Move => DragState { moved: by, ..home }.into(),
             Self::Rotate => {
                 let turn = |at: [f64; 2]| (at[1] - pivot[1]).atan2(at[0] - pivot[0]);
-                DragState { angle: turn(now) - turn(start), ..home }
+                DragState { angle: turn(now) - turn(start), ..home }.into()
             }
             Self::Size { size: [w, h] } if pulled => {
                 let least = (LEAST_PX / w.max(*h)).min(1.0);
                 let scale = 1.0 + (h * by[1] - w * by[0]) / (w * w + h * h);
-                DragState { scale: if scale.is_finite() { scale.max(least) } else { 1.0 }, ..home }
+                DragState { scale: if scale.is_finite() { scale.max(least) } else { 1.0 }, ..home }.into()
             }
             Self::Shape { lines, curves } if pulled => {
                 let stretch = [0, 1].map(|axis| pulled_axis(curves, axis, by[axis]));
                 let b = stretched_bounds(lines, stretch);
                 let moved = [0, 1].map(|axis| -b[if stretch[axis] < 0.0 { axis + 2 } else { axis }]);
-                DragState { stretch: Some(stretch), moved, ..home }
+                Held { drag: DragState { stretch: Some(stretch), moved, ..home }, stretched: Some(b) }
             }
-            Self::Size { .. } => home,
-            Self::Shape { .. } => DragState { stretch: Some([1.0; 2]), ..home },
+            Self::Size { .. } => home.into(),
+            Self::Shape { .. } => DragState { stretch: Some([1.0; 2]), ..home }.into(),
         }
     }
 
-    fn carried(&self, drag: &DragState, [left, top, right, bottom]: [f64; 4]) -> [f64; 4] {
+    fn carried(&self, Held { drag, stretched }: &Held, [left, top, right, bottom]: [f64; 4]) -> [f64; 4] {
         let at = |axis: usize, v: f64| drag.pivot[axis] + drag.moved[axis] + drag.scale * (v - drag.pivot[axis]);
         match (self, drag.stretch) {
             (Self::Shape { lines, .. }, Some(stretch)) => {
-                let b = stretched_bounds(lines, stretch);
+                let b = stretched.unwrap_or_else(|| stretched_bounds(lines, stretch));
                 [0, 1, 2, 3].map(|side| b[side] + drag.pivot[side % 2] + drag.moved[side % 2])
             }
             _ => [at(0, left), at(1, top), at(0, right), at(1, bottom)],
@@ -73,6 +83,8 @@ impl Drag {
 }
 
 fn stretched_bounds(lines: &[Vec<Point>], [sx, sy]: [f64; 2]) -> [f64; 4] {
+    #[cfg(test)]
+    tests::MEASURED.set(tests::MEASURED.get() + 1);
     let mut stretched = Vec::new();
     lines.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, line| {
         stretched.clear();
@@ -127,6 +139,15 @@ struct Rested {
     strokes: Arc<[(usize, usize)]>,
 }
 
+struct InkBounds {
+    revision: DocumentRevision,
+    view: ViewState,
+    page: u64,
+    camera: Camera,
+    tiles: Vec<(usize, TileRevision)>,
+    rect: [f64; 4],
+}
+
 #[derive(Default)]
 pub struct SelectState {
     gesture: Option<Selecting>,
@@ -135,6 +156,7 @@ pub struct SelectState {
     page_id: u64,
     drags: u64,
     rested: Option<Rested>,
+    bounds: Mutex<Option<Box<InkBounds>>>,
 }
 
 impl SelectState {
@@ -142,6 +164,11 @@ impl SelectState {
     pub fn strokes(&self) -> &Arc<[(usize, usize)]> { &self.strokes }
     pub fn embeds(&self) -> &[u32] { &self.embeds }
     pub fn page_id(&self) -> u64 { self.page_id }
+
+    fn replace_strokes(&mut self, strokes: Arc<[(usize, usize)]>) {
+        self.bounds = Mutex::default();
+        self.strokes = strokes;
+    }
 
     pub(crate) fn owns(&self, id: u64) -> bool { self.gesture.as_ref().is_some_and(|gesture| gesture.id() == id) }
 
@@ -200,14 +227,14 @@ impl Session {
         }
     }
 
-    pub(crate) fn select_preview(&self) -> (Vec<[f64; 2]>, Option<DragState>) {
+    pub(crate) fn select_preview(&self) -> (Vec<[f64; 2]>, Option<Held>) {
         match &self.interaction.select.gesture {
             Some(Selecting::Lasso { points, .. }) => {
                 let rectangle = self.tools.select_mode == SelectMode::Rectangle && points.len() > 1;
                 (if rectangle { corners(points[0], points[points.len() - 1]).to_vec() } else { points.clone() }, None)
             }
             Some(Selecting::Drag { serial, kind, pivot, start, now, .. }) => {
-                (Vec::new(), Some(kind.state(*serial, *pivot, *start, *now)))
+                (Vec::new(), Some(kind.held(*serial, *pivot, *start, *now)))
             }
             None => (Vec::new(), None),
         }
@@ -216,7 +243,7 @@ impl Session {
     pub(crate) fn layer_selection(&self) -> &SelectState { &self.interaction.select }
 
     pub(crate) fn moved_ink(&mut self, strokes: Vec<(usize, usize)>) {
-        self.interaction.select.strokes = strokes.into();
+        self.interaction.select.replace_strokes(strokes.into());
         self.interaction.select.forget_rest();
     }
 
@@ -232,7 +259,7 @@ impl Session {
             self.bump_nav();
         }
         if !self.interaction.select.strokes.is_empty() {
-            self.interaction.select.strokes = Arc::default();
+            self.interaction.select.replace_strokes(Arc::default());
             self.interaction.select.page_id = 0;
             self.bump_nav();
         }
@@ -261,13 +288,38 @@ impl Session {
             .map(|(e, r)| (e.id, r)).collect()
     }
 
+    fn selected_ink_bounds(&self, scene: &Scene, camera: Camera) -> [f64; 4] {
+        let select = &self.interaction.select;
+        let strokes = &select.strokes;
+        if strokes.len() < 2 || !select.embeds.is_empty() {
+            return scene.screen_bounds(&camera, self.view.viewport, strokes);
+        }
+        let revision = self.snapshot().revision;
+        let view = self.view();
+        let page = select.page_id;
+        let mut cache = select.bounds.lock().unwrap();
+        if let Some(bounds) = cache.as_ref().filter(|bounds| {
+            bounds.revision == revision && bounds.page == page && bounds.view == view && bounds.camera == camera
+                && bounds.tiles.iter().all(|&(id, rev)| scene.tiles()[id].revision == rev)
+        }) {
+            return bounds.rect;
+        }
+        let rect = scene.screen_bounds(&camera, view.viewport, strokes);
+        let tiles = strokes.chunk_by(|a, b| a.0 == b.0).map(|run| {
+            let id = run[0].0;
+            (id, scene.tiles()[id].revision)
+        }).collect();
+        *cache = Some(Box::new(InkBounds { revision, view, page, camera, tiles, rect }));
+        rect
+    }
+
     fn true_selection_box(&self) -> Option<[f64; 4]> {
         let select = &self.interaction.select;
         if select.strokes.is_empty() && select.embeds.is_empty() {
             return None;
         }
         let (scene, cam) = self.active_selection_context()?;
-        let ink = scene.screen_bounds(&cam, self.view.viewport, &select.strokes);
+        let ink = self.selected_ink_bounds(scene, cam);
         let b = self.selected_embed_rects().iter().fold(ink, |b, (_, [x, y, w, h])| {
             [b[0].min(*x), b[1].min(*y), b[2].max(x + w), b[3].max(y + h)]
         });
@@ -286,10 +338,10 @@ impl Session {
         Some((self.roomy(b), [b[2] - b[0], b[3] - b[1]]))
     }
 
-    pub(crate) fn shown_selection_box(&self, drag: Option<&DragState>) -> Option<[f64; 4]> {
+    pub(crate) fn shown_selection_box(&self, held: Option<&Held>) -> Option<[f64; 4]> {
         let b = self.true_selection_box()?;
-        Some(self.roomy(match (&self.interaction.select.gesture, drag) {
-            (Some(Selecting::Drag { kind, .. }), Some(drag)) => kind.carried(drag, b),
+        Some(self.roomy(match (&self.interaction.select.gesture, held) {
+            (Some(Selecting::Drag { kind, .. }), Some(held)) => kind.carried(held, b),
             _ => b,
         }))
     }
@@ -387,14 +439,14 @@ impl Session {
                 };
                 if let Some((pid, (ink, embeds))) = picked {
                     self.interaction.select.page_id = pid;
-                    self.interaction.select.strokes = ink.into();
+                    self.interaction.select.replace_strokes(ink.into());
                     self.interaction.select.embeds = embeds;
                     self.bump_nav();
                 }
             }
             Selecting::Drag { serial, kind, pivot, start, now, .. } => {
                 self.bump_nav();
-                let drag = kind.state(serial, pivot, start, now);
+                let drag = kind.held(serial, pivot, start, now).drag;
                 let before = self.snapshot();
                 match drag.stretch {
                     Some([sx, sy]) => self.transform_by(pivot, [sx, 0.0, 0.0, sy], 1.0, drag.moved),
@@ -477,7 +529,7 @@ impl Session {
         let changes = scene.edit(&cam, vp, &sel, [0.0; 2], |_, _, _| StrokeEdit::Delete);
         let wrapped = changes.into_iter().map(|c| (pid, c)).collect();
         self.record_edit(wrapped, removed);
-        self.interaction.select.strokes = Arc::default();
+        self.interaction.select.replace_strokes(Arc::default());
         self.interaction.select.page_id = 0;
     }
 
@@ -528,7 +580,7 @@ impl Session {
         self.interaction.select.embeds.retain(|id| clips.iter().any(|clip|
             matches!(clip, Clip::Embed { source_id, .. } if source_id == id)));
         self.clipboard = clips;
-        self.interaction.select.strokes = copied.into();
+        self.interaction.select.replace_strokes(copied.into());
         self.delete_selection();
     }
 
@@ -550,7 +602,7 @@ impl Session {
                         if !tile_changes.is_empty() {
                             let changes = tile_changes.into_iter().map(|c| (pid, c)).collect();
                             self.clear_selection();
-                            self.interaction.select.strokes = new_sel.into();
+                            self.interaction.select.replace_strokes(new_sel.into());
                             self.interaction.select.page_id = pid;
                             self.record_edit(changes, Vec::new());
                             return;
@@ -644,7 +696,7 @@ impl Session {
             EmbedChange::Added(_, _, embed) => Some(embed.id),
             _ => None,
         }).collect();
-        self.interaction.select.strokes = sel.into();
+        self.interaction.select.replace_strokes(sel.into());
         self.interaction.select.page_id = pid;
         self.record_edit(changes, added);
     }
@@ -701,6 +753,265 @@ mod tests {
     use super::*;
     use crate::Tool;
     use canvas_model::document::Space;
+    use std::cell::Cell;
+
+    thread_local! { pub(super) static MEASURED: Cell<usize> = const { Cell::new(0) }; }
+
+    fn measures<T>(step: impl FnOnce() -> T) -> (T, usize) {
+        let before = MEASURED.get();
+        let result = step();
+        (result, MEASURED.get() - before)
+    }
+
+    fn curved_selection(zoom_log10: f64) -> Session {
+        let mut session = Session::default();
+        session.set_viewport(800.0, 600.0);
+        for (id, points) in [
+            (1, [[340.0, 240.0], [390.0, 330.0], [430.0, 230.0], [470.0, 350.0]]),
+            (2, [[350.0, 360.0], [380.0, 300.0], [450.0, 370.0], [480.0, 260.0]]),
+        ] {
+            session.pointer_down(id, points[0][0], points[0][1], Some(0.3), 0);
+            for (i, [x, y]) in points.into_iter().enumerate().skip(1) {
+                session.pointer_move(id, x, y, Some(0.8), i as u64 * 4_000);
+            }
+            session.pointer_up(id, 16_000);
+        }
+        session.set_zoom_log10(zoom_log10, false);
+        session.set_tool(Tool::Select);
+        session.set_select_mode(SelectMode::Rectangle);
+        session.pointer_down(3, 2.0, 2.0, None, 20_000);
+        session.pointer_move(3, 798.0, 598.0, None, 24_000);
+        session.pointer_up(3, 28_000);
+        assert_eq!(session.selection_count(), 2);
+        session
+    }
+
+    fn grab_shape(session: &mut Session) -> [f64; 2] {
+        let (b, _) = session.selection_box().unwrap();
+        session.start_pull(9, [b[2], b[3]], Corner::Shape);
+        [b[2], b[3]]
+    }
+
+    fn pull_to(session: &mut Session, at: [f64; 2], by: [f64; 2]) {
+        session.pointer_move(9, at[0] + by[0], at[1] + by[1], None, 0);
+    }
+
+    fn measured_apart(session: &Session) -> (DragState, [f64; 4]) {
+        let Some(Selecting::Drag { serial, kind: Drag::Shape { lines, curves }, pivot, start, now, .. }) =
+            &session.interaction.select.gesture else { panic!("the shape corner is held") };
+        let by = [now[0] - start[0], now[1] - start[1]];
+        let mut drag = DragState { stretch: Some([1.0; 2]), ..DragState::at_home(*serial, *pivot) };
+        if by[0].abs() + by[1].abs() > PULL_SLOP_PX {
+            let stretch = [0, 1].map(|axis| pulled_axis(curves, axis, by[axis]));
+            let b = stretched_bounds(lines, stretch);
+            drag.stretch = Some(stretch);
+            drag.moved = [0, 1].map(|axis| -b[if stretch[axis] < 0.0 { axis + 2 } else { axis }]);
+        }
+        let b = stretched_bounds(lines, drag.stretch.unwrap());
+        let carried = [0, 1, 2, 3].map(|side| b[side] + drag.pivot[side % 2] + drag.moved[side % 2]);
+        (drag, session.roomy(carried))
+    }
+
+    fn assert_measured_once(session: &Session) {
+        let (shown, count) = measures(|| session.interaction());
+        let (drag, bounds) = measured_apart(session);
+        assert_eq!(format!("{:?}", (shown.drag, shown.selection_box)), format!("{:?}", (Some(drag), Some(bounds))));
+        assert_eq!(count, 1, "one input sample measures the stretched ink once");
+    }
+
+    fn settled(session: &Session) -> String {
+        let Space::Infinite { scene, .. } = &session.document.space else { panic!("an endless canvas") };
+        let ink: Vec<_> = scene.tiles().iter().flat_map(|tile| &tile.strokes)
+            .map(|stroke| (stroke.offset, stroke.bounds, stroke.points().clone())).collect();
+        let shown = session.interaction();
+        format!("{:?}", (ink, shown.selection, shown.selection_box, shown.drag, shown.rested))
+    }
+
+    #[test]
+    fn a_reshape_measures_each_sample_once_and_keeps_its_exact_pose() {
+        for zoom_log10 in [-0.2, 0.0, 0.2] {
+            let mut session = curved_selection(zoom_log10);
+            let at = grab_shape(&mut session);
+            assert_measured_once(&session);
+            for by in [
+                [0.0, 0.0], [1.0, -1.0], [60.0, -30.0], [60.0, -30.0], [-40.0, 90.0],
+                [-700.0, 20.0], [15.0, -700.0], [-700.0, -600.0], [0.0, 0.0],
+            ] {
+                pull_to(&mut session, at, by);
+                assert_measured_once(&session);
+            }
+        }
+    }
+
+    #[test]
+    fn earlier_reshape_samples_leave_no_trace_on_release_regrab_or_cancel() {
+        let mut shown = curved_selection(0.0);
+        let mut unseen = curved_selection(0.0);
+        for last in [[-300.0, 45.0], [70.0, -20.0]] {
+            let at = grab_shape(&mut shown);
+            assert_eq!(grab_shape(&mut unseen), at);
+            for by in [[25.0, 10.0], [-500.0, -400.0], last] {
+                pull_to(&mut shown, at, by);
+                assert_measured_once(&shown);
+            }
+            pull_to(&mut unseen, at, last);
+            let ((), count) = measures(|| shown.pointer_up(9, 0));
+            assert_eq!(count, 1, "letting go measures the last sample once");
+            unseen.pointer_up(9, 0);
+            assert_eq!(settled(&shown), settled(&unseen));
+        }
+
+        let (document, before) = (shown.snapshot(), shown.interaction());
+        let at = grab_shape(&mut shown);
+        pull_to(&mut shown, at, [90.0, 80.0]);
+        assert_measured_once(&shown);
+        let (held, _) = measured_apart(&shown);
+        shown.cancel_stroke();
+        let after = shown.interaction();
+        assert!(Arc::ptr_eq(&document, &shown.snapshot()));
+        assert_eq!((after.drag, after.selection_box, after.selection), (None, before.selection_box, before.selection));
+        assert_eq!(after.rested, Some(DragState::at_home(held.id, held.pivot).rest()));
+
+        let at = grab_shape(&mut shown);
+        pull_to(&mut shown, at, [1.0, -1.0]);
+        assert_measured_once(&shown);
+        let ((), count) = measures(|| shown.pointer_up(9, 0));
+        assert_eq!(count, 0, "a press that never pulled has nothing to measure");
+        assert!(Arc::ptr_eq(&document, &shown.snapshot()));
+    }
+
+    #[test]
+    fn moving_turning_and_sizing_never_measure_stretched_ink() {
+        for start in [
+            |session: &mut Session, [x, y]: [f64; 2], _: f64| session.start_select(9, [x, y]),
+            |session: &mut Session, [x, _]: [f64; 2], top: f64| session.start_select(9, [x, top - ROTATE_HANDLE_PX]),
+            |session: &mut Session, at: [f64; 2], _: f64| session.start_pull(9, at, Corner::Size),
+        ] {
+            let mut session = curved_selection(0.0);
+            let (b, _) = session.selection_box().unwrap();
+            let center = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+            start(&mut session, center, b[1]);
+            pull_to(&mut session, center, [-30.0, 40.0]);
+            let (shown, count) = measures(|| session.interaction());
+            assert!(shown.drag.is_some_and(|drag| drag.stretch.is_none()));
+            assert_eq!(count, 0);
+        }
+    }
+
+    fn selected_ink(count: usize, selected: usize) -> Session {
+        let mut session = Session::default();
+        session.set_viewport(800.0, 600.0);
+        session.set_tool(Tool::Select);
+        let anchor = session.view.camera.pos.clone();
+        let scene = session.infinite_scene_mut();
+        let mut ids = Vec::new();
+        for i in 0..count {
+            let x = (i % 400) as f32;
+            let y = (i / 400) as f32;
+            let points = [x, x + 10.0].map(|x| Point { x, y, width: 2.0 });
+            let change = scene.insert(&anchor, StrokeStyle::DEFAULT_PEN, i as u32 + 1, 1.0, points.into());
+            if i < selected {
+                ids.push(change.tile_index());
+            }
+        }
+        session.moved_ink(ids);
+        session.publish();
+        session
+    }
+
+    fn check_bounds(session: &Session) -> [f64; 4] {
+        let (scene, camera) = session.active_selection_context().unwrap();
+        let expected = scene.screen_bounds(&camera, session.view.viewport, session.interaction.select.strokes());
+        assert_eq!(session.true_selection_box().unwrap().map(f64::to_bits), expected.map(f64::to_bits));
+        expected
+    }
+
+    #[test]
+    fn selection_bounds_follow_live_tiles_membership_and_view() {
+        let mut session = selected_ink(513, 513);
+        let original = check_bounds(&session);
+        let scene = session.infinite_scene_mut();
+        let before = scene.tiles()[1].origin.clone();
+        let after = before.shifted([600.0, 0.0]);
+        scene.apply_all(&[Change::MoveTile { tile: 1, origins: Box::new((before, after)) }], true);
+        assert_ne!(check_bounds(&session), original);
+        session.moved_ink(vec![(0, 0), (0, 1)]);
+        let first = check_bounds(&session);
+        session.moved_ink(vec![(0, 1), (0, 2)]);
+        assert_ne!(check_bounds(&session), first);
+        session.view.camera.pan(12.0, 20.0);
+        check_bounds(&session);
+        session.view.camera.zoom *= 2.0;
+        check_bounds(&session);
+        session.view.viewport[0] += 160.0;
+        let before = check_bounds(&session);
+        session.transform_selection([0.0; 2], 1.5, 0.2, [40.0, 20.0]);
+        assert_ne!(check_bounds(&session), before);
+    }
+
+    #[test]
+    fn selection_bounds_follow_page_layout_before_publication() {
+        use canvas_model::document::Page;
+        use canvas_model::paper::CoverKind;
+
+        let mut session = selected_ink(2, 2);
+        let page = Page {
+            id: 1, width_mm: 210.0, height_mm: 297.0, paper: Default::default(), scene: session.infinite_scene().clone(),
+        };
+        session.document.space = Space::Pages {
+            page_width_mm: 210.0, page_height_mm: 297.0, default_paper: Default::default(), cover: CoverKind::None,
+            pages: vec![page.clone(), Page { id: 2, ..page }], next_page_id: 3,
+        };
+        session.interaction.select.page_id = 1;
+        let first = check_bounds(&session);
+        session.interaction.select.page_id = 2;
+        let second = check_bounds(&session);
+        assert_ne!(first, second);
+        let Space::Pages { pages, .. } = &mut session.document.space else { unreachable!() };
+        pages[0].height_mm += 10.0;
+        assert_ne!(check_bounds(&session), second);
+    }
+
+    #[test]
+    fn selection_bounds_reuse_original_ink_during_drag_and_cancel() {
+        let mut session = selected_ink(513, 513);
+        let original = check_bounds(&session);
+        session.grab(1, [0.0; 2], Drag::Move, [0.0; 2]);
+        let held = session.interaction();
+        let home = held.selection_box.unwrap();
+        let cached = |s: &Session| s.interaction.select.bounds.lock().unwrap().as_ref().unwrap().tiles.as_ptr();
+        let tiles = cached(&session);
+        for dx in [10.0, 10.0, 29.0] {
+            session.select_to([dx, 0.0]);
+            assert_eq!(session.interaction().selection_box.unwrap(), [home[0] + dx, home[1], home[2] + dx, home[3]]);
+            assert_eq!(cached(&session), tiles);
+        }
+        session.cancel_select();
+        assert_eq!(check_bounds(&session), original);
+        session.publish();
+        assert_eq!(check_bounds(&session), original);
+        let revision = session.interaction.select.bounds.lock().unwrap().as_ref().unwrap().revision;
+        assert_eq!(revision, session.snapshot().revision);
+        session.clear_selection();
+        assert!(session.selection_box().is_none());
+        assert!(session.interaction.select.bounds.lock().unwrap().is_none());
+        assert_eq!(held.selection_box, Some(home));
+        assert_eq!(held.selection.len(), 513);
+    }
+
+    #[test]
+    fn profile_selection_bounds() {
+        if std::env::var_os("CANVELIS_PROFILE_SELECTION_BOUNDS").is_none() { return; }
+        let session = selected_ink(100_000, 10_419);
+        let mut samples = Vec::with_capacity(101);
+        for _ in 0..101 {
+            let start = std::time::Instant::now();
+            std::hint::black_box(session.selection_box().unwrap());
+            samples.push(start.elapsed().as_nanos());
+        }
+        check_bounds(&session);
+        eprintln!("selection bounds cold_ns={} warm_ns={:?}", samples[0], &samples[1..]);
+    }
 
     fn total_strokes(session: &Session) -> usize {
         match &session.document.space {
