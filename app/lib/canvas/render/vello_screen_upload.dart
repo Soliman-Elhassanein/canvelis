@@ -18,6 +18,7 @@ class ScreenUpload implements PictureHolder {
   final _uploaded = <int>{};
   int _keptBytes = 0;
   int _making = 0;
+  bool _retired = false;
   final _pageImages = <String, ({ui.Image image, ui.Rect target})>{};
   final _drawing = <String>{};
   final _pageRefs = <int, int>{};
@@ -163,7 +164,7 @@ class ScreenUpload implements PictureHolder {
   bool submit(ScreenUploadRequest request) {
     if (request.same(_shown)) {
       _shown = request;
-      _queue.invalidate();
+      retirePending();
       request.dispose();
       return true;
     }
@@ -172,7 +173,7 @@ class ScreenUpload implements PictureHolder {
         _enqueue(request);
         return false;
       }
-      _queue.invalidate();
+      retirePending();
       request.dispose();
       return false;
     }
@@ -200,6 +201,7 @@ class ScreenUpload implements PictureHolder {
   }
 
   Future<Composed?> _render(ScreenUploadRequest request) async {
+    _retired = false;
     _keptBytes = 0;
     _uploaded.removeWhere((id) {
       if (request.images.containsKey(id)) return false;
@@ -209,7 +211,7 @@ class ScreenUpload implements PictureHolder {
     final need = request.images.values.fold(request.scene.outputBytes, (sum, image) => sum + image.width * image.height * 4);
     if (!memory.room(need, Kept.near)) {
       _dropImages();
-      _queue.invalidate();
+      retirePending();
       return null;
     }
     _making = need;
@@ -219,6 +221,7 @@ class ScreenUpload implements PictureHolder {
         if (_uploaded.contains(entry.key)) continue;
         if (!await compositor.put(entry.key, entry.value)) return null;
         _uploaded.add(entry.key);
+        if (_retired) return null;
       }
       return result = await compositor.compose(request.scene);
     } finally {
@@ -247,7 +250,7 @@ class ScreenUpload implements PictureHolder {
   }
 
   void invalidate() {
-    _queue.invalidate();
+    retirePending();
     if (_keptBytes > 0) _dropImages();
     _pixels?.image.dispose();
     _pixels = null;
@@ -257,7 +260,10 @@ class ScreenUpload implements PictureHolder {
     releaseHeld();
   }
 
-  void retirePending() => _queue.invalidate();
+  void retirePending() {
+    _retired = true;
+    _queue.invalidate();
+  }
 
   void hold(
     FrameOut frame,

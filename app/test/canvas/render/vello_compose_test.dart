@@ -49,12 +49,14 @@ class _FakeCompositor implements VelloCompositor {
   final jobs = <_Job>[];
   final put_ = <int>[];
   final dropped = <int>[];
+  ui.Image? lastPut;
 
   Completer<bool>? putGate;
 
   @override
   Future<bool> put(int id, ui.Image image) async {
     put_.add(id);
+    lastPut = image;
     return putGate?.future ?? true;
   }
 
@@ -689,6 +691,146 @@ void main() {
       expect(memory.used, 0);
     });
 
+    test('screen upload reuses one image across zoom and pan until replacement, eviction or hide', () async {
+      final memory = PictureMemory(limit: 900);
+      final fake = _FakeCompositor();
+      final upload = ScreenUpload(fake, memory: memory);
+      final a = await _image(4, 4, (_) {}), b = await _image(4, 4, (_) {});
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      final first = upload.ids.idOf(a), replacement = upload.ids.idOf(b);
+      final pixels = await _image(10, 10, (_) {});
+      addTearDown(pixels.dispose);
+      ui.Image? shown;
+
+      Future<void> render(ui.Image image, int step) async {
+        final scene = _record(idOf: upload.ids.idOf, (c) {
+          c.translate(step / 64, step / 128);
+          c.scale(1 + step / 128);
+          c.drawImage(image, ui.Offset.zero, ui.Paint());
+        });
+        final request = ScreenUploadRequest(scene, _paged([]), 1, 0, const []);
+        final clone = request.images.values.single;
+        final index = fake.jobs.length;
+        expect(upload.submit(request), isFalse);
+        await pumpEventQueue(times: 1);
+        expect(fake.jobs, hasLength(index + 1));
+        final job = fake.jobs.last;
+        expect(job.scene.images, {upload.ids.idOf(image): image});
+        expect(fake.lastPut!.isCloneOf(image), isTrue);
+        final result = pixels.clone();
+        job.done.complete((image: result, gpu: false));
+        await upload.whenIdle;
+        expect(clone.debugDisposed, isTrue);
+        if (shown case final previous?) expect(previous.debugDisposed, isTrue);
+        shown = result;
+        expect(result.debugDisposed, isFalse);
+        expect(upload.shownFrame, same(request.frame));
+        expect(memory.used, 464);
+      }
+
+      for (var step = 0; step < 64; step++) {
+        await render(a, step);
+        expect(fake.put_, [first]);
+        expect(fake.dropped, isEmpty);
+      }
+      await render(b, 63);
+      expect(fake.put_, [first, replacement]);
+      expect(fake.dropped, [first]);
+      memory.relieve(hidden: false);
+      expect(fake.dropped, [first, replacement]);
+      expect(shown!.debugDisposed, isFalse);
+      expect(memory.used, 400);
+      await render(b, 64);
+      expect(fake.put_, [first, replacement, replacement]);
+      memory.relieve(hidden: true);
+      expect(fake.dropped, [first, replacement, replacement]);
+      expect(shown!.debugDisposed, isTrue);
+      expect(upload.shownFrame, isNull);
+      expect(memory.used, 0);
+      memory.resume();
+      await render(b, 64);
+      expect(fake.put_, [first, replacement, replacement, replacement]);
+      upload.dispose();
+      expect(fake.dropped, fake.put_);
+      expect(shown!.debugDisposed, isTrue);
+      expect(memory.used, 0);
+    });
+
+    test('screen upload recovers from simulated device loss and discards a late composition', () async {
+      final memory = PictureMemory(limit: 900);
+      final fake = _FakeCompositor();
+      final presenter = withUpload(memory, fake, const ui.Size.square(10));
+      final upload = presenter.screenUpload;
+      final image = await _image(4, 4, (_) {});
+      addTearDown(image.dispose);
+      final id = upload.ids.idOf(image);
+      final scene = _record(idOf: upload.ids.idOf, (c) => c.drawImage(image, ui.Offset.zero, ui.Paint()));
+      ScreenUploadRequest request() => ScreenUploadRequest(scene, _paged([]), 1, 0, const []);
+
+      upload.submit(request());
+      await pumpEventQueue();
+      await fake.finish(0, fail: true);
+      expect(fake.put_, [id]);
+      expect(fake.dropped, [id]);
+      expect(upload.shownFrame, isNull);
+      expect(memory.used, 0);
+
+      final retry = request();
+      upload.submit(retry);
+      await pumpEventQueue();
+      expect(fake.put_, [id, id]);
+      presenter.invalidateScreen();
+      final recovery = request();
+      upload.submit(recovery);
+      expect(memory.used, 464);
+      final late = await _image(10, 10, (_) {});
+      fake.jobs[1].done.complete((image: late, gpu: false));
+      await pumpEventQueue();
+      expect(late.debugDisposed, isTrue);
+      expect(retry.images, isEmpty);
+      expect(upload.shownFrame, isNull);
+      expect(fake.dropped, [id, id]);
+      expect(fake.put_, [id, id, id]);
+      expect(fake.jobs, hasLength(3));
+      await fake.finish(2);
+      expect(upload.shownFrame, same(recovery.frame));
+      expect(memory.used, 464);
+      presenter.dispose();
+      expect(fake.dropped, fake.put_);
+      expect(memory.used, 0);
+    });
+
+    test('screen upload stops after a late put when the presenter invalidates the screen', () async {
+      final memory = PictureMemory(limit: 900);
+      final fake = _FakeCompositor()..putGate = Completer<bool>();
+      final presenter = withUpload(memory, fake, const ui.Size.square(10));
+      final upload = presenter.screenUpload;
+      final a = await _image(4, 4, (_) {}), b = await _image(4, 4, (_) {});
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      final scene = _record(idOf: upload.ids.idOf, (c) {
+        c.drawImage(a, ui.Offset.zero, ui.Paint());
+        c.drawImage(b, const ui.Offset(4, 4), ui.Paint());
+      });
+      final request = ScreenUploadRequest(scene, _paged([]), 1, 0, const []);
+      final clones = request.images.values.toList();
+      upload.submit(request);
+      final id = upload.ids.idOf(a);
+      expect(fake.put_, [id]);
+      presenter.invalidateScreen();
+      expect(memory.used, 528);
+      fake.putGate!.complete(true);
+      await pumpEventQueue();
+      expect(fake.put_, [id]);
+      expect(fake.jobs, isEmpty);
+      expect(fake.dropped, [id]);
+      expect(clones.every((image) => image.debugDisposed), isTrue);
+      expect(upload.pending, isFalse);
+      expect(memory.used, 0);
+      presenter.dispose();
+    });
+
     test('screen upload drops superseded clones and retires a late image once', () async {
       final fake = _FakeCompositor()..putGate = Completer<bool>();
       final memory = PictureMemory(limit: 900);
@@ -711,6 +853,7 @@ void main() {
       await pumpEventQueue();
       if (fake.jobs.isNotEmpty) await fake.finish(0);
       await upload.whenIdle;
+      expect(fake.jobs, isEmpty);
       expect(first.images, isEmpty);
       expect(fake.dropped, [fake.put_.single]);
       expect(memory.used, 0);
