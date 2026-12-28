@@ -350,7 +350,7 @@ void main() {
       final toolbar = tester.getRect(find.byType(CanvasDock));
       expect(toolbar.left, greaterThanOrEqualTo(0));
       expect(toolbar.right, lessThanOrEqualTo(size.width));
-      for (final tip in ['Pen', 'Eraser', 'Hand', 'Undo', 'Redo']) {
+      for (final tip in ['Pen', 'Laser', 'Eraser', 'Hand', 'Undo', 'Redo']) {
         await tester.ensureVisible(find.byTooltip(tip));
         await tester.pump();
         final rect = tester.getRect(find.byTooltip(tip));
@@ -363,6 +363,22 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 50));
       await capture(tester, 'toolbar-${size.width.toInt()}');
+      await tapDockTool(tester, 'Laser');
+      await tester.pumpAndSettle();
+      final id = List.filled(16, 5);
+      final saved = await core.saveDocument(canvasId: id);
+      final pointer = await tester.startGesture(canvas.center - const Offset(80, 0), kind: PointerDeviceKind.stylus);
+      for (var i = 1; i <= 12; i++) {
+        await pointer.moveTo(canvas.center + Offset(14.0 * i - 80, (i - 6) * (i - 6) - 20.0));
+        await tester.pump();
+      }
+      await capture(tester, 'laser-${size.width.toInt()}');
+      final pointing = await core.saveDocument(canvasId: id);
+      expect(pointing, saved);
+      await pointer.up();
+      await tester.pumpAndSettle();
+      await core.openDocument(bytes: pointing);
+      expect(await core.saveDocument(canvasId: id), saved);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

@@ -23,6 +23,8 @@ class CanvasDock extends StatelessWidget {
     required this.handSelected,
     required this.handKeys,
     required this.onSelectHand,
+    this.laserSelected = false,
+    this.onSelectLaser,
     this.onHoldTool,
     this.selectMode = SelectMode.lasso,
     this.shapeKind = ShapeKind.rectangle,
@@ -39,6 +41,8 @@ class CanvasDock extends StatelessWidget {
   final String handKeys;
   TextSpan get handTooltip => TextSpan(text: handKeys.isEmpty ? 'Hand' : 'Hand ($handKeys)', semanticsLabel: 'Hand');
   final VoidCallback onSelectHand;
+  final bool laserSelected;
+  final VoidCallback? onSelectLaser;
   final (int, double) pen;
   final PenKind penKind;
   final (int, double) highlighter;
@@ -59,7 +63,7 @@ class CanvasDock extends StatelessWidget {
 
   static const holdDuration = Duration(milliseconds: 400);
   static const _tipSize = 44.0;
-  static const length = 10 * _tipSize + 10 + 2 * 6;
+  static const length = 11 * _tipSize + 10 + 2 * 6;
 
   bool get _vertical => position == ToolPosition.left || position == ToolPosition.right;
 
@@ -72,6 +76,8 @@ class CanvasDock extends StatelessWidget {
 
   List<(Tool?, DockToolKind, String, String, Color, bool)> tools(BrandTokens t) {
     final neutral = t.selected;
+    final laserActive = !handSelected && laserSelected && onSelectLaser != null;
+    final toolActive = !handSelected && !laserActive;
     String px(double w) => w == w.roundToDouble() ? w.toStringAsFixed(0) : w.toStringAsFixed(1);
     final erasing = selectedTool == Tool.erasePart || selectedTool == Tool.eraseStroke;
     final eraserLabel = eraserMode == EraserMode.part ? 'erase part' : 'erase stroke';
@@ -82,24 +88,30 @@ class CanvasDock extends StatelessWidget {
         PenKind.dashed => DockToolKind.dashed,
       }, 'Pen',
         'Pen, ${DrawingPresets.pen.colorName(pen.$1)}, ${px(pen.$2)} px', Color(pen.$1).withValues(alpha: 1),
-        !handSelected && selectedTool == Tool.draw),
+        toolActive && selectedTool == Tool.draw),
       (Tool.highlight, DockToolKind.highlighter, 'Highlighter',
         'Highlighter, ${DrawingPresets.highlighter.colorName(highlighter.$1)}, ${px(highlighter.$2)} px',
-        Color(highlighter.$1).withValues(alpha: 1), !handSelected && selectedTool == Tool.highlight),
+        Color(highlighter.$1).withValues(alpha: 1), toolActive && selectedTool == Tool.highlight),
+      if (onSelectLaser != null) (null, DockToolKind.laser, 'Laser', 'Laser', neutral, laserActive),
       (Tool.shape, switch (shapeKind) {
         ShapeKind.line => DockToolKind.line,
         ShapeKind.arrow => DockToolKind.arrow,
         ShapeKind.rectangle => DockToolKind.box,
         ShapeKind.ellipse => DockToolKind.ellipse,
       }, 'Shapes', 'Shapes, ${shapeKind.name}, tap again to choose line, arrow, rectangle or ellipse', neutral,
-        !handSelected && selectedTool == Tool.shape),
+        toolActive && selectedTool == Tool.shape),
       (eraserMode.tool, eraserMode == EraserMode.part ? DockToolKind.erasePart : DockToolKind.eraseStroke, 'Eraser',
-        'Eraser, $eraserLabel, tap again to choose part or whole stroke', neutral, !handSelected && erasing),
+        'Eraser, $eraserLabel, tap again to choose part or whole stroke', neutral, toolActive && erasing),
       (Tool.select, selectMode == SelectMode.lasso ? DockToolKind.lasso : DockToolKind.rectangle, 'Select',
-        'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, !handSelected && selectedTool == Tool.select),
-      (Tool.text, DockToolKind.text, 'Text', 'Text, tap to choose text box or page', neutral, !handSelected && selectedTool == Tool.text),
+        'Select, ${selectMode.name}, tap again to choose lasso or rectangle', neutral, toolActive && selectedTool == Tool.select),
+      (Tool.text, DockToolKind.text, 'Text', 'Text, tap to choose text box or page', neutral, toolActive && selectedTool == Tool.text),
       (null, DockToolKind.hand, 'Hand', 'Hand', neutral, handSelected),
     ];
+  }
+
+  VoidCallback actionFor(Tool? tool, DockToolKind kind) {
+    if (tool != null) return () => onSelectTool(tool);
+    return kind == DockToolKind.laser ? onSelectLaser! : onSelectHand;
   }
 
   @override
@@ -108,28 +120,20 @@ class CanvasDock extends StatelessWidget {
     final entries = tools(t);
     final tips = <_DockTip>[
       for (final (tool, kind, tooltip, label, _, active) in entries)
-        if (tool != null) _DockTip(
-          key: ValueKey('dock-tip-${kind == DockToolKind.erasePart || kind == DockToolKind.eraseStroke ? 'erase' : tool.name}'),
+        _DockTip(
+          key: ValueKey('dock-tip-${kind == DockToolKind.erasePart || kind == DockToolKind.eraseStroke ? 'erase' : tool?.name ?? kind.name}'),
           kind: kind,
-          active: active && !handSelected,
+          active: active,
           tooltip: tooltip,
-          semanticLabel: active && !handSelected && (tool == Tool.draw || tool == Tool.highlight)
+          richTooltip: kind == DockToolKind.hand ? handTooltip : null,
+          semanticLabel: active && (tool == Tool.draw || tool == Tool.highlight)
               ? '$label, tap again for color and size, or hold to open menu'
               : label,
-          onTap: () => onSelectTool(tool),
-          onHold: (tool == Tool.draw || tool == Tool.highlight) && onHoldTool != null
+          onTap: actionFor(tool, kind),
+          onHold: tool != null && (tool == Tool.draw || tool == Tool.highlight) && onHoldTool != null
               ? () => onHoldTool!(tool)
               : null,
         ),
-      _DockTip(
-        key: const ValueKey('dock-tip-hand'),
-        kind: DockToolKind.hand,
-        active: handSelected,
-        tooltip: 'Hand',
-        richTooltip: handTooltip,
-        semanticLabel: 'Hand',
-        onTap: onSelectHand,
-      ),
     ];
     final actions = <Widget>[
       _vertical
@@ -314,9 +318,9 @@ class _DockStripState extends State<_DockStrip> {
 }
 
 enum DockToolKind {
-  pen, ballpoint, dashed, highlighter, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, text, hand;
+  pen, ballpoint, dashed, highlighter, laser, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, text, hand;
 
-  bool get upright => this == text || this == hand;
+  bool get upright => this == text || this == hand || this == laser;
 }
 
 class _DockTip extends StatelessWidget {
@@ -482,6 +486,12 @@ class _ToolIcon extends CustomPainter {
       case DockToolKind.highlighter:
         path..moveTo(3, 20)..lineTo(7, 16)..moveTo(5, 14)..lineTo(10, 19)..lineTo(22, 7)
           ..lineTo(17, 2)..close()..moveTo(2, 22)..lineTo(12, 22);
+      case DockToolKind.laser:
+        canvas.drawCircle(const Offset(16, 8), 2.5, Paint()..color = color);
+        path..moveTo(3, 21)..lineTo(12, 12)
+          ..moveTo(16, 3)..lineTo(16, 1.5)..moveTo(21, 8)..lineTo(22.5, 8)
+          ..moveTo(11, 8)..lineTo(9.5, 8)..moveTo(16, 13)..lineTo(16, 14.5)
+          ..moveTo(19.5, 4.5)..lineTo(21, 3);
       case DockToolKind.erasePart || DockToolKind.eraseStroke:
         path..moveTo(3, 13)..lineTo(14, 2)..lineTo(22, 10)..lineTo(11, 21)..lineTo(8, 21)
           ..lineTo(3, 16)..close()..moveTo(7, 9)..lineTo(15, 17)..moveTo(9, 21)..lineTo(22, 21);
@@ -542,6 +552,8 @@ class DockToolPainter extends CustomPainter {
     }
 
     switch (kind) {
+      case DockToolKind.laser:
+        _ToolIcon(kind, tokens.ink).paint(canvas, artwork);
       case DockToolKind.dashed:
       case DockToolKind.ballpoint:
         shape(Path()..addRRect(RRect.fromLTRBR(6, 28, 24, 62, const Radius.circular(3))));

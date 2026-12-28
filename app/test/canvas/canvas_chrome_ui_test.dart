@@ -166,7 +166,7 @@ void main() {
       await tester.pump();
     }
     final tools = find.byTooltip(RegExp('^Tools, '));
-    for (final tool in ['Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand', 'Pen']) {
+    for (final tool in ['Highlighter', 'Laser', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand', 'Pen']) {
       await tap(tools);
       await tap(find.byTooltip(tool).last);
       expect(find.byTooltip('Tools, $tool'), findsOneWidget);
@@ -323,7 +323,7 @@ void main() {
     }
     final tools = find.byTooltip('Tools, Pen');
     await tap(tools);
-    for (final name in ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand']) {
+    for (final name in ['Pen', 'Highlighter', 'Laser', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand']) {
       expect(find.text(name).hitTestable(), findsOneWidget);
     }
     await tap(find.text('Zoom gauge'));
@@ -341,7 +341,7 @@ void main() {
       await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: quietHints));
       final dock = tester.getRect(find.byType(CanvasDock));
       expect(dock.bottom, greaterThan(size.height - 80));
-      const order = ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand'];
+      const order = ['Pen', 'Highlighter', 'Laser', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand'];
       final fixed = [find.byTooltip('Undo'), find.byTooltip('Redo'), find.byKey(const ValueKey('dock-more-options'))];
       final bounds = fixed.map(tester.getRect).toList();
       for (final rect in bounds) {
@@ -450,7 +450,7 @@ void main() {
     final pen = find.byTooltip('Pen');
     Focus.of(tester.element(pen)).requestFocus();
     await tester.pumpAndSettle();
-    for (final name in ['Pen', 'Highlighter', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand']) {
+    for (final name in ['Pen', 'Highlighter', 'Laser', 'Shapes', 'Eraser', 'Select', 'Text', 'Hand']) {
       if (name != 'Pen') {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pumpAndSettle();
@@ -491,7 +491,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('shortcuts and tapping a clipped tip reveal the full tool', (tester) async {
-    await open(tester, const Size(335, 740), docked(ToolPosition.bottom));
+    await open(tester, const Size(379, 740), docked(ToolPosition.bottom));
     final right = tester.getTopLeft(find.byTooltip('Undo')).dx - 10;
     final eraser = find.byTooltip('Eraser');
     expect(tester.getRect(eraser).right, greaterThan(right));
@@ -587,11 +587,11 @@ void main() {
       final seen = <bool>{};
       for (var length = 1; length <= 48; length++) {
         final why = '$length letters, text $textScale, bold $boldText, back $back';
-        await open(tester, const Size(1100, 700), docked(ToolPosition.top), title: 'n' * length,
+        await open(tester, const Size(1144, 700), docked(ToolPosition.top), title: 'n' * length,
             onBack: back ? () {} : null, textScale: textScale, boldText: boldText);
         final dock = dockRect(tester);
         final title = header(tester).title;
-        final free = (1100 - CanvasDock.length) / 2 - title.right;
+        final free = (1144 - CanvasDock.length) / 2 - title.right;
         expect(dock.top == title.top, free >= 12, reason: '$why leaves $free');
         seen.add(dock.top == title.top);
       }
@@ -690,6 +690,32 @@ void main() {
     expect(box.borderRadius, BorderRadius.circular(11));
     return box.color!.a == 0 ? null : box.color;
   }
+
+  testWidgets('Laser has its own selected button beside Highlighter on every dock edge', (tester) async {
+    for (final size in placeSizes) {
+      for (final position in ToolPosition.values) {
+        await open(tester, size, docked(position));
+        final laser = find.byKey(const ValueKey('dock-tip-laser'));
+        final vertical = position == ToolPosition.left || position == ToolPosition.right;
+        expect(tester.getCenter(laser) - tester.getCenter(find.byTooltip('Highlighter')),
+            vertical ? const Offset(0, 44) : const Offset(44, 0));
+        expect(tester.getSize(laser), const Size.square(44));
+        await tapDockTool(tester, 'Highlighter');
+        await tester.pumpAndSettle();
+        await tapDockTool(tester, 'Laser');
+        await tester.pumpAndSettle();
+        expect(tester.getSemantics(laser), isSemantics(
+          label: 'Laser', isButton: true, isSelected: true, hasTapAction: true,
+        ));
+        expect(toolFill(tester, 'dock-tip-laser'), BrandTokens.light.selected);
+        expect(toolFill(tester, 'dock-tip-highlight'), isNull);
+        await tapDockTool(tester, 'Hand');
+        await tester.pumpAndSettle();
+        expect(toolFill(tester, 'dock-tip-laser'), isNull);
+        expect(toolFill(tester, 'dock-tip-hand'), BrandTokens.light.selected);
+      }
+    }
+  });
 
   testWidgets('switching tools finishes queued ink and releases the active Hand drag', (tester) async {
     await open(tester, desktop, const DeviceSettings(penPopupShown: true, seenHints: quietHints));

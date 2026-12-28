@@ -468,6 +468,32 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: const TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android, TargetPlatform.iOS}));
 
+  testWidgets('H ends an active Laser stroke before the next Hand drag', (tester) async {
+    await openCanvas(tester, size: const Size(1280, 900));
+    CanvasDock dock() => tester.widget<CanvasDock>(find.byType(CanvasDock));
+    await tester.tap(find.byTooltip('Laser'));
+    await tester.pump();
+    expect(dock().laserSelected, isTrue);
+    expect(dock().handSelected, isFalse);
+    final pen = await tester.startGesture(const Offset(400, 400), kind: PointerDeviceKind.stylus);
+    await tester.pump(const Duration(milliseconds: 600));
+    await pen.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final before = core.navigationRevision();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pump();
+    expect(dock().laserSelected, isFalse);
+    expect(dock().handSelected, isTrue);
+    await pen.moveBy(const Offset(40, 0));
+    await pen.up();
+    await tester.pump();
+    expect(core.navigationRevision(), before);
+    await draw(tester, const [Offset(400, 400), Offset(440, 420), Offset(480, 440)]);
+    expect(core.navigationRevision(), isNot(before));
+    expect(core.canUndo(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('the compact Hand tooltip shows H and the shortcut updates Tools', (tester) async {
     await openCanvas(tester, size: const Size(375, 812), settings: canvasSettings.copyWith(compact: true));
     await tester.tap(find.byTooltip('Tools, Pen'));
