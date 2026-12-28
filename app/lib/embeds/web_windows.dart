@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:developer' show log;
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -90,14 +91,17 @@ class WebWindows implements PictureFile {
   static const liveLimit = 3;
   static const restingLimit = 3;
   static const _awakeTime = Duration(seconds: 2);
+  static const _captureLimit = 2;
   static const _pictureWait = Duration(seconds: 3);
   static const _listeningWait = Duration(milliseconds: 500);
 
   final _windows = <int, WebTab>{};
   final _built = <int, WebWindow>{};
   final _pinned = <int>{};
-  final _leaving = <int>{};
-  final _renewing = <int, Future<void>>{};
+  final _leaving = <WebTab>{};
+  final _renewing = <WebTab, Future<void>>{};
+  final _waiting = Queue<Completer<void>>();
+  int _capturing = 0;
   late final _rests = VelloScheduler<int>(frames.work, _rest);
   bool _moved = false;
   int? _used;
@@ -147,7 +151,12 @@ class WebWindows implements PictureFile {
 
   void open(int id) => tab(id).open();
 
-  Future<Uint8List?> picture(int id, double zoom) async => (_windows[id]?..zoom = zoom)?.picture();
+  Future<Uint8List?> picture(int id, double zoom) async {
+    final tab = _windows[id];
+    if (tab == null) return null;
+    tab.zoom = zoom;
+    return _pictureOf(id, tab, pin: true);
+  }
 
   Future<void> add(BuildContext context, {required ShowCanvasToast toast, required Rect Function() area, required bool Function() phone}) async {
     if (engine.embedsLeft() == 0) {
@@ -202,7 +211,7 @@ class WebWindows implements PictureFile {
             if (id == _used) release();
           });
         }
-        if (id == _used || _leaving.contains(id)) continue;
+        if (id == _used || _leaving.contains(tab)) continue;
         tab.attended = false;
         if (tab.mayListen) tab.close();
       } else if (state == null || state == FloatingState.closed) {
@@ -223,7 +232,7 @@ class WebWindows implements PictureFile {
     if (gone.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => gone.forEach(_finish));
     final live = [
       for (final MapEntry(key: id, value: tab) in _windows.entries)
-        if (_pinned.contains(id) && tab.live && id != _awake && !_leaving.contains(id)) id,
+        if (_pinned.contains(id) && tab.live && id != _awake && !_leaving.contains(tab)) id,
     ];
     _rests.want(const [], later: live.where((id) => id != _used).take(math.max(0, live.length - liveLimit)));
   }
@@ -231,12 +240,14 @@ class WebWindows implements PictureFile {
   void _latest(int id) => _windows[id] = _windows.remove(id)!;
 
   Future<void> _rest(int id) async {
-    if (!_windows.containsKey(id)) return;
-    _leaving.add(id);
-    await _renew(id);
-    _leaving.remove(id);
+    final tab = _windows[id];
+    if (tab == null) return;
+    _leaving.add(tab);
+    await _renew(id, tab);
+    _leaving.remove(tab);
     if (_disposed || id == _used || id == _awake || !_pinned.contains(id)) return;
-    _windows[id]!.rest();
+    if (_windows[id] != tab) return;
+    tab.rest();
     final resting = [for (final tab in _windows.values) if (tab.resting) tab];
     for (final oldest in resting.take(math.max(0, resting.length - restingLimit))) {
       oldest.close();
@@ -279,7 +290,7 @@ class WebWindows implements PictureFile {
       ..attended = false;
     tab.page?.answer(allow: false);
     if (tab.focus.hasFocus) tab.focus.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild);
-    if (tab.mayListen) unawaited(_renewing[id] = _silence(id, tab));
+    if (tab.mayListen) unawaited(_renew(id, tab, silence: true));
     _saveMoves();
     frames.changed(FrameReason.website);
   }
@@ -290,14 +301,18 @@ class WebWindows implements PictureFile {
     controller.edited();
   }
 
-  Future<void> _silence(int id, WebTab tab) async {
-    _leaving.add(id);
-    final picture = tab.settled ? await _pictureOf(tab, _listeningWait) : null;
-    _leaving.remove(id);
-    if (!_disposed && id != _used) tab.close();
+  Future<void> _silence(int id, WebTab tab, bool Function() current) async {
+    _leaving.add(tab);
+    final page = tab.page;
+    final picture = await _pictureOf(id, tab, microphone: true);
+    if (!current()) return;
+    _leaving.remove(tab);
+    if (_disposed || _windows[id] != tab || tab.page != page) return;
+    final close = id != _used && !tab.attended;
+    final address = tab.savedAddress;
+    if (close) tab.close();
     await _still();
-    _keep(id, tab, picture);
-    unawaited(_renewing.remove(id));
+    if (current() && tab.page == (close ? null : page) && tab.savedAddress == address) _keep(id, tab, picture);
   }
 
   Future<Map<int, Uint8List>> areaPictures(Iterable<EmbedFrame> embeds, Rect area) async {
@@ -307,7 +322,7 @@ class WebWindows implements PictureFile {
       final tab = _windows[embed.id];
       if (tab == null || !tab.live) continue;
       final size = tab.shownSize;
-      final picture = tab.settled && tab.page?.loading == false ? await _pictureOf(tab, _pictureWait) : null;
+      final picture = tab.settled && tab.page?.loading == false ? await _pictureOf(embed.id, tab) : null;
       if (picture == null || !tab.live || size != tab.shownSize) throw StateError('Website unavailable');
       pictures[embed.assetId] = picture;
     }
@@ -318,27 +333,41 @@ class WebWindows implements PictureFile {
     _saveMoves();
     return Future.wait([
       for (final MapEntry(key: id, value: tab) in _windows.entries)
-        if (_pinned.contains(id) && (tab.live || _renewing.containsKey(id))) _renew(id),
+        if (_pinned.contains(id) && (tab.live || _renewing.containsKey(tab))) _renew(id, tab),
     ]);
   }
 
-  Future<void> _renew(int id) =>
-      _renewing[id] ??= _takePicture(id).whenComplete(() {
-        _renewing.remove(id);
-      });
+  Future<void> _renew(int id, WebTab tab, {bool silence = false}) {
+    final existing = _renewing[tab];
+    if (!silence && existing != null) return existing;
+    late final Future<void> work;
+    bool current() => _renewing[tab] == work;
+    final capture = silence ? _silence(id, tab, current) : _takePicture(id, tab, current);
+    work = capture.whenComplete(() async {
+      if (current()) {
+        _renewing.remove(tab);
+      } else {
+        await _renewing[tab];
+      }
+    });
+    return _renewing[tab] = work;
+  }
 
-  Future<void> _takePicture(int id) async {
-    final tab = _windows[id]!;
+  Future<void> _takePicture(int id, WebTab tab, bool Function() current) async {
     Uint8List? picture;
     Size? size;
+    WebPage? page;
+    String address;
     do {
       await _still();
-      if (_disposed || !tab.live || !tab.settled) return;
+      if (!current() || _disposed || _windows[id] != tab || !tab.live || !tab.settled) return;
+      page = tab.page;
+      address = tab.savedAddress;
       size = tab.shownSize;
-      picture = await _pictureOf(tab, _pictureWait);
+      picture = await _pictureOf(id, tab);
       await _still();
-    } while (!_disposed && tab.shownSize != size);
-    _keep(id, tab, picture);
+    } while (current() && !_disposed && (tab.shownSize != size || tab.page != page || tab.savedAddress != address));
+    if (current() && tab.live) _keep(id, tab, picture);
   }
 
   void _keep(int id, WebTab tab, Uint8List? picture) {
@@ -353,12 +382,35 @@ class WebWindows implements PictureFile {
     }
   }
 
-  Future<Uint8List?> _pictureOf(WebTab tab, Duration wait) async {
+  Future<Uint8List?> _pictureOf(int id, WebTab tab, {bool microphone = false, bool pin = false}) async {
+    final page = tab.page;
+    final address = tab.savedAddress;
+    bool valid() => !_disposed && _windows[id] == tab && tab.live && tab.page == page && tab.savedAddress == address;
+    if (!microphone) {
+      if (_capturing < _captureLimit) {
+        _capturing++;
+      } else {
+        final ready = Completer<void>();
+        _waiting.add(ready);
+        await ready.future;
+      }
+    }
     try {
-      return await tab.picture().timeout(wait);
+      if (!valid() || (microphone && !tab.settled)) return null;
+      final capture = tab.picture();
+      final picture = await (pin ? capture : capture.timeout(microphone ? _listeningWait : _pictureWait));
+      return valid() ? picture : null;
     } catch (error) {
       log('Taking the picture of a website failed', error: error);
       return null;
+    } finally {
+      if (!microphone) {
+        if (_waiting.isEmpty) {
+          _capturing--;
+        } else {
+          _waiting.removeFirst().complete();
+        }
+      }
     }
   }
 

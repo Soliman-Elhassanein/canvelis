@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/adapters/helper_page.dart';
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
@@ -102,6 +103,21 @@ class _Helper implements WebHelper {
   void close(int id) {}
 }
 
+class _FramesPage extends HelperPage {
+  _FramesPage(_Helper helper) : super('about:blank', helper: helper);
+
+  final decoding = <String, Completer<ui.Image>>{};
+
+  @override
+  Future<ui.Image> decodeFrame(String path, int width, int height, VoidCallback taken) {
+    if (path.endsWith('missing')) throw StateError('read failed');
+    taken();
+    final result = Completer<ui.Image>();
+    decoding[path] = result;
+    return result.future;
+  }
+}
+
 class _Sites implements MicrophoneSites {
   final allowed = <String>{};
 
@@ -128,6 +144,8 @@ class _WindowsWebView {
   var starts = 0;
   var failStart = false;
   Completer<void>? holdStart;
+  final media = <String>[];
+  final blocked = <String, Completer<void>>{};
 
   Future<Object?> _handle(MethodCall call) async {
     switch (call.method) {
@@ -153,6 +171,10 @@ class _WindowsWebView {
         final events = MethodChannel('io.jns.webview.win/$id/events');
         _channels.addAll([page, events]);
         _messenger.setMockMethodCallHandler(page, (call) async {
+          if (const {'executeScript', 'suspend', 'resume'}.contains(call.method)) {
+            media.add(call.method);
+            await blocked[call.method]?.future;
+          }
           if (call.method == 'loadUrl') loaded.add(call.arguments as String);
           return null;
         });
@@ -178,6 +200,60 @@ void main() {
   setUpAll(RustLib.init);
   setUp(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null));
+
+  testWidgets('one decode runs while the newest shared frame waits and each owner is acknowledged once', (tester) async {
+    final helper = _Helper();
+    final page = _FramesPage(helper)..resize(1, 1, 1);
+    void frame(String name) => helper.hear({'event': 'frame', 'memory': '/$name', 'width': 1, 'height': 1});
+    final first = (await tester.runAsync(() => createTestImage()))!;
+    final last = first.clone();
+    final lateImage = first.clone();
+    frame('missing');
+    await tester.pump();
+    expect(helper.told('taken'), hasLength(1));
+    frame('a');
+    frame('b');
+    frame('c');
+    expect(page.decoding.keys, ['/dev/shm/a']);
+    expect(helper.told('taken'), hasLength(3));
+    page.decoding.values.first.complete(first);
+    await tester.pump();
+    expect(page.picture.value, same(first));
+    expect(page.decoding.keys.last, '/dev/shm/c');
+    page.decoding.values.last.complete(last);
+    await tester.pump();
+    expect(first.debugDisposed, isTrue);
+    expect(page.picture.value, same(last));
+    frame('d');
+    frame('e');
+    page.dispose();
+    expect(last.debugDisposed, isTrue);
+    expect(helper.told('taken'), hasLength(6));
+    page.decoding.values.last.complete(lateImage);
+    await tester.pump();
+    expect(lateImage.debugDisposed, isTrue);
+    expect(helper.told('taken'), hasLength(6));
+  });
+
+  testWidgets('a crashed helper cannot replace the restarted page with a late image', (tester) async {
+    final helper = _Helper();
+    final page = _FramesPage(helper)..resize(1, 1, 1);
+    addTearDown(page.dispose);
+    final old = (await tester.runAsync(() => createTestImage()))!;
+    final next = old.clone();
+    helper.hear({'event': 'frame', 'memory': '/old', 'width': 1, 'height': 1});
+    helper.hear({'event': 'broken', 'trouble': WebTrouble.crashed});
+    page.go('about:blank');
+    helper.hear({'event': 'frame', 'memory': '/new', 'width': 1, 'height': 1});
+    page.decoding.values.first.complete(old);
+    await tester.pump();
+    expect(page.picture.value, isNull);
+    expect(old.debugDisposed, isTrue);
+    page.decoding.values.last.complete(next);
+    await tester.pump();
+    expect(page.picture.value, same(next));
+    expect(helper.told('taken'), hasLength(2));
+  });
 
   test('typed addresses become safe web addresses', () {
     expect(webAddress(' chatgpt.com '), 'https://chatgpt.com');
@@ -730,6 +806,32 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('web-address-field')), address);
       await tester.testTextInput.receiveAction(TextInputAction.go);
     }
+
+    testWidgets('wake cancels a late quiet and follows an already started suspend', (tester) async {
+      await show(tester);
+      tab.open();
+      await tester.pump();
+      await tester.pump();
+      final quiet = windows.blocked['executeScript'] = Completer<void>();
+      tab.rest();
+      await tester.pump();
+      tab.wake();
+      quiet.complete();
+      await tester.pump();
+      expect(windows.media, isNot(contains('suspend')));
+      windows.media.clear();
+      final suspend = windows.blocked['suspend'] = Completer<void>();
+      tab.rest();
+      await tester.pump();
+      tab.wake();
+      await tester.pump();
+      expect(windows.media, ['executeScript', 'suspend']);
+      suspend.complete();
+      await tester.pump();
+      expect(windows.media, ['executeScript', 'suspend', 'resume']);
+      expect(tab.live, isTrue);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
     testWidgets('restarts and opens a new address typed after failing to start', (tester) async {
       await show(tester);

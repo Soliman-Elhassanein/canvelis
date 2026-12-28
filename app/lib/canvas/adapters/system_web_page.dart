@@ -146,10 +146,11 @@ class SystemWebPage extends WebPage {
   };
 
   @override
-  void rest() => unawaited(controller.runJavaScript(quietMedia).then((_) => _pages.invokeMethod<void>('rest', _id)));
+  void rest() => changePlayback(() => _pages.invokeMethod<void>('rest', _id),
+      quiet: () => controller.runJavaScript(quietMedia));
 
   @override
-  void wake() => unawaited(_pages.invokeMethod<void>('wake', _id));
+  void wake() => changePlayback(() => _pages.invokeMethod<void>('wake', _id));
 
   @override
   Future<Uint8List?> systemPicture() async =>

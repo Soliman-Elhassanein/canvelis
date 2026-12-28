@@ -711,7 +711,7 @@ bool Webview::PostWebMessage(const std::string& json) {
          S_OK;
 }
 
-bool Webview::Suspend() {
+bool Webview::Suspend(std::function<void()> done) {
   if (!IsValid()) {
     return false;
   }
@@ -725,7 +725,8 @@ bool Webview::Suspend() {
   webview_controller_->put_IsVisible(false);
   return webview->TrySuspend(
              Callback<ICoreWebView2TrySuspendCompletedHandler>(
-                 [](HRESULT error_code, BOOL is_successful) -> HRESULT {
+                 [done](HRESULT, BOOL) -> HRESULT {
+                   if (done) done();
                    return S_OK;
                  })
                  .Get()) == S_OK;

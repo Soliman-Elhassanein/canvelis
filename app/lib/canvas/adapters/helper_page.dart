@@ -9,6 +9,8 @@ import '../app/web_address.dart';
 import 'web_helper.dart';
 import 'web_page.dart';
 
+typedef _Frame = ({int owner, String path, int width, int height});
+
 class HelperPage extends WebPage {
   HelperPage(super.address, {WebHelper? helper}) : _helper = helper ?? WebHelper.shared;
 
@@ -18,6 +20,10 @@ class HelperPage extends WebPage {
   VoidCallback? onClose;
 
   int? _id;
+  _Frame? _pending;
+  bool _decoding = false;
+  int _generation = 0;
+  VoidCallback? _reading;
   ({int width, int height, double scale})? _size;
   bool _visible = true;
   String _selected = '';
@@ -74,7 +80,11 @@ class HelperPage extends WebPage {
     if (_helper.visual) onVisualEvent(event);
     switch (event) {
       case {'event': 'frame', 'memory': final String memory, 'width': final int width, 'height': final int height}:
-        unawaited(_show(_helper.visual ? memory : '/dev/shm$memory', width, height));
+        if (_id case final owner?) {
+          _releasePending();
+          _pending = (owner: owner, path: _helper.visual ? memory : '/dev/shm$memory', width: width, height: height);
+          if (!_decoding) unawaited(_show());
+        }
       case {'event': 'state', 'loading': final bool loading, 'back': final bool back, 'forward': final bool forward}:
         follow(loading: loading, canGoBack: back, canGoForward: forward);
       case {'event': 'started'}:
@@ -91,6 +101,7 @@ class HelperPage extends WebPage {
       case {'event': 'crashed'}:
         crash();
       case {'event': 'broken', 'trouble': final WebTrouble trouble}:
+        _resetFrames();
         _id = null;
         fail(trouble);
       case {'event': 'address', 'url': final String url}:
@@ -112,6 +123,7 @@ class HelperPage extends WebPage {
   void onVisualEvent(WebEvent event) {}
 
   void crash() {
+    _resetFrames();
     if (_helper.visual || onPopup != null || onClose != null) {
       if (_id case final id?) _helper.close(id);
       _id = null;
@@ -119,26 +131,60 @@ class HelperPage extends WebPage {
     fail(WebTrouble.crashed);
   }
 
-  Future<void> _show(String path, int width, int height) async {
+  void _releasePending() {
+    if (_pending case final frame?) {
+      _pending = null;
+      _helper.tell(frame.owner, 'taken');
+    }
+  }
+
+  void _resetFrames() {
+    _generation++;
+    _releasePending();
+    _reading?.call();
+  }
+
+  Future<void> _show() async {
+    _decoding = true;
+    while (_pending != null) {
+      final frame = _pending!;
+      _pending = null;
+      final generation = _generation;
+      void taken() {
+        if (_reading == null) return;
+        _reading = null;
+        _helper.tell(frame.owner, 'taken');
+      }
+      _reading = taken;
+      try {
+        final image = await decodeFrame(frame.path, frame.width, frame.height, taken);
+        if (disposed || generation != _generation) {
+          image.dispose();
+          continue;
+        }
+        final old = picture.value;
+        picture.value = image;
+        old?.dispose();
+      } catch (error, stack) {
+        log('Showing a web page failed', error: error, stackTrace: stack);
+      } finally {
+        taken();
+      }
+    }
+    _decoding = false;
+  }
+
+  @protected
+  Future<ui.Image> decodeFrame(String path, int width, int height, VoidCallback taken) async {
     ui.ImmutableBuffer? pixels;
     ui.ImageDescriptor? descriptor;
     ui.Codec? codec;
     try {
       pixels = await ui.ImmutableBuffer.fromFilePath(path);
-      tell('taken');
+      taken();
       descriptor = ui.ImageDescriptor.raw(pixels, width: width, height: height, pixelFormat: ui.PixelFormat.bgra8888);
       codec = await descriptor.instantiateCodec();
-      final image = (await codec.getNextFrame()).image;
-      if (disposed) {
-        image.dispose();
-        return;
-      }
-      final old = picture.value;
-      picture.value = image;
-      old?.dispose();
-    } catch (error, stack) {
-      log('Showing a web page failed', error: error, stackTrace: stack);
-      if (pixels == null) tell('taken');
+      return (await codec.getNextFrame()).image;
     } finally {
       codec?.dispose();
       descriptor?.dispose();
@@ -209,6 +255,7 @@ class HelperPage extends WebPage {
 
   @override
   void dispose() {
+    _resetFrames();
     if (_id case final id?) _helper.close(id);
     super.dispose();
     picture.value?.dispose();

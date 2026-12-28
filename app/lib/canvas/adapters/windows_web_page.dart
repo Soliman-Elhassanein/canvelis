@@ -19,6 +19,7 @@ class WindowsWebPage extends WebPage {
 
   final controller = WebviewController();
   bool _ready = false;
+  bool _resting = false;
   String? _script;
   late final _blocking = PageBlocking(_configure, () => Uri.parse(currentAddress).host, reload);
 
@@ -73,6 +74,7 @@ class WindowsWebPage extends WebPage {
     }
     _ready = true;
     go(address);
+    if (_resting) rest();
   }
 
   Future<WebviewPermissionDecision> permission(String url, WebviewPermissionKind kind, bool isUserInitiated) async {
@@ -111,10 +113,16 @@ class WindowsWebPage extends WebPage {
   void show(bool visible) {}
 
   @override
-  void rest() => unawaited(controller.executeScript(quietMedia).then((_) => controller.suspend()));
+  void rest() {
+    _resting = true;
+    if (_ready) changePlayback(controller.suspend, quiet: () async { await controller.executeScript(quietMedia); });
+  }
 
   @override
-  void wake() => unawaited(controller.resume());
+  void wake() {
+    _resting = false;
+    if (_ready) changePlayback(controller.resume);
+  }
 
   @override
   void dispose() {
