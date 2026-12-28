@@ -582,8 +582,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   }
 
   List<StoredKey> _storedKeys(KeyboardShortcut shortcut) =>
-    _settings.shortcutOverrides[shortcut.id]
-      ?? [for (final key in AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys) StoredKey.fromActivator(key)];
+      [for (final key in AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys) StoredKey.fromActivator(key)];
 
   static KeyboardShortcut? _shortcutById(String id) => [
     for (final (_, shortcuts) in AppShortcuts.groups) ...shortcuts,
@@ -666,23 +665,21 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     final pressed = _pendingKey;
     if (shortcut == null || pressed == null) return;
     final slot = _listeningSlot;
-    final mine = [..._storedKeys(shortcut)];
+    final mine = _storedKeys(shortcut);
     final next = Map<String, List<StoredKey>>.from(_settings.shortcutOverrides);
-    if (slot != null && slot < mine.length) {
+    if (slot != null) {
+      if (slot >= mine.length) return _stopListening();
       final old = mine[slot];
       mine[slot] = StoredKey.fromActivator(pressed);
       final conflictId = _conflictId;
       if (conflictId != null) {
         final other = _shortcutById(conflictId);
-        if (other != null) {
-          final theirs = [..._storedKeys(other)];
-          final at = theirs.indexWhere((stored) {
-            final activator = stored.activator;
-            return activator != null && _sameKey(activator, pressed);
-          });
-          if (at >= 0) theirs[at] = old;
-          next[other.id] = List.unmodifiable(theirs);
-        }
+        if (other == null) return _stopListening();
+        final theirs = _storedKeys(other);
+        final at = theirs.indexWhere((stored) => _sameStored(stored, mine[slot]));
+        if (at < 0) return _stopListening();
+        theirs[at] = old;
+        next[other.id] = List.unmodifiable(theirs);
       }
     } else {
       mine.add(StoredKey.fromActivator(pressed));
