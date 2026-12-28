@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/material.dart' show Colors;
 
 import 'canvas/render/preview_ink.dart';
@@ -41,11 +42,73 @@ class PreviewResult {
   final bool hasCover;
 }
 
+class _DecodeKey {
+  _DecodeKey(this.bytes, this.targetWidth) : hash = Object.hash(
+    targetWidth, bytes.length, bytes.isEmpty ? null : bytes[bytes.length ~/ 2],
+  );
+
+  _DecodeKey._(this.bytes, this.targetWidth, this.hash);
+
+  final Uint8List bytes;
+  final int? targetWidth;
+  final int hash;
+
+  _DecodeKey copy() => _DecodeKey._(Uint8List.fromList(bytes), targetWidth, hash);
+
+  @override
+  int get hashCode => hash;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _DecodeKey &&
+          targetWidth == other.targetWidth &&
+          hash == other.hash &&
+          listEquals(bytes, other.bytes);
+}
+
+class _DecodeEntry {
+  _DecodeEntry(this.key, this.image, this.bytes);
+
+  final _DecodeKey key;
+  final ui.Image image;
+  final int bytes;
+  int active = 0;
+  bool evicted = false;
+
+  void retain() => active++;
+
+  void release() {
+    active--;
+    if (evicted && active == 0) image.dispose();
+  }
+
+  void evict() {
+    if (evicted) return;
+    evicted = true;
+    if (active == 0) image.dispose();
+  }
+}
+
+class _InFlightDecode {
+  late Future<_DecodeEntry?> future;
+  int waiters = 1;
+}
+
 class PreviewCache {
-  PreviewCache({String? cacheDirectory})
-    : _cacheDirectory = cacheDirectory ?? _defaultCacheDirectory();
+  PreviewCache({
+    String? cacheDirectory,
+    this._maxDecodedImages = defaultMaxDecodedImages,
+    this._maxDecodedBytes = defaultMaxDecodedBytes,
+    Future<ui.Image?> Function(Uint8List bytes, {int? targetWidth})? decodeImage,
+  }) : _cacheDirectory = cacheDirectory ?? _defaultCacheDirectory(),
+       _decodeImage = decodeImage ?? decodeUiImage;
 
   static const int longSidePx = 360;
+
+  static const int defaultMaxDecodedImages = 24;
+
+  static const int defaultMaxDecodedBytes = 32 * 1024 * 1024;
 
   static const double infiniteAspect = 96 / 124;
 
@@ -54,6 +117,104 @@ class PreviewCache {
       : ((longSidePx * aspect).round().clamp(1, longSidePx), longSidePx);
 
   final String? _cacheDirectory;
+  final int _maxDecodedImages;
+  final int _maxDecodedBytes;
+  final Future<ui.Image?> Function(Uint8List bytes, {int? targetWidth}) _decodeImage;
+  final Map<_DecodeKey, _DecodeEntry> _decoded = {};
+  final Map<_DecodeKey, _InFlightDecode> _inFlight = {};
+  int _decodedBytes = 0;
+  int _decodeGeneration = 0;
+  int _activeBatches = 0;
+
+  @visibleForTesting
+  int get debugDecodedImageCount => _decoded.length;
+
+  @visibleForTesting
+  int get debugDecodedBytes => _decodedBytes;
+
+  void clearDecodeCache() {
+    _decodeGeneration++;
+    _inFlight.clear();
+    final entries = _decoded.values.toList();
+    _decoded.clear();
+    _decodedBytes = 0;
+    for (final entry in entries) {
+      entry.evict();
+    }
+  }
+
+  Future<T> runBatch<T>(Future<T> Function() action) async {
+    _activeBatches++;
+    try {
+      return await action();
+    } finally {
+      _activeBatches--;
+      if (_activeBatches == 0) clearDecodeCache();
+    }
+  }
+
+  void _evictFor(int incomingBytes) {
+    while (_decoded.isNotEmpty &&
+        (_decoded.length >= _maxDecodedImages || _decodedBytes + incomingBytes > _maxDecodedBytes)) {
+      final oldestKey = _decoded.keys.first;
+      final oldest = _decoded.remove(oldestKey)!;
+      _decodedBytes -= oldest.bytes;
+      oldest.evict();
+    }
+  }
+
+  Future<_DecodeEntry?> _acquireImage(Uint8List bytes, {int? targetWidth}) {
+    final lookup = _DecodeKey(bytes, targetWidth);
+    final cached = _decoded.remove(lookup);
+    if (cached != null) {
+      _decoded[cached.key] = cached;
+      cached.retain();
+      return Future.value(cached);
+    }
+    final pending = _inFlight[lookup];
+    if (pending != null) {
+      pending.waiters++;
+      return pending.future;
+    }
+    final key = lookup.copy();
+    final generation = _decodeGeneration;
+    final flight = _InFlightDecode();
+    _inFlight[key] = flight;
+    flight.future = _decodeAndCache(key, targetWidth, generation, flight);
+    return flight.future;
+  }
+
+  Future<_DecodeEntry?> _decodeAndCache(
+    _DecodeKey key,
+    int? targetWidth,
+    int generation,
+    _InFlightDecode flight,
+  ) async {
+    try {
+      final image = await _decodeImage(key.bytes, targetWidth: targetWidth);
+      if (image == null) return null;
+      final entryBytes = image.width * image.height * 4 + key.bytes.length;
+      final entry = _DecodeEntry(key, image, entryBytes)..active = flight.waiters;
+      final canCache = generation == _decodeGeneration &&
+          _maxDecodedImages > 0 &&
+          entryBytes <= _maxDecodedBytes;
+      if (canCache) {
+        final existing = _decoded.remove(key);
+        if (existing != null) {
+          _decodedBytes -= existing.bytes;
+          existing.evict();
+        }
+        _evictFor(entryBytes);
+        _decoded[key] = entry;
+        _decodedBytes += entryBytes;
+      } else {
+        entry.evicted = true;
+      }
+      return entry;
+    } finally {
+      if (identical(_inFlight[key], flight)) _inFlight.remove(key);
+    }
+  }
 
   static String? _defaultCacheDirectory() {
     final base = platform.cacheDirectory();
@@ -185,135 +346,161 @@ class PreviewCache {
     final (widthPx, heightPx) = sizeFor(aspect);
     final rect = ui.Rect.fromLTWH(0, 0, widthPx.toDouble(), heightPx.toDouble());
     final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(recorder, rect)..clipRect(rect);
+    ui.Picture? picture;
+    ui.Image? rendered;
+    try {
+      final canvas = ui.Canvas(recorder, rect)..clipRect(rect);
 
-    if (preview.spaceKind == SpaceKind.pages && preview.cover.hasCover) {
-      ui.Image? coverImg;
-      if (preview.coverImageBytes case final raw?) {
-        coverImg = await decodeUiImage(raw);
-      }
-      try {
-        paintCover(canvas, rect, preview.cover, title: title, coverImage: coverImg);
-      } finally {
-        coverImg?.dispose();
-      }
-    } else {
-      ui.Image? paperImg;
-      if (preview.spaceKind == SpaceKind.pages && preview.paperImageBytes != null) {
-        paperImg = await decodeUiImage(preview.paperImageBytes!);
-      }
-      try {
-        if (preview.spaceKind == SpaceKind.pages) {
-          paintPagePaper(
-            canvas,
-            rect,
-            preview.paper,
-            pageWidthMm: preview.pageWidthMm,
-            pageHeightMm: preview.pageHeightMm,
-            backgroundImage: paperImg,
-          );
-        } else {
-          paintInfinitePaper(
-            canvas,
-            rect.size,
-            preview.paper,
-            InfinitePatternFrame(
-              coarseSpacingPx: 24 * widthPx / 96,
-              fineSpacingPx: 6 * widthPx / 96,
-              fineAlpha: 0.35,
-              phaseXPx: 4,
-              phaseYPx: 4,
-            ),
-          );
+      if (preview.spaceKind == SpaceKind.pages && preview.cover.hasCover) {
+        _DecodeEntry? coverLease;
+        try {
+          if (preview.coverImageBytes case final raw?) {
+            coverLease = await _acquireImage(raw);
+          }
+          paintCover(canvas, rect, preview.cover, title: title, coverImage: coverLease?.image);
+        } finally {
+          coverLease?.release();
         }
-        void paintInk(int from, int to) {
-          if (from >= to) return;
-          paintPreviewInk(
-            canvas,
-            rect.size,
-            preview.strokes.getRange(from, to).map((stroke) => (
-              points: stroke.points,
-              width: (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble()),
-              color: stroke.color,
-              highlighter: stroke.isHighlighter,
-              group: stroke.group,
-            )),
-            ratio: 1,
-            overlap: overlap,
-            darkPaper: (_, _) => isDarkPaper(preview.paper.paperColor),
-          );
-        }
-
-        var next = 0;
-        for (final embed in preview.embeds) {
-          final stop = embed.inkFrom.clamp(next, preview.strokes.length);
-          paintInk(next, stop);
-          next = stop;
-          final box = ui.Rect.fromLTRB(
-            embed.left * widthPx, embed.top * heightPx,
-            embed.right * widthPx, embed.bottom * heightPx,
-          );
-          if (embed.sound case final sound?) {
-            paintRecorderRest(canvas, sound, box);
-            continue;
+      } else {
+        _DecodeEntry? paperLease;
+        try {
+          if (preview.spaceKind == SpaceKind.pages && preview.paperImageBytes != null) {
+            paperLease = await _acquireImage(preview.paperImageBytes!);
           }
-          if (embed.text case final text?) {
-            paintTextEmbed(canvas, text, box, embed.pageWidth);
-            continue;
-          }
-          if (embed.page case final page?) {
-            final pageImgs = <int, ui.Image>{};
-            try {
-              for (final (assetId, idx) in embed.pageImages) {
-                if (idx >= preview.embedImages.length) continue;
-                final decoded = await decodeUiImage(preview.embedImages[idx], targetWidth: 256);
-                if (decoded != null) pageImgs[assetId] = decoded;
-              }
-              final layout = TypedPageLayout.light(
-                page,
-                embed.pageWidth,
-                imageInfo: (id) => pageImgs[id] == null ? null : (pageImgs[id]!.width, pageImgs[id]!.height),
-              );
-              final scale = box.width / embed.pageWidth;
-              canvas
-                ..save()
-                ..translate(box.left, box.top)
-                ..scale(scale);
-              layout.paint(canvas, imageOf: (id, _) => pageImgs[id]);
-              canvas.restore();
-              layout.dispose();
-            } finally {
-              for (final img in pageImgs.values) {
-                img.dispose();
-              }
-            }
-            continue;
-          }
-          final index = embed.image;
-          final image = index == null ? null : await decodeUiImage(preview.embedImages[index], targetWidth: 256);
-          if (image == null) {
-            canvas.drawRect(box, ui.Paint()..color = Colors.grey.shade400);
+          if (preview.spaceKind == SpaceKind.pages) {
+            paintPagePaper(
+              canvas,
+              rect,
+              preview.paper,
+              pageWidthMm: preview.pageWidthMm,
+              pageHeightMm: preview.pageHeightMm,
+              backgroundImage: paperLease?.image,
+            );
           } else {
-            try {
-              canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-                box, ui.Paint()..filterQuality = ui.FilterQuality.medium);
-            } finally {
-              image.dispose();
+            paintInfinitePaper(
+              canvas,
+              rect.size,
+              preview.paper,
+              InfinitePatternFrame(
+                coarseSpacingPx: 24 * widthPx / 96,
+                fineSpacingPx: 6 * widthPx / 96,
+                fineAlpha: 0.35,
+                phaseXPx: 4,
+                phaseYPx: 4,
+              ),
+            );
+          }
+          void paintInk(int from, int to) {
+            if (from >= to) return;
+            paintPreviewInk(
+              canvas,
+              rect.size,
+              preview.strokes.getRange(from, to).map((stroke) => (
+                points: stroke.points,
+                width: (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble()),
+                color: stroke.color,
+                highlighter: stroke.isHighlighter,
+                group: stroke.group,
+              )),
+              ratio: 1,
+              overlap: overlap,
+              darkPaper: (_, _) => isDarkPaper(preview.paper.paperColor),
+            );
+          }
+
+          var next = 0;
+          for (final embed in preview.embeds) {
+            final stop = embed.inkFrom.clamp(next, preview.strokes.length);
+            paintInk(next, stop);
+            next = stop;
+            final box = ui.Rect.fromLTRB(
+              embed.left * widthPx, embed.top * heightPx,
+              embed.right * widthPx, embed.bottom * heightPx,
+            );
+            if (embed.sound case final sound?) {
+              paintRecorderRest(canvas, sound, box);
+              continue;
+            }
+            if (embed.text case final text?) {
+              paintTextEmbed(canvas, text, box, embed.pageWidth);
+              continue;
+            }
+            if (embed.page case final page?) {
+              final pageImgs = <int, ui.Image>{};
+              final leases = <_DecodeEntry>[];
+              TypedPageLayout? layout;
+              try {
+                for (final (assetId, idx) in embed.pageImages) {
+                  if (idx < 0 || idx >= preview.embedImages.length) continue;
+                  final lease = await _acquireImage(preview.embedImages[idx], targetWidth: 256);
+                  if (lease != null) {
+                    leases.add(lease);
+                    pageImgs[assetId] = lease.image;
+                  }
+                }
+                layout = TypedPageLayout.light(
+                  page,
+                  embed.pageWidth,
+                  imageInfo: (id) => pageImgs[id] == null ? null : (pageImgs[id]!.width, pageImgs[id]!.height),
+                );
+                final scale = box.width / embed.pageWidth;
+                canvas
+                  ..save()
+                  ..translate(box.left, box.top)
+                  ..scale(scale);
+                try {
+                  layout.paint(canvas, imageOf: (id, _) => pageImgs[id]);
+                } finally {
+                  canvas.restore();
+                }
+              } finally {
+                layout?.dispose();
+                for (final lease in leases) {
+                  lease.release();
+                }
+              }
+              continue;
+            }
+            final index = embed.image;
+            final lease = index == null || index < 0 || index >= preview.embedImages.length
+                ? null
+                : await _acquireImage(preview.embedImages[index], targetWidth: 256);
+            if (lease == null) {
+              canvas.drawRect(box, ui.Paint()..color = Colors.grey.shade400);
+            } else {
+              try {
+                final image = lease.image;
+                canvas.drawImageRect(
+                  image,
+                  ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+                  box,
+                  ui.Paint()..filterQuality = ui.FilterQuality.medium,
+                );
+              } finally {
+                lease.release();
+              }
             }
           }
+          paintInk(next, preview.strokes.length);
+        } finally {
+          paperLease?.release();
         }
-        paintInk(next, preview.strokes.length);
-      } finally {
-        paperImg?.dispose();
       }
-    }
 
-    final picture = recorder.endRecording();
-    final image = await picture.toImage(widthPx, heightPx);
-    picture.dispose();
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    return byteData!.buffer.asUint8List();
+      picture = recorder.endRecording();
+      rendered = await picture.toImage(widthPx, heightPx);
+      picture.dispose();
+      picture = null;
+      final byteData = await rendered.toByteData(format: ui.ImageByteFormat.png);
+      return byteData!.buffer.asUint8List();
+    } catch (_) {
+      clearDecodeCache();
+      rethrow;
+    } finally {
+      rendered?.dispose();
+      picture?.dispose();
+      if (recorder.isRecording) recorder.endRecording().dispose();
+    }
   }
 
 }

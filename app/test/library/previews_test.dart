@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart' show highlighterInk;
@@ -10,6 +11,8 @@ import 'package:canvelis/previews.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../support/pictures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -196,5 +199,309 @@ void main() {
         expect(crossing, isNot(tint), reason: 'darken: overlap is darker');
       }
     }
+  });
+
+  Future<String> writeImageEmbedCanvas(String name, List<Uint8List> images, {bool stroke = false}) async {
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: 1000, height: 1292, frameIntervalUs: BigInt.from(16_667));
+    if (stroke) {
+      core.pointerDown(id: BigInt.one, x: 100, y: 120, tUs: BigInt.zero);
+      core.pointerMove(id: BigInt.one, x: 500, y: 160, tUs: BigInt.from(1000));
+      core.pointerUp(id: BigInt.one, tUs: BigInt.from(2000));
+    }
+    for (var i = 0; i < images.length; i++) {
+      await addImages([images[i]], (300 + i * 260, 600));
+    }
+    final path = '${root.path}/$name';
+    await File(path).writeAsBytes(await core.saveDocument(canvasId: LocalStore.newCanvasId()), flush: true);
+    return path;
+  }
+
+  Future<String> writePagedAssetCanvas(String name, Uint8List assetBytes, int widthPx, int heightPx, {required bool asCover}) async {
+    core.newConfiguredCanvas(
+      config: core.NewCanvasConfig(
+        spaceKind: core.SpaceKind.pages,
+        pageWidthMm: 210,
+        pageHeightMm: 297,
+        infiniteZoom: false,
+        defaultPaper: core.PaperSpecOut(
+          pattern: asCover ? core.PaperPattern.blank : core.PaperPattern.customImage,
+          paperColor: 0xFFFFFFFF,
+          basePattern: core.PaperPattern.blank,
+          spacingMm: 8,
+          marginEnabled: false,
+          marginMm: 25,
+          lineColor: 0xFFCBD5E1,
+          imageAssetId: asCover ? null : 1,
+          imageCoverFit: true,
+        ),
+        cover: core.CoverSpecOut(hasCover: asCover, showTitle: asCover, imageAssetId: asCover ? 1 : null),
+        assets: [core.ImageAssetIn(id: 1, mimeIsJpeg: false, widthPx: widthPx, heightPx: heightPx, bytes: assetBytes)],
+      ),
+    );
+    final path = '${root.path}/$name';
+    await File(path).writeAsBytes(await core.saveDocument(canvasId: LocalStore.newCanvasId()), flush: true);
+    return path;
+  }
+
+  Future<String> writeTypedPageCanvas(String name, Uint8List assetBytes) async {
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: 1000, height: 1292, frameIntervalUs: BigInt.from(16_667));
+    final taken = await AddImages().takeForPage([ImageBytes(assetBytes)]);
+    final assetId = taken.single.$2;
+    final id = core.addTypedPage(
+      name: 'Typed',
+      text: 'Note\n![t](asset:$assetId)',
+      images: [assetId],
+      rect: const [100, 100, 420, 600],
+    );
+    expect(id, isNotNull);
+    final path = '${root.path}/$name';
+    await File(path).writeAsBytes(await core.saveDocument(canvasId: LocalStore.newCanvasId()), flush: true);
+    return path;
+  }
+
+  test('reuses repeated image decodes per target size independent of order and releases on batch end', () async {
+    final tallBytes = await pngOf(320, 400, (canvas) {
+      canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 320, 200), ui.Paint()..color = const ui.Color(0xFF1565C0));
+      canvas.drawRect(const ui.Rect.fromLTWH(0, 200, 320, 200), ui.Paint()..color = const ui.Color(0xFFEF6C00));
+    });
+    const tallW = 320;
+    const tallH = 400;
+
+    final intra = await writeImageEmbedCanvas('intra.cnvl', [tallBytes, tallBytes]);
+    final cross = await writeImageEmbedCanvas('cross.cnvl', [tallBytes], stroke: true);
+    final coverA = await writePagedAssetCanvas('cover_a.cnvl', tallBytes, tallW, tallH, asCover: true);
+    final coverB = await writePagedAssetCanvas('cover_b.cnvl', tallBytes, tallW, tallH, asCover: true);
+    final paper = await writePagedAssetCanvas('paper.cnvl', tallBytes, tallW, tallH, asCover: false);
+    final typed = await writeTypedPageCanvas('typed.cnvl', tallBytes);
+
+    final items = [
+      (path: intra, title: 'Intra'),
+      (path: cross, title: 'Cross'),
+      (path: coverA, title: 'Alpha'),
+      (path: coverB, title: 'Beta'),
+      (path: paper, title: 'Paper'),
+      (path: typed, title: 'Typed'),
+    ];
+
+    final baselines = <String, Uint8List>{};
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      final res = await PreviewCache(cacheDirectory: '${cacheDir.path}/base-$i').getPreview(item.path, title: item.title);
+      expect(res.status, PreviewStatus.ready);
+      baselines[item.path] = res.pngBytes!;
+    }
+
+    for (final (label, ordered, concurrent) in [
+      ('forward', items, false),
+      ('reversed', [items[5], items[4], items[3], items[2], items[1], items[0]], false),
+      ('concurrent', [items[2], items[0], items[4], items[5], items[1], items[3]], true),
+    ]) {
+      var decodes = 0;
+      final decoded = <ui.Image>[];
+      final cache = PreviewCache(
+        cacheDirectory: '${cacheDir.path}/$label',
+        decodeImage: (bytes, {targetWidth}) async {
+          decodes++;
+          final image = await decodeUiImage(bytes, targetWidth: targetWidth);
+          if (image != null) decoded.add(image);
+          return image;
+        },
+      );
+      final results = await cache.runBatch(() async {
+        if (concurrent) {
+          return Future.wait([for (final item in ordered) cache.getPreview(item.path, title: item.title)]);
+        }
+        final out = <PreviewResult>[];
+        for (final item in ordered) {
+          out.add(await cache.getPreview(item.path, title: item.title));
+        }
+        return out;
+      });
+      for (var i = 0; i < ordered.length; i++) {
+        expect(results[i].status, PreviewStatus.ready, reason: label);
+        expect(results[i].pngBytes, baselines[ordered[i].path], reason: '$label ${ordered[i].title}');
+      }
+      expect(decodes, 2, reason: label);
+      expect(cache.debugDecodedImageCount, 0, reason: label);
+      expect(cache.debugDecodedBytes, 0, reason: label);
+      expect(decoded.every((image) => image.debugDisposed), isTrue, reason: label);
+    }
+  });
+
+  test('distinguishes changed and same-size distinct image bytes', () async {
+    final blue = await quartersPng(0xFF0000FF);
+    final green = await quartersPng(0xFF00FF00);
+    final magenta = await quartersPng(0xFFFF00FF);
+    final path = await writeImageEmbedCanvas('fresh.cnvl', [blue]);
+    final other = await writeImageEmbedCanvas('other.cnvl', [magenta]);
+    var decodes = 0;
+    final decoded = <ui.Image>[];
+    final cache = PreviewCache(
+      cacheDirectory: '${cacheDir.path}/fresh',
+      decodeImage: (bytes, {targetWidth}) async {
+        decodes++;
+        final image = await decodeUiImage(bytes, targetWidth: targetWidth);
+        if (image != null) decoded.add(image);
+        return image;
+      },
+    );
+
+    final first = await cache.getPreview(path);
+    expect(decodes, 1);
+
+    await writeImageEmbedCanvas('fresh.cnvl', [green]);
+    File(path).setLastModifiedSync(DateTime.now().add(const Duration(seconds: 5)));
+    final second = await cache.getPreview(path);
+    final secondBase = await PreviewCache(cacheDirectory: '${cacheDir.path}/fresh-base').getPreview(path);
+    expect(decodes, 2);
+    expect(second.pngBytes, isNot(equals(first.pngBytes)));
+    expect(second.pngBytes, secondBase.pngBytes);
+
+    final third = await cache.getPreview(other);
+    final thirdBase = await PreviewCache(cacheDirectory: '${cacheDir.path}/other-base').getPreview(other);
+    expect(decodes, 3);
+    expect(third.pngBytes, thirdBase.pngBytes);
+
+    cache.clearDecodeCache();
+    expect(cache.debugDecodedImageCount, 0);
+    expect(cache.debugDecodedBytes, 0);
+    expect(decoded.every((image) => image.debugDisposed), isTrue);
+  });
+
+  test('no-duplicate control enforces entry and byte budgets with LRU eviction', () async {
+    final paths = <String>[];
+    final baselines = <Uint8List>[];
+    for (final color in [0xFF102030, 0xFF405060, 0xFF708090, 0xFFA0B0C0]) {
+      final path = await writeImageEmbedCanvas('uniq_$color.cnvl', [await quartersPng(color)]);
+      paths.add(path);
+      final base = await PreviewCache(cacheDirectory: '${cacheDir.path}/u-base-$color').getPreview(path);
+      baselines.add(base.pngBytes!);
+    }
+
+    var decodes = 0;
+    final decoded = <ui.Image>[];
+    final cache = PreviewCache(
+      cacheDirectory: '${cacheDir.path}/lru',
+      maxDecodedImages: 2,
+      decodeImage: (bytes, {targetWidth}) async {
+        decodes++;
+        final image = await decodeUiImage(bytes, targetWidth: targetWidth);
+        if (image != null) decoded.add(image);
+        return image;
+      },
+    );
+
+    for (var i = 0; i < paths.length; i++) {
+      final res = await cache.getPreview(paths[i]);
+      expect(res.pngBytes, baselines[i]);
+    }
+    expect(decodes, 4);
+    expect(cache.debugDecodedImageCount, 2);
+    expect(decoded[0].debugDisposed, isTrue);
+    expect(decoded[1].debugDisposed, isTrue);
+    expect(decoded[2].debugDisposed, isFalse);
+    expect(decoded[3].debugDisposed, isFalse);
+
+    final copy3 = '${root.path}/copy_3.cnvl';
+    final copy0 = '${root.path}/copy_0.cnvl';
+    File(paths[3]).copySync(copy3);
+    File(paths[0]).copySync(copy0);
+
+    expect((await cache.getPreview(copy3)).pngBytes, baselines[3]);
+    expect(decodes, 4);
+
+    expect((await cache.getPreview(copy0)).pngBytes, baselines[0]);
+    expect(decodes, 5);
+    expect(decoded[2].debugDisposed, isTrue);
+    expect(decoded[3].debugDisposed, isFalse);
+    expect(decoded[4].debugDisposed, isFalse);
+
+    cache.clearDecodeCache();
+    expect(decoded.every((image) => image.debugDisposed), isTrue);
+
+    final tightDecoded = <ui.Image>[];
+    final tight = PreviewCache(
+      cacheDirectory: '${cacheDir.path}/tight',
+      maxDecodedBytes: 1024,
+      decodeImage: (bytes, {targetWidth}) async {
+        final image = await decodeUiImage(bytes, targetWidth: targetWidth);
+        if (image != null) tightDecoded.add(image);
+        return image;
+      },
+    );
+    expect((await tight.getPreview(paths[0])).pngBytes, baselines[0]);
+    expect(tight.debugDecodedImageCount, 0);
+    expect(tight.debugDecodedBytes, 0);
+    expect(tightDecoded.single.debugDisposed, isTrue);
+  });
+
+  test('releases decoded images on errors and does not cache null decodes', () async {
+    final path = await writeImageEmbedCanvas('two.cnvl', [
+      await quartersPng(0xFF112233),
+      await quartersPng(0xFF445566),
+    ]);
+    var call = 0;
+    final decoded = <ui.Image>[];
+    final cache = PreviewCache(
+      cacheDirectory: '${cacheDir.path}/err',
+      decodeImage: (bytes, {targetWidth}) async {
+        call++;
+        if (call == 2) throw StateError('decode boom');
+        final image = await decodeUiImage(bytes, targetWidth: targetWidth);
+        if (image != null) decoded.add(image);
+        return image;
+      },
+    );
+
+    await expectLater(cache.getPreview(path), throwsA(isA<StateError>()));
+    expect(cache.debugDecodedImageCount, 0);
+    expect(cache.debugDecodedBytes, 0);
+    expect(decoded.single.debugDisposed, isTrue);
+
+    final recovered = await cache.getPreview(path);
+    expect(recovered.status, PreviewStatus.ready);
+    cache.clearDecodeCache();
+    expect(decoded.every((image) => image.debugDisposed), isTrue);
+
+    final batchDecoded = <ui.Image>[];
+    final batchCache = PreviewCache(
+      cacheDirectory: '${cacheDir.path}/batch-err',
+      decodeImage: (bytes, {targetWidth}) async {
+        final image = await decodeUiImage(bytes, targetWidth: targetWidth);
+        if (image != null) batchDecoded.add(image);
+        return image;
+      },
+    );
+    await expectLater(
+      batchCache.runBatch(() async {
+        await batchCache.getPreview(path);
+        throw StateError('batch boom');
+      }),
+      throwsA(isA<StateError>()),
+    );
+    expect(batchCache.debugDecodedImageCount, 0);
+    expect(batchCache.debugDecodedBytes, 0);
+    expect(batchDecoded.every((image) => image.debugDisposed), isTrue);
+
+    var nullCalls = 0;
+    final nullCache = PreviewCache(
+      cacheDirectory: '${cacheDir.path}/null',
+      decodeImage: (bytes, {targetWidth}) async {
+        nullCalls++;
+        if (nullCalls <= 2) return null;
+        return decodeUiImage(bytes, targetWidth: targetWidth);
+      },
+    );
+    final nullRes = await nullCache.getPreview(path);
+    expect(nullRes.status, PreviewStatus.ready);
+    expect(nullCache.debugDecodedImageCount, 0);
+    final copyPath = '${root.path}/two_copy.cnvl';
+    File(path).copySync(copyPath);
+    final okRes = await nullCache.getPreview(copyPath);
+    expect(okRes.status, PreviewStatus.ready);
+    expect(nullCalls, 4);
+    nullCache.clearDecodeCache();
   });
 }
