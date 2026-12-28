@@ -24,7 +24,7 @@ Future<ui.Image> pdfAreaImage(Uint8List pixels, PdfRasterArea area) {
 
 class PdfRasters extends ChangeNotifier implements PictureFile {
   PdfRasters(this._render, this._sizes, this._order, {required this.memory}) {
-    memory.join(this, onResume: _startWaiting);
+    memory.join(this, onResume: _startWaiting, onWarning: () => _warnings++);
   }
 
   final RenderPdfArea _render;
@@ -37,8 +37,10 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
   final _failed = <PdfRasterKey>{};
   final _wants = <Object, ({List<PdfRasterKey> inView, List<PdfRasterKey> near, bool trim})>{};
   late final _work = VelloScheduler<PdfRasterKey>(_order, _draw, maxActive: 1);
+  Object? _lastOwner;
   int _bytes = 0;
   int _making = 0;
+  int _warnings = 0;
 
   @override
   int get bytes => _bytes + _making;
@@ -62,9 +64,17 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
   void want(Object owner, List<PdfRasterKey> inView, {List<PdfRasterKey> near = const [], bool trim = false}) {
     if (_disposed) return;
     final previous = _wants[owner];
-    _wants[owner] = (inView: inView, near: near, trim: trim);
+    final unchanged = previous != null && previous.trim == trim &&
+        listEquals(previous.inView, inView) && listEquals(previous.near, near);
+    if (unchanged && _lastOwner == owner) {
+      _order.start();
+      return;
+    }
+    if (!unchanged) {
+      _wants[owner] = (inView: inView.toList(growable: false), near: near.toList(growable: false), trim: trim);
+    }
     if (trim || previous?.trim == true) _trim();
-    _startWaiting();
+    _startWaiting(owner: owner);
   }
 
   void _trim({int? page}) {
@@ -85,10 +95,12 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
     _startWaiting();
   }
 
-  void _startWaiting() => _work.want(
-    [for (final want in _wants.values) ...want.inView.where(_missing)],
-    near: [for (final want in _wants.values) ...want.near.where(_missing)],
-  );
+  void _startWaiting({Object? owner}) {
+    final inView = [for (final want in _wants.values) ...want.inView.where(_missing)];
+    final near = [for (final want in _wants.values) ...want.near.where(_missing)];
+    _lastOwner = _work.running == 0 && inView.length + near.length <= _work.maxWaiting ? owner : null;
+    _work.want(inView, near: near);
+  }
 
   bool _missing(PdfRasterKey key) => !memory.hidden && !_failed.contains(key) && (!_images.containsKey(key) || _stale.contains(key));
 
@@ -118,6 +130,8 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
 
   bool _wanted(PdfRasterKey key) => _wants.values.any((want) => want.inView.contains(key) || want.near.contains(key));
 
+  bool get _trimming => _wants.values.any((want) => want.trim);
+
   PdfRasterArea areaOf(PdfRasterKey key) {
     final height = heightOf(key.page, key.width);
     if (key.column < 0) {
@@ -144,27 +158,38 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
         final old = _images[key];
         final extra = area.width * area.height * 4 - (old == null ? 0 : old.width * old.height * 4);
         final shown = _shown(key);
-        final trim = _wants.values.any((want) => want.trim);
+        final trim = _trimming;
         if (!memory.room(extra, shown ? Kept.shown : Kept.near) && !shown) return;
+        final warnings = _warnings;
+        bool keep() {
+          if (_disposed || memory.hidden) return false;
+          if (_shown(key)) return true;
+          if (_warnings != warnings || memory.used > memory.limit) return false;
+          return (!trim && !_trimming) || _wanted(key);
+        }
+
         _making = extra;
-        final image = await pdfAreaImage(await _render(area, wanted: () => !_disposed && !memory.hidden && _wanted(key)), area);
-        _making = 0;
-        if (_disposed || memory.hidden || trim && !_wanted(key)) {
+        final pixels = await _render(area, wanted: () => !_disposed && !memory.hidden && _wanted(key));
+        if (!keep()) return;
+        final image = await pdfAreaImage(pixels, area);
+        if (!keep()) {
           image.dispose();
           return;
         }
+        _making = 0;
         _drop(key);
         _images[key] = image;
-        if (trim && key.column < 0) _trim(page: key.page);
+        if (key.column < 0 && (trim || _trimming)) _trim(page: key.page);
         _bytes += image.width * image.height * 4;
         if (version != _redrawn[key.page]) _stale.add(key);
-        memory.room(0, shown ? Kept.shown : Kept.near);
+        memory.room(0, _shown(key) ? Kept.shown : Kept.near);
         notifyListeners();
       } catch (error, stack) {
         if (_disposed || memory.hidden || !_wanted(key)) return;
         log('Drawing a PDF page failed', error: error, stackTrace: stack);
         _failed.add(key);
       } finally {
+        _lastOwner = null;
         _making = 0;
       }
     }
@@ -180,6 +205,7 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
 
   @override
   void letGo(Kept rank, int bytes) {
+    _lastOwner = null;
     final most = _bytes - bytes;
     for (final key in _images.keys.toList()) {
       if (_bytes <= most) return;
@@ -193,6 +219,7 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
     _disposed = true;
     memory.leave(this);
     _work.close();
+    _lastOwner = null;
     _wants.clear();
     _images.keys.toList().forEach(_drop);
     super.dispose();
