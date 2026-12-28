@@ -4,11 +4,14 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/canvas/render/raised_cards.dart';
+import 'package:canvelis/canvas/render/retained_ink.dart' show TileInk;
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/scene.dart' show VisibleTile;
+import 'package:canvelis/src/rust/stroke.dart' show Mesh;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/render_frames.dart' show tile, styled, square, infinite, white, page, paged;
@@ -420,5 +423,187 @@ void main() {
     image.dispose();
     live.dispose();
     expect(pixels.sublist((28 * 128 + 28) * 4, (28 * 128 + 28) * 4 + 3), [0x40, 0x90, 0x20]);
+  });
+
+  Future<Uint8List> redrawn(FrameOut frame) async {
+    final kept = presenter;
+    presenter = FlutterPresenter(embeds: photos)
+      ..viewport = size
+      ..overlap = kept.overlap;
+    try {
+      return await shot(frame);
+    } finally {
+      presenter.dispose();
+      presenter = kept;
+    }
+  }
+
+  const everywhere = ChangedInk(left: 6, top: 6, right: 110, bottom: 110, onlyAdded: false);
+
+  for (final overlap in HighlighterOverlap.values) {
+    for (final pages in [false, true]) {
+      test('recolouring ink below a raised photo and undoing it keeps the ink above on a ${pages ? 'page' : 'canvas'} with $overlap', () async {
+        presenter.overlap = overlap;
+        FrameOut scene(List<VisibleTile> tiles, {ChangedInk? changed}) => pages
+            ? paged([page(1, [0, 0, 128, 128], tiles, images: [card(from: 1)])], changed: changed)
+            : infinite(tiles, images: [card(from: 1)], changed: changed);
+        VisibleTile above() => stroke(2, 0xffffff00, marker: true, start: 20);
+        await shot(scene([stroke(1, 0xff2020ff), above()]));
+        for (final color in [0xff20a040, 0xff2020ff]) {
+          final made = presenter.raisedRecordings;
+          final actual = await shot(scene([stroke(1, color), tile(2)], changed: everywhere));
+          expect(actual, await redrawn(scene([stroke(1, color), above()])));
+          expect(presenter.raisedRecordings - made, overlap == HighlighterOverlap.blend ? 1 : 0);
+        }
+      });
+    }
+  }
+
+  test('changed, reordered, raised past and removed ink above a photo is drawn anew', () async {
+    presenter.overlap = HighlighterOverlap.darken;
+    VisibleTile below() => stroke(1, 0xff2020ff);
+    VisibleTile green() => stroke(2, 0xff20a040, start: 20);
+    VisibleTile red([int color = 0xffa02020]) => stroke(3, color, start: 30);
+    await shot(infinite([below(), green(), red()], images: [card(from: 1)]));
+    for (final (kept, whole, from) in [
+      ([tile(1), tile(2), red(0xff602080)], [below(), green(), red(0xff602080)], 1),
+      ([tile(1), tile(2), red()], [below(), green(), red()], 1),
+      ([tile(1), tile(3), tile(2)], [below(), red(), green()], 1),
+      ([tile(1), tile(3), tile(2)], [below(), red(), green()], 2),
+      ([tile(1), tile(3)], [below(), red()], 1),
+      ([tile(1), tile(3, x: 4)], [below(), VisibleTile(id: red().id, transform: tile(3, x: 4).transform, changedMesh: red().changedMesh, changedStyles: red().changedStyles, bounds: red().bounds)], 1),
+    ]) {
+      final made = presenter.raisedRecordings;
+      final actual = await shot(infinite(kept, images: [card(from: from)], changed: everywhere));
+      expect(actual, await redrawn(infinite(whole, images: [card(from: from)])));
+      expect(presenter.raisedRecordings, made + 1);
+    }
+  });
+
+  test('an image that finishes loading keeps the recorded ink of the same changed frame', () async {
+    final inks = {
+      BigInt.one: TileInk(square(6, 6, 110, 110), [styled(square(6, 6, 110, 110), 0xff2020ff)]),
+      BigInt.two: TileInk(square(20, 20, 110, 110), [styled(square(20, 20, 110, 110), 0xffffff00, highlighter: true)]),
+    };
+    Future<Uint8List> paint(RaisedCards raised, int photo) async {
+      final frame = infinite([tile(1), tile(2)], images: [card(from: 1)], changed: everywhere);
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      raised
+        ..beginFrame(frame, coversTexture: false, textureMoved: false, hasAddedInk: false)
+        ..paintSheet(
+          canvas,
+          theme: photos.theme,
+          pageId: 0,
+          embeds: frame.pinnedEmbeds,
+          tiles: frame.tiles,
+          livePages: const {},
+          viewport: size,
+          darkPaper: false,
+          overlap: HighlighterOverlap.blend,
+          roundEmbeds: false,
+          shadows: false,
+          countGroups: true,
+          clipTo: null,
+          pixelRatio: 1,
+          paintPaper: (canvas) => canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src),
+          inkOf: (id) => (token: inks[id]!, box: inks[id]!.box, inkFor: inks[id]!.inkFor),
+          paintCard: (canvas, embed, {required shadows}) => canvas.drawRect(embed.card.outerRect, ui.Paint()..color = ui.Color(photo)),
+          paintTexts: (_, _) {},
+        )
+        ..pruneUnused();
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(128, 128);
+      final bytes = (await image.toByteData())!.buffer.asUint8List();
+      image.dispose();
+      picture.dispose();
+      return bytes;
+    }
+
+    final raised = RaisedCards(), fresh = RaisedCards();
+    addTearDown(raised.dispose);
+    addTearDown(fresh.dispose);
+    final waiting = await paint(raised, 0x20000000);
+    final made = raised.recordings;
+    final loaded = await paint(raised, 0x80903010);
+    expect(loaded, isNot(waiting));
+    expect(loaded, await paint(fresh, 0x80903010));
+    expect(made, 3);
+    expect(raised.recordings, made);
+  });
+
+  Mesh joined(List<Mesh> parts) => Mesh(
+    vertices: Float32List(0),
+    indices: Uint32List(0),
+    outlinePoints: Float32List.fromList([for (final part in parts) ...part.outlinePoints]),
+    outlineCounts: Uint32List.fromList([for (final part in parts) ...part.outlineCounts]),
+  );
+  VisibleTile inked(int id, Mesh mesh, int color) {
+    final t = tile(id, mesh: mesh);
+    return VisibleTile(id: t.id, transform: t.transform, changedMesh: mesh, changedStyles: [styled(mesh, color)], bounds: t.bounds, base: t.base);
+  }
+
+  List<EmbedFrame> pair(double top) => [
+    card(from: 1, top: top, side: 30),
+    card(from: 1, left: 80, top: top, side: 30),
+  ];
+
+  test('two photos dragged together show no ink undone beside them', () async {
+    presenter.overlap = HighlighterOverlap.darken;
+    final kept = square(12, 12, 30, 30), undone = square(12, 46, 30, 56);
+    await shot(infinite([stroke(1, 0xff2020ff), inked(2, joined([kept, undone]), 0xff20a040)], images: pair(8)));
+    final after = [stroke(1, 0xff2020ff), inked(2, kept, 0xff20a040)];
+    await shot(infinite([tile(1), after[1]], images: pair(8), changed: const ChangedInk(left: 12, top: 46, right: 30, bottom: 56, onlyAdded: false)));
+    final made = presenter.raisedRecordings;
+    await shot(infinite([tile(1), tile(2)], images: pair(8)));
+    expect(presenter.raisedRecordings, made);
+    expect(await shot(infinite([tile(1), tile(2)], images: pair(20))), await redrawn(infinite(after, images: pair(20))));
+  });
+
+  test('ink changed far from a photo leaves its recording usable for a later change below it', () async {
+    presenter.overlap = HighlighterOverlap.darken;
+    final near = square(12, 12, 30, 30);
+    final before = joined([near, square(80, 80, 90, 90)]), after = joined([near, square(100, 100, 110, 110)]);
+    await shot(infinite([stroke(1, 0xff2020ff), inked(2, before, 0xff20a040)], images: [card(from: 1)]));
+    final made = presenter.raisedRecordings;
+    await shot(infinite([tile(1), inked(2, after, 0xff20a040)], images: [card(from: 1)], changed: const ChangedInk(left: 80, top: 80, right: 110, bottom: 110, onlyAdded: false)));
+    final actual = await shot(infinite([stroke(1, 0xffa02020), tile(2)], images: [card(from: 1)], changed: everywhere));
+    expect(actual, await redrawn(infinite([stroke(1, 0xffa02020), inked(2, after, 0xff20a040)], images: [card(from: 1)])));
+    expect(presenter.raisedRecordings, made);
+  });
+
+  test('an unrelated image that finishes loading keeps ink recorded above a raised photo', () async {
+    VisibleTile above() => stroke(2, 0xffffff00, marker: true, start: 20);
+    await shot(infinite([stroke(1, 0xff2020ff), above()], images: [card(from: 1)]));
+    final made = presenter.raisedRecordings;
+    for (final changed in [null, everywhere]) {
+      photos.pdfPageChanged();
+      final actual = await shot(infinite([tile(1), tile(2)], images: [card(from: 1)], changed: changed));
+      expect(actual, await redrawn(infinite([stroke(1, 0xff2020ff), above()], images: [card(from: 1)])));
+    }
+    expect(presenter.raisedRecordings, made);
+  });
+
+  test('ink removed after panning away and back leaves the photo clear', () async {
+    presenter.overlap = HighlighterOverlap.darken;
+    await shot(infinite([stroke(1, 0xff2020ff), inked(2, square(12, 12, 30, 30), 0xff20a040)], images: [card(from: 1)]));
+    final made = presenter.raisedRecordings;
+    await shot(infinite([tile(1, x: 60), tile(2, x: 60)], images: [card(from: 1, left: 68)], changed: const ChangedInk(left: 0, top: 100, right: 20, bottom: 110, onlyAdded: false)));
+    expect(presenter.raisedRecordings, made);
+    expect(
+      await shot(infinite([tile(1)], images: [card(from: 1)], changed: everywhere)),
+      await redrawn(infinite([stroke(1, 0xff2020ff)], images: [card(from: 1)])),
+    );
+  });
+
+  test('two photos dragged onto ink that lay between them show it', () async {
+    presenter.overlap = HighlighterOverlap.darken;
+    final whole = [stroke(1, 0xff2020ff), inked(2, square(45, 12, 60, 30), 0xff20a040)];
+    List<EmbedFrame> at(double left) => [
+      card(from: 1, left: left, side: 30),
+      card(from: 1, left: left + 60, side: 30),
+    ];
+    await shot(infinite(whole, images: at(8)));
+    expect(await shot(infinite([tile(1), tile(2)], images: at(24))), await redrawn(infinite(whole, images: at(24))));
   });
 }

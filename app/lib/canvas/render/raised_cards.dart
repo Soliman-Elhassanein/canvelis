@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import '../../settings.dart' show HighlighterOverlap;
 import '../../src/rust/api.dart' show ChangedInk, EmbedFrame, FrameOut, InkMark;
 import '../../src/rust/scene.dart' show Transform, VisibleTile;
@@ -15,6 +17,7 @@ typedef RaisedTileInk = ({
 });
 
 typedef _Moved = ({double scale, double x, double y});
+typedef _LaterInk = List<(BigInt, Object, Transform)>;
 
 sealed class _PatchItem {
   _PatchItem(this.inkFrom, this.bounds);
@@ -47,6 +50,8 @@ class _InkRecording {
     required this.darkPaper,
     required this.overlap,
     required this.recordedArea,
+    required this.cardBoxes,
+    required this.laterInk,
     required this.includedTokens,
     required this.pendingChanged,
   });
@@ -57,7 +62,9 @@ class _InkRecording {
   final BigInt? presentationEpoch;
   final bool darkPaper;
   final HighlighterOverlap overlap;
-  final ui.Rect recordedArea;
+  ui.Rect recordedArea;
+  final List<ui.Rect> cardBoxes;
+  _LaterInk laterInk;
   final Map<BigInt, Object> includedTokens;
   bool pendingChanged;
 }
@@ -67,6 +74,7 @@ class RaisedCards {
   static const maxRepaintedOutlines = 2000;
   static const maxRepaintedShare = 1 / 8;
 
+  static const _Moved _unmoved = (scale: 1.0, x: 0.0, y: 0.0);
   static final _plainPaint = ui.Paint();
   static final _solidPaint = ui.Paint()
     ..colorFilter = const ui.ColorFilter.matrix([
@@ -532,7 +540,7 @@ class RaisedCards {
       inkOf: inkOf,
     );
     _cache[key] = recording;
-    return (recording, (scale: 1.0, x: 0.0, y: 0.0));
+    return (recording, _unmoved);
   }
 
   bool _canReuse(
@@ -578,7 +586,11 @@ class RaisedCards {
     if (frameChanged != null) {
       final changedRect = ui.Rect.fromLTRB(frameChanged.left, frameChanged.top, frameChanged.right, frameChanged.bottom);
       if (!changedRect.isFinite || changedRect.inflate(2).overlaps(itemBounds)) {
-        if (!_coversTexture || !frameChanged.onlyAdded) return false;
+        if (!_coversTexture || !frameChanged.onlyAdded) {
+          return moved == _unmoved &&
+              listEquals(cached.cardBoxes, cardBoxes) &&
+              listEquals(cached.laterInk, _laterInkIn(cached.recordedArea, tiles.skip(inkFrom), inkOf));
+        }
         for (var i = inkFrom; i < tiles.length; i++) {
           final tile = tiles[i];
           final ink = inkOf(tile.id);
@@ -590,6 +602,16 @@ class RaisedCards {
         }
         cached.pendingChanged = true;
       } else {
+        final paddingChanged = changedRect.inflate(2).overlaps(covered);
+        if (paddingChanged) {
+          cached.recordedArea = ui.Rect.fromLTRB(
+            (itemBounds.left - moved.x) / moved.scale,
+            (itemBounds.top - moved.y) / moved.scale,
+            (itemBounds.right - moved.x) / moved.scale,
+            (itemBounds.bottom - moved.y) / moved.scale,
+          );
+        }
+        cached.laterInk = _laterInkIn(paddingChanged ? itemBounds : covered, tiles.skip(inkFrom), inkOf);
         for (final id in cached.includedTokens.keys.toList()) {
           if (!laterIds.contains(id)) return false;
           final ink = inkOf(id);
@@ -609,7 +631,7 @@ class RaisedCards {
 
     for (var i = inkFrom; i < tiles.length; i++) {
       final tile = tiles[i];
-      if (cached.includedTokens.containsKey(tile.id)) continue;
+      if (cached.hasInk && cached.includedTokens.containsKey(tile.id)) continue;
       if (inkOf(tile.id) == null) continue;
       if (tileTouchesBoxes(tile, itemBounds, cardBoxes, darkPaper, overlap, inkOf)) {
         return false;
@@ -641,9 +663,22 @@ class RaisedCards {
       darkPaper: darkPaper,
       overlap: overlap,
       recordedArea: recordedArea,
+      cardBoxes: List.of(cardBoxes),
+      laterInk: _laterInkIn(recordedArea, laterTiles, inkOf),
       includedTokens: includedTokens,
       pendingChanged: false,
     );
+  }
+
+  static _LaterInk _laterInkIn(ui.Rect area, Iterable<VisibleTile> laterTiles, RaisedTileInk? Function(BigInt id) inkOf) {
+    final found = <(BigInt, Object, Transform)>[];
+    for (final tile in laterTiles) {
+      final ink = inkOf(tile.id);
+      if (ink == null || ink.box.isEmpty) continue;
+      final placed = _placedBox(tile.transform, ink.box);
+      if (!placed.isFinite || placed.overlaps(area)) found.add((tile.id, ink.token, tile.transform));
+    }
+    return found;
   }
 
   static bool paintLaterInk(
@@ -754,7 +789,7 @@ class RaisedCards {
   }
 
   static _Moved? _moved(InkMark? from, InkMark? to) {
-    if (from == null && to == null) return (scale: 1.0, x: 0.0, y: 0.0);
+    if (from == null && to == null) return _unmoved;
     if (from == null || to == null || from.id != to.id) return null;
     final scale = to.scale / from.scale;
     final x = to.x - from.x * scale;

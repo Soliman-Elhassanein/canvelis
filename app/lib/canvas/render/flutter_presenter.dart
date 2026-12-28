@@ -397,14 +397,18 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
 
   void _imagesChanged() {
     _imageRevision++;
-    invalidateScreen();
+    _dropScreen();
   }
 
   @override
   void invalidateScreen() {
+    _raised.clear();
+    _dropScreen();
+  }
+
+  void _dropScreen() {
     _backdrop.clear();
     _dropPatch();
-    _raised.clear();
     screenUpload.invalidate();
     screenFrame = null;
     _outlineImage?.image.dispose();
