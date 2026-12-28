@@ -1572,6 +1572,34 @@ pub fn canvas_file_open(path: String) -> OpenFileOut {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct LoadedCanvas {
+    pub status: OpenStatus,
+    pub canvas_id: Vec<u8>,
+    pub handle: Option<CanvasHandle>,
+    pub message: Option<String>,
+}
+
+pub fn load_canvas_path(path: String) -> Result<LoadedCanvas, String> {
+    let OpenFileOut { status, bytes, handle, message } = if cfg!(target_os = "linux") {
+        canvas_file_open(path)
+    } else {
+        match std::fs::read(path) {
+            Ok(bytes) => OpenFileOut { status: OpenStatus::Ok, bytes, handle: None, message: None },
+            Err(error) => {
+                let status = match error.kind() {
+                    std::io::ErrorKind::NotFound => OpenStatus::NotFound,
+                    std::io::ErrorKind::PermissionDenied => OpenStatus::Denied,
+                    _ => OpenStatus::Other,
+                };
+                OpenFileOut { status, bytes: Vec::new(), handle: None, message: Some(error.to_string()) }
+            }
+        }
+    };
+    let canvas_id = if status == OpenStatus::Ok { open_document(bytes)? } else { Vec::new() };
+    Ok(LoadedCanvas { status, canvas_id, handle, message })
+}
+
 #[flutter_rust_bridge::frb(opaque)]
 pub enum SaveTarget {
     Create { path: String, journal_dir: String },

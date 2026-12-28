@@ -1579,6 +1579,48 @@ fn format_20_round_trips_typed_pages_and_rejects_page_tag_in_19() {
 }
 
 #[test]
+fn mapped_dashes_save_identically_without_caching_transformed_points() {
+    use canvas_model::dash::Dash;
+    use canvas_model::scene::{PointMap, SharedPoints};
+
+    let (mut tiles, camera) = sample();
+    let points: Arc<[Point]> = (0..8192)
+        .map(|i| Point { x: i as f32, y: (i % 7) as f32, width: if i == 0 { 2.5 } else { 4.0 } })
+        .collect();
+    let mapped = SharedPoints::from(points).mapped(PointMap::Paste {
+        scale: 3.0, base: [4.0, -8.0], zoom: 2.0,
+    });
+    tiles[0].strokes.truncate(1);
+    let stroke = &mut tiles[0].strokes[0];
+    stroke.style.dash = Some(Dash { phase: 1.25, fitted: true, solid_from: Some(8190) });
+    stroke.points = mapped.iter().collect();
+    let lazy = TileStroke::shared(
+        stroke.style, stroke.group, mapped.clone(), stroke.offset, stroke.drawn_zoom, &mut Vec::new(),
+    );
+    let id = [42; ID_BYTES];
+    let meta = DocumentMeta::infinite_default();
+    let expected = save(&tiles, &camera, &id, &[], &meta).unwrap();
+    let mut document = snapshot_of(vec![], vec![], meta);
+    document.scene = Scene::from_tiles([(tiles[0].origin.clone(), OrderKey::default(), vec![lazy])], vec![]);
+    assert!(mapped.is_lazy_shared());
+    let bytes = serialize(&document, &camera, &id).unwrap();
+    assert!(mapped.is_lazy_shared());
+    assert_eq!(bytes, expected);
+    let parsed = parse(&bytes).unwrap();
+    let saved = &parsed.tiles[0].strokes[0];
+    assert_eq!(saved.points[0].width, 3.75);
+    assert_eq!(saved.style.dash, tiles[0].strokes[0].style.dash);
+}
+
+#[test]
+fn empty_dashed_stroke_is_rejected_before_writing_metadata() {
+    let (mut tiles, camera) = sample();
+    tiles[0].strokes[0].style.dash = Some(canvas_model::dash::Dash::default());
+    tiles[0].strokes[0].points = Arc::from([]);
+    assert!(save(&tiles, &camera, &[1; ID_BYTES], &[], &DocumentMeta::infinite_default()).is_err());
+}
+
+#[test]
 fn dashes_stay_at_18_and_previous_minimum_writers_keep_their_versions() {
     let mut meta = DocumentMeta::infinite_default();
     let mut tiles = sample().0;

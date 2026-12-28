@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
 
 import '../../src/rust/api.dart' as core;
@@ -62,11 +63,17 @@ class FileStore implements CanvasStore {
   Future<CanvasOpenResult> openPath(String path) async {
     await flush();
     _requireSaved();
-    if (!platform.isLinuxCanvasFileSupported) {
+    if (!platform.isLinuxCanvasFileSupported && (kIsWeb || !p.isAbsolute(path))) {
       return _openFallback(path);
     }
     await recover();
-    final opened = await core.canvasFileOpen(path: path);
+    final core.LoadedCanvas opened;
+    try {
+      opened = await core.loadCanvasPath(path: path);
+    } catch (error, stack) {
+      logFailure('Parsing canvas failed; keeping file untouched', error, stack);
+      return CanvasOpenResult.unreadable;
+    }
     switch (opened.status) {
       case core.OpenStatus.notFound:
         return CanvasOpenResult.notFound;
@@ -75,9 +82,8 @@ class FileStore implements CanvasStore {
         logFailure('Reading canvas failed; keeping file untouched', (opened.status, opened.message));
         return CanvasOpenResult.unreadable;
       case core.OpenStatus.ok:
-        break;
+        return _opened(opened.canvasId, opened.handle?.path ?? path, opened.handle);
     }
-    return _openDocument(opened.bytes, path: opened.handle!.path, handle: opened.handle);
   }
 
   Future<CanvasOpenResult> _openFallback(String path) async {
@@ -89,27 +95,22 @@ class FileStore implements CanvasStore {
       return CanvasOpenResult.unreadable;
     }
     if (saved == null) return CanvasOpenResult.notFound;
-    return _openDocument(saved, path: path);
-  }
-
-  Future<CanvasOpenResult> _openDocument(
-    Uint8List bytes, {
-    required String path,
-    CanvasHandle? handle,
-  }) async {
     try {
-      final id = await core.openDocument(bytes: bytes);
-      _handle = handle;
-      _path = path;
-      _pendingCreatePath = null;
-      _createParentDirectory = false;
-      _canvasId = id;
-      _autosave = Autosave(this, onFailure: onSaveFailure);
-      return CanvasOpenResult.opened;
+      return _opened(await core.openDocument(bytes: saved), path, null);
     } catch (error, stack) {
       logFailure('Parsing canvas failed; keeping file untouched', error, stack);
       return CanvasOpenResult.unreadable;
     }
+  }
+
+  CanvasOpenResult _opened(Uint8List id, String path, CanvasHandle? handle) {
+    _handle = handle;
+    _path = path;
+    _pendingCreatePath = null;
+    _createParentDirectory = false;
+    _canvasId = id;
+    _autosave = Autosave(this, onFailure: onSaveFailure);
+    return CanvasOpenResult.opened;
   }
 
   Future<void> createAt(String path, {bool createParentDirectory = false, core.NewCanvasConfig? config}) async {

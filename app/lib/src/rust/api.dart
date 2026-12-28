@@ -12,7 +12,6 @@ import 'scene.dart';
 import 'stroke.dart';
 
 // These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `web_picture`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -826,6 +825,9 @@ Future<Uint8List> openDocument({required List<int> bytes}) =>
 
 Future<OpenFileOut> canvasFileOpen({required String path}) =>
     RustLib.instance.api.crateApiCanvasFileOpen(path: path);
+
+Future<LoadedCanvas> loadCanvasPath({required String path}) =>
+    RustLib.instance.api.crateApiLoadCanvasPath(path: path);
 
 SaveTarget createTarget({required String path, required String journalDir}) =>
     RustLib.instance.api.crateApiCreateTarget(
@@ -1825,6 +1827,34 @@ class LayerRoom {
 }
 
 enum LayerStep { up, down, top, bottom }
+
+class LoadedCanvas {
+  final OpenStatus status;
+  final Uint8List canvasId;
+  final CanvasHandle? handle;
+  final String? message;
+
+  const LoadedCanvas({
+    required this.status,
+    required this.canvasId,
+    this.handle,
+    this.message,
+  });
+
+  @override
+  int get hashCode =>
+      status.hashCode ^ canvasId.hashCode ^ handle.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LoadedCanvas &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          canvasId == other.canvasId &&
+          handle == other.handle &&
+          message == other.message;
+}
 
 class MinimapPageRect {
   final double left;
