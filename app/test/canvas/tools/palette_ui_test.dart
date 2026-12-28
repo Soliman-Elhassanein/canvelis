@@ -7,6 +7,7 @@ import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/screens/canvas_layout.dart';
 import 'package:canvelis/screens/canvas_picker.dart';
 import 'package:canvelis/screens/color_picker_panel.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
@@ -840,6 +841,29 @@ void main() {
     expect(read.penColor, 0xFF3D9CCC);
     expect(DeviceSettings.fromJson({'penColor': 0xFF3D9CCC}).penColor, DrawingPresets.pen.defaultColor,
       reason: 'a custom color with no saved row falls back');
+  });
+
+  test('a flush header leaves the palette clear of the safe area and the top toolbar', () {
+    const padding = EdgeInsets.fromLTRB(12, 24, 16, 34);
+    for (final flush in [false, true]) {
+      for (final size in [phone, desktop]) {
+        for (final position in ToolPosition.values) {
+          final layout = CanvasChromeLayout(
+            viewport: size, pages: false, flushHeader: flush, padding: padding, titleWidth: 120,
+            toolPosition: position, gaugePosition: ZoomGaugePosition.off, rtl: false,
+            minimapVisible: false, minimapPosition: MinimapPosition.off,
+            hasMinimized: false, inspectorOpen: false, embedsOverTools: false,
+          );
+          final why = 'flush=$flush $size $position';
+          expect(layout.paletteInsets, const EdgeInsets.fromLTRB(20, 32, 24, 42), reason: why);
+          expect(layout.paletteField, Size(size.width - 44, size.height - 74), reason: why);
+          if (position == ToolPosition.top) {
+            expect(layout.paletteInsets.top + layout.paletteInitialPosition.dy,
+                greaterThanOrEqualTo(layout.clearTop), reason: why);
+          }
+        }
+      }
+    }
   });
 
   testWidgets('floating palette keeps a compact bottom grip at every edge',

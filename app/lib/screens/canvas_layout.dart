@@ -32,6 +32,7 @@ class CanvasChromeLayout {
     required this.inspectorOpen,
     required this.embedsOverTools,
   }) : topSafe = padding.top + (flushHeader ? 0 : 8),
+       _paletteTop = padding.top + 8,
        headerBottomPadding = flushHeader ? 0 : 4,
        _safeCenterY = (padding.top + viewport.height - padding.bottom) / 2,
        leftSafe = padding.left + 8,
@@ -75,6 +76,7 @@ class CanvasChromeLayout {
   final bool embedsOverTools;
 
   final double topSafe;
+  final double _paletteTop;
   final double headerBottomPadding;
   final double _safeCenterY;
   final double leftSafe;
@@ -132,14 +134,14 @@ class CanvasChromeLayout {
 
   late final double gaugeReach = gaugeVisible ? gaugeInset + DepthGauge.width + 6 + 48 : 0.0;
 
-  late final EdgeInsets paletteInsets = EdgeInsets.fromLTRB(leftSafe, topSafe, rightSafe, bottomSafe);
+  late final EdgeInsets paletteInsets = EdgeInsets.fromLTRB(leftSafe, _paletteTop, rightSafe, bottomSafe);
   late final Size paletteField = Size(
     math.max(0.0, viewport.width - paletteInsets.horizontal),
     math.max(0.0, viewport.height - paletteInsets.vertical),
   );
   late final Offset paletteInitialPosition = Offset(
     _reach(ToolPosition.left) + math.min(64, paletteField.width * 0.055),
-    math.max(toolPosition == ToolPosition.top ? clearTop - topSafe : 72.0, paletteField.height * 0.24),
+    math.max(toolPosition == ToolPosition.top ? clearTop - _paletteTop : 72.0, paletteField.height * 0.24),
   );
 
   late final _areas = _floatingAreas();

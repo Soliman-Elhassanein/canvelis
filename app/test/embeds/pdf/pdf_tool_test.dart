@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pdf_panel.dart';
+import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
@@ -320,7 +321,15 @@ void main() {
     await revealControl(tester, find.text('Use'));
     await tester.tap(find.text('Use'));
     await wait(tester, 5);
-    await _drag(tester, _pages(tester).topLeft + const Offset(60, 30));
+    final pages = _pages(tester);
+    final header = tester.getRect(find.byType(CanvasTopBar));
+    final bar = tester.getRect(_pinnedBar(id));
+    final start = Offset(pages.left + 60, (header.bottom + bar.top) / 2);
+    expect(pages.contains(start), isTrue);
+    final hit = tester.hitTestOnBinding(start).path.map((entry) => entry.target);
+    expect(hit, isNot(contains(tester.renderObject(find.byType(CanvasTopBar)))));
+    expect(hit, isNot(contains(tester.renderObject(_pinnedBar(id)))));
+    await _drag(tester, start);
     final popup = tester.getRect(_popup);
     await tester.tap(find.byTooltip('Highlight color'));
     await wait(tester, 2);
@@ -329,7 +338,7 @@ void main() {
     expect(popup.top - 4 - tester.getSize(_row).height, lessThan(8), reason: 'no room above');
     expect(tester.getRect(_row).top, greaterThan(popup.bottom));
     await close(tester);
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.linux}));
 
   testWidgets('Contents stays right of the name in every bar, and neither moves when the PDF comes into use', (tester) async {
     final id = _addKept();
