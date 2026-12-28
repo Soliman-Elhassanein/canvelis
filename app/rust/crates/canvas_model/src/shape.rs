@@ -572,6 +572,46 @@ pub(crate) fn tail_curve_bounds(points: &[Point], settled: usize) -> [f32; 4] {
     bounds
 }
 
+#[derive(Default)]
+pub struct OutlinePrefix {
+    source: Option<std::sync::Arc<[Point]>>,
+    count: usize,
+    unique: Vec<Point>,
+    curve: Vec<Point>,
+    settled_spans: usize,
+    settled_points: usize,
+}
+
+impl OutlinePrefix {
+    pub fn outline(&mut self, source: &std::sync::Arc<[Point]>, count: usize, offset: [f32; 2]) -> Mesh {
+        let count = count.min(source.len());
+        if count < self.count || !self.source.as_ref().is_some_and(|old| std::sync::Arc::ptr_eq(old, source)) {
+            self.source = Some(source.clone());
+            self.count = 0;
+            self.unique.clear();
+            self.settled_spans = 0;
+            self.settled_points = 0;
+        }
+        for &point in &source[self.count..count] {
+            push_unique(&mut self.unique, point);
+        }
+        self.count = count;
+        let mut mesh = Mesh::default();
+        if self.unique.len() < 3 {
+            mesh.append_run(&self.unique, offset, true);
+            return mesh;
+        }
+        self.curve.truncate(self.settled_points);
+        let settled = self.unique.len() - 3;
+        append_spans(&self.unique, self.settled_spans..settled, &mut self.curve);
+        self.settled_spans = settled;
+        self.settled_points = self.curve.len();
+        append_spans(&self.unique, settled..self.unique.len() - 1, &mut self.curve);
+        mesh.append_run(&self.curve, offset, true);
+        mesh
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

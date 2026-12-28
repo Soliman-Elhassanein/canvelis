@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:canvelis/canvas/render/ink_replay.dart' show replayCount;
+import 'package:canvelis/canvas/render/ink_replay.dart' show InkReplay, replayCount;
 import 'package:canvelis/embeds/recorder_box.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
@@ -12,6 +12,7 @@ import 'package:canvelis/theme/palette.dart';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show loadExternalLibrary;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show ExternalLibraryLoaderConfig;
@@ -57,6 +58,40 @@ Future<void> interruptRecorder(WidgetTester tester) async {
   ));
   await pumpUntil(tester, () => replied, waitingFor: 'recorder interruption acknowledgement');
   expect(core.audioState().mode, core.AudioMode.idle);
+}
+
+Future<void> checkSeekPixels(WidgetTester tester, int id, BigInt key, core.ReplayStroke stroke) async {
+  final boundary = GlobalKey();
+  Future<List<int>> paint(InkReplay replay, BigInt sample) async {
+    final view = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
+    final layer = replay.layer(view, view, sample, const Color(0xffdb4000), HighlighterOverlap.blend,
+        (group, prefix) => core.replayStrokes(group: group, prefix: prefix));
+    await tester.pumpWidget(Center(child: RepaintBoundary(key: boundary, child: SizedBox(width: 400, height: 240,
+      child: Stack(alignment: Alignment.topLeft, children: [?layer])))));
+    final image = (boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImageSync();
+    final bytes = await tester.runAsync(() => image.toByteData());
+    image.dispose();
+    return bytes!.buffer.asUint8List();
+  }
+
+  expect(stroke.count, greaterThan(8));
+  final samples = [
+    for (final part in [1, 3, 7, 8, 2, 6, 0, 5]) stroke.start + (stroke.end - stroke.start) * BigInt.from(part) ~/ BigInt.from(8),
+    stroke.end + BigInt.from(16800),
+    stroke.start - BigInt.one,
+  ];
+  final warm = InkReplay();
+  final frames = [for (final at in samples) await paint(warm, at)];
+  expect(frames[0], isNot(equals(frames[2])));
+  await tester.pumpWidget(const SizedBox.shrink());
+  warm.dispose();
+  for (final (i, at) in samples.indexed) {
+    core.clearReplay();
+    final fresh = InkReplay();
+    expect(await paint(fresh, at), frames[i], reason: 'sample $at');
+    await tester.pumpWidget(const SizedBox.shrink());
+    fresh.dispose();
+  }
 }
 
 void main() {
@@ -152,6 +187,11 @@ void main() {
         expect(state.id, id);
         return state.samples >= target;
       }, waitingFor: 'capture during stroke $i');
+      if (i == 0) {
+        for (var j = 1; j < 20; j++) {
+          core.pointerMove(id: pointer, x: 200.0 + j * 5, y: y + (j % 4) * 4, tUs: time + BigInt.from(j * 1000));
+        }
+      }
       core.pointerMove(id: pointer, x: 300, y: y + 10, tUs: time + BigInt.from(20000));
       core.pointerUp(id: pointer, tUs: time + BigInt.from(30000));
       windows.add((before, target));
@@ -200,6 +240,7 @@ void main() {
       }
     }
     expect(core.recorderSound(id: id), (name, length));
+    await checkSeekPixels(tester, id, key, saved.first);
     core.clearReplay();
     await openCanvas(tester, blank: false, settings: settings);
     final play = find.byKey(ValueKey('recorder-play-$id'));

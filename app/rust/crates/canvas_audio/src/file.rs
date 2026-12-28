@@ -3,9 +3,12 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::ptr::NonNull;
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 
+const QUEUE: usize = 4;
+const BLOCK: usize = 4800;
 const FRAME: usize = 960;
 const PACKET: usize = 60;
 const SECOND: usize = 48000;
@@ -55,7 +58,7 @@ fn page(file: &mut File, number: u32, flags: u8, end: u64, data: &[u8]) -> io::R
     file.sync_all()
 }
 
-fn encode(mut file: File, blocks: std::sync::mpsc::Receiver<Vec<i16>>) -> io::Result<()> {
+fn encode(mut file: File, blocks: Receiver<Vec<i16>>, release: SyncSender<Vec<i16>>) -> io::Result<()> {
     let encoder = Encoder(NonNull::new(unsafe { take_encoder() }).ok_or_else(invalid)?);
     page(&mut file, 0, 2, 0, HEAD)?;
     page(&mut file, 1, 0, 0, TAGS)?;
@@ -90,10 +93,12 @@ fn encode(mut file: File, blocks: std::sync::mpsc::Receiver<Vec<i16>>) -> io::Re
                 packets.clear();
             }
         }
+        let _ = release.try_send(samples);
     }
 }
 
 pub struct Writer {
+    free: Mutex<Receiver<Vec<i16>>>,
     send: SyncSender<Vec<i16>>,
     worker: JoinHandle<io::Result<()>>,
     samples: u64,
@@ -105,13 +110,14 @@ impl Writer {
     }
 
     pub(crate) fn from_file(file: File) -> io::Result<Self> {
-        let (send, recv) = sync_channel(4);
-        let worker = thread::Builder::new().spawn(move || encode(file, recv))?;
-        Ok(Self { send, worker, samples: 0 })
+        let (send, recv) = sync_channel(QUEUE);
+        let (release, free) = sync_channel(QUEUE + 2);
+        let worker = thread::Builder::new().spawn(move || encode(file, recv, release))?;
+        Ok(Self { send, worker, samples: 0, free: free.into() })
     }
 
     pub fn capture(&mut self, microphone: &mut crate::Microphone) -> io::Result<()> {
-        let mut block = [0; 4800];
+        let mut block = [0; BLOCK];
         loop {
             let n = microphone.read(&mut block).map_err(|_| io::Error::other("Microphone stopped"))?;
             if self.worker.is_finished() || self.push(&block[..n]).is_err() {
@@ -123,8 +129,11 @@ impl Writer {
     }
 
     pub fn push(&mut self, samples: &[i16]) -> io::Result<()> {
-        for block in samples.chunks(4800) {
-            self.send.send(block.to_vec()).map_err(|_| io::ErrorKind::BrokenPipe)?;
+        for block in samples.chunks(BLOCK) {
+            let mut owned = self.free.get_mut().unwrap().try_recv().unwrap_or_else(|_| Vec::with_capacity(BLOCK));
+            owned.clear();
+            owned.extend_from_slice(block);
+            self.send.send(owned).map_err(|_| io::ErrorKind::BrokenPipe)?;
             self.samples += block.len() as u64;
         }
         Ok(())
@@ -282,5 +291,35 @@ impl Reader {
             self.position += n as u64;
         }
         Ok(written)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stalled_encoder_keeps_queued_blocks_owned_until_release() {
+        let (send, blocks) = sync_channel(QUEUE);
+        let (release, free) = sync_channel(QUEUE + 2);
+        let worker = thread::spawn(|| Ok(()));
+        let mut writer = Writer { send, worker, samples: 0, free: free.into() };
+        for i in 0..QUEUE {
+            writer.push(&[i as i16; 480]).unwrap();
+        }
+        let first = blocks.recv().unwrap();
+        assert_eq!(first, [0; 480]);
+        writer.push(&[17; 960]).unwrap();
+        let address = first.as_ptr();
+        release.send(first).unwrap();
+        for i in 1..QUEUE {
+            assert_eq!(blocks.recv().unwrap(), [i as i16; 480]);
+        }
+        assert_eq!(blocks.recv().unwrap(), [17; 960]);
+        writer.push(&[29; 319]).unwrap();
+        let reused = blocks.recv().unwrap();
+        assert_eq!(reused.as_ptr(), address);
+        assert_eq!(reused, [29; 319]);
+        writer.finish().unwrap();
     }
 }

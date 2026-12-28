@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
-use canvas_model::coords::cell_scale;
+use canvas_model::coords::{cell_scale, Camera};
 use canvas_model::document::DocumentSnapshot;
 use canvas_model::interaction::InteractionSnapshot;
 use canvas_model::scene::{large_enough, TileData};
-use canvas_model::shape::Mesh;
+use canvas_model::shape::{Mesh, OutlinePrefix};
 use canvas_model::stroke::BrushKind;
 use canvas_render::ScenePlan;
 
@@ -32,20 +32,32 @@ pub(crate) struct Replay {
     key: Option<u64>,
     document: Weak<DocumentSnapshot>,
     drag: Option<u64>,
+    hidden: Arc<[(usize, usize)]>,
+    selection_page: u64,
     groups: Vec<Group>,
+    prefix: OutlinePrefix,
+    viewport: [f64; 2],
+    cameras: Vec<(u64, Camera)>,
+    placements: Option<Vec<ReplayGroup>>,
 }
 
 impl Replay {
     pub fn update(&mut self, key: Option<u64>, document: &Arc<DocumentSnapshot>, interaction: &InteractionSnapshot)
         -> Option<HashMap<u64, Vec<(usize, usize)>>> {
         let drag = interaction.drag.as_ref().map(|d| d.id);
-        if self.key == key && (key.is_none() || (self.document.ptr_eq(&Arc::downgrade(document)) && self.drag == drag)) {
+        if self.key == key && (key.is_none() || (self.document.ptr_eq(&Arc::downgrade(document))
+            && self.drag == drag && self.selection_page == interaction.selection_page && self.hidden == interaction.hidden)) {
             return None;
         }
         self.key = key;
         self.document = Arc::downgrade(document);
         self.drag = drag;
+        self.hidden = interaction.hidden.clone();
+        self.selection_page = interaction.selection_page;
         self.groups.clear();
+        self.placements = None;
+        self.cameras.clear();
+        self.prefix = OutlinePrefix::default();
         let mut hidden = HashMap::new();
         let Some(key) = key else { return Some(hidden) };
         let moving: HashSet<_> = interaction.hidden.iter().copied().collect();
@@ -79,9 +91,20 @@ impl Replay {
         Some(hidden)
     }
 
-    pub fn visible<C>(&self, scenes: &[ScenePlan<C>], [w, h]: [f64; 2]) -> Option<Vec<ReplayGroup>> {
+    pub fn visible<C>(&mut self, scenes: &[ScenePlan<C>], [w, h]: [f64; 2]) -> Option<Vec<ReplayGroup>> {
         self.key?;
-        let mut shown = Vec::new();
+        if let Some(shown) = &self.placements {
+            if self.viewport == [w, h] && self.cameras.len() == scenes.len()
+                && self.cameras.iter().zip(scenes).all(|((page, cam), scene)| *page == scene.page && *cam == scene.camera)
+            {
+                return Some(shown.clone());
+            }
+        }
+        self.viewport = [w, h];
+        self.cameras.clear();
+        self.cameras.extend(scenes.iter().map(|s| (s.page, s.camera.clone())));
+        let shown = self.placements.get_or_insert_default();
+        shown.clear();
         for (index, group) in self.groups.iter().enumerate() {
             let Some(scene) = scenes.iter().find(|s| s.page == group.page) else { continue };
             let cam = &scene.camera;
@@ -97,21 +120,28 @@ impl Replay {
                 first: group.first as u32, members: group.bits, x, y, scale,
             });
         }
-        Some(shown)
+        Some(shown.clone())
     }
 
-    pub fn paths(&self, index: u32, prefix: Option<(u32, u32)>) -> Vec<ReplayStroke> {
+    pub fn paths(&mut self, index: u32, prefix: Option<(u32, u32)>) -> Vec<ReplayStroke> {
         let Some(group) = self.groups.get(index as usize) else { return vec![] };
+        if prefix.is_none() { self.prefix = OutlinePrefix::default(); }
         let mut strokes = Vec::new();
         for (position, i) in group.indices().enumerate() {
             if prefix.is_some_and(|(at, _)| at as usize != position) { continue; }
             let s = &group.tile.strokes[i];
             let Some(time) = s.time else { continue };
             let offset = std::array::from_fn(|i| s.offset[i] - group.center[i]);
-            let mut mesh = Mesh::default();
             let points = s.points();
             let count = prefix.map_or(points.len(), |(_, n)| points.len().min(n as usize));
-            mesh.append_ink(&points[..count], offset, s.style.dash, true);
+            let mesh = if prefix.is_some() && count < points.len() && s.style.dash.is_none() {
+                self.prefix.outline(points, count, offset)
+            } else {
+                if prefix.is_some() { self.prefix = OutlinePrefix::default(); }
+                let mut mesh = Mesh::default();
+                mesh.append_ink(&points[..count], offset, s.style.dash, true);
+                mesh
+            };
             strokes.push(ReplayStroke {
                 start: time.start, end: time.end, color: s.style.color, highlight: s.style.kind == BrushKind::Highlight,
                 count: points.len() as u32, points: mesh.outline_points, contours: mesh.outline_counts,
@@ -120,3 +150,6 @@ impl Replay {
         strokes
     }
 }
+
+#[cfg(test)]
+mod tests;
