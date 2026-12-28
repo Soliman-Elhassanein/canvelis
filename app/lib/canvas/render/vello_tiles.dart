@@ -740,7 +740,7 @@ class VelloTiles implements PictureHolder {
     int maxActive = 2,
   }) : rasterizer = rasterizer ?? BridgeRasterizer(preferGpu: preferGpu),
        memory = memory ?? PictureMemory() {
-    this.memory.join(this);
+    this.memory.join(this, onResume: _plan);
     _scheduler = VelloScheduler<_Job>(frames.work, _execute, maxActive: maxActive);
   }
 
@@ -771,6 +771,7 @@ class VelloTiles implements PictureHolder {
   bool _notifying = false;
   bool _planning = false;
   final _pendingWanted = <_Job>{};
+  final _making = <_Job, int>{};
   final _stretched = <BigInt>{};
   bool _screenImperfect = false;
   bool _readyToRedraw = false;
@@ -821,7 +822,13 @@ class VelloTiles implements PictureHolder {
   int get debugLastPlanUs => _lastPlanUs;
 
   @override
-  int get bytes => _bytes;
+  int get bytes => _making.values.fold(_bytes, (sum, bytes) => sum + bytes);
+
+  Kept _keptOf(_Job job) => switch (_ranks[job]) {
+    null => Kept.spare,
+    _ahead => Kept.near,
+    _ => Kept.shown,
+  };
 
   @override
   void letGo(Kept rank, int bytes) {
@@ -830,12 +837,7 @@ class VelloTiles implements PictureHolder {
       for (final MapEntry(key: level, value: cells) in ink.levels.entries.toList()) {
         for (final MapEntry(key: cell, value: entry) in cells.entries.toList()) {
           if (_bytes <= most) return;
-          final kept = switch (_ranks[entry.job]) {
-            null => Kept.spare,
-            _ahead => Kept.near,
-            _ => Kept.shown,
-          };
-          if (entry.bytes > 0 && kept == rank) _remove(ink, level, cell, entry);
+          if (entry.bytes > 0 && _keptOf(entry.job) == rank) _remove(ink, level, cell, entry);
         }
       }
     }
@@ -1232,7 +1234,7 @@ class VelloTiles implements PictureHolder {
   }
 
   void _plan({_Job? finished}) {
-    if (_disposed) return;
+    if (_disposed || memory.hidden) return;
     final planWatch = Stopwatch()..start();
     final hasViewport = !_viewport.isEmpty;
     final vpW = _viewport.width, vpH = _viewport.height;
@@ -1497,7 +1499,7 @@ class VelloTiles implements PictureHolder {
             bytes += size;
             ranks[job] = _ahead;
             ahead.add(job);
-            aheadBytes += size;
+            if (!_making.containsKey(job)) aheadBytes += size;
           } else {
             moreAhead = true;
           }
@@ -1552,6 +1554,15 @@ class VelloTiles implements PictureHolder {
         break;
       }
       if (request.counts.isEmpty) continue;
+      final size = _outputBytes(request);
+      final kept = _keptOf(job);
+      if (!memory.room(size, kept) && kept != Kept.shown) {
+        for (final piece in pieces) {
+          piece.surface.dispose();
+        }
+        return;
+      }
+      _making[job] = (_making[job] ?? 0) + size;
       VelloResult? result;
       try {
         result = await rasterizer.raster(request);
@@ -1599,15 +1610,37 @@ class VelloTiles implements PictureHolder {
       entry = pieces.isEmpty ? _Entry.empty() : _Entry(pieces);
     }
     entry.job = job;
+    _making.remove(job);
     final byteBudget = memory.inkLimit;
     if (entry.bytes > byteBudget) {
       entry.dispose();
       _insert(ink, _Entry.failed(retryAbove: byteBudget)..job = job);
       return;
     }
+    final kept = _keptOf(job);
+    if (kept == Kept.spare && !memory.room(entry.bytes, kept)) {
+      entry.dispose();
+      _stale++;
+      return;
+    }
     _insert(ink, entry);
     _trim(ink, entry);
-    memory.room(0, _ranks[job] == _ahead ? Kept.near : Kept.shown);
+    memory.room(0, kept);
+  }
+
+  static int _outputBytes(VelloRequest request) {
+    final VelloRequest(:points, :scale) = request;
+    var left = double.infinity, top = double.infinity;
+    var right = double.negativeInfinity, bottom = double.negativeInfinity;
+    for (var i = 0; i < points.length; i += 2) {
+      left = math.min(left, points[i]);
+      top = math.min(top, points[i + 1]);
+      right = math.max(right, points[i]);
+      bottom = math.max(bottom, points[i + 1]);
+    }
+    final width = (right * scale).ceil() - (left * scale).floor() + 2;
+    final height = (bottom * scale).ceil() - (top * scale).floor() + 2;
+    return width * height * 4;
   }
 
   void _insert(_Ink ink, _Entry entry) {
@@ -1767,7 +1800,12 @@ class VelloTiles implements PictureHolder {
   }
 
   Future<void> _execute(_Job job) async {
-    await _run(job);
+    try {
+      await _run(job);
+    } finally {
+      _making.remove(job);
+      if (_disposed && _making.isEmpty) memory.leave(this);
+    }
     if (_disposed) return;
     final entry = _fresh(job) ? (_inks[job.tile]?.levels[job.scale]?[job.cell]) : null;
     _finishJob(job, ready: entry != null && !entry.failed && entry.job == job);
@@ -1803,9 +1841,8 @@ class VelloTiles implements PictureHolder {
 
   void dispose() {
     _disposed = true;
-    memory
-      ..inkNeed = 0
-      ..leave(this);
+    memory.inkNeed = 0;
+    if (_making.isEmpty) memory.leave(this);
     onRetainedLost = null;
     _floatingIds = const {};
     _settle?.cancel();

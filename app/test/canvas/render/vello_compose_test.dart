@@ -888,6 +888,44 @@ void main() {
       presenter.dispose();
     });
 
+    test('an upload lost to a hidden warning asks for one frame on resume and renders again', () async {
+      final memory = PictureMemory(limit: 900);
+      final fake = _FakeCompositor();
+      final frames = Frames();
+      final upload = ScreenUpload(fake, frames: frames, memory: memory);
+      ScreenUploadRequest request() => ScreenUploadRequest(_record((_) {}), _paged([]), 1, 0, const []);
+      memory
+        ..relieve(hidden: true)
+        ..resume();
+      expect(frames.asked, isEmpty, reason: 'nothing was wanted');
+      upload.submit(request());
+      expect((fake.jobs.length, memory.used), (1, 400));
+      memory
+        ..relieve(hidden: true)
+        ..relieve(hidden: true);
+      expect(memory.used, 400, reason: 'the composition under way still counts');
+      await fake.finish(0);
+      expect((frames.asked.length, memory.used), (0, 0));
+      memory.resume();
+      expect(frames.asked, hasLength(1));
+      upload.submit(request());
+      await fake.finish(1);
+      expect((upload.shownFrame != null, memory.used), (true, 400));
+      memory.relieve(hidden: true);
+      upload.submit(request());
+      await upload.whenIdle;
+      expect((fake.jobs.length, memory.used), (2, 0), reason: 'nothing composes while hidden');
+      frames.asked.clear();
+      memory.resume();
+      expect(frames.asked, hasLength(1));
+      memory
+        ..relieve(hidden: true)
+        ..resume();
+      expect(frames.asked, hasLength(1));
+      upload.dispose();
+      expect(memory.used, 0);
+    });
+
     test('screen upload drops superseded clones and retires a late image once', () async {
       final fake = _FakeCompositor()..putGate = Completer<bool>();
       final memory = PictureMemory(limit: 900);

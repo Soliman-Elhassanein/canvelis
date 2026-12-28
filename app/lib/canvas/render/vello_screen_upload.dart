@@ -11,7 +11,7 @@ import 'vello_frame_queue.dart';
 
 class ScreenUpload implements PictureHolder {
   ScreenUpload(this.compositor, {this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
-    this.memory.join(this);
+    this.memory.join(this, onResume: _resume);
   }
 
   final PictureMemory memory;
@@ -19,6 +19,7 @@ class ScreenUpload implements PictureHolder {
   int _keptBytes = 0;
   int _making = 0;
   bool _retired = false;
+  bool _lost = false;
   final _pageImages = <(String, ui.Rect), ({ui.Image image, ui.Rect target})>{};
   final _drawing = <(String, ui.Rect)>{};
   final _pageRefs = <int, int>{};
@@ -30,13 +31,22 @@ class ScreenUpload implements PictureHolder {
   @override
   void letGo(Kept rank, int bytes) {
     final target = this.bytes - bytes;
-    if (rank == Kept.shown) invalidate();
+    if (rank == Kept.shown) {
+      _lost = _lost || _queue.pending || shownFrame != null;
+      invalidate();
+    }
     if (_keptBytes > 0) _dropImages();
     if (_pageImages.isEmpty || this.bytes <= target) return;
     for (final key in _pageImages.keys.toList()) {
       if (this.bytes <= target) break;
       if (!_drawing.contains(key)) _dropPage(key);
     }
+  }
+
+  void _resume() {
+    if (!_lost) return;
+    _lost = false;
+    frames?.changed(FrameReason.texture);
   }
 
   void drawPageImage(String key, VelloCanvas canvas, ui.Size viewport, ui.Image Function(ui.Rect) make,
@@ -211,6 +221,7 @@ class ScreenUpload implements PictureHolder {
     });
     final need = request.images.values.fold(request.scene.outputBytes, (sum, image) => sum + image.width * image.height * 4);
     if (!memory.room(need, Kept.near)) {
+      _lost = _lost || memory.hidden;
       _dropImages();
       retirePending();
       return null;
