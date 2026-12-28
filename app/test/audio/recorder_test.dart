@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:canvelis/canvas/render/ink_replay.dart' show replayCount;
+import 'package:canvelis/embeds/recorder_box.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -41,6 +44,21 @@ bool skipCapture({bool linuxOnly = true}) {
   return true;
 }
 
+const _audioTimeout = Duration(seconds: 5);
+
+Future<void> interruptRecorder(WidgetTester tester) async {
+  const codec = StandardMethodCodec();
+  var replied = false;
+  unawaited(tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    'canvelis/recorder', codec.encodeMethodCall(const MethodCall('stop')), (reply) {
+      codec.decodeEnvelope(reply!);
+      replied = true;
+    },
+  ));
+  await pumpUntil(tester, () => replied, waitingFor: 'recorder interruption acknowledgement');
+  expect(core.audioState().mode, core.AudioMode.idle);
+}
+
 void main() {
   setUpAll(() async {
     const recorderTest = bool.fromEnvironment('RECORDER_TEST');
@@ -49,6 +67,177 @@ void main() {
     if (recorderTest) expect(core.silentAudio(), isTrue);
     await loadTextFonts();
     await (FontLoader('InstrumentSerif')..addFont(rootBundle.load('assets/fonts/InstrumentSerif-Regular.ttf'))).load();
+  });
+
+  testWidgets('denial and a late grant after interruption leave the recorder ready for a fresh request', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('permission-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    addTearDown(() => core.stopAudio().timeout(_audioTimeout));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const microphone = MethodChannel('canvelis/microphone');
+    final pending = Completer<bool>();
+    var requests = 0;
+    messenger.setMockMethodCallHandler(microphone, (call) async {
+      expect(call.method, 'request');
+      requests++;
+      if (requests == 2) return pending.future;
+      return requests == 3;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
+    await openCanvas(tester, settings: DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true));
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await frames(tester);
+    final record = find.byKey(ValueKey('recorder-record-$id'));
+    await tester.tap(record);
+    const declined = 'Microphone access declined';
+    await pumpUntilFound(tester, find.text(declined));
+    expect(requests, 1);
+    expect(core.audioState().error, declined);
+    expect(core.audioState().mode, core.AudioMode.idle);
+    expect(core.recorderSound(id: id), isNull);
+    await tester.tap(record);
+    await pumpUntil(tester, () => requests == 2, waitingFor: 'pending microphone permission');
+    expect(core.audioState().mode, core.AudioMode.asking);
+    await interruptRecorder(tester);
+    pending.complete(true);
+    await frames(tester);
+    expect(core.audioState().mode, core.AudioMode.idle);
+    expect(core.recorderSound(id: id), isNull);
+    expect(folder.listSync(), isEmpty);
+
+    await tester.tap(record);
+    await pumpUntilFound(tester, find.byKey(ValueKey('recorder-stop-$id')));
+    await pumpUntil(tester, () => core.audioState().samples > BigInt.zero);
+    expect(core.audioState().mode, core.AudioMode.recording);
+    expect(requests, 3);
+    await interruptRecorder(tester);
+    final (name, samples) = core.recorderSound(id: id)!;
+    expect(samples, greaterThan(BigInt.zero));
+    expect(await tester.runAsync(() => core.soundSamples(path: '${folder.path}/Sounds/$name').timeout(_audioTimeout)), samples);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('capture across edits and saves reopens with ordered ink and resumes replay after interruption', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('ink-capture-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    addTearDown(() => core.stopAudio().timeout(_audioTimeout));
+    final settings = DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true);
+    await openCanvas(tester, settings: settings);
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await frames(tester);
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await pumpUntilFound(tester, find.byKey(ValueKey('recorder-stop-$id')));
+    final canvasId = List.filled(16, 7);
+    Future<List<int>> snapshot() async =>
+        (await tester.runAsync(() => core.saveDocument(canvasId: canvasId).timeout(_audioTimeout)))!;
+    final saves = <(int, List<int>)>[];
+    final windows = <(BigInt, BigInt)>[];
+    const color = 0xff234500;
+    const count = 72;
+    for (var i = 0; i < count; i++) {
+      final pointer = BigInt.from(i + 1);
+      final y = 150.0 + i * 3;
+      final time = BigInt.from(i * 40000);
+      core.setPenStyle(color: color + i, widthPx: 2);
+      final before = core.audioState().samples;
+      core.pointerDown(id: pointer, x: 200, y: y, tUs: time);
+      final target = core.audioState().samples + BigInt.from(960);
+      await pumpUntil(tester, () {
+        final state = core.audioState();
+        expect(state.mode, core.AudioMode.recording);
+        expect(state.id, id);
+        return state.samples >= target;
+      }, waitingFor: 'capture during stroke $i');
+      core.pointerMove(id: pointer, x: 300, y: y + 10, tUs: time + BigInt.from(20000));
+      core.pointerUp(id: pointer, tUs: time + BigInt.from(30000));
+      windows.add((before, target));
+      if ((i + 1) % 12 == 0) {
+        final outward = (i + 1) % 24 != 0;
+        core.pan(dx: outward ? 10 : -10, dy: outward ? 5 : -5);
+        core.zoomAt(x: 640, y: 400, factor: outward ? 1.1 : 1 / 1.1);
+        coreChanged(tester);
+        await frames(tester);
+        saves.add((i + 1, await snapshot()));
+        expect(core.audioState().mode, core.AudioMode.recording);
+      }
+    }
+    await tester.tap(find.byKey(ValueKey('recorder-stop-$id')));
+    await pumpUntil(tester, () => (core.recorderSound(id: id)?.$2 ?? BigInt.zero) > BigInt.zero);
+    expect(core.audioState().mode, core.AudioMode.idle);
+    final (name, length) = core.recorderSound(id: id)!;
+    final path = '${folder.path}/Sounds/$name';
+    expect(await tester.runAsync(() => core.soundSamples(path: path).timeout(_audioTimeout)), length);
+    await tester.pumpWidget(const SizedBox.shrink());
+    saves.add((count, await snapshot()));
+    final key = BigInt.parse(name.split(' ').last.split('.').first, radix: 16);
+    final saved = <core.ReplayStroke>[];
+    for (final (size, bytes) in saves) {
+      core.newCanvas();
+      expect(await tester.runAsync(() => core.openDocument(bytes: bytes).timeout(_audioTimeout)), canvasId);
+      expect(core.recorderSound(id: id)!.$1, name);
+      expect(core.debugSessionStats().strokeCount, BigInt.from(size));
+      final frame = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
+      final strokes = [for (final group in frame.replay!) ...core.replayStrokes(group: group.index)];
+      expect(strokes, hasLength(size));
+      for (final (i, stroke) in strokes.indexed) {
+        expect(stroke.color, color + i);
+        expect(stroke.points, isNotEmpty);
+        expect(stroke.start, greaterThanOrEqualTo(windows[i].$1));
+        expect(stroke.end, greaterThanOrEqualTo(windows[i].$2));
+        expect(stroke.end, greaterThan(stroke.start));
+        expect(stroke.end, lessThanOrEqualTo(length));
+        if (i > 0) expect(stroke.start, greaterThanOrEqualTo(strokes[i - 1].end));
+        if (i == saved.length) {
+          saved.add(stroke);
+        } else {
+          expect((stroke.start, stroke.end, stroke.count), (saved[i].start, saved[i].end, saved[i].count));
+          expect(stroke.contours, saved[i].contours);
+        }
+      }
+    }
+    expect(core.recorderSound(id: id), (name, length));
+    core.clearReplay();
+    await openCanvas(tester, blank: false, settings: settings);
+    final play = find.byKey(ValueKey('recorder-play-$id'));
+    final pause = find.byKey(ValueKey('recorder-pause-$id'));
+    final replay = find.byKey(const ValueKey('ink-replay'));
+    RecorderBox box() => tester.widget<RecorderBox>(find.byKey(ValueKey('recorder-$id')));
+    await tester.tap(play);
+    await pumpUntilFound(tester, pause);
+    await tester.tap(pause);
+    await pumpUntil(tester, () => box().mode == core.AudioMode.paused);
+    for (final index in [64, 12]) {
+      final start = saved[index].start;
+      box().onSeek(start);
+      await pumpUntil(tester, () => box().samples == start && core.audioState().samples == start);
+      expect(core.audioState().mode, core.AudioMode.paused);
+      expect(replay, findsOneWidget);
+      int visible(core.ReplayStroke stroke) =>
+          replayCount(stroke.start.toInt(), stroke.end.toInt(), stroke.count, box().samples.toInt());
+      expect(visible(saved[index]), 1);
+      expect(visible(saved[index + 1]), 0);
+    }
+    await tester.tap(play);
+    await pumpUntil(tester, () => core.audioState().samples > saved[12].end);
+    expect(core.audioState().mode, core.AudioMode.playing);
+    await interruptRecorder(tester);
+    await pumpUntilGone(tester, replay);
+    expect(core.recorderSound(id: id), (name, length));
+    box().onSeek(saved[24].start);
+    await frames(tester);
+    expect(box().samples, saved[24].start);
+    await tester.tap(play);
+    await pumpUntil(tester, () => core.audioState().mode == core.AudioMode.playing && core.audioState().samples > saved[24].start);
+    await pumpUntil(tester, () => core.audioState().mode == core.AudioMode.idle, waitingFor: 'playback to reach the saved end');
+    expect(core.audioState().error, isNull);
+    expect(core.audioState().samples, length);
+    await pumpUntilGone(tester, replay);
+    expect(core.debugSessionStats().strokeCount, BigInt.from(count));
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('recorder controls leave the pill alone and capture survives grip, zoom and pan', (tester) async {
