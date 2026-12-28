@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../../src/rust/api.dart' show EmbedFrame, TextEmbed, TypedPageOut, imageAssetInfo, textEmbed, typedPage;
 import 'picture_memory.dart';
 import 'pinned_card.dart';
@@ -21,11 +23,12 @@ class TextBoxes implements PictureFile {
     TypedPageOut? Function(int)? readPage,
     PageImageInfo Function(int)? readImageInfo,
     PictureMemory? memory,
+    this._visible,
   }) : _read = read ?? _fromCanvas,
        _readPage = readPage ?? _pageFromCanvas,
        _readImageInfo = readImageInfo ?? _imageInfoFromCanvas,
        memory = memory ?? PictureMemory() {
-    this.memory.join(this);
+    this.memory.join(this, onWarning: _warn);
   }
 
   final bool round;
@@ -71,15 +74,52 @@ class TextBoxes implements PictureFile {
   final TextEmbed? Function(int id) _read;
   final TypedPageOut? Function(int id) _readPage;
   final PageImageInfo Function(int id) _readImageInfo;
+  final Iterable<EmbedFrame>? Function()? _visible;
   final _kept = <int, ({int stamp, double width, TextBoxLayout layout})>{};
   final _keptPages = <int, ({int stamp, double width, int ink, int paper, int sheet, int line, int subtle, TypedPageLayout layout})>{};
   final _pagePreviews = <int, ({int stamp, int ink, int paper, int sheet, int line, String title, bool hadImage, int used, Image image})>{};
   final _layers = <_TextLayer>[];
   int _paints = 0;
 
+  @visibleForTesting
+  int get debugKeptTextCount => _kept.length;
+
+  @visibleForTesting
+  int get debugKeptPageCount => _keptPages.length;
+
   int? typed;
 
   bool get sharp => _layers.every((layer) => layer.sharp);
+
+  void _warn() {
+    if (_kept.isEmpty && _keptPages.isEmpty) return;
+    if (memory.hidden) return _releaseLayouts();
+    final visible = _visible?.call();
+    if (visible == null) return _releaseLayouts();
+    final keepTexts = <int>{};
+    final keepPages = <int>{};
+    for (final frame in visible) {
+      if (frame.text) {
+        keepTexts.add(frame.id);
+      } else if (frame.page) {
+        keepPages.add(frame.id);
+      }
+    }
+    _releaseLayouts(keepTexts: keepTexts, keepPages: keepPages);
+  }
+
+  void _releaseLayouts({Set<int> keepTexts = const {}, Set<int> keepPages = const {}}) {
+    _kept.removeWhere((id, kept) {
+      if (id == typed || keepTexts.contains(id)) return false;
+      kept.layout.dispose();
+      return true;
+    });
+    _keptPages.removeWhere((id, kept) {
+      if (id == typed || keepPages.contains(id)) return false;
+      kept.layout.dispose();
+      return true;
+    });
+  }
 
   TypedPageLayout? pageOf(
     EmbedFrame frame, {
@@ -137,7 +177,10 @@ class TextBoxes implements PictureFile {
       );
       return kept.layout;
     }
-    if (_keptPages.length >= _most) _keptPages.remove(_keptPages.keys.first)!.layout.dispose();
+    if (_keptPages.length >= _most) {
+      final drop = _keptPages.keys.where((id) => id != typed).firstOrNull;
+      if (drop != null) _keptPages.remove(drop)!.layout.dispose();
+    }
     final layout = TypedPageLayout.fromPage(
       content,
       frame.pageWidth,
@@ -331,7 +374,10 @@ class TextBoxes implements PictureFile {
     final content = _read(frame.id);
     if (content == null) return null;
     _kept.remove(frame.id)?.layout.dispose();
-    if (_kept.length >= _most) _kept.remove(_kept.keys.first)!.layout.dispose();
+    if (_kept.length >= _most) {
+      final drop = _kept.keys.where((id) => id != typed).firstOrNull;
+      if (drop != null) _kept.remove(drop)!.layout.dispose();
+    }
     final layout = TextBoxLayout.fromEmbed(content, frame.pageWidth);
     _kept[frame.id] = (stamp: frame.textStamp, width: frame.pageWidth, layout: layout);
     return layout;
@@ -438,6 +484,7 @@ class TextBoxes implements PictureFile {
       preview.image.dispose();
     }
     _pagePreviews.clear();
+    _releaseLayouts();
   }
 
   void dispose() {

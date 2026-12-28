@@ -75,7 +75,8 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   late final ScreenUpload screenUpload;
   final EmbedImages embeds;
   final bool _ownsEmbeds;
-  late final texts = TextBoxes(memory: embeds.memory, round: roundEmbeds);
+  FrameOut? _frame;
+  late final texts = TextBoxes(memory: embeds.memory, round: roundEmbeds, visible: () => _frame?.pinned);
   @override
   double pixelRatio = 1;
   bool _disposed = false;
@@ -328,6 +329,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   @override
   void update(FrameOut frame) {
     _alive();
+    _frame = frame;
     _lastGlow = _shownGlow;
     _shownGlow = null;
     _lastInkPath = InkPresentationPath.unknown;
@@ -416,6 +418,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     bool deviceAligned, {
     bool selectionChrome = true,
   }) {
+    _frame = frame;
     _above.clear();
     _between.clear();
     _cardsPastEdges = const [];
@@ -1703,6 +1706,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     for (final icon in _icons.values) {
       icon.dispose();
     }
+    _frame = null;
     texts.dispose();
     screenUpload.dispose();
     _backdrop.dispose();
