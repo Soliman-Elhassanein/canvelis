@@ -233,6 +233,29 @@ void main() {
       }
     }
 
+    for (final paper in [white, _darkPaper]) {
+      final dark = paper == _darkPaper;
+      test('$backend: crossing highlighters retain pen order during a pan on ${dark ? 'dark' : 'light'} paper', () async {
+        final (presenter, cache) = await open(const ui.Size(128, 128));
+        presenter.pixelRatio = 1;
+        final ink = _Ink()
+          ..strokes(_blue, 4, 4, length: 88, step: 4, width: 2, slope: 0)
+          ..strokes(_yellow, 0, 4, count: 6, length: 80, step: 12, width: 8, slope: 0.25, highlighter: true)
+          ..strokes(_pink, 16, 28, count: 6, length: 84, step: 12, width: 8, slope: -0.25, highlighter: true)
+          ..strokes(_red, 4, 6, length: 88, step: 4, width: 1, slope: 0);
+        FrameOut frame(double x, {bool content = false}) =>
+            infinite([ink.tile(1, x: x, scale: 1.25, content: content)], paper: paper);
+        presenter.update(frame(0, content: true));
+        await ready(cache, 1);
+        final layers = dark ? 1 : 4;
+        for (final (step, x) in [('still', 0.0), ('pan', -48.0), ('edge', -123.0), ('empty', -140.0), ('return', 0.0)]) {
+          final view = frame(x);
+          presenter.update(view);
+          expectVelloMatch(await comparePaint(presenter, view, 1), step == 'empty' ? 0 : layers, step);
+        }
+      });
+    }
+
     for (final (x, y) in [(-900.0, -700.0), (-900.3, -700.45)]) {
       test('$backend: exact deep zoom at ($x, $y) draws clipped cells that meet without seams', () async {
         final (presenter, cache) = await open(const ui.Size(160, 120));

@@ -1730,14 +1730,33 @@ ui.Rect moveHandle(ui.Rect box) => ui.Rect.fromCenter(center: box.center, width:
 ui.Rect rotateHandle(ui.Rect box) =>
     ui.Rect.fromCenter(center: box.topCenter.translate(0, -selectionRotateHandle), width: 48, height: 48);
 
+ui.Rect _glowBox(core.Transform transform, ui.Path path) {
+  final box = path.getBounds();
+  if (box.isEmpty) return ui.Rect.zero;
+  final core.Transform(:scale, :translateX, :translateY) = transform;
+  final placed = ui.Rect.fromLTRB(box.left * scale + translateX, box.top * scale + translateY,
+      box.right * scale + translateX, box.bottom * scale + translateY);
+  const singlePrecision = 1 / (1 << 21);
+  return placed.inflate((translateX.abs() + translateY.abs() + placed.longestSide) * singlePrecision);
+}
+
+ui.Rect _aroundBoth(ui.Rect a, ui.Rect b) => a.isEmpty ? b : b.isEmpty ? a : a.expandToInclude(b);
+
+double _antialiasMargin(ui.Canvas canvas) {
+  final m = canvas.getTransform();
+  return 2 / math.min(math.sqrt(m[0] * m[0] + m[1] * m[1]), math.sqrt(m[4] * m[4] + m[5] * m[5]));
+}
+
 void paintGlow(ui.Canvas canvas, List<Glow> glow) {
-  final darkened = <ui.Color, int>{};
-  for (final (_, paths) in glow) {
-    for (final (_, paint) in paths) {
-      if (paint.blendMode == ui.BlendMode.darken) darkened.update(paint.color, (n) => n + 1, ifAbsent: () => 1);
+  final darkened = <ui.Color, (int, ui.Rect)>{};
+  for (final (transform, paths) in glow) {
+    for (final (path, paint) in paths) {
+      if (paint.blendMode != ui.BlendMode.darken) continue;
+      final box = _glowBox(transform, path);
+      darkened.update(paint.color, (kept) => (kept.$1 + 1, _aroundBoth(kept.$2, box)), ifAbsent: () => (1, box));
     }
   }
-  darkened.removeWhere((_, n) => n == 1);
+  darkened.removeWhere((_, marks) => marks.$1 == 1 || marks.$2.isEmpty);
   void draw(bool Function(ui.Paint) wanted, ui.Paint Function(ui.Paint) paintFor) {
     for (final (transform, paths) in glow) {
       canvas
@@ -1753,9 +1772,11 @@ void paintGlow(ui.Canvas canvas, List<Glow> glow) {
 
   bool together(ui.Paint paint) => paint.blendMode == ui.BlendMode.darken && darkened.containsKey(paint.color);
   draw((paint) => !together(paint), (paint) => paint);
-  for (final color in darkened.keys) {
+  if (darkened.isEmpty) return;
+  final margin = _antialiasMargin(canvas);
+  for (final MapEntry(key: color, value: (_, box)) in darkened.entries) {
     final flat = ui.Paint()..color = color;
-    canvas.saveLayer(null, ui.Paint()..blendMode = ui.BlendMode.darken);
+    canvas.saveLayer(box.inflate(margin), ui.Paint()..blendMode = ui.BlendMode.darken);
     draw((paint) => together(paint) && paint.color == color, (_) => flat);
     canvas.restore();
   }

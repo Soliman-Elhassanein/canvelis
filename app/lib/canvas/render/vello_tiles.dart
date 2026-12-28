@@ -168,6 +168,30 @@ class VelloInk {
     return bounds;
   }
 
+  late final Float32List layerBounds = _layerBounds();
+
+  Float32List _layerBounds() {
+    final bounds = Float32List(layers.length * 4);
+    final boxes = contourBounds;
+    for (var l = 0; l < layers.length; l++) {
+      final layer = layers[l];
+      var left = double.infinity, top = double.infinity;
+      var right = double.negativeInfinity, bottom = double.negativeInfinity;
+      for (var i = layer.contourStart * 4; i < layer.contourEnd * 4; i += 4) {
+        left = math.min(left, boxes[i]);
+        top = math.min(top, boxes[i + 1]);
+        right = math.max(right, boxes[i + 2]);
+        bottom = math.max(bottom, boxes[i + 3]);
+      }
+      bounds
+        ..[l * 4] = left
+        ..[l * 4 + 1] = top
+        ..[l * 4 + 2] = right
+        ..[l * 4 + 3] = bottom;
+    }
+    return bounds;
+  }
+
   static const maxLayers = 64;
 
   static VelloInk? of(
