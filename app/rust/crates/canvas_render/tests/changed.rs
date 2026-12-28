@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
+use std::time::Instant;
 
 use canvas_editor::pages::{CanvasConfig, CoverRequest};
 use canvas_editor::{SceneEvent, Session, Tool};
@@ -9,8 +10,9 @@ use canvas_model::document::DocumentSnapshot;
 use canvas_model::interaction::InteractionSnapshot;
 use canvas_model::order::OrderKey;
 use canvas_model::paper::{page_camera_for, page_rects, SpaceKind};
-use canvas_model::scene::{Change, Scene};
+use canvas_model::scene::{Change, Scene, TileStroke};
 use canvas_model::shape::Mesh;
+use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 use canvas_model::view::ViewState;
 use canvas_render::{ChangedArea, FrameInput, PlacedStroke, Scheduler, TileJob, TileProducer};
 
@@ -311,6 +313,78 @@ fn strokes_that_trade_places_in_a_tile_give_the_place_of_both() {
     assert!(left < 521.0 && right > 639.0);
 }
 
+fn lines_in_a_tile(places: &[[f64; 2]]) -> (Canvas, Vec<TileStroke>) {
+    let mut canvas = Canvas::endless();
+    for place in places {
+        canvas.line(*place, Tool::Draw);
+    }
+    canvas.frame();
+    let strokes = canvas.session.live_snapshot().scene.tiles()[0].strokes.clone();
+    assert_eq!(strokes.len(), places.len());
+    (canvas, strokes)
+}
+
+fn picked(strokes: &[TileStroke], order: &[usize]) -> Vec<TileStroke> {
+    order.iter().map(|&i| strokes[i].clone()).collect()
+}
+
+fn swap(canvas: &mut Canvas, change: &Change, redo: bool) -> Option<ChangedArea> {
+    canvas.session.infinite_scene_mut().apply(change, redo);
+    canvas.session.publish();
+    canvas.frame()
+}
+
+#[test]
+fn matching_ink_at_either_end_of_a_tile_stays_out_of_the_area() {
+    let (mut canvas, strokes) = lines_in_a_tile(&[[510.0, 500.0], [570.0, 500.0], [630.0, 500.0], [690.0, 500.0]]);
+    let place = |first: f64, last: f64| [first, 500.0, last + 40.0, 520.0];
+    let cases: [(&[usize], &[usize], [f64; 4]); 7] = [
+        (&[0, 1, 2, 3], &[0, 2, 1, 3], place(570.0, 630.0)),
+        (&[0, 1, 2, 3], &[0, 1, 3, 2], place(630.0, 690.0)),
+        (&[0, 1, 2, 3], &[1, 0, 2, 3], place(510.0, 570.0)),
+        (&[0, 1, 2], &[0, 1, 1, 2], place(570.0, 570.0)),
+        (&[0, 1, 2, 0], &[0, 1, 2], place(510.0, 510.0)),
+        (&[0, 0, 1], &[0, 1, 0], place(510.0, 570.0)),
+        (&[0, 1, 0, 2], &[0, 3, 0, 2], place(570.0, 690.0)),
+    ];
+    let mut current = strokes.clone();
+    for (before, after, wanted) in cases {
+        let undo_appends = before.starts_with(after);
+        let [before, after] = [before, after].map(|order| picked(&strokes, order));
+        let reset = Change::Splice { tile: 0, index: 0, removed: current, inserted: before.clone() };
+        swap(&mut canvas, &reset, true);
+        let change = Change::Splice { tile: 0, index: 0, removed: before.clone(), inserted: after };
+        assert_near(swap(&mut canvas, &change, true), wanted, false);
+        assert_near(swap(&mut canvas, &change, false), wanted, undo_appends);
+        current = before;
+    }
+}
+
+#[test]
+fn every_short_order_of_repeated_ink_is_covered_both_ways() {
+    let (mut canvas, strokes) = lines_in_a_tile(&[[520.0, 500.0], [530.0, 503.0], [540.0, 506.0]]);
+    let mut orders: Vec<Vec<usize>> = vec![Vec::new()];
+    for length in 0..4 {
+        let longer: Vec<_> = orders.iter().filter(|order| order.len() == length)
+            .flat_map(|order| (0..3).map(|i| [&order[..], &[i]].concat())).collect();
+        orders.extend(longer);
+    }
+    assert_eq!(orders.len(), 121);
+    let mut current = strokes.clone();
+    for (at, order) in orders.iter().enumerate() {
+        let before = picked(&strokes, order);
+        let reset = Change::Splice { tile: 0, index: 0, removed: current, inserted: before.clone() };
+        swap(&mut canvas, &reset, true);
+        for after in &orders[at + 1..] {
+            let change = Change::Splice { tile: 0, index: 0, removed: before.clone(), inserted: picked(&strokes, after) };
+            let edited = swap(&mut canvas, &change, true).expect("an area");
+            assert_eq!(edited.only_added, after.starts_with(order), "{order:?} to {after:?}");
+            assert!(!swap(&mut canvas, &change, false).expect("an area").only_added);
+        }
+        current = before;
+    }
+}
+
 #[test]
 fn ink_that_a_drag_lifts_leaves_its_place() {
     let mut canvas = Canvas::three_lines();
@@ -442,5 +516,86 @@ fn random_edits_on_pages_never_differ_outside_the_area() {
     for seed in 1..=5 {
         let (places, whole) = random_edits(Canvas::pages(3), seed * 104_729);
         assert!(places > 0 && whole > 0, "{seed}: {places} places, {whole} whole");
+    }
+}
+
+fn dense(count: usize) -> Canvas {
+    let mut canvas = Canvas::endless();
+    let origin = canvas.session.view.camera.pos.clone();
+    let scene = canvas.session.infinite_scene_mut();
+    for i in 0..count {
+        let (tile, column, row) = (i / 512, i % 32, i / 32 % 16);
+        let anchor = origin.shifted([
+            (tile % 20) as f64 * 256.0 + column as f64 * 7.0 + 5.0,
+            (tile / 20) as f64 * 256.0 + row as f64 * 14.0 + 5.0,
+        ]);
+        let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF12_3456, dash: None };
+        let points = [[0.0, 0.0], [6.0, 3.0], [10.0, 10.0]].map(|[x, y]| Point { x, y, width: 2.0 });
+        scene.insert(&anchor, style, i as u32 + 1, 1.0, Arc::from(points));
+    }
+    canvas.session.publish();
+    canvas
+}
+
+fn edit_every_tile(canvas: &Canvas, edit: impl Fn(&mut Vec<TileStroke>)) -> Vec<Change> {
+    canvas.session.live_snapshot().scene.tiles().iter().enumerate().map(|(tile, data)| {
+        let mut inserted = data.strokes.clone();
+        edit(&mut inserted);
+        Change::Splice { tile, index: 0, removed: data.strokes.clone(), inserted }
+    }).collect()
+}
+
+#[test]
+fn changed_area_timings() {
+    let measure = std::env::var("CANVELIS_CHANGED_BENCH").as_deref() == Ok("1");
+    assert!(!measure || !cfg!(debug_assertions), "run changed area timings with --release");
+    let recolor = |stroke: &mut TileStroke| stroke.style.color = 0xFF65_4321;
+    type Edit<'a> = (&'a str, usize, &'a dyn Fn(&mut Vec<TileStroke>));
+    let edits: [Edit<'_>; 4] = [
+        ("dense_one_recolor", 512, &|ink| recolor(&mut ink[256])),
+        ("dense_one_repeat", 511, &|ink| ink.insert(256, ink[256].clone())),
+        ("dense_one_reorder", 512, &|ink| ink.swap(256, 257)),
+        ("widespread_recolor", if measure { 102_400 } else { 1_024 }, &|ink| ink.iter_mut().for_each(recolor)),
+    ];
+    for (name, count, edit) in edits {
+        let mut canvas = dense(count);
+        let changes = edit_every_tile(&canvas, edit);
+        assert_eq!(changes.len(), count.div_ceil(512));
+        let interaction = canvas.session.interaction();
+        let view = canvas.session.view();
+        let plan = |canvas: &mut Canvas| {
+            let document = canvas.session.live_snapshot();
+            let input = FrameInput { document: &document, view: &view, interaction: &interaction };
+            let start = Instant::now();
+            let area = std::hint::black_box(canvas.scheduler.plan(&input)).changed;
+            (start.elapsed().as_nanos(), area)
+        };
+        assert!(everything(plan(&mut canvas).1));
+        let mut times = [Vec::new(), Vec::new()];
+        let mut places = [None; 2];
+        for _ in 0..if measure { 61 } else { 1 } {
+            for (step, redo) in [true, false].into_iter().enumerate() {
+                for change in &changes {
+                    canvas.session.infinite_scene_mut().apply(change, redo);
+                }
+                canvas.session.publish();
+                let (time, area) = plan(&mut canvas);
+                let area = area.expect("an area");
+                assert!(!everything(Some(area)) && places[step].is_none_or(|place| place == area));
+                places[step] = Some(area);
+                times[step].push(time);
+            }
+        }
+        assert_eq!(places[0].map(|place| place.bounds), places[1].map(|place| place.bounds));
+        if measure {
+            for ((step, mut times), place) in ["edit", "undo"].into_iter().zip(times).zip(places) {
+                let [l, t, r, b] = place.unwrap().bounds;
+                println!("changed {name} {step} raw_ns={times:?}");
+                let first = times.remove(0);
+                times.sort_unstable();
+                println!("changed {name} {step} strokes={count} tiles={} dirty_px2={:.1} first_ns={first} warm_median_ns={} warm_worst_ns={}",
+                    changes.len(), (r - l) * (b - t), (times[29] + times[30]) / 2, times[59]);
+            }
+        }
     }
 }
