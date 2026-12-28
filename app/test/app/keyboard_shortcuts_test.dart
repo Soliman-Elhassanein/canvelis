@@ -498,9 +498,9 @@ void main() {
     ('Ctrl+F', LogicalKeyboardKey.controlLeft, SingleActivator(LogicalKeyboardKey.keyF, control: true)),
     ('Meta+F', LogicalKeyboardKey.metaLeft, SingleActivator(LogicalKeyboardKey.keyF, meta: true)),
   ]) {
-    testWidgets('Hand swaps $name with canvas search and leaves Desk unchanged', (tester) async {
+    Future<void> swapWithSearch(WidgetTester tester, DeviceSettings initial) async {
       late DeviceSettings saved;
-      await openKeyboardPage(tester, (next) async => saved = next);
+      await openKeyboardPage(tester, (next) async => saved = next, settings: initial);
       await changeKey(tester, 'Hand');
       await pressChord(tester, modifier, LogicalKeyboardKey.keyF);
       final swap = find.text('Swap keys');
@@ -519,8 +519,42 @@ void main() {
       await pressChord(tester, modifier, LogicalKeyboardKey.keyF);
       expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
+    }
+
+    testWidgets('Hand swaps $name with canvas search and leaves Desk unchanged', (tester) =>
+        swapWithSearch(tester, const DeviceSettings()));
+
+    testWidgets('Hand swaps $name once with an unresolved canvas search override', (tester) async {
+      const stale = DeviceSettings(shortcutOverrides: {'searchPdf': [StoredKey.none()]});
+      final initial = DeviceSettings.fromJson(stale.toJson());
+      expect(initial.shortcutOverrides['searchPdf']!.single.activator, isNull);
+      await swapWithSearch(tester, initial);
     });
   }
+
+  testWidgets('editing a partially resolved Hand binding keeps its other key until reset', (tester) async {
+    late DeviceSettings saved;
+    await openKeyboardPage(tester, (next) async => saved = next, settings: DeviceSettings(shortcutOverrides: {
+      'hand': [
+        const StoredKey.none(),
+        StoredKey(keyId: LogicalKeyboardKey.keyG.keyId),
+        StoredKey(keyId: LogicalKeyboardKey.keyJ.keyId),
+      ],
+    }));
+    await changeKey(tester, 'Hand');
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+    await tester.pump();
+    expect(saved.shortcutOverrides['hand']!.map((key) => key.keyId),
+        [LogicalKeyboardKey.keyB.keyId, LogicalKeyboardKey.keyJ.keyId]);
+    final reset = find.text('Restore all defaults');
+    await tester.ensureVisible(reset);
+    await tester.pump();
+    await tester.tap(reset);
+    await tester.pump();
+    expect(saved.shortcutOverrides, isEmpty);
+    expect(find.bySemanticsLabel('Hand: H'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final (label, key) in const [
     ('Open the command bar', LogicalKeyboardKey.keyF),
