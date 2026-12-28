@@ -98,6 +98,7 @@ abstract final class AppShortcuts {
   static const eraser = KeyboardShortcut('eraser', 'Eraser', [SingleActivator(LogicalKeyboardKey.keyE)]);
   static const select = KeyboardShortcut('select', 'Select', [SingleActivator(LogicalKeyboardKey.keyS)]);
   static const text = KeyboardShortcut('text', 'Text', [SingleActivator(LogicalKeyboardKey.keyT)]);
+  static const hand = KeyboardShortcut('hand', 'Hand', [SingleActivator(LogicalKeyboardKey.keyH)]);
   static const copyArea = KeyboardShortcut('copyArea', 'Screenshot', [
     SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true),
     SingleActivator(LogicalKeyboardKey.keyC, meta: true, shift: true),
@@ -147,8 +148,27 @@ abstract final class AppShortcuts {
     _ => const Offset(0, 1),
   };
 
+  static Iterable<KeyboardShortcut> overlapping(String id) sync* {
+    final scope = groups.firstWhere((entry) => entry.$2.any((shortcut) => shortcut.id == id)).$1;
+    for (final (group, shortcuts) in groups) {
+      if (scope != 'Anywhere' && group != 'Anywhere' && (scope == 'Desk') != (group == 'Desk')) continue;
+      for (final other in shortcuts) {
+        if (other.id != id) yield other;
+      }
+    }
+  }
+
   static KeyboardShortcut effective(KeyboardShortcut shortcut, Map<String, List<StoredKey>> overrides) {
     final stored = overrides[shortcut.id];
+    if (shortcut == hand && stored == null && overrides.isNotEmpty) {
+      for (final other in overlapping(hand.id)) {
+        final keys = overrides[other.id];
+        if (keys != null && keys.any((key) => key.keyId == hand.keys.single.trigger.keyId &&
+            !key.control && !key.meta && !key.alt && !key.shift)) {
+          return KeyboardShortcut(hand.id, hand.label, const []);
+        }
+      }
+    }
     if (stored == null || stored.isEmpty) return shortcut;
     final keys = [for (final key in stored) key.activator].nonNulls.toList();
     if (keys.isEmpty) return shortcut;
@@ -163,7 +183,7 @@ abstract final class AppShortcuts {
   static const groups = <(String, List<KeyboardShortcut>)>[
     ('Anywhere', [commandBar]),
     ('Desk', [search, leaveSearch]),
-    ('Canvas', [closeOrClear, searchPdf, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select, text, copyArea]),
+    ('Canvas', [closeOrClear, searchPdf, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select, text, hand, copyArea]),
     ('Selection', [copy, cut, paste, duplicate, delete, nudge, nudgeFar, resize, resizeFar, layerUp, layerDown, layerTop, layerBottom]),
   ];
 

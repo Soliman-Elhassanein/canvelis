@@ -21,6 +21,7 @@ class CanvasDock extends StatelessWidget {
     this.penKind = PenKind.fountain,
     required this.highlighter,
     required this.handSelected,
+    required this.handKeys,
     required this.onSelectHand,
     this.onHoldTool,
     this.selectMode = SelectMode.lasso,
@@ -35,6 +36,8 @@ class CanvasDock extends StatelessWidget {
   final ToolPosition position;
   final Tool selectedTool;
   final bool handSelected;
+  final String handKeys;
+  TextSpan get handTooltip => TextSpan(text: handKeys.isEmpty ? 'Hand' : 'Hand ($handKeys)', semanticsLabel: 'Hand');
   final VoidCallback onSelectHand;
   final (int, double) pen;
   final PenKind penKind;
@@ -123,6 +126,7 @@ class CanvasDock extends StatelessWidget {
         kind: DockToolKind.hand,
         active: handSelected,
         tooltip: 'Hand',
+        richTooltip: handTooltip,
         semanticLabel: 'Hand',
         onTap: onSelectHand,
       ),
@@ -322,6 +326,7 @@ class _DockTip extends StatelessWidget {
     required this.active,
     required this.tooltip,
     required this.semanticLabel,
+    this.richTooltip,
     required this.onTap,
     this.onHold,
   });
@@ -329,6 +334,7 @@ class _DockTip extends StatelessWidget {
   final DockToolKind kind;
   final bool active;
   final String tooltip;
+  final TextSpan? richTooltip;
   final String semanticLabel;
   final VoidCallback onTap;
   final VoidCallback? onHold;
@@ -349,7 +355,8 @@ class _DockTip extends StatelessWidget {
       label: semanticLabel,
       excludeSemantics: true,
       child: Tooltip(
-        message: tooltip,
+        message: richTooltip == null ? tooltip : null,
+        richMessage: richTooltip,
         triggerMode: onHold == null ? TooltipTriggerMode.longPress : TooltipTriggerMode.manual,
         child: RawGestureDetector(
           gestures: {

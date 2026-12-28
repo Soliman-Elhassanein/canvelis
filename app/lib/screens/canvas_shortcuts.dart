@@ -52,7 +52,7 @@ class CanvasKeyActions {
   final void Function(int delta) stepPage;
   final VoidCallback undo;
   final VoidCallback redo;
-  final void Function(Tool tool) tool;
+  final void Function(Tool? tool) tool;
   final VoidCallback commandBar;
   final VoidCallback copy;
   final VoidCallback cut;
@@ -93,6 +93,7 @@ Map<ShortcutActivator, VoidCallback> canvasShortcuts(
     for (final key in keysOf(AppShortcuts.shapes)) key: () => on.tool(Tool.shape),
     for (final key in keysOf(AppShortcuts.eraser)) key: () => on.tool(eraser),
     for (final key in keysOf(AppShortcuts.select)) key: () => on.tool(Tool.select),
+    for (final key in keysOf(AppShortcuts.hand)) key: () => on.tool(null),
     for (final key in keysOf(AppShortcuts.commandBar)) key: on.commandBar,
     for (final key in keysOf(AppShortcuts.copy)) key: on.copy,
     for (final key in keysOf(AppShortcuts.cut)) key: on.cut,
