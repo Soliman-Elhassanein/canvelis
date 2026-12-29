@@ -7,13 +7,19 @@ import { fileURLToPath } from 'node:url';
 const app = fileURLToPath(new URL('../app/', import.meta.url));
 const files = readdirSync(path.join(app, 'integration_test'), { recursive: true }).filter((file) => file.endsWith('_test.dart')).sort();
 const timing = /_(benchmark|perf)_test\.dart$|^(ink_latency|local_files|manual_run|runs)_test\.dart$/;
+const profilePixels = new Set(['selection_repair_test.dart', 'vello_mixed_pixel_test.dart']);
 const names = process.argv.slice(2);
-const selected = names.length ? names : files.filter((file) => !timing.test(path.basename(file)));
+const profileTests = new Set(['active_geometry_test.dart', 'canvas_core_benchmark_test.dart', 'vello_profile_benchmark_test.dart']);
+const selected = names.length ? names : files.filter((file) => {
+  const name = path.basename(file);
+  return !profileTests.has(name) && !timing.test(name);
+});
 for (const file of selected) {
   if (!files.includes(file)) throw new Error(`Unknown integration test: ${file}`);
 }
 
 const options = {
+  'active_geometry_test.dart': ['--dart-define=CANVELIS_ACTIVE_GEOMETRY=true'],
   'open_in_place_test.dart': names.length ? [] : ['--name', 'opening an outside file|lost or changed file'],
   'vello_test.dart': ['--dart-define=CANVELIS_VELLO_DIRECT=off'],
   'vello_motion_pixel_test.dart': ['--dart-define=CANVELIS_VELLO_DIRECT=force'],
@@ -37,9 +43,10 @@ try {
     }
     symlinkSync(build, path.join(env.XDG_CACHE_HOME, 'canvelis-build'));
     const target = `integration_test/${file}`;
-    const args = name === 'canvas_core_benchmark_test.dart' || name === 'vello_profile_benchmark_test.dart'
+    const args = profileTests.has(name) || profilePixels.has(name)
       ? ['drive', '--profile', '--driver=test_driver/integration_test.dart', `--target=${target}`, '-d', 'linux']
-      : ['test', target, '-d', 'linux', ...(options[name] ?? [])];
+      : ['test', target, '-d', 'linux'];
+    args.push(...(options[name] ?? []));
     const { status, error } = spawnSync('flutter', args, { cwd: app, env, stdio: 'inherit' });
     if (error) console.error(error.message);
     rows.push({ file, result: status === 0 ? 'PASS' : 'FAIL' });
