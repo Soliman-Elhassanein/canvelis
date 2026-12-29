@@ -1,16 +1,18 @@
 import 'dart:math' as math;
 
 enum InputKind { down, move, up, cancel, wheel, touchpad, touchpadEnd, finish }
+enum PenHoldAction { erase, discard }
 enum InputDevice { touch, pen, mouse }
 
 class InputSample {
   const InputSample({required this.id, required this.kind, this.pointer = 0,
     this.device = InputDevice.touch, this.x = 0, this.y = 0,
-    this.pressure, this.timeUs = 0, this.middleButton = false, this.handPan = false,
+    this.pressure, this.holdAction, this.timeUs = 0, this.middleButton = false, this.handPan = false,
     this.scrollDy = 0, this.panX = 0, this.panY = 0, this.scale = 1});
 
   final int id;
   final InputKind kind;
+  final PenHoldAction? holdAction;
   final int pointer;
   final InputDevice device;
   final double x;
@@ -32,6 +34,8 @@ class InputQueue {
   List<InputSample> _pending = [];
 
   void add(InputSample sample) => _pending.add(sample);
+
+  Iterable<InputSample> get pending => _pending;
 
   List<InputSample> takeCutoff() {
     final samples = _pending;
@@ -108,13 +112,15 @@ class CanvasInput {
   final Map<int, InputSample> _touches = {};
   InputSample? _drawing;
   bool get drawing => _drawing != null;
+  int? get drawingPointer => _drawing?.pointer;
   InputSample? _panning;
   bool _handPan = false;
   bool get handPanning => _panning != null && _handPan;
   bool _touchGesture = false;
   bool _panActive = false;
   bool _touchPanCancelled = false;
-  bool _penDown = false;
+  final _pens = <int>{};
+  bool get _penDown => _pens.isNotEmpty;
   int? _lastPenUpUs;
   bool _notifiedFirstPen;
 
@@ -161,13 +167,32 @@ class CanvasInput {
     if (_wantsPan(sample) || _panning?.pointer == sample.pointer) {
       return lockPan ? 'ignored' : 'pan';
     }
+    if (sample.device == InputDevice.pen) {
+      if (sample.kind == InputKind.down) {
+        if (_drawing != null && _drawing!.device != InputDevice.touch) return 'ignored';
+      } else if (!ownsPen(sample.pointer)) {
+        return 'ignored';
+      }
+    }
     return _penDown && sample.device == InputDevice.touch ? 'ignored' : 'draw';
+  }
+
+  bool ownsPen(int pointer) => _drawing?.pointer == pointer && _drawing?.device == InputDevice.pen;
+
+  void endPen(int pointer, {required bool finish}) {
+    if (!ownsPen(pointer)) return;
+    if (finish) {
+      sink.finish();
+    } else {
+      sink.cancel();
+    }
+    _drawing = null;
   }
 
   void cancel({bool keepPenContact = false}) {
     sink.cancel();
     _clearGesture();
-    if (!keepPenContact) _penDown = false;
+    if (!keepPenContact) _pens.clear();
   }
 
   void finishGesture() {
@@ -187,7 +212,7 @@ class CanvasInput {
   void consume(InputSample sample) {
     if (sample.kind == InputKind.finish) {
       finishGesture();
-      _penDown = false;
+      _pens.clear();
       return;
     }
     if (sample.kind == InputKind.wheel) {
@@ -211,7 +236,7 @@ class CanvasInput {
     }
     if (sample.device == InputDevice.pen) {
       if (sample.kind == InputKind.down) {
-        _penDown = true;
+        _pens.add(sample.pointer);
         _touchGesture = false;
         _touchPanCancelled = false;
         _touches.clear();
@@ -222,7 +247,7 @@ class CanvasInput {
         _panning = null;
         _finishPan(cancelled: true);
       } else if (sample.kind == InputKind.up || sample.kind == InputKind.cancel) {
-        _penDown = false;
+        _pens.remove(sample.pointer);
         _lastPenUpUs = sample.timeUs;
         if (!_notifiedFirstPen) {
           _notifiedFirstPen = true;
@@ -279,10 +304,12 @@ class CanvasInput {
       case InputKind.up:
       case InputKind.cancel:
         if (_drawing?.pointer == sample.pointer) {
-          if (sample.kind == InputKind.up) {
-            sink.move(sample);
+          if (sample.holdAction == PenHoldAction.discard) {
+            sink.cancel();
+          } else {
+            if (sample.kind == InputKind.up) sink.move(sample);
+            sink.up(sample);
           }
-          sink.up(sample);
           _drawing = null;
         }
         if (_panning?.pointer == sample.pointer) {

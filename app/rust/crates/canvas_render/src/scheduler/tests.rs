@@ -537,3 +537,30 @@ fn highlights_moved_or_inserted_below_other_ink_are_never_added_pieces() {
     assert_eq!(output.len(), 3);
     assert!(output.iter().all(|t| t.added_after.is_none() && t.added.is_none()));
 }
+
+#[test]
+fn recolor_replaces_acknowledged_paint_and_undo_restores_generation() {
+    let mut scene = Scene::default();
+    scene.add(line(CanvasPos::default(), 40.0, 2.0));
+    let camera = Camera::default();
+    let viewport = [800.0, 600.0];
+    let mut cache = TileCache::default();
+    let mut plan = |scene: &Scene, generation| {
+        let acks = HashMap::from([(0, generation)]);
+        let view = PlanView { scene, camera: &camera, viewport, prefix: 0 };
+        let tile = plan_tiles(&mut Strokes, &mut cache, &acks, &NOTHING_HIDDEN, view).pop().unwrap();
+        assert_eq!(tile.content, Some(vec![0]));
+        assert!(tile.added_after.is_none() && tile.cloned_from.is_none());
+        tile.content_generation
+    };
+    let before = plan(&scene, 0);
+    let edits = scene.edit(&camera, viewport, &[(0, 0)], [0.0; 2], |s, _, _| {
+        let mut style = s.style;
+        style.color ^= 0x8000_0000;
+        StrokeEdit::Replace(s.restyled(style))
+    });
+    let after = plan(&scene, before);
+    assert_ne!(after, before);
+    scene.apply_all(&edits, false);
+    assert_eq!(plan(&scene, after), before);
+}

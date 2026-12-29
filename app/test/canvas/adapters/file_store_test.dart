@@ -765,12 +765,42 @@ void main() {
       ),
       flush: true,
     );
-    expect(await FileStore(journalDirectory: journal.path).openPath(targetPath), CanvasOpenResult.opened);
+    final recovered = FileStore(journalDirectory: journal.path);
+    expect(await recovered.openPath(targetPath), CanvasOpenResult.opened);
+    expect(recovered.canvasId, id);
+    expect(recovered.path, canonicalTarget);
+    expect(await core.saveDocument(canvasId: recovered.canvasId!), newerBytes);
     expect(_snapshot(), newerState);
     expect(File(newPath3).existsSync(), isFalse);
     expect(File(oldPath3).existsSync(), isFalse);
     expect(journal.listSync(), isEmpty);
     expect(folder.listSync().length, 1);
+  });
+
+  test('a truncated open keeps the active document and its save handle', () async {
+    final active = await makeCanvasFile('${folder.path}/active.cnvl', 200);
+    final other = await makeCanvasFile('${folder.path}/other.cnvl', 500);
+    final bytes = await File(other).readAsBytes();
+    final partial = bytes.sublist(0, bytes.length - 1);
+    await File(other).writeAsBytes(partial, flush: true);
+    final store = FileStore(journalDirectory: journal.path);
+    expect(await store.openPath(active), CanvasOpenResult.opened);
+    final id = store.canvasId!;
+    final saved = await core.saveDocument(canvasId: id);
+    final autosave = store.autosave!;
+    expect(await store.openPath(other), CanvasOpenResult.unreadable);
+    expect(store.canvasId, id);
+    expect(store.autosave, same(autosave));
+    expect(await core.saveDocument(canvasId: id), saved);
+    core.frame(width: 1000, height: 800, frameIntervalUs: BigInt.from(16_667));
+    _drawStroke(2, 350);
+    final edited = await core.saveDocument(canvasId: id);
+    expect(edited, isNot(equals(saved)));
+    autosave.edited();
+    await store.flush();
+    expect(store.hasUnsavedChanges, isFalse);
+    expect(await File(active).readAsBytes(), edited);
+    expect(await File(other).readAsBytes(), partial);
   });
 
   test('a failed write to a read-only folder preserves the previously saved canvas', () async {

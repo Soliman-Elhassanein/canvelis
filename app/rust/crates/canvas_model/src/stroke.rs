@@ -172,13 +172,17 @@ impl Stroke {
     }
 
     pub fn mesh(&self, target: &mut Mesh, prediction_us: Option<u64>) {
+        self.mesh_ink(target, prediction_us, false);
+    }
+
+    pub fn mesh_ink(&self, target: &mut Mesh, prediction_us: Option<u64>, outlines_only: bool) {
         target.clear();
         if let Some(predicted) = prediction_us.and_then(|us| self.prediction(us)) {
             let mut points = self.points.clone();
             points.push(predicted);
-            target.append_ink(&points, [0.0; 2], self.style.dash, false);
+            target.append_ink(&points, [0.0; 2], self.style.dash, outlines_only);
         } else {
-            target.append_ink(&self.points, [0.0; 2], self.style.dash, false);
+            target.append_ink(&self.points, [0.0; 2], self.style.dash, outlines_only);
         }
     }
 }

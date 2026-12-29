@@ -1,13 +1,16 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 static NEXT_CONTENT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 use canvas_model::coords::{cell_scale, Camera, CanvasPos};
-use canvas_model::document::DocumentSnapshot;
+use canvas_model::document::{DocumentRevision, DocumentSnapshot};
 use canvas_model::exact::ExactView;
+use canvas_model::interaction::DragState;
 use canvas_model::paper::{page_camera_for, page_rects, SpaceKind, PX_PER_MM};
-use canvas_model::scene::{large_enough, Scene, TileData, TileRevision};
+use canvas_model::scene::{large_enough, Scene, ScreenStroke, TileData, TileRevision};
+use canvas_model::stroke::Point;
 
 use crate::changed::Drawn;
 use crate::{
@@ -83,9 +86,13 @@ impl CachedTile {
         }
         let base = std::mem::replace(&mut self.base, tile.revision);
         let strokes = tile.strokes.len();
-        let now = Seen { revision: tile.revision, strokes, fingerprint: tile.fingerprint(strokes) };
+        let fingerprint = tile.fingerprint(strokes);
+        let now = Seen { revision: tile.revision, strokes, fingerprint };
         let added = match self.seen.replace(now) {
-            Some(before) => (tile.fingerprint(before.strokes) == before.fingerprint).then_some(Added { from: before.strokes, base }),
+            Some(before) => {
+                let prefix = if before.strokes == strokes { fingerprint } else { tile.fingerprint(before.strokes) };
+                (prefix == before.fingerprint).then_some(Added { from: before.strokes, base })
+            }
             None => Some(Added { from: 0, base: tile.revision }),
         };
         added.filter(|_| followed)
@@ -150,9 +157,52 @@ impl Hidden {
 
 struct Lift<C> {
     id: u64,
+    revision: DocumentRevision,
+    page: u64,
+    camera: Camera,
+    viewport: [f64; 2],
+    pivot: [f64; 2],
+    selection: Arc<[(usize, usize)]>,
+    hidden_indices: Arc<[(usize, usize)]>,
+    reshape: Option<Reshape>,
     stretch: Option<[f64; 2]>,
     hidden: Hidden,
     floating: Option<Floating<C>>,
+}
+
+impl<C> Lift<C> {
+    fn matches(&self, input: &FrameInput, drag: &DragState) -> bool {
+        self.id == drag.id && self.revision == input.document.revision && self.page == input.interaction.selection_page
+            && self.camera == input.view.camera && self.viewport == input.view.viewport && self.pivot == drag.pivot
+            && self.stretch.is_some() == drag.stretch.is_some()
+            && Arc::ptr_eq(&self.selection, &input.interaction.selection)
+            && Arc::ptr_eq(&self.hidden_indices, &input.interaction.hidden)
+    }
+}
+
+struct Reshape {
+    originals: Vec<ScreenStroke>,
+    points: Vec<Point>,
+}
+
+impl Reshape {
+    fn preview<P: TileProducer>(&mut self, producer: &mut P, pivot: [f64; 2], [sx, sy]: [f64; 2]) -> Floating<P::Content> {
+        self.points.clear();
+        for stroke in &self.originals {
+            self.points.extend(stroke.points.iter().map(|p| Point {
+                x: (f64::from(p.x) * sx) as f32,
+                y: (f64::from(p.y) * sy) as f32,
+                width: p.width,
+            }));
+        }
+        let mut remaining = self.points.as_slice();
+        let placed: Vec<_> = self.originals.iter().map(|stroke| {
+            let (line, rest) = remaining.split_at(stroke.points.len());
+            remaining = rest;
+            PlacedStroke { style: stroke.style, group: stroke.group, points: line }
+        }).collect();
+        Floating::Content(producer.floating(&placed, pivot))
+    }
 }
 
 pub struct Scheduler<P: TileProducer> {
@@ -193,6 +243,7 @@ impl<P: TileProducer> Scheduler<P> {
     }
 
     pub fn clear(&mut self) {
+        self.lift = None;
         self.caches.clear();
         self.retained_acks.clear();
         self.producer.clear();
@@ -264,11 +315,16 @@ impl<P: TileProducer> Scheduler<P> {
             self.lift = None;
             return;
         };
-        if self.lift.as_ref().is_some_and(|lift| lift.id == drag.id && lift.stretch == drag.stretch) {
+        if let Some(lift) = self.lift.as_mut().filter(|lift| lift.matches(input, drag)) {
+            if let Some(stretch) = drag.stretch.filter(|_| lift.stretch != drag.stretch) {
+                lift.floating = lift.reshape.as_mut().map(|shape| shape.preview(&mut self.producer, drag.pivot, stretch));
+                lift.stretch = Some(stretch);
+            }
             return;
         }
         let viewport = input.view.viewport;
         let selection = &interaction.selection;
+        let mut reshape = None;
         let floating = selection_scene(input).map(|(scene, camera)| {
             let lifted = match self.caches.get(&interaction.selection_page) {
                 Some(cache) if self.replay.is_empty() && input.document.space_kind == SpaceKind::Infinite && drag.stretch.is_none() => {
@@ -277,12 +333,11 @@ impl<P: TileProducer> Scheduler<P> {
                 _ => None,
             };
             lifted.map(Floating::Lifted).unwrap_or_else(|| {
-                let mut strokes = scene.screen_strokes(&camera, viewport, selection, drag.pivot);
-                if let Some([sx, sy]) = drag.stretch {
-                    for point in strokes.iter_mut().flat_map(|stroke| &mut stroke.points) {
-                        point.x = (f64::from(point.x) * sx) as f32;
-                        point.y = (f64::from(point.y) * sy) as f32;
-                    }
+                let strokes = scene.screen_strokes(&camera, viewport, selection, drag.pivot);
+                if let Some(stretch) = drag.stretch {
+                    let points = Vec::with_capacity(strokes.iter().map(|s| s.points.len()).sum());
+                    let shape = reshape.insert(Reshape { originals: strokes, points });
+                    return shape.preview(&mut self.producer, drag.pivot, stretch);
                 }
                 let placed: Vec<PlacedStroke> = strokes
                     .iter()
@@ -291,7 +346,12 @@ impl<P: TileProducer> Scheduler<P> {
                 Floating::Content(self.producer.floating(&placed, drag.pivot))
             })
         });
-        self.lift = Some(Lift { id: drag.id, stretch: drag.stretch, hidden: Hidden::new(&interaction.hidden), floating });
+        self.lift = Some(Lift {
+            id: drag.id, revision: input.document.revision, page: interaction.selection_page,
+            camera: input.view.camera.clone(), viewport, pivot: drag.pivot,
+            selection: Arc::clone(selection), hidden_indices: Arc::clone(&interaction.hidden),
+            reshape, stretch: drag.stretch, hidden: Hidden::new(&interaction.hidden), floating,
+        });
     }
 
     pub fn take_floating(&mut self) -> Option<Floating<P::Content>> {

@@ -92,6 +92,20 @@ enum Unopened {
     Failed,
 }
 
+pub(crate) type Uploads = HashMap<u64, (u64, Texture)>;
+
+#[cfg(any(feature = "reuse-uploads", feature = "upload-probes"))]
+fn upload_bytes(images: &Uploads) -> u64 {
+    images.values().map(|(_, t)| u64::from(t.width()) * u64::from(t.height()) * 4).sum()
+}
+
+#[cfg(feature = "reuse-uploads")]
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        drop(compose::take_uploads());
+    }
+}
+
 struct Gpu {
     device: Device,
     queue: Queue,
@@ -101,7 +115,8 @@ struct Gpu {
     composed: Option<Target>,
     scene: Option<Scene>,
     oversized: u32,
-    images: HashMap<u64, (u64, Texture)>,
+    #[cfg(not(feature = "reuse-uploads"))]
+    images: Uploads,
 }
 
 struct State {
@@ -179,7 +194,10 @@ pub(super) fn trim() {
             gpu.composed = None;
             gpu.scene = None;
             gpu.oversized = 0;
+            #[cfg(not(feature = "reuse-uploads"))]
             gpu.images.clear();
+            #[cfg(feature = "reuse-uploads")]
+            drop(compose::take_uploads());
             gpu.ink.renderer.reset_and_shrink(&mut gpu.ink.resources);
         }
     });
@@ -240,7 +258,7 @@ impl Gpu {
         if info.device_type == DeviceType::Cpu {
             return Err(Unopened::NoHardware);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "upload-probes"))]
         eprintln!("Vello GPU {} {:?}", info.name, info.backend);
         let (device, queue) =
             pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).map_err(|_| Unopened::Failed)?;
@@ -251,7 +269,11 @@ impl Gpu {
         device.on_uncaptured_error(Arc::new(move |_| flag.store(true, Ordering::Release)));
         let ink = Target::new(&device, &queue, SIDE, SIDE);
         let budget = Budget::of(info.device_type);
-        Ok(Self { device, queue, budget, lost, ink, composed: None, scene: None, oversized: 0, images: HashMap::new() })
+        Ok(Self {
+            device, queue, budget, lost, ink, composed: None, scene: None, oversized: 0,
+            #[cfg(not(feature = "reuse-uploads"))]
+            images: HashMap::new(),
+        })
     }
 
     fn take_scene(&mut self, width: u16, height: u16) -> Scene {
@@ -281,21 +303,70 @@ impl Gpu {
         let bytes: u64 = prepared.images.iter()
             .map(|used| u64::from(used.pixmap.width()) * u64::from(used.pixmap.height()) * 4)
             .sum();
+        #[cfg(feature = "reuse-uploads")]
+        let [mut displaced, mut older] = compose::take_uploads();
+        #[cfg(not(feature = "reuse-uploads"))]
+        let mut previous = std::mem::take(&mut self.images);
         if bytes > self.budget.image_bytes {
-            self.images.clear();
             return Ok(None);
         }
+        #[cfg(feature = "reuse-uploads")]
+        let mut previous = {
+            let mut hits = HashMap::with_capacity(prepared.images.len());
+            for used in &prepared.images {
+                let cached = displaced.remove(&used.id).or_else(|| older.remove(&used.id));
+                if let Some(entry) = cached.filter(|(serial, _)| *serial == used.serial) {
+                    hits.insert(used.id, entry);
+                }
+            }
+            drop(older);
+            let spare = (self.budget.image_bytes - bytes).min(32 << 20);
+            if displaced.len() > 64 || upload_bytes(&displaced) > spare {
+                displaced.clear();
+            }
+            hits
+        };
+        #[cfg(feature = "upload-probes")]
+        let mut resident = upload_bytes(&previous);
+        #[cfg(all(feature = "upload-probes", feature = "reuse-uploads"))]
+        {
+            resident += upload_bytes(&displaced);
+        }
+        #[cfg(feature = "upload-probes")]
+        let mut peak = resident;
         let mut bindings = TextureBindings::new();
         let mut fresh = HashMap::with_capacity(prepared.images.len());
         for used in &prepared.images {
-            let texture = match self.images.remove(&used.id) {
+            #[cfg(feature = "upload-probes")]
+            {
+                let prior = previous.get(&used.id);
+                if prior.is_none_or(|(serial, _)| *serial != used.serial) {
+                    resident += used.pixmap.data_as_u8_slice().len() as u64;
+                    peak = peak.max(resident);
+                    if let Some((_, texture)) = prior {
+                        resident -= u64::from(texture.width()) * u64::from(texture.height()) * 4;
+                    }
+                }
+            }
+            let texture = match previous.remove(&used.id) {
                 Some((serial, texture)) if serial == used.serial => texture,
                 _ => self.upload(used),
             };
             bindings.insert(TextureId(used.id), texture.create_view(&Default::default()));
             fresh.insert(used.id, (used.serial, texture));
         }
-        self.images = fresh;
+        #[cfg(feature = "upload-probes")]
+        eprintln!("upload active_bytes={bytes} peak_bytes={peak}");
+        #[cfg(feature = "reuse-uploads")]
+        {
+            debug_assert!(upload_bytes(&fresh) + upload_bytes(&displaced) <= self.budget.image_bytes);
+            compose::keep_uploads([fresh, displaced]);
+        }
+        #[cfg(not(feature = "reuse-uploads"))]
+        {
+            drop(previous);
+            self.images = fresh;
+        }
         let mut scene = self.take_scene(width, height);
         compose::paint(prepared, &mut GpuPainter(&mut scene));
         self.fit_target(width, height);
@@ -345,6 +416,10 @@ impl Gpu {
             TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width * 4), rows_per_image: None },
             size,
         );
+        #[cfg(test)]
+        testing::WRITES.fetch_add(1, Ordering::Relaxed);
+        #[cfg(feature = "upload-probes")]
+        eprintln!("write_texture id={} serial={} bytes={}", used.id, used.serial, used.pixmap.data_as_u8_slice().len());
         texture
     }
 }
@@ -424,8 +499,21 @@ pub(crate) mod testing {
         state().gpu.as_ref()?.composed.as_ref().map(|t| (t.width, t.height))
     }
 
+    pub(super) static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    pub fn writes() -> u64 {
+        WRITES.load(Ordering::Relaxed)
+    }
+
     pub fn uploaded() -> usize {
-        state().gpu.as_ref().map_or(0, |gpu| gpu.images.len())
+        #[cfg(feature = "reuse-uploads")]
+        {
+            compose::upload_count()
+        }
+        #[cfg(not(feature = "reuse-uploads"))]
+        {
+            state().gpu.as_ref().map_or(0, |gpu| gpu.images.len())
+        }
     }
 
     pub fn constrain(budget: Budget) -> Option<Budget> {
@@ -488,6 +576,76 @@ mod tests {
     }
 
     #[test]
+    fn alternating_views_count_texture_writes_replacements_and_pressure() {
+        let _alone = exclusive();
+        trim();
+        let (a, b) = (0x5eed_0110, 0x5eed_0111);
+        let size = 1024;
+        let bytes = u64::from(size) * u64::from(size) * 4;
+        let register = |id, color: [u8; 4]| {
+            assert!(put_image(id, size, size, color.repeat(bytes as usize / 4)));
+        };
+        register(a, [200, 30, 30, 255]);
+        register(b, [20, 20, 20, 255]);
+        let before = writes();
+        let (cpu, first) = view(96, 64, a);
+        let Some(first) = first else {
+            assert!(!required());
+            drop_image(a);
+            drop_image(b);
+            return;
+        };
+        assert_close(&cpu, &first, "first upload");
+        let normal = constrain(Budget { retain_pixels: 1 << 22, image_bytes: bytes * 2 }).unwrap();
+        let reuse = cfg!(feature = "reuse-uploads");
+        for id in [b, a, b, a] {
+            let (cpu, gpu) = view(96, 64, id);
+            let gpu = gpu.unwrap();
+            assert_close(&cpu, &gpu, "revisit");
+            if id == a {
+                assert_eq!(gpu.pixels, first.pixels);
+            }
+        }
+        let expected = if reuse { 2 } else { 5 };
+        assert_eq!(writes() - before, expected);
+        assert_eq!(uploaded(), if reuse { 2 } else { 1 });
+        register(b, [20, 200, 20, 255]);
+        let (cpu, gpu) = view(96, 64, b);
+        assert_close(&cpu, &gpu.unwrap(), "changed while displaced");
+        assert_eq!(writes() - before, expected + 1);
+        constrain(Budget { retain_pixels: 1 << 22, image_bytes: bytes });
+        for id in [a, b] {
+            assert!(view(96, 64, id).1.is_some());
+            assert_eq!(uploaded(), 1);
+        }
+        assert_eq!(writes() - before, expected + if reuse { 2 } else { 3 });
+        trim();
+        assert_eq!(uploaded(), 0);
+        let after_trim = writes();
+        assert_eq!(view(96, 64, a).1.unwrap().pixels, first.pixels);
+        drop_image(a);
+        register(a, [200, 30, 30, 255]);
+        assert_eq!(view(96, 64, a).1.unwrap().pixels, first.pixels);
+        assert_eq!(writes() - after_trim, 2);
+        constrain(normal);
+        let c = 0x5eed_0113;
+        register(c, [50, 50, 50, 255]);
+        for id in [b, c] {
+            assert!(view(96, 64, id).1.is_some());
+        }
+        let before_expired = writes();
+        assert_eq!(view(96, 64, a).1.unwrap().pixels, first.pixels);
+        assert_eq!(writes() - before_expired, 1);
+        drop_image(c);
+        drop_image(a);
+        drop_image(b);
+        if reuse {
+            assert_eq!(uploaded(), 0);
+        }
+        trim();
+    }
+
+    #[test]
     fn a_lost_device_opens_again_and_draws_what_the_cpu_draws() {
         let _alone = exclusive();
         let image = 0x5eed_0101;
@@ -500,6 +658,7 @@ mod tests {
         };
         assert_close(&cpu, &gpu, "before the loss");
         let before = opened();
+        let prior_writes = writes();
         assert!(lose());
         let mut drew = None;
         for attempt in 0..2 {
@@ -511,6 +670,7 @@ mod tests {
             }
         }
         assert!(drew.is_some(), "the GPU drew again within two views of the loss");
+        assert!(writes() > prior_writes, "the replacement device uploads its own texture");
         assert_eq!(opened(), before + 1, "one new device replaced the lost one");
         drop_image(image);
     }
@@ -549,6 +709,11 @@ mod tests {
         let (cpu, gpu) = view(64, 64, big);
         assert!(gpu.is_none(), "images over the budget leave the view to the CPU");
         assert_eq!(cpu.pixels.len(), 64 * 64 * 4);
+        let ops = [Op::Image { image: big, source: [0., 0., 8., 8.], transform: ID }];
+        let c = Composition { width: 8, height: 8, ops: &ops, points: &[], counts: &[] };
+        let fallback = compose::compose(&c, true).unwrap();
+        assert!(!fallback.gpu);
+        assert_eq!(fallback.pixels, compose::compose(&c, false).unwrap().pixels);
         assert_eq!(uploaded(), 0, "nothing over the budget stays uploaded");
         assert!(view(64, 64, image).1.is_some(), "the device still works after refusing a view");
 

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderSliverGrid, RenderSliverPadding;
 
 import '../canvas_folder.dart';
 import '../library_paths.dart';
@@ -95,7 +96,11 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
 
   List<FolderEntry> _entries = const [];
   List<FolderEntry> _recent = const [];
+  final _listing = DeskListing();
   final Map<String, PreviewResult> _previewByPath = {};
+  static const _maxVisiblePreviewsInARow = 8;
+  final _cardsKey = GlobalKey();
+  List<FolderEntry> _shownCanvases = const [];
   bool _loading = true;
   bool _listView = false;
   bool _byName = false;
@@ -271,10 +276,22 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
     } catch (_) {}
   }
 
-  Future<void> _loadPreviews(Iterable<String> canvasPaths, int gen) async {
-    for (final path in canvasPaths) {
+  Future<void> _loadPreviews(Iterable<String> canvasPaths, int gen) => _previews.runBatch(() async {
+    final waiting = canvasPaths.toSet();
+    if (waiting.isEmpty) return;
+    if (gen != 1 || _byName || _tab != _LibraryTab.all) {
+      final cardsLaidOut = Completer<void>();
+      WidgetsBinding.instance.addPostFrameCallback((_) => cardsLaidOut.complete());
+      await cardsLaidOut.future;
+    }
+    var visibleInARow = 0;
+    while (waiting.isNotEmpty) {
       if (!mounted) return;
       if (gen != _generation) return;
+      final visible = visibleInARow < _maxVisiblePreviewsInARow ? _nextVisiblePreview(waiting) : null;
+      visibleInARow = visible == null ? 0 : visibleInARow + 1;
+      final path = visible ?? waiting.first;
+      waiting.remove(path);
       final title = CanvasFolder.titleFromPath(path);
       final result = await _previews.getPreview(
         path,
@@ -285,7 +302,7 @@ class _CanvasesScreenState extends State<CanvasesScreen> {
       if (gen != _generation) return;
       setState(() => _previewByPath[path] = result);
     }
-  }
+  });
 
   Future<void> _openFolder(String path) async {
     _tab = _LibraryTab.all;

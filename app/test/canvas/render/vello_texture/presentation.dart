@@ -186,6 +186,77 @@ extension _PresentationCases on _TextureCases {
           [(0xff1565c0, null), (0x70f5c518, VelloTint.normal)], reason: 'so does dark paper');
     });
 
+    test('matching clones share a native fill until the last placement leaves', () async {
+      final texture = await opened();
+      addTearDown(texture.dispose);
+      final one = BigInt.one, two = BigInt.two;
+      final source = _ink(1, color: 0xff112233);
+      final original = VisibleTile(id: one, transform: source.transform, bounds: source.bounds,
+          changedMesh: source.changedMesh, changedStyles: source.changedStyles, contentGeneration: one);
+      final clone = VisibleTile(id: two, transform: _at(12.25, 3.5), bounds: Float32List(4),
+          clonedFrom: one, contentGeneration: two);
+      texture.show([original], 1);
+      await pumpEventQueue();
+      texture.show([tile(1), clone], 1, pages: (
+        rects: const [ui.Rect.fromLTWH(0, 0, 12, 50), ui.Rect.fromLTWH(12, 0, 88, 50)],
+        of: {one: 0, two: 1},
+      ));
+      await pumpEventQueue();
+      expect(core.renders.last.changed, isEmpty);
+      expect(core.renders.last.keep, [one]);
+      expect(core.renders.last.placements.map((p) => (p.tile, p.dx, p.dy, p.page)),
+          [(one, 0.0, 0.0, 0), (one, 12.25, 3.5, 1)]);
+      texture.show([tile(2, x: 15.125)], 1);
+      await pumpEventQueue();
+      expect(core.renders.last.changed, isEmpty);
+      expect(core.renders.last.placements.single.tile, one);
+      texture.show([_ink(1, color: 0xff445566), tile(2, x: 15.125)], 1);
+      await pumpEventQueue();
+      expect({for (final t in core.renders.last.changed) t.id: t.runs.single.color},
+          {one: 0xff445566, two: 0xff112233});
+      texture.show([tile(1)], 1);
+      await pumpEventQueue();
+      expect(core.renders.last.keep, [one]);
+      expect(texture.debugSentCount, 1);
+    });
+
+    testWidgets('a lifted clone shares only on its own target and survives pressure', (tester) async {
+      final texture = await opened();
+      addTearDown(texture.dispose);
+      final one = BigInt.one, two = BigInt.two;
+      final ink = _ink(1, highlighter: true);
+      final source = VisibleTile(id: one, transform: ink.transform, bounds: ink.bounds,
+          changedMesh: ink.changedMesh, changedStyles: ink.changedStyles, contentGeneration: one);
+      final clone = VisibleTile(id: two, transform: _at(20, 0), bounds: Float32List(4),
+          clonedFrom: one, contentGeneration: two);
+      texture.show([source, clone], 1);
+      await tester.pump();
+      expect(core.renders.single.changed.single.id, one);
+      texture.prepareFloating();
+      await tester.pump();
+      texture.show([tile(1)], 1, floating: VelloFloating([tile(2)], at: const ui.Offset(20.5, 10),
+          angle: 0, scale: 1, box: const ui.Rect.fromLTWH(0, 0, 10, 10)));
+      await tester.pump();
+      expect(core.of(0).last.keep, [one]);
+      expect(core.of(1).first.changed.single.id, one);
+      texture.show([tile(2, x: 20.5)], 1);
+      await tester.pump();
+      expect(core.of(0).last.changed, isEmpty);
+      texture.relieve();
+      await tester.pump(texture.pressureCooldown);
+      await tester.pump();
+      texture.show([tile(2, x: 20.5)], 1);
+      await tester.pump();
+      expect(core.renders.last.changed.single.id, two);
+      expect(core.renders.last.changed.single.runs.single.tint, VelloTint.darken);
+      texture.show([tile(2, x: 20.5)], 1, style: VelloStyle(darkPaper: {two}));
+      await tester.pump();
+      final restored = core.renders.last;
+      expect(restored.keep, [two]);
+      expect(restored.changed.single.id, two);
+      expect(restored.changed.single.runs.single.tint, VelloTint.normal);
+    });
+
     test('a copied highlighter tile goes by its own paper and its own id', () async {
       final one = BigInt.one, two = BigInt.two;
       for (final (name, paper, wanted) in [

@@ -466,8 +466,12 @@ void WebviewBridge::HandleMethodCall(
 
   if (method_name.compare(kMethodSuspend) == 0) {
     texture_bridge_->Stop();
-    webview_->Suspend();
-    return result->Success();
+    std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>
+        shared_result = std::move(result);
+    if (!webview_->Suspend([shared_result]() { shared_result->Success(); })) {
+      shared_result->Success();
+    }
+    return;
   }
 
   if (method_name.compare(kMethodResume) == 0) {

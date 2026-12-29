@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 const velloStrictP95BudgetUs = 8333;
 
+int soakTimestampUs(int stroke, int sample) => stroke * 32000 + sample * 4000;
+
 const _softwareAdapterTokens = [
   'llvmpipe',
   'swiftshader',

@@ -6,10 +6,11 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:canvelis/canvas/render/vello_compose.dart';
+import 'package:canvelis/canvas/render/vello_scheduler.dart' show WorkOrder;
 import 'package:canvelis/canvas/render/vello_screen_upload.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/src/rust/api.dart' show FrameOut, PaperPattern, PaperSpecOut, SelectionOut, SpaceKind, Stretch;
-import 'package:canvelis/src/rust/scene.dart' show Transform, VisibleTile;
+import 'package:canvelis/src/rust/scene.dart' show StyleRun, Transform, VisibleTile;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -89,6 +90,23 @@ class _CommittedOnlyRasterizer extends _Fake {
   @override
   Future<VelloResult?> raster(VelloRequest request) =>
       request.points.any((point) => point > 100) ? Future.value(null) : super.raster(request);
+}
+
+class _Order extends WorkOrder {
+  var starts = 0;
+
+  @override
+  void start() {
+    if (++starts > 20000) throw StateError('work never rests');
+    super.start();
+  }
+}
+
+class _CountedFrames extends Frames {
+  final _order = _Order();
+
+  @override
+  WorkOrder get work => _order;
 }
 
 class _DelayedCompositor implements VelloCompositor {
@@ -1386,6 +1404,238 @@ void main() {
     await _until(() => cache.debugPending == 0);
     expect(cache.debugJobs, greaterThan(jobsBefore));
   });
+
+  group('pending rasters', () {
+    const drawn = 12 * 12 * 4;
+    final ink = square(0, 0, 10, 10);
+    List<VisibleTile> row(int from, int many, {bool mesh = true}) =>
+        [for (var id = from; id < from + many; id++) tile(id, mesh: mesh ? ink : null, x: (id - from) * 15.0)];
+
+    test('count from their start to their landing, once each', () async {
+      final fake = _Fake(hold: true);
+      final memory = PictureMemory();
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory);
+      addTearDown(cache.dispose);
+      cache.update(row(1, 3), 1);
+      expect((fake.calls.length, memory.used), (2, 2 * drawn));
+      fake.finish(0);
+      await pumpEventQueue();
+      expect((fake.calls.length, memory.used), (3, 3 * drawn));
+      fake.finish(1);
+      fake.finish(2);
+      await pumpEventQueue();
+      expect((cache.ready, cache.debugPending, memory.used), (3, 0, 3 * drawn));
+    });
+
+    test('of replaced ink count until they finish, and a failed one gives its bytes back', () async {
+      final fake = _Fake(hold: true);
+      final memory = PictureMemory();
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory);
+      addTearDown(cache.dispose);
+      cache.update([tile(1, mesh: ink)], 1);
+      cache.update([tile(1, mesh: square(0, 0, 4, 4))], 1);
+      const small = 6 * 6 * 4;
+      expect(memory.used, drawn + small);
+      fake.finish(0);
+      await pumpEventQueue();
+      expect((memory.used, cache.debugStale, fake.surfaces.single.disposed), (small, 1, true));
+      fake.calls[1].$2.completeError(StateError('lost'));
+      await pumpEventQueue();
+      expect((memory.used, cache.ready, cache.debugPending), (0, 0, 0));
+    });
+
+    test('of two blended layers count each layer, and free both when the ink changes midway', () async {
+      final fake = _Fake(hold: true);
+      final memory = PictureMemory();
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory);
+      addTearDown(cache.dispose);
+      final mesh = square(0, 0, 10, 10, copies: 2);
+      StyleRun run(int contour, {required bool highlighter}) => StyleRun(
+        color: 0xffc62828,
+        isHighlighter: highlighter,
+        indexStart: 0,
+        indexCount: 0,
+        outlineStart: contour,
+        outlineCount: 1,
+        outlinePointStart: contour * 8,
+        bounds: Float32List(4),
+      );
+      VisibleTile layered() => VisibleTile(
+        id: BigInt.one,
+        transform: const Transform(scale: 1, translateX: 0, translateY: 0),
+        changedMesh: mesh,
+        changedStyles: [run(0, highlighter: false), run(1, highlighter: true)],
+        bounds: Float32List(4),
+      );
+      cache.update([layered()], 1);
+      expect(memory.used, drawn);
+      fake.finish(0);
+      await pumpEventQueue();
+      expect((fake.calls.length, memory.used), (2, 2 * drawn));
+      fake.finish(1);
+      await pumpEventQueue();
+      expect((cache.ready, memory.used), (1, 2 * drawn));
+      cache.update([], 1);
+      memory.relieve(hidden: false);
+      cache.update([tile(1, mesh: square(0, 0, 4, 4))], 1);
+      fake.finish(2);
+      await pumpEventQueue();
+      cache.update([layered()], 1);
+      fake.finish(3);
+      await pumpEventQueue();
+      expect(memory.used, 2 * drawn);
+      cache.update([], 1);
+      cache.update([tile(1, mesh: ink)], 1);
+      fake.finish(4);
+      await pumpEventQueue();
+      expect((memory.used, fake.surfaces[3].disposed, fake.surfaces[4].disposed), (drawn, true, true));
+    });
+
+    test('make room before they start, so the peak stays within the total', () async {
+      final fake = _Fake(hold: true);
+      final memory = PictureMemory(limit: 4 * 14 * 14 * 4);
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory);
+      addTearDown(cache.dispose);
+      var peak = 0, held = 0;
+      Future<void> finishAll() async {
+        for (var i = fake.surfaces.length; i < fake.calls.length; i++) {
+          final live = fake.surfaces.where((s) => !s.disposed).length + cache.debugPending.clamp(0, 2);
+          held = live * drawn > held ? live * drawn : held;
+          peak = memory.used > peak ? memory.used : peak;
+          fake.finish(i);
+          await pumpEventQueue();
+        }
+      }
+      for (final from in [1, 11, 21]) {
+        cache.update(row(from, 4), 1);
+        await finishAll();
+        expect(cache.ready, 4);
+      }
+      expect(held, lessThanOrEqualTo(memory.limit));
+      expect(peak, held, reason: 'every pending raster is counted');
+    });
+
+    test('ahead of the view do not start without room', () async {
+      final fake = _Fake(hold: true);
+      const cell = 518 * 518 * 4;
+      final memory = PictureMemory(limit: 6 * cell);
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory, maxActive: 1)..viewport = const ui.Size(500, 400);
+      addTearDown(cache.dispose);
+      cache.update([tile(1, mesh: square(0, 0, 2000, 400))], 1);
+      await pumpEventQueue();
+      final seen = memory.used;
+      expect(fake.calls, hasLength(1));
+      expect(seen, greaterThan(0));
+      memory.join(_Pinned(memory.limit - seen));
+      fake.finish(0);
+      await pumpEventQueue();
+      expect((cache.ready, fake.calls.length), (1, 1));
+      expect(memory.used, lessThanOrEqualTo(memory.limit));
+    });
+
+    test('running ahead of the view are not counted again by the next plan', () async {
+      final fake = _Fake(hold: true);
+      final memory = PictureMemory();
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory)..viewport = const ui.Size(500, 400);
+      addTearDown(cache.dispose);
+      cache.update([tile(1, mesh: square(0, 0, 2000, 400))], 1);
+      await pumpEventQueue();
+      fake.finish(0);
+      await pumpEventQueue();
+      expect(fake.calls, hasLength(2));
+      memory.join(_Pinned(memory.limit - memory.used));
+      cache.update([tile(1)], 1);
+      fake.finish(1);
+      await pumpEventQueue();
+      expect(cache.canPaint(tile(1, x: -100), 1), isTrue);
+      expect(memory.used, lessThanOrEqualTo(memory.limit));
+    });
+
+    test('no longer wanted are thrown away before other unseen pictures', () async {
+      final fake = _Fake(hold: true);
+      final memory = PictureMemory(limit: 4 * drawn);
+      final unseen = _Unseen(3 * drawn);
+      memory.join(unseen);
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory);
+      addTearDown(cache.dispose);
+      cache.update(row(1, 1), 1);
+      cache.update([tile(1, scale: 5)], 1);
+      final shown = _Pinned(drawn);
+      memory.join(shown);
+      fake.finish(0);
+      await pumpEventQueue();
+      expect((cache.bytes, unseen.bytes, shown.asked), (0, 3 * drawn, 0));
+      expect(fake.surfaces.single.disposed, isTrue);
+    });
+
+    test('of a closed canvas count until they finish', () async {
+      final fake = _Fake(hold: true);
+      final memory = PictureMemory();
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory);
+      cache.update(row(1, 2), 1);
+      cache.dispose();
+      expect(memory.used, 2 * drawn);
+      fake.finish(0);
+      await pumpEventQueue();
+      expect(memory.used, drawn);
+      fake.finish(1);
+      await pumpEventQueue();
+      expect((memory.used, fake.surfaces.every((s) => s.disposed)), (0, true));
+    });
+
+    test('hidden by a memory warning stop, and the same view renders again on resume', () async {
+      final fake = _Fake(hold: true);
+      final memory = PictureMemory();
+      final frames = _CountedFrames();
+      final cache = VelloTiles(frames, rasterizer: fake, memory: memory);
+      addTearDown(cache.dispose);
+      cache.update(row(1, 600), 1);
+      expect(fake.calls, hasLength(2));
+      memory.relieve(hidden: true);
+      expect(memory.used, 2 * drawn, reason: 'the rasters under way still count');
+      fake.finish(0);
+      fake.finish(1);
+      await pumpEventQueue();
+      expect((fake.calls.length, memory.used, cache.debugPending), (2, 0, 0));
+      cache.update(row(1, 600, mesh: false), 1);
+      await pumpEventQueue();
+      expect((fake.calls.length, cache.debugPending), (2, 0), reason: 'nothing starts while hidden');
+      memory.resume();
+      for (var i = 2; i < fake.calls.length; i++) {
+        fake.finish(i);
+        await pumpEventQueue(times: 2);
+      }
+      expect((cache.ready, fake.calls.length, memory.used), (600, 602, 600 * drawn));
+    });
+
+    test('that outlast a hidden warning land after resume without a second raster', () async {
+      final fake = _Fake(hold: true);
+      final memory = PictureMemory();
+      final cache = VelloTiles(Frames(), rasterizer: fake, memory: memory);
+      addTearDown(cache.dispose);
+      cache.update(row(1, 1), 1);
+      memory
+        ..relieve(hidden: true)
+        ..resume();
+      expect(memory.used, drawn);
+      fake.finish(0);
+      await pumpEventQueue();
+      expect((cache.ready, fake.calls.length, memory.used), (1, 1, drawn));
+    });
+  });
+}
+
+class _Pinned implements PictureHolder {
+  _Pinned(this.bytes);
+
+  @override
+  int bytes;
+  var asked = 0;
+
+  @override
+  void letGo(Kept rank, int bytes) {
+    if (rank != Kept.spare) asked++;
+  }
 }
 
 class _Oversized implements VelloRasterizer {

@@ -323,7 +323,9 @@ pub(crate) struct Frames {
     list: Option<u64>,
     sheets: Vec<(u64, Vec<VisibleTile>)>,
     patches: PatchCache,
-    pub(crate) active_mesh: Mesh,
+    active_mesh: Mesh,
+    dashes: Option<canvas_model::dash::LiveDashes>,
+    outlines_only: bool,
     presentation_scene_epoch: u64,
     shown_view: Option<(Camera, [f64; 2])>,
     view_revision: u32,
@@ -345,7 +347,7 @@ impl Frames {
         let producer = MeshProducer::outlines_only();
         #[cfg(feature = "lock-hooks")]
         let producer = crate::lock_hooks::Paused::new(producer);
-        Self { scheduler: Scheduler::new(producer), ..Self::default() }
+        Self { scheduler: Scheduler::new(producer), outlines_only: true, ..Self::default() }
     }
 
     pub(crate) fn clear_replay(&mut self) {
@@ -411,6 +413,24 @@ impl Frames {
         self.scheduler.tiles(&read.input()).into_iter().map(VisibleTile::from).collect()
     }
 
+    fn live_ink(&mut self, live: &LiveStroke, frame_interval_us: u64) -> (Mesh, Option<StyleRun>) {
+        let mesh = &mut self.active_mesh;
+        let needs_bounds = live.stroke.style.kind == canvas_model::stroke::BrushKind::Highlight;
+        let prediction = live.prediction.then_some(frame_interval_us);
+        if self.outlines_only && !needs_bounds && live.stroke.style.dash.is_some() {
+            let outlines = self.dashes.get_or_insert_default().draw(&live.stroke, prediction);
+            return (outlines.clone(), live_style(outlines, live));
+        }
+        live.stroke.mesh_ink(mesh, prediction, self.outlines_only && !needs_bounds);
+        let mut style = live_style(mesh, live);
+        if let Some(run) = style.as_mut().filter(|run| self.outlines_only && needs_bounds && run.outline_count > 0) {
+            mesh.vertices.clear();
+            mesh.indices.clear();
+            run.index_count = 0;
+        }
+        (mesh.clone(), style)
+    }
+
     fn active_stroke_frame(
         &mut self,
         live: Option<&LiveStroke>,
@@ -419,7 +439,6 @@ impl Frames {
         height: f64,
         frame_interval_us: u64,
     ) -> ActiveStrokeParts {
-        self.active_mesh.clear();
         let active_transform = live.and_then(|live| {
             let stroke = &live.stroke;
             let scale = cell_scale(stroke.anchor.level, cam.view_level, cam.zoom);
@@ -430,12 +449,10 @@ impl Frames {
             if !on_screen(stroke.bounds, offset, scale, width, height) {
                 return None;
             }
-            let transform = canvas_render::Transform::new(scale, offset)?;
-            stroke.mesh(&mut self.active_mesh, live.prediction.then_some(frame_interval_us));
-            Some(transform.into())
+            canvas_render::Transform::new(scale, offset).map(Transform::from)
         });
-        let active_mesh = self.active_mesh.clone();
-        let active_style = live.filter(|_| active_transform.is_some()).and_then(|live| live_style(&active_mesh, live));
+        let (active_mesh, active_style) = live.filter(|_| active_transform.is_some())
+            .map(|live| self.live_ink(live, frame_interval_us)).unwrap_or_default();
         let positions = live.and_then(|live| tip_and_last(live, cam, width, height, frame_interval_us));
         (active_mesh, active_style, active_transform, positions)
     }
@@ -553,6 +570,9 @@ impl Frames {
         let drag = interaction.drag.as_ref().map(|drag| (drag.pivot, drag.scale, drag.moved));
         let marks: EmbedMarks = (interaction.selection_page, &interaction.selected_embeds, drag);
         let live = interaction.live.as_ref();
+        if live.is_none_or(|active| active.stroke.style.dash.is_none()) {
+            self.dashes = None;
+        }
 
         if document.space_kind == SpaceKind::Infinite {
             let tiles: Vec<VisibleTile> = plan.scenes.iter_mut().flat_map(|scene| scene.tiles.drain(..)).map(VisibleTile::from).collect();
@@ -643,7 +663,6 @@ impl Frames {
             let (p_mesh, p_style, p_transform) = match live.filter(|live| live.page == page.id) {
                 Some(live) => {
                     let stroke = &live.stroke;
-                    self.active_mesh.clear();
                     let s_scale = cell_scale(stroke.anchor.level, page_cam.view_level, page_cam.zoom);
                     let s_offset = page_cam.canvas_to_screen(&stroke.anchor, width, height);
                     let a_origin = stroke.anchor.relative_to(&origin_zero, 0, 1.0);
@@ -659,14 +678,11 @@ impl Frames {
                     let tf = if large_enough(stroke.bounds, s_scale)
                         && on_screen(stroke.bounds, s_offset, s_scale, width, height)
                     {
-                        canvas_render::Transform::new(s_scale, s_offset).inspect(|_| {
-                            stroke.mesh(&mut self.active_mesh, live.prediction.then_some(frame_interval_us));
-                        })
+                        canvas_render::Transform::new(s_scale, s_offset)
                     } else {
                         None
                     };
-                    let mesh = self.active_mesh.clone();
-                    let style = tf.and_then(|_| live_style(&mesh, live));
+                    let (mesh, style) = tf.map(|_| self.live_ink(live, frame_interval_us)).unwrap_or_default();
                     (mesh, style, tf.map(Transform::from))
                 }
                 None => (Mesh::default(), None, None),
@@ -919,6 +935,143 @@ mod tests {
     fn next(canvas: &mut Canvas, held: Option<u64>) -> FrameOut {
         let read = FrameRead::for_frame(&mut canvas.session, W, H);
         canvas.frames.frame(read, 8_333, held)
+    }
+
+    #[test]
+    fn active_geometry_capacity() {
+        use canvas_model::stroke::PenKind;
+        use std::time::Instant;
+
+        if std::env::var("CANVELIS_ACTIVE_GEOMETRY").as_deref() != Ok("1") { return; }
+        if cfg!(debug_assertions) { panic!("use --release"); }
+        for (tool, kind) in [(Tool::Draw, PenKind::Pressure), (Tool::Draw, PenKind::Dashed),
+            (Tool::Highlight, PenKind::Pressure)] {
+            for mut canvas in [endless(), pages()] {
+                let paged = canvas.space_kind() == SpaceKind::Pages;
+                if paged { canvas.jump_to_page(1, 1); }
+                canvas.set_tool(tool);
+                canvas.tools.pen_kind = kind;
+                canvas.pointer_down(1, 500.0, 400.0, Some(0.5), 0);
+                let mut renderers = [Frames::default(), Frames::for_painter()];
+                let mut raw = Mesh::default();
+                let mut i = 1_u64;
+                for target in [1000, 10000, 100000] {
+                    let mut times = [Vec::new(), Vec::new(), Vec::new()];
+                    let mut bytes = [0; 3];
+                    while i < target {
+                        let t = i as f64 * 0.025;
+                        canvas.pointer_move(1, 500.0 + 120.0 * t.sin(), 400.0 + 100.0 * (t * 1.5).sin(),
+                            Some(0.5 + 0.3 * t.cos() as f32), i * 4000);
+                        i += 1;
+                        if target - i > 30 { continue; }
+                        let read = FrameRead::for_frame(&mut canvas.session, W, H);
+                        let live = read.interaction.live.as_ref().unwrap();
+                        let mut pair = [Mesh::default(), Mesh::default(), Mesh::default()];
+                        for offset in 0..3 {
+                            let j = (i as usize + offset) % 3;
+                            let start = Instant::now();
+                            let (mesh, style) = if j == 2 {
+                                let highlight = live.stroke.style.kind == canvas_model::stroke::BrushKind::Highlight;
+                                live.stroke.mesh_ink(&mut raw, live.prediction.then_some(8333), !highlight);
+                                let style = live_style(&raw, live);
+                                raw.vertices.clear();
+                                raw.indices.clear();
+                                (raw.clone(), style)
+                            } else {
+                                renderers[j].live_ink(live, 8333)
+                            };
+                            times[j].push(start.elapsed().as_nanos());
+                            assert!(style.is_some());
+                            bytes[j] = 4 * (mesh.vertices.len() + mesh.indices.len() +
+                                mesh.outline_counts.len() + mesh.outline_points.len());
+                            pair[j] = mesh;
+                        }
+                        assert!(!pair[1].outline_points.is_empty());
+                        for mesh in &pair[1..] {
+                            assert_eq!(pair[0].outline_points, mesh.outline_points);
+                            assert_eq!(pair[0].outline_counts, mesh.outline_counts);
+                        }
+                    }
+                    for (j, samples) in times.iter_mut().enumerate() {
+                        let first = samples.remove(0);
+                        samples.sort_unstable();
+                        println!("active paged={paged} tool={tool:?} kind={kind:?} inputs={} path={} bytes={} first_ns={first} n=30 p50_ns={} p95_ns={}",
+                            i, ["full", "painter", "outline_rebuild"][j], bytes[j], samples[14], samples[28]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn painter_active_outlines_match_full_frames_through_prediction_and_turns() {
+        use canvas_model::stroke::PenKind;
+
+        fn active(frame: &FrameOut) -> (&Mesh, &StyleRun, Transform) {
+            if frame.pages.is_empty() {
+                return (&frame.active_mesh, frame.active_style.as_ref().unwrap(), frame.active_transform.unwrap());
+            }
+            assert_eq!(frame.active_mesh, Mesh::default());
+            let mut live = frame.pages.iter().filter(|page| page.active_transform.is_some());
+            let page = live.next().unwrap();
+            assert!(live.next().is_none());
+            (&page.active_mesh, page.active_style.as_ref().unwrap(), page.active_transform.unwrap())
+        }
+
+        for (tool, kind) in [(Tool::Draw, PenKind::Pressure), (Tool::Draw, PenKind::Fountain),
+            (Tool::Draw, PenKind::Dashed), (Tool::Highlight, PenKind::Pressure)] {
+            for mut canvas in [endless(), pages()] {
+                let mut painter = Frames::for_painter();
+                if canvas.space_kind() == SpaceKind::Pages {
+                    canvas.jump_to_page(1, 1);
+                }
+                canvas.zoom_at(500.0, 400.0, 1.25);
+                canvas.set_tool(tool);
+                canvas.set_pen_style(0xFF38_BDF8, 8.0);
+                canvas.tools.pen_kind = kind;
+                canvas.pointer_down(1, 450.0, 400.0, Some(0.25), 0);
+                for i in 0..=32_u64 {
+                    if i > 0 {
+                        let x = 450.0 + i.min(16) as f64 * 5.0;
+                        let y = 400.0 + i.saturating_sub(16) as f64 * 4.0;
+                        canvas.pointer_move(1, x, y, Some(0.25 + i as f32 / 48.0), i * 4_000);
+                    }
+                    if !matches!(i, 0 | 16 | 17 | 32) { continue; }
+                    for prediction in [true, false] {
+                        canvas.set_prediction(prediction);
+                        let read = FrameRead::for_frame(&mut canvas.session, W, H);
+                        let full = canvas.frames.frame(read.clone(), 8_333, None);
+                        let mut shown = painter.frame(read, 8_333, None);
+                        shown.keep_outlines_only();
+                        assert_eq!(shown.pages.len(), full.pages.len());
+                        for (page, reference) in shown.pages.iter().zip(&full.pages) {
+                            assert_eq!(page.page_id, reference.page_id);
+                            assert_eq!(page.active_transform, reference.active_transform);
+                            assert_eq!(page.has_overflow, reference.has_overflow);
+                        }
+                        let xy = |p: ScreenPoint| [p.x, p.y];
+                        assert_eq!(shown.active_tip.map(xy), full.active_tip.map(xy));
+                        assert_eq!(shown.active_last.map(xy), full.active_last.map(xy));
+                        if i == 32 {
+                            assert_eq!(shown.active_tip.map(xy) != shown.active_last.map(xy), prediction);
+                        }
+                        let (expected, run, transform) = active(&full);
+                        let (mesh, style, at) = active(&shown);
+                        assert!(!expected.indices.is_empty() && !expected.outline_counts.is_empty());
+                        assert!(mesh.vertices.is_empty() && mesh.indices.is_empty());
+                        assert_eq!(mesh.outline_points, expected.outline_points);
+                        assert_eq!(mesh.outline_counts, expected.outline_counts);
+                        assert_eq!(*style, StyleRun { index_count: 0, ..run.clone() });
+                        assert_eq!(at, transform);
+                    }
+                }
+                canvas.cancel_stroke();
+                let cleared = painter.frame(FrameRead::for_frame(&mut canvas.session, W, H), 8_333, None);
+                assert!(painter.dashes.is_none());
+                assert_eq!(cleared.active_mesh, Mesh::default());
+                assert!(cleared.pages.iter().all(|page| page.active_mesh == Mesh::default()));
+            }
+        }
     }
 
     #[test]

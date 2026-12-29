@@ -41,7 +41,7 @@ class CanvasDrawing {
   StraightenedRing? ring;
 
   late final hold = HoldToStraighten((at) {
-    if (!_host.mounted() || !_host.controller.straightenStroke()) return;
+    if (!_host.mounted() || _host.feed.drawingReleasePending || !_host.controller.straightenStroke()) return;
     ring = StraightenedRing(key: UniqueKey(), at: at);
     if (_host.ink.enabled) unawaited(_host.ink.setEnabled(false));
     _host.frames.changed(FrameReason.ink);
@@ -242,7 +242,9 @@ class CanvasDrawing {
         if (ModalRoute.of(_host.context())?.isCurrent ?? true) closePopovers();
       }, child: child);
 
-  Widget dock(CanvasChromeLayout layout, {required bool panning,
+  Tool get eraserTool => _host.settings.eraserMode.tool;
+
+  Widget dock(CanvasChromeLayout layout, {required bool panning, required bool erasing,
       required VoidCallback onFull, required VoidCallback? onBack, required String title,
       required VoidCallback? onRename, required VoidCallback onSettings, required VoidCallback? onPages,
       required VoidCallback onBookmarks, required bool canUndo, required bool canRedo,
@@ -250,7 +252,7 @@ class CanvasDrawing {
     final settings = _host.settings;
     final dock = CanvasDock(
       position: layout.toolPosition,
-      selectedTool: tool,
+      selectedTool: erasing ? eraserTool : tool,
       handSelected: handSelected || !layout.compact && panning,
       onSelectHand: selectHand,
       selectMode: settings.selectMode,
@@ -311,7 +313,7 @@ class CanvasDrawing {
       key: const ValueKey('brush-cursor-overlay'),
       position: position,
       kind: kind,
-      diameter: _cursorDiameter,
+      diameter: erasing ? eraserCursorDiameterPx : _cursorDiameter,
       visible: kind != null,
       forceOverlay: erasing,
     ),

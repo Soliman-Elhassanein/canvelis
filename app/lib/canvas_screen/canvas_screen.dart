@@ -1064,6 +1064,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _frames.close();
     _pointers.cancelHold();
     _embeds.cancelIntake();
+    _pointers.drain();
     _pointers.dispose();
     _host.toasts.removeListener(_refreshTools);
     if (widget.toasts == null) _host.toasts.dispose();
@@ -1083,7 +1084,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       ..followPalette(null)
       ..dispose();
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointed);
-    _pointers.drain();
     LibrarySearch.endDrawing();
     unawaited(_controller.flush());
     _host.presenter.dispose();
@@ -1116,11 +1116,15 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _drawing.followShift();
         final taken = _feed.takeInput(viewport,
             refreshRate: refreshRate, pixelRatio: MediaQuery.devicePixelRatioOf(context));
+        if (_pointers.temporarilyErasing && taken.samples.any((sample) => sample.kind == InputKind.down)) {
+          _feed.endQuiet();
+        }
         final reasons = _frames.take();
         _navigation.finishPinchExit(taken.samples);
         _recorder.prepare();
-        final first = _feed.core(() => _rust.frame(viewport.width, viewport.height, taken.intervalUs));
-        final frame = _embeds.fitPhone(first, viewport);
+        final first = _feed.core(() => _rust.frame(viewport.width, viewport.height, taken.intervalUs,
+            hidePen: _pointers.temporarilyErasing));
+        final frame = _embeds.fitPhone(first, viewport, hidePen: _pointers.temporarilyErasing);
         if (_host.space.follow(frame)) _feed.invalidatePresentation();
         _pages.follow(frame);
         _direct?.texture?.orderAllows = _feed.onDevicePixel && VelloTexture.keepsOrder(frame, liveAbove: true);
@@ -1191,6 +1195,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           onPages: _host.space.pages ? () => _openInspector(InspectorSection.pages) : null,
           onBookmarks: _bookmarks.show,
           panning: _pointers.panning,
+          erasing: _pointers.temporarilyErasing,
           canUndo: _texts.typing ? _texts.canUndo : _controller.canUndo,
           canRedo: _texts.typing ? _texts.canRedo : _controller.canRedo,
           onUndo: _undo,
@@ -1256,7 +1261,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
           if (!_texts.typing) ?dropRegion,
-          ?_embeds.inkOverlay(),
+          if (!_pointers.temporarilyErasing) ?_embeds.inkOverlay(),
           ?_recorder.layer(_feed.visibleFrame, frame, tokens.accent),
           ?_pages.pullSlot(layout),
           if (!_picking) _drawing.brushCursor(_pointers.position, cursor.kind, erasing: _pointers.temporarilyErasing),
@@ -1408,6 +1413,17 @@ class _CanvasInputSink implements InputSink {
   final VoidCallback? onZoom;
   final void Function(double dx, double dy) onPan;
   final _steps = DevicePixelPan();
+  InputSample? _lastPen;
+  CanvasTool? _previousBrush;
+
+  void _endStroke() {
+    _lastPen = null;
+    if (_previousBrush case final brush?) {
+      _previousBrush = null;
+      _controller.activateTool(brush);
+    }
+    drawing.strokeEnded();
+  }
 
   void _touched() => frames.changed(_texts.chosen
       ? FrameReason.text
@@ -1422,12 +1438,13 @@ class _CanvasInputSink implements InputSink {
     _selection.releasePull();
     _controller.cancelStroke();
     _ink.clear();
-    drawing.strokeEnded();
+    _endStroke();
   }
 
   @override
   void down(InputSample sample) {
     LibrarySearch.drawing = true;
+    if (sample.device == InputDevice.pen) _lastPen = sample;
     if (_embeds.beginInk(_point(sample))) return;
     _touched();
     if (_texts.chosen) return _texts.down(_point(sample));
@@ -1437,6 +1454,17 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void move(InputSample sample) {
+    if (_lastPen case final rest? when sample.holdAction == PenHoldAction.erase) {
+      _embeds.cancelInk();
+      _controller.cancelStroke();
+      _ink.clear();
+      drawing.hold.cancel();
+      _previousBrush = _controller.tool;
+      _controller.activateTool(drawing.eraserTool.app);
+      final anchor = _point(rest);
+      if (!_embeds.beginInk(anchor)) _controller.pointerDown(anchor);
+    }
+    if (sample.device == InputDevice.pen) _lastPen = sample;
     if (_embeds.moveInk(_point(sample))) return;
     _touched();
     if (_texts.chosen) return _texts.move(_point(sample));
@@ -1454,7 +1482,7 @@ class _CanvasInputSink implements InputSink {
       return cancel();
     }
     if (!_embeds.finishInk()) _controller.pointerUp(sample.pointer, sample.timeUs);
-    drawing.strokeEnded();
+    _endStroke();
   }
 
   @override
@@ -1467,7 +1495,7 @@ class _CanvasInputSink implements InputSink {
     } else if (!_embeds.finishInk()) {
       _controller.finishStroke();
     }
-    drawing.strokeEnded();
+    _endStroke();
   }
 
   @override

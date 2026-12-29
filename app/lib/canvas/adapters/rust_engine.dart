@@ -324,7 +324,7 @@ class RustEngine implements CanvasEngine {
   @override
   bool deleteBookmark(int index) => core.deleteBookmark(index: index);
 
-  core.FrameOut frame(double width, double height, int frameIntervalUs) {
+  core.FrameOut frame(double width, double height, int frameIntervalUs, {bool hidePen = false}) {
     final frame = core.frame(width: width, height: height, frameIntervalUs: BigInt.from(frameIntervalUs), held: _held, replay: replay);
     _held = null;
     if (!frame.tilesChangedOnly) _sheets.clear();
@@ -360,9 +360,9 @@ class RustEngine implements CanvasEngine {
       floatingEmbeds: frame.floatingEmbeds,
       activeMesh: frame.activeMesh,
       activeStyle: frame.activeStyle,
-      activeTransform: frame.activeTransform,
-      activeTip: frame.activeTip,
-      activeLast: frame.activeLast,
+      activeTransform: hidePen ? null : frame.activeTransform,
+      activeTip: hidePen ? null : frame.activeTip,
+      activeLast: hidePen ? null : frame.activeLast,
       selection: frame.selection,
       spaceKind: frame.spaceKind,
       infinitePaper: frame.infinitePaper,
@@ -381,7 +381,7 @@ class RustEngine implements CanvasEngine {
             paper: page.paper,
             activeMesh: page.activeMesh,
             activeStyle: page.activeStyle,
-            activeTransform: page.activeTransform,
+            activeTransform: hidePen ? null : page.activeTransform,
             selection: page.selection,
             hasOverflow: page.hasOverflow,
             tiles: merge(page.pageId, page.tiles),

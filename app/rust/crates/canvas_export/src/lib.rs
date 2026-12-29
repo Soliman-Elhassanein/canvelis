@@ -16,6 +16,9 @@ use canvas_model::stroke::BrushKind;
 pub mod glyphs;
 pub mod preview;
 
+#[cfg(test)]
+mod ink_tests;
+
 pub const DEEP_INK_UNITS: f64 = 1.0 / 64.0;
 pub const MAX_PAGE_PT: f64 = 14_400.0;
 pub const MAX_PNG_SIDE: u32 = 16_384;
@@ -197,15 +200,17 @@ struct Placed<'a> {
     deep: bool,
 }
 
-fn local_bounds(stroke: &TileStroke) -> [f32; 4] {
+fn local_bounds(stroke: &TileStroke) -> ([f32; 4], f64) {
     let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    let mut max_width = 0.0_f64;
     for p in stroke.iter_points() {
+        max_width = max_width.max(f64::from(p.width));
         b[0] = b[0].min(p.x - p.width / 2.0 + stroke.offset[0]);
         b[1] = b[1].min(p.y - p.width / 2.0 + stroke.offset[1]);
         b[2] = b[2].max(p.x + p.width / 2.0 + stroke.offset[0]);
         b[3] = b[3].max(p.y + p.width / 2.0 + stroke.offset[1]);
     }
-    b
+    (b, max_width)
 }
 
 fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
@@ -386,7 +391,7 @@ fn tile_strokes<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>, tile: &'a TileDa
     let exact = (scale > MAGNIFIED).then(|| ExactView::new(&source.camera, &tile.origin, plan.size[0], plan.size[1]));
     for stroke in &tile.strokes {
         if stroke.point_count() == 0 { continue; }
-        let local = local_bounds(stroke);
+        let (local, max_width) = local_bounds(stroke);
         let b = [
             f64::from(local[0]) * scale + offset[0],
             f64::from(local[1]) * scale + offset[1],
@@ -399,7 +404,7 @@ fn tile_strokes<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>, tile: &'a TileDa
             None => finite && overlaps(b, frame),
         };
         if !in_range { continue; }
-        let width = stroke.iter_points().map(|p| f64::from(p.width)).fold(0.0, f64::max) * scale;
+        let width = max_width * scale;
         let deep = width.is_nan() || width < DEEP_INK_UNITS;
         let overflow = clip.is_some_and(|c| !inside(if finite { b } else { frame }, c));
         visit(Placed { stroke, scale, offset, exact: exact.as_ref(), sheet: source.sheet, overflow, deep });

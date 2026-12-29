@@ -17,6 +17,7 @@ fn exact_f32(value: f32, shift: i64) -> BigInt {
     mantissa << usize::try_from(exponent + shift).expect("shift covers every f32 exponent")
 }
 
+#[derive(Clone, PartialEq)]
 pub struct ExactView {
     near: [[f64; 2]; 2],
     base: Pos,

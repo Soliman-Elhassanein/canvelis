@@ -2,10 +2,14 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../../src/rust/api.dart' show velloScreenRuns;
 import 'vello_tiles.dart' show InkPoints, VelloInk;
 
 typedef InkPlacement = ({double a, double b, double c, double d, double x, double y});
+
+typedef InkCost = ({int pixels, int runs});
 
 class ScreenInkBudgetExceeded implements Exception {
   const ScreenInkBudgetExceeded();
@@ -30,13 +34,58 @@ class ScreenInk {
   double _bottom = double.negativeInfinity;
   int _pixels = 0;
   int _runs = 0;
+  int _visitedContours = 0;
+  int _flushes = 0;
   bool rendered = false;
+
+  @visibleForTesting
+  int get debugVisitedContours => _visitedContours;
+
+  @visibleForTesting
+  int get debugFlushes => _flushes;
+
+  InkCost get cost => (pixels: _pixels, runs: _runs);
+
+  void charge(InkCost replayed) {
+    _pixels += replayed.pixels;
+    _runs += replayed.runs;
+    if (_pixels > maxPixels || _runs > maxRuns) throw const ScreenInkBudgetExceeded();
+    if (replayed.runs > 0) rendered = true;
+  }
 
   void add(ui.Canvas canvas, VelloInk ink, InkPlacement placement, {List<(ui.Path, ui.Paint)>? marks}) {
     final (a: a, b: b, c: c, d: d, x: tx, y: ty) = placement;
+    final points = ink.points;
+    final contourBounds = ink.contourBounds;
+    final regionLeft = _region.left, regionTop = _region.top;
+    final regionRight = _region.right, regionBottom = _region.bottom;
+    final tileBounds = _region.width > 1023 || _region.height > 1023;
+    double xAt(int i) => (a * points[i] + c * points[i + 1] + tx) * ratio;
+    double yAt(int i) => (b * points[i] + d * points[i + 1] + ty) * ratio;
+    bool missesBox(Float32List box, int n) {
+      final left = box[n * 4], top = box[n * 4 + 1], right = box[n * 4 + 2], bottom = box[n * 4 + 3];
+      final cx = (left + right) / 2, cy = (top + bottom) / 2, hx = (right - left) / 2, hy = (bottom - top) / 2;
+      final x = (a * cx + c * cy + tx) * ratio, y = (b * cx + d * cy + ty) * ratio;
+      final reachX = (a.abs() * hx + c.abs() * hy) * ratio + 2, reachY = (b.abs() * hx + d.abs() * hy) * ratio + 2;
+      if (!x.isFinite || !y.isFinite || !reachX.isFinite || !reachY.isFinite) {
+        throw const ScreenInkBudgetExceeded();
+      }
+      return x + reachX < regionLeft || x - reachX > regionRight ||
+          y + reachY < regionTop || y - reachY > regionBottom;
+    }
+
+    bool missesContour(int contour) {
+      _visitedContours++;
+      return missesBox(contourBounds, contour);
+    }
+
     var mark = 0;
-    for (final layer in ink.layers) {
+    final offsets = ink.contourOffsets;
+    for (var l = 0; l < ink.layers.length; l++) {
+      final layer = ink.layers[l];
       final blend = layer.blend;
+      final count = layer.contourEnd - layer.contourStart;
+      final hidden = count <= 0 || (count > 1 && missesBox(ink.layerBounds, l));
       if (blend != ui.BlendMode.srcOver) {
         flush(canvas);
         if (marks != null) {
@@ -44,6 +93,12 @@ class ScreenInk {
             mark++;
           }
           final (path, paint) = marks[mark++];
+          if (hidden) continue;
+          var first = layer.contourStart;
+          while (first < layer.contourEnd && missesContour(first)) {
+            first++;
+          }
+          if (first == layer.contourEnd) continue;
           canvas.save();
           if (b == 0 && c == 0) {
             canvas.translate(tx, ty);
@@ -56,25 +111,13 @@ class ScreenInk {
           continue;
         }
       }
-      final offsets = ink.contourOffsets;
-      double xAt(int i) => (a * ink.points[i] + c * ink.points[i + 1] + tx) * ratio;
-      double yAt(int i) => (b * ink.points[i] + d * ink.points[i + 1] + ty) * ratio;
+      if (hidden) continue;
       var contour = layer.contourStart;
-      final box = ink.contourBounds;
-      bool misses(int n) {
-        final left = box[n * 4], top = box[n * 4 + 1], right = box[n * 4 + 2], bottom = box[n * 4 + 3];
-        final cx = (left + right) / 2, cy = (top + bottom) / 2, hx = (right - left) / 2, hy = (bottom - top) / 2;
-        final x = (a * cx + c * cy + tx) * ratio, y = (b * cx + d * cy + ty) * ratio;
-        final reachX = (a.abs() * hx + c.abs() * hy) * ratio + 2, reachY = (b.abs() * hx + d.abs() * hy) * ratio + 2;
-        return x + reachX < _region.left || x - reachX > _region.right ||
-            y + reachY < _region.top || y - reachY > _region.bottom;
-      }
-
       for (var f = layer.fillStart; f < layer.fillEnd; f++) {
         final endContour = contour + ink.fillCounts[f];
         final startCount = _counts.length;
         for (; contour < endContour; contour++) {
-          if (misses(contour)) continue;
+          if (missesContour(contour)) continue;
           final first = offsets[contour], end = offsets[contour + 1], start = _points.length;
           if (start + end - first > 1 << 24) {
             throw const ScreenInkBudgetExceeded();
@@ -89,14 +132,14 @@ class ScreenInk {
             right = math.max(right, x);
             bottom = math.max(bottom, y);
           }
-          if (right < _region.left - 1 || bottom < _region.top - 1 ||
-              left > _region.right + 1 || top > _region.bottom + 1) {
+          if (right < regionLeft - 1 || bottom < regionTop - 1 ||
+              left > regionRight + 1 || top > regionBottom + 1) {
             _points.length = start;
             continue;
           }
-          if (left >= _region.left && top >= _region.top && right <= _region.right && bottom <= _region.bottom) {
+          if (left >= regionLeft && top >= regionTop && right <= regionRight && bottom <= regionBottom) {
             _counts.add((end - first) ~/ 2);
-            if (_region.width > 1023 || _region.height > 1023) _bounds.add(ui.Rect.fromLTRB(left, top, right, bottom));
+            if (tileBounds) _bounds.add(ui.Rect.fromLTRB(left, top, right, bottom));
             _left = math.min(_left, left);
             _top = math.min(_top, top);
             _right = math.max(_right, right);
@@ -115,7 +158,7 @@ class ScreenInk {
             _bottom = math.max(_bottom, _points[i + 1]);
           }
           _counts.add((_points.length - start) ~/ 2);
-          if (_region.width > 1023 || _region.height > 1023) _bounds.add(ui.Rect.fromLTRB(left, top, right, bottom));
+          if (tileBounds) _bounds.add(ui.Rect.fromLTRB(left, top, right, bottom));
         }
         if (_counts.length != startCount) {
           _words.addAll([0, ink.colors[f], _counts.length - startCount]);
@@ -132,6 +175,7 @@ class ScreenInk {
     if (!rect.isFinite) throw const ScreenInkBudgetExceeded();
     final box = rect.intersect(_region);
     if (!box.isEmpty) {
+      _flushes++;
       final left = box.left.floor(), top = box.top.floor();
       final width = box.right.ceil() - left, height = box.bottom.ceil() - top;
       _pixels += width * height;

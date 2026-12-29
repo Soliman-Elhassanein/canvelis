@@ -16,7 +16,7 @@ class CanvasPointers {
 
   final bool Function(PointerEvent event)? elsewhere;
 
-  final _held = <int>{};
+  final _held = <int, PointerDeviceKind>{};
   ({int pointer, Offset origin})? _middleClick;
 
   final position = ValueNotifier<Offset?>(null);
@@ -31,6 +31,7 @@ class CanvasPointers {
   Tool? quickSelectTool;
 
   bool get anyHeld => _held.isNotEmpty;
+  bool get onlyTouchesHeld => _held.values.every((kind) => kind == PointerDeviceKind.touch);
 
   static bool isSecondary(PointerEvent event) {
     final mask = switch (event.kind) {
@@ -73,7 +74,7 @@ class CanvasPointers {
   }
 
   bool hold(PointerDownEvent event, {required bool hand}) {
-    _held.add(event.pointer);
+    _held[event.pointer] = event.kind;
     if (!hand || event.kind == PointerDeviceKind.touch || handDragging) return false;
     return handDragging = true;
   }
@@ -96,13 +97,13 @@ class CanvasPointers {
       middlePan = null;
       changed = true;
     }
-    if (!_held.contains(event.pointer)) return (follow: false, changed: changed);
+    if (!_held.containsKey(event.pointer)) return (follow: false, changed: changed);
     final follow = hand || event.pointer == quickSelect || !isSecondary(event) || selectTool;
     return (follow: follow, changed: changed);
   }
 
   ({bool held, bool quick, bool selectHand, bool changed}) release(PointerEvent event) {
-    final held = _held.remove(event.pointer);
+    final held = _held.remove(event.pointer) != null;
     final click = _middleClick;
     final selectHand = event is PointerUpEvent && held && click != null && click.pointer == event.pointer &&
         event.buttons == 0 && (event.position - click.origin).distance <= kPrecisePointerHitSlop;

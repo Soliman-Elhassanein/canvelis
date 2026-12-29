@@ -116,3 +116,64 @@ fn damaged_pages_end_playback_at_the_last_verified_page() {
     }
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn irregular_writes_preserve_packets_and_decoded_samples_across_seeks() {
+    let pcm: Vec<_> = (0..147_231).map(|i| ((i * 137) % 30_001 - 15_000) as i16).collect();
+    let record = |chunk| {
+        let path = std::env::temp_dir().join(format!("blocks-{}-{chunk}.opus", std::process::id()));
+        let mut writer = Writer::create(&path).unwrap();
+        for block in pcm.chunks(chunk) { writer.push(block).unwrap(); }
+        assert_eq!(writer.samples(), pcm.len() as u64);
+        writer.finish().unwrap();
+        path
+    };
+    let reference = record(pcm.len());
+    let path = record(517);
+    assert_eq!(fs::read(&path).unwrap(), fs::read(&reference).unwrap());
+    let mut decoded = vec![0; pcm.len()];
+    assert_eq!(Reader::open(&reference).unwrap().read(&mut decoded).unwrap(), pcm.len());
+    assert!(decoded.iter().any(|&v| v != 0));
+    let mut reader = Reader::open(&path).unwrap();
+    assert_eq!(reader.len_samples(), pcm.len() as u64);
+    let mut out = [0; 4800];
+    for at in [0, 47687, 143687, 95688, 1, 147230, 147231, 0] {
+        reader.seek(at as u64).unwrap();
+        let n = reader.read(&mut out).unwrap();
+        assert_eq!(n, (pcm.len() - at).min(out.len()));
+        assert_eq!(&out[..n], &decoded[at..at + n]);
+    }
+    drop(reader);
+    fs::remove_file(path).unwrap();
+    fs::remove_file(reference).unwrap();
+}
+
+#[test]
+fn capture_drains_the_ring_after_storage_backpressure() {
+    let _guard = DEVICE_TEST.lock().unwrap();
+    let path = std::env::temp_dir().join(format!("drain-{}.opus", std::process::id()));
+    let mut writer = Writer::create(&path).unwrap();
+    let mut mic = Microphone::default();
+    let Record::Ask(id) = mic.press().unwrap() else { panic!() };
+    assert!(mic.answer(id, true).unwrap());
+    let mut peak = 0;
+    let mut longest = 0;
+    let start = std::time::Instant::now();
+    while writer.samples() < 72_000 {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        peak = peak.max(mic.samples() - writer.samples());
+        let started = std::time::Instant::now();
+        writer.capture(&mut mic).unwrap();
+        longest = longest.max(started.elapsed().as_nanos());
+        peak = peak.max(mic.samples() - writer.samples());
+    }
+    mic.stop();
+    let samples = mic.samples();
+    writer.capture(&mut mic).unwrap();
+    assert_eq!(writer.samples(), samples);
+    writer.finish().unwrap();
+    assert_eq!(Reader::open(&path).unwrap().len_samples(), samples);
+    eprintln!("mic_ring_observed_peak_samples={peak} longest_drain_ns={longest} captured_samples={samples}");
+    fs::remove_file(path).unwrap();
+}

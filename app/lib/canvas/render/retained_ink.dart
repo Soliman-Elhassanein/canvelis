@@ -269,7 +269,8 @@ class RetainedInk {
     final darkStroke = live?.dark == true;
     if (vello is DirectVelloTiles) {
       vello.changed = frame.changed;
-      vello.update(_committed, pixelRatio, style: _style!, stroke: stroke, darkStroke: darkStroke);
+      vello.update(_committed, pixelRatio, style: _style!, stroke: stroke, darkStroke: darkStroke,
+          selected: frame.selection != null, presentationEpoch: frame.presentationEpoch);
       return;
     }
     final style = darkStroke

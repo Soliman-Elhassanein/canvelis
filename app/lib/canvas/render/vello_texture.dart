@@ -208,13 +208,14 @@ class RustDirectCore implements DirectCore {
 typedef _Glow = ({VisibleTile source, HighlighterOverlap overlap, bool darkPaper});
 
 class _Ink {
-  _Ink(this.tile, this.version, this.bounds, this.generation, this.glow, {this.refused});
+  _Ink(this.tile, this.version, this.bounds, this.generation, this.glow, {this.refused, this.shared});
 
   final VelloInkTile? tile;
   final int version;
   final ui.Rect? bounds;
   final BigInt? generation;
   final _Glow? glow;
+  final (BigInt, int)? shared;
   final String? refused;
   late final parts = VelloTexture._parts(tile!);
 
@@ -660,6 +661,8 @@ class VelloTexture implements PictureHolder {
   bool _exact = false;
   bool _whole = false;
   int _turn = 0;
+  BigInt? _presentationEpoch;
+  int _freshInkThrough = 0;
   int _paintedTurn = 0;
   Map<BigInt, int> _wrongSince = const {};
   InkMark? _mark;
@@ -922,11 +925,15 @@ class VelloTexture implements PictureHolder {
     if (!_glowFits(glow, style)) return _built(glow!.source, style, to.contentGeneration);
     final tile = from.tile;
     return _Ink(tile == null ? null : VelloInkTile(id: to.id, points: tile.points, counts: tile.counts, runs: tile.runs),
-        ++_version, from.bounds, to.contentGeneration, glow, refused: from.refused);
+        ++_version, from.bounds, to.contentGeneration, glow, refused: from.refused,
+        shared: tile != null && from.refused == null && from.generation != null && to.contentGeneration != null
+            ? from.shared ?? (tile.id, from.version)
+            : null);
   }
 
   void update(List<VisibleTile> visible, double ratio,
       {VelloFloating? floating, InkPose? rested, int? view, InkMark? mark, ChangedInk? changed, InkPages pages = noPages,
+      bool selected = false, BigInt? presentationEpoch,
       VelloStyle style = const VelloStyle()}) {
     if (_closed) return;
     _lastRatio = ratio;
@@ -935,6 +942,12 @@ class VelloTexture implements PictureHolder {
       null => 0,
     };
     _turn++;
+    if (selected) {
+      _freshInkThrough = _turn + 1;
+    } else if (_presentationEpoch != null && presentationEpoch != null && presentationEpoch != _presentationEpoch) {
+      _freshInkThrough = _turn;
+    }
+    _presentationEpoch = presentationEpoch;
     _mark = mark;
     _pages = pages;
     _unseen = false;
@@ -1034,10 +1047,15 @@ class VelloTexture implements PictureHolder {
           wanted.versionOf(piece.tile.id) != null && shown?.key.versionOf(piece.tile.id) == wanted.versionOf(piece.tile.id));
       final motion = _tooLate ? _reject('picture_too_late', true) : _motionPlacement(shown?.key, wanted);
       _wrongSince = {for (final id in motion?.wrong ?? const <BigInt>{}) id: _wrongSince[id] ?? _turn};
-      if (motion != null) {
-        final editing = _changes.isNotEmpty && floating == null && rested == null;
-        final fits = editing && _fitPatch(wanted, motion.kept);
-        if (motion.wrong.isEmpty || fits) {
+      final editing = _changes.isNotEmpty && floating == null && rested == null;
+      final clipFallback = selected && main.busy && !writing && _added.isEmpty && pages.rects.isEmpty &&
+          motion != null && motion.wrong.isNotEmpty && shown != null && shown.key.mark == mark && shown.key.sameSize(wanted) &&
+          _changes.every((change) => !change.area.onlyAdded);
+      final fits = motion != null && editing && _fitPatch(wanted, motion.kept, clipFallback: clipFallback);
+      final outdatedEdit = editing && !fits &&
+          _changes.any((change) => !change.area.onlyAdded && change.turn <= _freshInkThrough);
+      if (motion != null && (!outdatedEdit || _patch != null)) {
+        if (motion.wrong.isEmpty || fits || _patch != null) {
           _paintedTurn = 0;
           _stopWaiting();
         } else {
@@ -1088,7 +1106,7 @@ class VelloTexture implements PictureHolder {
     _rememberScreen(floating, view);
   }
 
-  bool _fitPatch(_Key wanted, ui.Rect? kept) {
+  bool _fitPatch(_Key wanted, ui.Rect? kept, {required bool clipFallback}) {
     final ratio = wanted.ratio;
     ui.Rect? bounds;
     for (final (:area, :mark, turn: _) in _changes) {
@@ -1109,15 +1127,21 @@ class VelloTexture implements PictureHolder {
     final part = ui.Rect.fromLTRB(bounds.left.floorToDouble() - 2, bounds.top.floorToDouble() - 2,
         bounds.right.ceilToDouble() + 2, bounds.bottom.ceilToDouble() + 2).intersect(window);
     if (part.isEmpty) return true;
+    final fits = _withinPatchBudget(wanted, part, window);
+    if (!fits && (!clipFallback || part == window)) return false;
+    final patch = ui.Rect.fromLTRB(part.left / ratio, part.top / ratio, part.right / ratio, part.bottom / ratio)
+        .intersect(kept ?? ui.Offset.zero & viewport);
+    if (!patch.isEmpty) _patch = patch;
+    return fits;
+  }
+
+  bool _withinPatchBudget(_Key wanted, ui.Rect part, ui.Rect window) {
     if (part.width * part.height * 8 > window.width * window.height) return false;
     var remaining = 2000;
     for (final (i, (_, _, scale, _, dx, dy)) in wanted.placed.indexed) {
       remaining -= wanted.inks[i].outlinesIn(part, scale, dx, dy, remaining + 1);
       if (remaining < 0) return false;
     }
-    final patch = ui.Rect.fromLTRB(part.left / ratio, part.top / ratio, part.right / ratio, part.bottom / ratio)
-        .intersect(kept ?? ui.Offset.zero & viewport);
-    if (!patch.isEmpty) _patch = patch;
     return true;
   }
 
@@ -1647,6 +1671,10 @@ class VelloTexture implements PictureHolder {
     final wanted = lane.wanted;
     if (wanted == null) return false;
     if (key.same(wanted)) return true;
+    if (_patch != null && _changes.any((change) =>
+        change.turn > key.turn && change.turn <= _freshInkThrough && !change.area.onlyAdded)) {
+      return false;
+    }
     final motion = _motionPlacement(key, wanted, record: false);
     return motion != null && !motion.wrong.any((id) => key.turn + 1 < (_wrongSince[id] ?? _turn + 1) && !_showsSame(id, key));
   }
@@ -1686,26 +1714,35 @@ class VelloTexture implements PictureHolder {
     try {
       final changed = <VelloInkTile>[];
       final versions = <BigInt, int>{};
-      final keep = [for (final (id, _, _, _, _, _) in key.placed) id, for (final (id, _) in key.resting) id];
+      (BigInt, int) fill(BigInt id, int version) {
+        final shared = _ink[id]?.shared;
+        if (shared != null && (_ink[shared.$1]?.version ?? lane.sent[shared.$1]) == shared.$2) return shared;
+        return (id, version);
+      }
+      final keep = <BigInt>{
+        for (final (id, version, _, _, _, _) in key.placed) fill(id, version).$1,
+        for (final (id, version) in key.resting) fill(id, version).$1,
+      };
       final placements = <VelloPlacement>[];
-      late final taken = keep.toSet();
+      final retained = keep.toList();
       late var spare = (BigInt.one << 63) - BigInt.one;
       for (final (id, version, scale, angle, dx, dy) in key.placed) {
         void place(BigInt part) => placements.add(
             VelloPlacement(tile: part, page: key.pages.of[id], scale: scale, angle: angle, dx: dx, dy: dy));
-        place(id);
+        final (native, revision) = fill(id, version);
+        place(native);
         final ink = _ink[id]!;
         final parts = ink.refused == null ? null : ink.parts;
-        if (lane.sent[id] != version && !versions.containsKey(id)) {
-          changed.add(parts?.first ?? ink.tile!);
-          versions[id] = version;
+        if (lane.sent[native] != revision && !versions.containsKey(native)) {
+          changed.add(parts?.first ?? _ink[native]!.tile!);
+          versions[native] = revision;
         }
         if (parts == null) continue;
         for (final part in parts.skip(1)) {
-          while (taken.contains(spare)) {
+          while (keep.contains(spare)) {
             spare -= BigInt.one;
           }
-          keep.add(spare);
+          retained.add(spare);
           place(spare);
           changed.add(VelloInkTile(id: spare, points: part.points, counts: part.counts, runs: part.runs));
           spare -= BigInt.one;
@@ -1722,7 +1759,7 @@ class VelloTexture implements PictureHolder {
           target,
           generation,
           changed,
-          keep,
+          retained,
           VelloPicture(width: key.width, height: key.height, pages: [
             for (final page in key.pages.rects)
               VelloPage(
@@ -1737,7 +1774,7 @@ class VelloTexture implements PictureHolder {
           lane.busyReplies = 0;
           lane.fullReplies = 0;
           if (!lane.floating) _recovery._pressureStreak = 0;
-          _rememberSent(lane, key, versions);
+          _rememberSent(lane, keep, versions);
           lane.rendered++;
           if (!_current(lane, key)) {
             lane.lateFrames++;
@@ -1754,7 +1791,7 @@ class VelloTexture implements PictureHolder {
           }
           _frames.changed(FrameReason.texture);
         case VelloDirectStatus.busy:
-          _rememberSent(lane, key, versions);
+          _rememberSent(lane, keep, versions);
           if (lane.dropUnused(transport) case final dropped?) {
             await dropped;
             return;
@@ -1763,7 +1800,7 @@ class VelloTexture implements PictureHolder {
         case VelloDirectStatus.full when lane.floating:
           _recovery.lost(lane, 'no memory for a second image', counts: false);
         case VelloDirectStatus.full:
-          _rememberSent(lane, key, versions);
+          _rememberSent(lane, keep, versions);
           _recovery.wait(lane, full: true);
         case VelloDirectStatus.stale:
         case VelloDirectStatus.lost:
@@ -1787,8 +1824,7 @@ class VelloTexture implements PictureHolder {
     _tooLate = false;
   }
 
-  void _rememberSent(_Lane lane, _Key key, Map<BigInt, int> versions) {
-    final kept = {for (final (id, _, _, _, _, _) in key.placed) id, for (final (id, _) in key.resting) id};
+  void _rememberSent(_Lane lane, Set<BigInt> kept, Map<BigInt, int> versions) {
     lane.sent.removeWhere((id, _) => !kept.contains(id));
     lane.sent.addAll(versions);
   }
@@ -2064,7 +2100,8 @@ class DirectVelloTiles extends VelloTiles {
   }
 
   @override
-  void update(List<VisibleTile> visible, double ratio, {VelloStyle style = const VelloStyle(), VisibleTile? stroke, bool darkStroke = false}) {
+  void update(List<VisibleTile> visible, double ratio, {VelloStyle style = const VelloStyle(),
+      VisibleTile? stroke, bool darkStroke = false, bool selected = false, BigInt? presentationEpoch}) {
     usedInLastPaint = false;
     _directDraws = 0;
     _gpuReadbackDraws = 0;
@@ -2077,7 +2114,8 @@ class DirectVelloTiles extends VelloTiles {
     final live = stroke != null;
     texture?.writing = live;
     texture?.update(visible, ratio,
-        floating: _floating, rested: _rested, view: _view, mark: _mark, changed: changed, pages: _pages, style: style);
+        floating: _floating, rested: _rested, view: _view, mark: _mark, changed: changed, pages: _pages, style: style,
+        selected: selected, presentationEpoch: presentationEpoch);
     changed = null;
     final same = identical(visible, _lastCommitted);
     _lastCommitted = visible;

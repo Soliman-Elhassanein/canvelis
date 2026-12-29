@@ -18,12 +18,21 @@ import 'canvas_host.dart';
 
 class _EraseHold {
   _EraseHold(this.down, VoidCallback switchTool)
-      : rest = down, timer = Timer(const Duration(milliseconds: 500), switchTool);
+      : rest = down, timer = Timer(delay, switchTool);
+
+  static const delay = Duration(milliseconds: 500);
 
   final PointerDownEvent down;
   final Timer timer;
   PointerEvent? rest;
-  Tool? previousBrush;
+  bool armed = false;
+  bool clockValid = true;
+
+  bool beforeDeadline(PointerEvent event) {
+    final time = event.timeStamp;
+    if (down.timeStamp.isNegative || time <= down.timeStamp || time < rest!.timeStamp) clockValid = false;
+    return clockValid && time - down.timeStamp < delay;
+  }
 }
 
 class CanvasPointerInput {
@@ -70,14 +79,21 @@ class CanvasPointerInput {
 
   _EraseHold? _erase;
 
-  bool get temporarilyErasing => _erase?.previousBrush != null;
+  bool get temporarilyErasing {
+    final hold = _erase;
+    return hold != null && hold.armed && _host.input.ownsPen(hold.down.pointer);
+  }
 
-  void _stopEraseHold({bool restore = true}) {
+  void _stopEraseHold({bool keepStroke = false}) {
     final hold = _erase;
     if (hold == null) return;
     hold.timer.cancel();
     _erase = null;
-    if (restore && hold.previousBrush != null) activate(hold.previousBrush);
+    if (!hold.armed) return;
+    if (!keepStroke) {
+      _host.feed.interruptHold(hold.down.pointer, finish: hold.rest == null);
+    }
+    _host.frames.changed(FrameReason.tools);
   }
 
   void otherPointerDown(PointerDownEvent event) {
@@ -88,20 +104,20 @@ class CanvasPointerInput {
 
   void _switchToEraser() {
     final hold = _erase!;
-    hold.previousBrush = _tool;
-    _host.feed.cancel(keepPenContact: true);
-    activate(_host.settings.eraserMode.tool);
-    _erase = hold;
+    if (!_host.input.ownsPen(hold.down.pointer) && !_host.feed.pendingPenDown(hold.down.pointer)) {
+      _stopEraseHold();
+      return;
+    }
+    hold.armed = true;
+    _host.feed.endQuiet();
+    _host.frames.changed(FrameReason.tools);
     _pointers.track(hold.rest!);
   }
 
   void toolChanging() {
-    _stopEraseHold(restore: false);
+    _stopEraseHold();
     cancelHold();
     drain(keepPenContact: true);
-    _host.feed
-      ..endQuiet()
-      ..firstStrokePointer = null;
     _pointers
       ..quickSelect = null
       ..handDragging = false
@@ -127,7 +143,8 @@ class CanvasPointerInput {
     return true;
   }
 
-  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs, {double scale = 1}) => _host.feed.enqueue(event, kind, arrivalUs,
+  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs, {double scale = 1, PenHoldAction? holdAction}) =>
+      _host.feed.enqueue(event, kind, arrivalUs, holdAction: holdAction,
       refreshHz: View.of(_host.context()).display.refreshRate, prediction: _host.prefs.prediction, hand: _hand, scale: scale);
 
   double _pinched = 1;
@@ -164,10 +181,11 @@ class CanvasPointerInput {
         ..quickSelectTool = previousTool;
     }
     final alone = !held;
+    final mayHold = alone || _host.settings.palmRejection && _pointers.onlyTouchesHeld;
     if (_pointers.hold(event, hand: _hand)) _host.frames.changed(FrameReason.tools);
     _enqueue(event, InputKind.down, nowUs());
     if (press == CanvasPress.quickSelect) return;
-    if (alone || _host.settings.palmRejection) _startEraseHold(event);
+    if (mayHold) _startEraseHold(event);
     if (alone) _startLongPress(event);
   }
 
@@ -202,22 +220,29 @@ class CanvasPointerInput {
 
   void _move(PointerMoveEvent event) {
     final hold = _erase;
+    PenHoldAction? action;
     if (hold != null && hold.down.pointer == event.pointer) {
       if (CanvasPointers.isSecondary(event)) {
         _stopEraseHold();
-      } else if (!temporarilyErasing) {
-        hold.rest = event;
-        if ((event.localPosition - hold.down.localPosition).distance > HoldToStraighten.slopPx) _stopEraseHold();
       } else if (hold.rest case final rest?) {
-        if (event.localPosition == rest.localPosition) return;
-        _enqueue(rest, InputKind.down, nowUs());
-        hold.rest = null;
+        final early = hold.beforeDeadline(event);
+        if (!hold.armed || early) {
+          hold.rest = event;
+          if ((event.localPosition - hold.down.localPosition).distance > HoldToStraighten.slopPx) {
+            _stopEraseHold(keepStroke: true);
+          }
+        } else if (event.localPosition != rest.localPosition) {
+          hold.rest = null;
+          action = PenHoldAction.erase;
+        } else {
+          hold.rest = event;
+        }
       }
     }
     final move = _pointers.move(event, lockPan: _host.input.lockPan, hand: _hand, selectTool: _tool == Tool.select);
     if (move.changed) _host.frames.changed(FrameReason.tools);
     if (!move.follow) return;
-    _enqueue(event, InputKind.move, nowUs());
+    _enqueue(event, InputKind.move, nowUs(), holdAction: action);
     _hold.track(event, slop: !_hand && _tool == Tool.draw ? HoldToStraighten.slopPx : HoldToPaste.slopPx);
   }
 
@@ -225,8 +250,16 @@ class CanvasPointerInput {
     final release = _pointers.release(event);
     if (release.changed) _host.frames.changed(FrameReason.tools);
     if (!release.held) return;
-    _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, nowUs());
-    if (event.pointer == _erase?.down.pointer) _stopEraseHold();
+    final hold = _erase;
+    PenHoldAction? action;
+    if (hold != null && hold.down.pointer == event.pointer) {
+      if (hold.armed && hold.rest != null && (event is! PointerUpEvent || !hold.beforeDeadline(event))) {
+        action = PenHoldAction.discard;
+      }
+      _stopEraseHold(keepStroke: true);
+    }
+    _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, nowUs(),
+        holdAction: action);
     if (release.quick) return;
     _hold.track(event);
     if (release.selectHand && !_hand) activate(null);
@@ -311,7 +344,7 @@ class CanvasPointerInput {
   ));
 
   void dispose() {
-    _stopEraseHold(restore: false);
+    _stopEraseHold();
     _pointers.dispose();
   }
 }

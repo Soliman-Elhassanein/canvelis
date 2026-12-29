@@ -16,7 +16,7 @@ import 'ink_layer.dart';
 import 'records.dart';
 import 'src/rust/api.dart' show FrameOut, ScreenPoint;
 
-typedef FrameInput = ({List<InputSample> samples, Map<int, String> gestures, int cutoffUs, int vsyncUs,
+typedef FrameInput = ({List<InputSample> samples, Map<int, String> gestures, Map<int, int>? finished, int cutoffUs, int vsyncUs,
     int intervalUs, int inputUs});
 
 class CanvasFeed {
@@ -45,7 +45,12 @@ class CanvasFeed {
   final VoidCallback onStrokeStart;
 
   final _queue = InputQueue();
+  final _interrupted = <InputSample>{};
+  final _finishAfter = <InputSample>{};
+  final _source = Object();
   int _nextId = 0;
+  int _inputId() => records?.nextInputId() ?? _nextId++;
+  bool _disposed = false;
   final _finishedCutoffs = <int>[];
   bool _firstStroke = true;
 
@@ -84,20 +89,21 @@ class CanvasFeed {
   }
 
   void enqueue(PointerEvent event, InputKind kind, int arrivalUs,
-      {required double refreshHz, required bool prediction, required bool hand, double scale = 1}) {
+      {required double refreshHz, required bool prediction, required bool hand, double scale = 1, PenHoldAction? holdAction}) {
+    if (_disposed) return;
     final pan = event is PointerPanZoomUpdateEvent ? event.localPanDelta : Offset.zero;
     final device = inputDeviceOf(event.kind);
-    final id = _nextId++;
+    final id = _inputId();
     final middleButton = device == InputDevice.mouse && event.buttons & kMiddleMouseButton != 0;
     records?.input(common: records!.metadata(refreshHz: refreshHz, prediction: prediction, inkLayer: ink.enabled),
-      id: id, inputType: switch (device) {
+      id: id, source: _source, inputType: switch (device) {
         InputDevice.touch => 'finger', InputDevice.pen => 'pen',
         InputDevice.mouse => 'mouse',
       }, arrivalUs: arrivalUs, osEventUs: event.timeStamp.inMicroseconds,
       phase: kind.name, pointer: event.pointer,
       x: event.localPosition.dx, y: event.localPosition.dy);
     _queue.add(InputSample(
-      id: id, kind: kind, pointer: event.pointer, device: device,
+      id: id, kind: kind, pointer: event.pointer, device: device, holdAction: holdAction,
       x: event.localPosition.dx, y: event.localPosition.dy,
       pressure: penPressure(device, event.pressure, event.pressureMin, event.pressureMax),
       timeUs: event.timeStamp.inMicroseconds,
@@ -118,21 +124,78 @@ class CanvasFeed {
     }
   }
 
+  bool get drawingReleasePending => _queue.pending.any((sample) =>
+      sample.pointer == input.drawingPointer && (sample.kind == InputKind.up || sample.kind == InputKind.cancel));
+
+  bool pendingPenDown(int pointer) => _queue.pending.any((sample) =>
+      sample.pointer == pointer && sample.device == InputDevice.pen &&
+      sample.kind == InputKind.down && !_interrupted.contains(sample));
+
+  void interruptHold(int pointer, {bool finish = false}) {
+    InputSample? last;
+    for (final sample in _queue.pending) {
+      if (sample.pointer != pointer || sample.device != InputDevice.pen) continue;
+      if (finish) {
+        last = sample;
+      } else {
+        _interrupted.add(sample);
+      }
+    }
+    if (last != null) {
+      _finishAfter.add(last);
+    } else {
+      input.endPen(pointer, finish: finish);
+      if (firstStrokePointer == pointer) firstStrokePointer = null;
+    }
+    records?.retirePointer(pointer, source: _source);
+    if (_quietPointer == pointer) endQuiet();
+  }
+
+  int? _consume(InputSample sample) {
+    final previous = input.drawingPointer;
+    input.consume(sample);
+    if (_finishAfter.isNotEmpty && _finishAfter.remove(sample)) {
+      input.endPen(sample.pointer, finish: true);
+    }
+    return previous == input.drawingPointer ? null : previous;
+  }
+
   void drain({bool keepPenContact = false}) {
     final samples = _queue.takeCutoff();
     for (final sample in samples) {
-      input.consume(sample);
+      if (_interrupted.contains(sample)) {
+        _queue.add(sample);
+      } else {
+        records?.retireInput(sample.id, input.gestureFor(sample), source: _source);
+        _consume(sample);
+      }
     }
     if (keepPenContact) {
       input.finishGesture();
     } else {
-      input.consume(InputSample(id: _nextId++, kind: InputKind.finish));
+      input.consume(InputSample(id: _inputId(), kind: InputKind.finish));
     }
+    _retireDrawing();
+    endQuiet();
     if (samples.isNotEmpty) controller.edited();
   }
 
+  void _retireDrawing() {
+    records?.retireSource(_source);
+    firstStrokePointer = null;
+  }
+
+  void _discardPending() {
+    for (final sample in _queue.takeCutoff()) {
+      records?.retireInput(sample.id, 'ignored', source: _source);
+    }
+    _retireDrawing();
+    _interrupted.clear();
+    _finishAfter.clear();
+  }
+
   void cancel({bool keepPenContact = false}) {
-    _queue.takeCutoff();
+    _discardPending();
     input.cancel(keepPenContact: keepPenContact);
     endQuiet();
   }
@@ -143,8 +206,9 @@ class CanvasFeed {
     quiet.value = false;
   }
 
-  void _trackQuiet(List<InputSample> samples, Map<int, String> gestures) {
+  void _trackQuiet(List<InputSample> samples, Map<int, String> gestures, Map<int, int>? finished) {
     for (final sample in samples) {
+      if (_quietPointer != null && finished?[sample.id] == _quietPointer) endQuiet();
       if (sample.kind == InputKind.down && gestures[sample.id] == 'draw' && _quietPointer == null) {
         onStrokeStart();
         _quietPointer = sample.pointer;
@@ -152,9 +216,6 @@ class CanvasFeed {
         _quietTimer = Timer(const Duration(milliseconds: 150), () {
           if (_quietPointer != null) quiet.value = true;
         });
-      } else if ((sample.kind == InputKind.up || sample.kind == InputKind.cancel ||
-          sample.kind == InputKind.finish) && sample.pointer == _quietPointer) {
-        endQuiet();
       }
     }
   }
@@ -178,13 +239,26 @@ class CanvasFeed {
     }
     final inputWatch = Stopwatch()..start();
     final gestures = <int, String>{};
+    Map<int, int>? finished;
     for (final sample in samples) {
-      if (sample.kind != InputKind.finish) gestures[sample.id] = input.gestureFor(sample);
-      input.consume(sample);
+      if (_interrupted.isNotEmpty && _interrupted.remove(sample)) {
+        gestures[sample.id] = 'ignored';
+        continue;
+      }
+      var gesture = input.gestureFor(sample);
+      if (_consume(sample) case final owner?) (finished ??= <int, int>{})[sample.id] = owner;
+      if (sample.kind == InputKind.down) {
+        if (input.drawingPointer == sample.pointer) {
+          gesture = 'draw';
+        } else if (gesture == 'draw') {
+          gesture = 'ignored';
+        }
+      }
+      if (sample.kind != InputKind.finish) gestures[sample.id] = gesture;
     }
     inputWatch.stop();
-    _trackQuiet(samples, gestures);
-    return (samples: samples, gestures: gestures, cutoffUs: cutoffUs, vsyncUs: vsyncUs, intervalUs: intervalUs,
+    _trackQuiet(samples, gestures, finished);
+    return (samples: samples, gestures: gestures, finished: finished, cutoffUs: cutoffUs, vsyncUs: vsyncUs, intervalUs: intervalUs,
         inputUs: inputWatch.elapsedMicroseconds);
   }
 
@@ -307,7 +381,7 @@ class CanvasFeed {
   }
 
   void record(FrameOut frame, FrameInput taken, {required Set<FrameReason> reasons, required double refreshHz, required bool prediction}) {
-    final FrameInput(:samples, :gestures) = taken;
+    final FrameInput(:samples, :gestures, :finished) = taken;
     for (final sample in samples) {
       if (_firstStroke && sample.kind == InputKind.down && gestures[sample.id] == 'draw') {
         _firstStroke = false;
@@ -315,15 +389,12 @@ class CanvasFeed {
       }
     }
     final firstStroke = firstStrokePointer != null;
-    if (samples.any((s) => s.pointer == firstStrokePointer && (s.kind == InputKind.up || s.kind == InputKind.cancel)) ||
-        samples.any((s) => s.device == InputDevice.touch && gestures[s.id] == 'zoom')) {
-      firstStrokePointer = null;
-    }
+    if (finished?.containsValue(firstStrokePointer) == true) firstStrokePointer = null;
     final records = this.records;
     if (records == null) return;
     final inkPath = presenter is InkPathReporter ? (presenter as InkPathReporter).lastInkPathName : null;
     records.frame(common: records.metadata(refreshHz: refreshHz, prediction: prediction, inkLayer: ink.enabled),
-      vsyncUs: taken.vsyncUs, cutoffUs: taken.cutoffUs, inputs: gestures,
+      source: _source, vsyncUs: taken.vsyncUs, cutoffUs: taken.cutoffUs, inputs: gestures, finished: finished,
       inputUs: taken.inputUs, coreUs: _coreWatch.elapsedMicroseconds,
       drawUs: _drawWatch.elapsedMicroseconds,
       memoryBytes: records.recordFrameMemory ? residentBytes() : null,
@@ -335,6 +406,8 @@ class CanvasFeed {
   }
 
   void dispose() {
+    _disposed = true;
+    _discardPending();
     _quietTimer?.cancel();
     quiet.dispose();
     recording?.dispose();

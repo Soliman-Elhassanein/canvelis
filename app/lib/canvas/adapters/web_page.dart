@@ -1,3 +1,5 @@
+import 'dart:developer' show log;
+
 import 'package:flutter/foundation.dart';
 
 const quietMedia = '''
@@ -52,6 +54,29 @@ abstract class WebPage extends ChangeNotifier {
   void show(bool visible);
   void rest();
   void wake();
+
+  int _intent = 0;
+  Future<void> _media = Future.value();
+
+  @protected
+  void changePlayback(Future<void> Function() apply, {Future<void> Function()? quiet}) {
+    final intent = ++_intent;
+    _media = _media.then((_) async {
+      if (disposed) return;
+      if (quiet != null) {
+        if (intent != _intent) return;
+        try {
+          await quiet();
+        } catch (error, stack) {
+          log('Quieting a website failed', error: error, stackTrace: stack);
+        }
+        if (disposed || intent != _intent) return;
+      }
+      await apply();
+    }).catchError((Object error, StackTrace stack) {
+      log('Changing website playback failed', error: error, stackTrace: stack);
+    });
+  }
 
   bool mayListen({required bool allowed}) => allowed;
 

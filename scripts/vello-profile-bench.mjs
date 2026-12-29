@@ -8,11 +8,60 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const appDir = path.join(repoRoot, 'app');
 
 const HEAVY_SUITES = new Set(['heavy', 'heavy_check']);
-const SUPPORTED_SUITES = new Set(['full', 'soak', 'mixed', 'perf_focus', ...HEAVY_SUITES]);
+const SUPPORTED_SUITES = new Set(['full', 'soak', 'mixed', 'mixed_check', 'perf_focus', ...HEAVY_SUITES]);
 const BENCH_TEST = 'integration_test/vello_profile_benchmark_test.dart';
 const ANDROID_APP = 'com.canvelis.canvelis';
 
 const NO_PATH = new Set(['unknown', 'unavailable']);
+
+export function completeHandwriting(draw, seed, singleNormal = false) {
+  const complete = (row, expected) => ['pass', 'fail'].includes(row?.verdict) &&
+    row.expected_action_frames === expected && row.frames_total === expected && row.valid_samples === expected;
+  if (draw?.replay_hz !== 60 || draw.replay_clock !== 'synthetic' || draw.replay_seed !== seed) return false;
+  const groups = draw.by_duration;
+  const normal = groups?.normal?.expected_samples;
+  const normalCount = singleNormal ? 1 : 27;
+  if (!Number.isInteger(normal) || normal < normalCount * 40 || normal > normalCount * 119) return false;
+  const schedule = singleNormal ? { normal } : { normal, long: 240, very_long: 600, extreme: 1200 };
+  if (Object.keys(groups).length !== Object.keys(schedule).length) return false;
+  if (draw.replay_contacts !== undefined && draw.replay_contacts !== (singleNormal ? 1 : 30)) return false;
+  let total = 0;
+  for (const [name, samples] of Object.entries(schedule)) {
+    const releases = name === 'normal' ? normalCount : 1;
+    const row = groups[name];
+    if (!complete(row, samples + releases) || row.expected_samples !== samples ||
+        !Number.isSafeInteger(row.observed_contact_us) || row.observed_contact_us <= 0 ||
+        Math.abs(row.synthetic_contact_us - samples * 1000000 / 60) > releases / 2 ||
+        !Number.isSafeInteger(row.synthetic_contact_us) || row.expected_releases !== releases || (row.verdict === 'fail' && draw.verdict === 'pass')) return false;
+    total += samples + releases;
+  }
+  return complete(draw, total);
+}
+
+export function handwritingCadenceMatches(draw, singleNormal = false) {
+  const durations = singleNormal ? ['normal'] : ['normal', 'long', 'very_long', 'extreme'];
+  return draw?.cadence_verdict === 'pass' && durations.every((name) => {
+    const row = draw.by_duration?.[name];
+    return row?.cadence_verdict === 'pass' &&
+      Math.abs(row.expected_samples * 1000000 / row.observed_contact_us - 60) <= 3;
+  });
+}
+
+export function validateMixedHandwriting(data, suite) {
+  if (data?.suite !== suite || !['mixed', 'mixed_check'].includes(suite)) return ['mixed_suite_mismatch'];
+  const errors = [];
+  for (const seed of [101, 202]) {
+    const seedKey = `mixed_scene_seed_${seed}`;
+    for (const z of [-2, 0, 3]) {
+      const scale = `log10_${z}`;
+      const draw = data.workloads?.[seedKey]?.scales?.[scale]?.write;
+      const single = suite === 'mixed_check' && z !== 0;
+      if (!completeHandwriting(draw, seed, single)) errors.push(`incomplete_${seedKey}_${scale}_write`);
+      else if (!handwritingCadenceMatches(draw, single)) errors.push(`cadence_mismatch_${seedKey}_${scale}_write`);
+    }
+  }
+  return errors;
+}
 
 export const MODES = {
   vello_direct: {
@@ -300,7 +349,8 @@ function runOnHyprland({ modeName, target, bundleDir, opts, run }) {
     const workloads = data.workloads ?? {};
     if (heavy) {
       runErrors.push(...validateHeavyRun(data));
-    } else if (opts.suite === 'mixed') {
+    } else if (opts.suite === 'mixed' || opts.suite === 'mixed_check') {
+      runErrors.push(...validateMixedHandwriting(data, opts.suite));
       for (const seedKey of ['mixed_scene_seed_101', 'mixed_scene_seed_202']) {
         const w = workloads[seedKey];
         if (!w || !w.scales || !w.revisit) {
@@ -354,6 +404,8 @@ function runOnHyprland({ modeName, target, bundleDir, opts, run }) {
         }
       }
     } else if (opts.suite === 'full') {
+      if (!completeHandwriting(workloads.pen_10k?.draw, 42)) runErrors.push('incomplete_pen_10k_draw');
+      else if (!handwritingCadenceMatches(workloads.pen_10k.draw)) runErrors.push('cadence_mismatch_pen_10k_draw');
       const rep = workloads.selection_duplicate_drop_repeats_100k;
       if (!rep) {
         runErrors.push('missing_selection_duplicate_drop_repeats_100k');

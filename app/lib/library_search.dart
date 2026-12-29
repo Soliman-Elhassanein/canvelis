@@ -196,17 +196,30 @@ class _Shard {
 
   static Future<void> _pending = Future.value();
 
-  Future<void> write(File file, String revision) {
-    return _pending = _pending.then((_) async {
+  Future<void> write(File file, String revision, bool Function() wanted) async {
+    final previous = _pending;
+    final done = Completer<void>();
+    _pending = done.future;
+    try {
+      await previous;
+      if (!wanted()) throw const _Cancelled();
+      final stage = File('${file.path}.${CanvasFolder.randomToken()}.part');
+      if (!await _stage(file, stage, revision)) return;
       try {
-        await Isolate.run(() => _replace(file, revision));
-      } on FileSystemException {
-        return;
+        if (!wanted()) throw const _Cancelled();
+        stage.renameSync(file.path);
+      } catch (_) {
+        stage.deleteSync();
+        rethrow;
       }
-    });
+    } on FileSystemException {
+      if (!wanted()) throw const _Cancelled();
+    } finally {
+      done.complete();
+    }
   }
 
-  void _replace(File file, String revision) {
+  Future<bool> _stage(File file, File stage, String revision) => Isolate.run(() {
     final body = jsonEncode([revision, canvasId, sources]);
     final bytes = utf8.encode('${_digest(body)}$body');
     file.parent.createSync(recursive: true);
@@ -214,11 +227,16 @@ class _Shard {
     for (final other in file.parent.listSync(followLinks: false).whereType<File>()) {
       if (other.path != file.path) remaining -= other.lengthSync();
     }
-    if (remaining < bytes.length) return;
-    final stage = File('${file.path}.${CanvasFolder.randomToken()}.part');
-    stage.writeAsBytesSync(bytes);
-    stage.renameSync(file.path);
-  }
+    if (remaining < bytes.length) return false;
+    stage.createSync(exclusive: true);
+    try {
+      stage.writeAsBytesSync(bytes);
+      return true;
+    } on FileSystemException {
+      stage.deleteSync();
+      rethrow;
+    }
+  });
 
   List<LibraryHit> find(SearchMatch entry, String needle, String revision, Set<SearchKind> kinds) {
     if (needle.isEmpty) return const [];
@@ -315,7 +333,8 @@ class LibrarySearch {
       ]);
     }
     if (await _revision(path, local) != revision) throw FileSystemException('File changed', path);
-    if (file != null) await shard.write(file, revision);
+    if (!wanted()) throw const _Cancelled();
+    if (file != null) await shard.write(file, revision, wanted);
     return shard;
   }
 
@@ -347,6 +366,17 @@ class LibrarySearch {
     }
   }
 
+  final _walks = <String, Future<List<SearchMatch>>>{};
+
+  Future<List<SearchMatch>> _entries(String scope) => _walks.putIfAbsent(scope, () {
+    late final Future<List<SearchMatch>> walk;
+    walk = Future.microtask(() {
+      if (identical(_walks[scope], walk)) _walks.remove(scope);
+      return _listLibrary(root, scope);
+    });
+    return walk;
+  });
+
   StreamSubscription<FileSystemEvent>? _watch;
   Timer? _refresh;
   int _generation = 0;
@@ -363,11 +393,13 @@ class LibrarySearch {
 
   void refresh() {
     if (_closed) return;
+    _walks.clear();
     _refresh?.cancel();
     _refresh = Timer(const Duration(seconds: 1), () => unawaited(reconcile()));
   }
 
   Future<void> reconcile() async {
+    _walks.clear();
     final gen = ++_generation;
     try {
       await _scan('', background: true, wanted: () => gen == _generation && !_closed).drain<void>();
@@ -380,6 +412,7 @@ class LibrarySearch {
 
   void dispose() {
     _closed = true;
+    _walks.clear();
     _refresh?.cancel();
     _loaded.clear();
     unawaited(_watch?.cancel());
@@ -417,7 +450,8 @@ class LibrarySearch {
     }
     final entries = canvasOnly
         ? [SearchMatch(name: '', path: activePath ?? '', relativeParent: '', isFolder: false, modified: DateTime.now())]
-        : await _listLibrary(root, scope ?? root);
+        : await _entries(scope ?? root);
+    if (!current()) return;
     final live = <String>{};
     final names = <LibraryHit>[];
     for (final entry in entries) {

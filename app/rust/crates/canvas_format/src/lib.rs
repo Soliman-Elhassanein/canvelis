@@ -559,7 +559,7 @@ impl Writer {
                 if version > FORMAT_WITHOUT_DASH {
                     self.bool(style.dash.is_some());
                     if let Some(dash) = style.dash {
-                        let width = stroke.points()[0].width;
+                        let width = stroke.iter_points().next().ok_or("a stroke has no points")?.width;
                         self.f64(canvas_model::dash::Dash::run(width));
                         self.f64(dash.phase * f64::from(width));
                         self.bool(dash.fitted);

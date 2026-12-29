@@ -526,6 +526,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WordGlyph> dco_decode_list_word_glyph(dynamic raw);
 
   @protected
+  LoadedCanvas dco_decode_loaded_canvas(dynamic raw);
+
+  @protected
   Mesh dco_decode_mesh(dynamic raw);
 
   @protected
@@ -1478,6 +1481,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<WordGlyph> sse_decode_list_word_glyph(SseDeserializer deserializer);
+
+  @protected
+  LoadedCanvas sse_decode_loaded_canvas(SseDeserializer deserializer);
 
   @protected
   Mesh sse_decode_mesh(SseDeserializer deserializer);
@@ -2663,6 +2669,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<WordGlyph> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_loaded_canvas(LoadedCanvas self, SseSerializer serializer);
 
   @protected
   void sse_encode_mesh(Mesh self, SseSerializer serializer);

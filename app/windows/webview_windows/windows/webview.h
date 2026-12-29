@@ -155,7 +155,7 @@ class Webview {
   bool OpenDevTools();
   bool SetBackgroundColor(int32_t color);
   bool SetZoomFactor(double factor);
-  bool Suspend();
+  bool Suspend(std::function<void()> done = {});
   bool Resume();
 
   bool SetVirtualHostNameMapping(const std::string& hostName,

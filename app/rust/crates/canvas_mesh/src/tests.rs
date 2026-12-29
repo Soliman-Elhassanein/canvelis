@@ -631,6 +631,12 @@ fn mesh_producer_cache_stays_within_byte_budgets_and_skips_oversized_strokes() {
     let (stroke_bytes, tile_bytes) = producer.cached_mesh_bytes();
     assert_eq!(stroke_bytes, 0);
     assert!(tile_bytes <= MAX_CACHED_TILE_MESH_BYTES);
+    let jobs = [tile_job(1, tile, [0.0; 2], &[0]), tile_job(2, tile, [0.0; 2], &[0])];
+    for copy in producer.produce_all(&jobs) {
+        assert_mesh_tile_bits_eq(&copy, &produced, "oversized batch base");
+    }
+    assert_eq!(producer.prepared_bases, 1);
+    assert_eq!(producer.cached_mesh_bytes().0, 0);
 }
 
 #[test]
@@ -697,3 +703,526 @@ fn a_floating_selection_built_in_parts_matches_one_built_whole() {
         }
     }
 }
+
+fn assert_mesh_tile_bits_eq(actual: &MeshTile, expected: &MeshTile, label: &str) {
+    assert_eq!(actual.mesh.vertices.len(), expected.mesh.vertices.len(), "{label}: vertex count");
+    assert!(
+        actual.mesh.vertices.iter().zip(&expected.mesh.vertices).all(|(a, b)| a.to_bits() == b.to_bits()),
+        "{label}: vertex bits differ"
+    );
+    assert_eq!(actual.mesh.indices, expected.mesh.indices, "{label}: indices");
+    assert_eq!(actual.mesh.outline_points.len(), expected.mesh.outline_points.len(), "{label}: outline point count");
+    assert!(
+        actual.mesh.outline_points.iter().zip(&expected.mesh.outline_points).all(|(a, b)| a.to_bits() == b.to_bits()),
+        "{label}: outline point bits differ"
+    );
+    assert_eq!(actual.mesh.outline_counts, expected.mesh.outline_counts, "{label}: outline counts");
+    assert_eq!(actual.runs.len(), expected.runs.len(), "{label}: run count");
+    for (i, (a, e)) in actual.runs.iter().zip(&expected.runs).enumerate() {
+        assert_eq!(a.color, e.color, "{label}: run {i} color");
+        assert_eq!(a.is_highlighter, e.is_highlighter, "{label}: run {i} highlighter");
+        assert_eq!(a.index_start, e.index_start, "{label}: run {i} index_start");
+        assert_eq!(a.index_count, e.index_count, "{label}: run {i} index_count");
+        assert_eq!(a.outline_start, e.outline_start, "{label}: run {i} outline_start");
+        assert_eq!(a.outline_count, e.outline_count, "{label}: run {i} outline_count");
+        assert_eq!(a.outline_point_start, e.outline_point_start, "{label}: run {i} outline_point_start");
+        assert_eq!(a.bounds.len(), e.bounds.len(), "{label}: run {i} bounds len");
+        assert!(
+            a.bounds.iter().zip(&e.bounds).all(|(x, y)| x.to_bits() == y.to_bits()),
+            "{label}: run {i} bounds bits differ"
+        );
+    }
+}
+
+fn fresh_centered(outlines_only: bool, job: &TileJob<'_>) -> MeshTile {
+    let mut fresh = if outlines_only { MeshProducer::outlines_only() } else { MeshProducer::default() };
+    fresh.produce(job)
+}
+
+fn curve_stroke(origin: CanvasPos, x0: f32, y0: f32, style: StrokeStyle) -> Stroke {
+    let mut stroke = Stroke::new(origin, 2.0, 1.0).styled(style);
+    for i in 0..6u64 {
+        let t = i as f32;
+        let y_off = if i.is_multiple_of(2) { 0.0 } else { 4.5 };
+        stroke.push(x0 + t * 7.0, y0 + y_off, Some(0.2 + t * 0.12), i * 8_000);
+    }
+    stroke
+}
+
+fn framing_scene() -> (Scene, [f32; 2]) {
+    let mut scene = Scene::default();
+    let mut frame_stroke = Stroke::new(CanvasPos::default(), 4.0, 1.0).styled(RED);
+    frame_stroke.push(0.0, 0.0, Some(1.0), 0);
+    frame_stroke.push(200.0, 0.0, Some(1.0), 8_000);
+    frame_stroke.push(200.0, 120.0, Some(1.0), 16_000);
+    frame_stroke.push(0.0, 120.0, Some(1.0), 24_000);
+    scene.add(frame_stroke);
+    let b = scene.tiles()[0].bounds;
+    let center = std::array::from_fn(|axis| ((f64::from(b[axis]) + f64::from(b[axis + 2])) / 2.0) as f32);
+    (scene, center)
+}
+
+fn tile_job<'a>(id: u64, tile: &'a canvas_model::scene::TileData, center: [f32; 2], strokes: &'a [usize]) -> TileJob<'a> {
+    TileJob {
+        id,
+        revision: tile.revision,
+        tile,
+        placement: Placement::Centered { center },
+        scale: 1.0,
+        strokes,
+    }
+}
+
+#[test]
+fn appending_strokes_inside_a_retained_tile_reuses_prefix_and_matches_fresh_build() {
+    use canvas_model::dash::Dash;
+    use canvas_model::scene::{AffineMap, PointMap, SharedPoints};
+
+    let dashed_red = StrokeStyle {
+        dash: Some(Dash { phase: 1.25, solid_from: None, fitted: false }),
+        kind: BrushKind::Pen,
+        color: RED.color,
+    };
+    for outlines_only in [false, true] {
+        for batch in [false, true] {
+            let (mut scene, center) = framing_scene();
+            let mut producer = if outlines_only { MeshProducer::outlines_only() } else { MeshProducer::default() };
+            let initial_strokes = [0usize];
+            let initial_job = tile_job(0, &scene.tiles()[0], center, &initial_strokes);
+            let initial = if batch {
+                producer.produce_all(&[initial_job])[0].clone()
+            } else {
+                producer.produce(&initial_job)
+            };
+            let check_initial = tile_job(0, &scene.tiles()[0], center, &initial_strokes);
+            assert_mesh_tile_bits_eq(&initial, &fresh_centered(outlines_only, &check_initial), "initial");
+            assert_eq!((producer.rebuilds, producer.exact_hits, producer.append_hits), (1, 0, 0));
+            let repeat_job = tile_job(0, &scene.tiles()[0], center, &initial_strokes);
+            let repeated = if batch {
+                producer.produce_all(&[repeat_job])[0].clone()
+            } else {
+                producer.produce(&repeat_job)
+            };
+            assert_mesh_tile_bits_eq(&repeated, &initial, "initial exact hit");
+            assert_eq!((producer.rebuilds, producer.exact_hits, producer.append_hits), (1, 1, 0));
+
+            let mut prev_len = scene.tiles()[0].strokes.len();
+            let g1 = scene.new_group();
+            let g2 = scene.new_group();
+            let g3 = scene.new_group();
+            let mut scratch = Vec::new();
+            for step in 0..11usize {
+                match step {
+                    0 => { scene.add(curve_stroke(CanvasPos::default(), 20.0, 20.0, RED)); }
+                    1 => { scene.add(curve_stroke(CanvasPos::default(), 20.0, 40.0, dashed_red)); }
+                    2 => { scene.add(curve_stroke(CanvasPos::default(), 20.0, 60.0, BLUE)); }
+                    3 => {
+                        let s = curve_stroke(CanvasPos::default(), 20.0, 80.0, MARKER);
+                        scene.insert(&CanvasPos::default(), MARKER, g1, 1.0, s.into_points());
+                    }
+                    4 => {
+                        let s = curve_stroke(CanvasPos::default(), 70.0, 80.0, MARKER);
+                        scene.insert(&CanvasPos::default(), MARKER, g1, 1.0, s.into_points());
+                    }
+                    5 => {
+                        let s = curve_stroke(CanvasPos::default(), 120.0, 80.0, MARKER);
+                        scene.insert(&CanvasPos::default(), MARKER, g2, 1.0, s.into_points());
+                    }
+                    6 => {
+                        scene.insert(&CanvasPos::default(), MARKER, g3, 1.0, Arc::from([]));
+                    }
+                    7 => {
+                        let s = curve_stroke(CanvasPos::default(), 90.0, 60.0, MARKER);
+                        scene.insert(&CanvasPos::default(), MARKER, g3, 1.0, s.into_points());
+                    }
+                    8 => {
+                        let g4 = scene.new_group();
+                        scene.insert(&CanvasPos::default(), MARKER, g4, 1.0, Arc::from([]));
+                        let s = curve_stroke(CanvasPos::default(), 100.0, 30.0, MARKER);
+                        scene.insert(&CanvasPos::default(), MARKER, g4, 1.0, s.into_points());
+                    }
+                    9 => {
+                        let pasted = SharedPoints::from(Arc::<[Point]>::from(vec![
+                            Point { x: 20.0, y: 20.0, width: 2.0 },
+                            Point { x: 40.0, y: 30.0, width: 2.6 },
+                            Point { x: 60.0, y: 22.0, width: 2.2 },
+                        ]))
+                        .mapped(PointMap::Paste { scale: 1.25, base: [20.0, 20.0], zoom: 1.0 });
+                        let g = scene.new_group();
+                        scene.insert_shared(&CanvasPos::default(), BLUE, g, 1.0, pasted, &mut scratch);
+                    }
+                    _ => {
+                        let mirrored = SharedPoints::from(Arc::<[Point]>::from(vec![
+                            Point { x: 10.0, y: 10.0, width: 2.0 },
+                            Point { x: 30.0, y: 25.0, width: 2.4 },
+                            Point { x: 50.0, y: 15.0, width: 1.8 },
+                        ]))
+                        .mapped(PointMap::Affine(Box::new(AffineMap {
+                            linear: [-1.0, 0.0, 0.0, 1.0],
+                            translate: [120.0, 30.0],
+                            width_scale: 1.0,
+                        })));
+                        let g = scene.new_group();
+                        scene.insert_shared(&CanvasPos::default(), RED, g, 1.0, mirrored, &mut scratch);
+                    }
+                }
+                let tile = &scene.tiles()[0];
+                let new_center = std::array::from_fn(|axis| ((f64::from(tile.bounds[axis]) + f64::from(tile.bounds[axis + 2])) / 2.0) as f32);
+                assert_eq!(new_center.map(f32::to_bits), center.map(f32::to_bits), "step {step} kept center");
+                let all: Vec<usize> = (0..tile.strokes.len()).collect();
+                let before_append_hits = producer.append_hits;
+                let before_added_hits = producer.added_hits;
+                let job = tile_job(0, tile, center, &all);
+                let got = if batch {
+                    producer.produce_all(&[job])[0].clone()
+                } else {
+                    producer.produce(&job)
+                };
+                let label = format!("outlines={outlines_only} batch={batch} step={step}");
+                let fresh_job = tile_job(0, tile, center, &all);
+                assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines_only, &fresh_job), &label);
+                assert_eq!(producer.append_hits, before_append_hits + 1, "{label}: append_hits");
+                assert_eq!(producer.rebuilds, 1, "{label}: rebuilds stayed 1");
+
+                let suffix: Vec<usize> = (prev_len..tile.strokes.len()).collect();
+                let added_job = tile_job(0, tile, center, &suffix);
+                let added_got = producer.produce(&added_job);
+                let fresh_added = tile_job(0, tile, center, &suffix);
+                assert_mesh_tile_bits_eq(&added_got, &fresh_centered(outlines_only, &fresh_added), &format!("{label} added"));
+                assert_eq!(producer.added_hits, before_added_hits + 1, "{label}: added_hits");
+                assert!(producer.cached_mesh_bytes().1 <= MAX_CACHED_TILE_MESH_BYTES, "{label}: budget");
+                prev_len = tile.strokes.len();
+            }
+        }
+    }
+}
+
+#[test]
+fn prefix_edits_style_reorder_center_shift_undo_delete_and_eviction_rebuild_exact() {
+    use canvas_model::dash::Dash;
+    use canvas_model::scene::{AffineMap, Change, PointMap, SharedPoints, StrokeEdit, TileStroke};
+
+    let dash_a = Dash { phase: 0.5, solid_from: None, fitted: false };
+    let dash_b = Dash { phase: 2.0, solid_from: None, fitted: true };
+    let camera = Camera::default();
+    for outlines_only in [false, true] {
+        let (mut scene, center) = framing_scene();
+        scene.add(curve_stroke(CanvasPos::default(), 20.0, 20.0, RED));
+        scene.add(curve_stroke(CanvasPos::default(), 20.0, 45.0, StrokeStyle { dash: Some(dash_a), ..BLUE }));
+        scene.add(curve_stroke(CanvasPos::default(), 20.0, 70.0, MARKER));
+        scene.add(curve_stroke(CanvasPos::default(), 90.0, 30.0, RED));
+        let mut producer = if outlines_only { MeshProducer::outlines_only() } else { MeshProducer::default() };
+        let check_rebuild = |producer: &mut MeshProducer, scene: &Scene, c: [f32; 2], label: &str| {
+            let tile = &scene.tiles()[0];
+            let all: Vec<usize> = (0..tile.strokes.len()).collect();
+            let before = producer.rebuilds;
+            let got = producer.produce(&tile_job(0, tile, c, &all));
+            assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines_only, &tile_job(0, tile, c, &all)), label);
+            assert_eq!(producer.rebuilds, before + 1, "{label}: must rebuild");
+        };
+
+        check_rebuild(&mut producer, &scene, center, "seed");
+
+        scene.edit(&camera, VIEW, &[(0, 1)], [0.0; 2], |s, _, _| {
+            let pts: Arc<[Point]> = s.points().iter().map(|p| Point { width: p.width + 0.75, ..*p }).collect();
+            StrokeEdit::Replace(TileStroke::new(s.style, s.group, pts, s.offset, s.drawn_zoom))
+        });
+        check_rebuild(&mut producer, &scene, center, "prefix pressure edit");
+
+        scene.edit(&camera, VIEW, &[(0, 1)], [0.0; 2], |s, _, _| {
+            StrokeEdit::Replace(TileStroke::new(s.style, s.group, s.points().clone(), [s.offset[0] + 3.0, s.offset[1]], s.drawn_zoom))
+        });
+        check_rebuild(&mut producer, &scene, center, "prefix offset shift");
+
+        scene.edit(&camera, VIEW, &[(0, 1)], [0.0; 2], |s, _, _| StrokeEdit::Replace(s.restyled(BLUE)));
+        let tile = &scene.tiles()[0];
+        let all: Vec<_> = (0..tile.strokes.len()).collect();
+        let job = tile_job(0, tile, center, &all);
+        let before = producer.rebuilds;
+        assert_mesh_tile_bits_eq(&producer.produce(&job), &fresh_centered(outlines_only, &job), "prefix color change");
+        assert_eq!(producer.rebuilds, before);
+
+        scene.edit(&camera, VIEW, &[(0, 1)], [0.0; 2], |s, _, _| StrokeEdit::Replace(s.restyled(MARKER)));
+        check_rebuild(&mut producer, &scene, center, "prefix kind change");
+
+        scene.edit(&camera, VIEW, &[(0, 2)], [0.0; 2], |s, _, _| {
+            StrokeEdit::Replace(s.restyled(StrokeStyle { dash: Some(dash_b), ..s.style }))
+        });
+        check_rebuild(&mut producer, &scene, center, "prefix dash change");
+
+        let s1 = scene.tiles()[0].strokes[1].clone();
+        let s2 = scene.tiles()[0].strokes[2].clone();
+        scene.apply(&Change::Splice { tile: 0, index: 1, removed: vec![s1.clone(), s2.clone()], inserted: vec![s2, s1] }, true);
+        check_rebuild(&mut producer, &scene, center, "stroke reorder");
+
+        let expanded = curve_stroke(CanvasPos::default(), 200.0, 40.0, RED);
+        scene.add(expanded);
+        let shifted_center = [center[0] + 10.0, center[1]];
+        check_rebuild(&mut producer, &scene, shifted_center, "center shift");
+
+        let added_change = scene.add(curve_stroke(CanvasPos::default(), 40.0, 55.0, BLUE)).unwrap();
+        let tile = &scene.tiles()[0];
+        let all: Vec<usize> = (0..tile.strokes.len()).collect();
+        let before_append = producer.append_hits;
+        let got = producer.produce(&tile_job(0, tile, shifted_center, &all));
+        assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines_only, &tile_job(0, tile, shifted_center, &all)), "append at new center");
+        assert_eq!(producer.append_hits, before_append + 1);
+
+        scene.apply(&added_change, false);
+        check_rebuild(&mut producer, &scene, shifted_center, "undo");
+        scene.apply(&added_change, true);
+        let tile = &scene.tiles()[0];
+        let all: Vec<usize> = (0..tile.strokes.len()).collect();
+        let got = producer.produce(&tile_job(0, tile, shifted_center, &all));
+        assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines_only, &tile_job(0, tile, shifted_center, &all)), "redo");
+
+        scene.edit(&camera, VIEW, &[(0, 1)], [0.0; 2], |_, _, _| StrokeEdit::Delete);
+        check_rebuild(&mut producer, &scene, shifted_center, "middle delete");
+
+        let mut scratch = Vec::new();
+        let non_conformal = SharedPoints::from(Arc::<[Point]>::from(vec![
+            Point { x: 15.0, y: 20.0, width: 2.0 },
+            Point { x: 35.0, y: 26.0, width: 3.0 },
+            Point { x: 55.0, y: 18.0, width: 2.5 },
+        ]))
+        .mapped(PointMap::Affine(Box::new(AffineMap {
+            linear: [2.0, 0.0, 0.0, 0.5],
+            translate: [0.0, 0.0],
+            width_scale: 1.0,
+        })));
+        let non_conformal_stroke = TileStroke::shared(RED, 99, non_conformal, [0.0, 0.0], 1.0, &mut scratch);
+        scene.edit(&camera, VIEW, &[(0, 1)], [0.0; 2], |_, _, _| StrokeEdit::Replace(non_conformal_stroke.clone()));
+        check_rebuild(&mut producer, &scene, shifted_center, "non-conformal prefix");
+
+        scene.add(curve_stroke(CanvasPos::default(), 60.0, 45.0, RED));
+        check_rebuild(&mut producer, &scene, shifted_center, "append after non-conformal prefix");
+
+        producer.clear();
+        assert_eq!(producer.cached_mesh_bytes(), (0, 0));
+        check_rebuild(&mut producer, &scene, shifted_center, "after clear");
+
+        let mut other = Scene::default();
+        other.add(line(CanvasPos::default(), 20.0, 2.0));
+        let other_indices = [0usize];
+        let mut grow_producer = if outlines_only { MeshProducer::outlines_only() } else { MeshProducer::default() };
+        grow_producer.produce(&tile_job(1, &other.tiles()[0], [10.0, 0.0], &other_indices));
+        let (mut grow_scene, grow_center) = framing_scene();
+        grow_producer.produce(&tile_job(0, &grow_scene.tiles()[0], grow_center, &[0]));
+        for k in 0..70u32 {
+            grow_scene.add(line(CanvasPos::default().shifted([10.0, 10.0 + (k % 80) as f64]), 30.0, 2.0));
+            let t = &grow_scene.tiles()[0];
+            let all: Vec<usize> = (0..t.strokes.len()).collect();
+            let got = grow_producer.produce(&tile_job(0, t, grow_center, &all));
+            assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines_only, &tile_job(0, t, grow_center, &all)), "stale revision check");
+        }
+        assert_eq!(grow_producer.tile_meshes.len(), 2);
+        assert!(grow_producer.tile_meshes.contains_key(&0));
+        assert!(grow_producer.tile_meshes.contains_key(&1));
+
+        let mut many_producer = if outlines_only { MeshProducer::outlines_only() } else { MeshProducer::default() };
+        let mut many_scenes = Vec::new();
+        for id in 0..65u64 {
+            let mut s = Scene::default();
+            s.add(line(CanvasPos::default(), 20.0 + id as f32, 2.0));
+            let all = [0usize];
+            many_producer.produce(&tile_job(id, &s.tiles()[0], [10.0, 0.0], &all));
+            many_scenes.push(s);
+            assert!(many_producer.tile_meshes.len() <= MAX_CACHED_MESH_TILES);
+            assert!(many_producer.cached_mesh_bytes().1 <= MAX_CACHED_TILE_MESH_BYTES);
+        }
+        let before_revisit = many_producer.rebuilds;
+        let revisit = many_producer.produce(&tile_job(0, &many_scenes[0].tiles()[0], [10.0, 0.0], &[0]));
+        assert_mesh_tile_bits_eq(&revisit, &fresh_centered(outlines_only, &tile_job(0, &many_scenes[0].tiles()[0], [10.0, 0.0], &[0])), "evicted tile revisit");
+        assert_eq!(many_producer.rebuilds, before_revisit + 1);
+
+        let (mut huge_scene, huge_center) = framing_scene();
+        let mut huge_producer = if outlines_only { MeshProducer::outlines_only() } else { MeshProducer::default() };
+        huge_producer.produce(&tile_job(0, &huge_scene.tiles()[0], huge_center, &[0]));
+        for k in 0..40u64 {
+            let mut zig = Stroke::new(CanvasPos::default(), 2.0, 1.0).styled(RED);
+            for i in 0..300u64 {
+                let x = 10.0 + (i % 40) as f32 * 4.0;
+                let y = 10.0 + (k % 20) as f32 * 4.0 + if i.is_multiple_of(2) { 0.0 } else { 10.0 };
+                zig.push(x, y, Some(0.5 + (i % 5) as f32 * 0.1), i * 1_000);
+            }
+            huge_scene.add(zig);
+            let t = &huge_scene.tiles()[0];
+            let all: Vec<usize> = (0..t.strokes.len()).collect();
+            let got = huge_producer.produce(&tile_job(0, t, huge_center, &all));
+            assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines_only, &tile_job(0, t, huge_center, &all)), "oversized grow");
+            assert!(huge_producer.cached_mesh_bytes().1 <= MAX_CACHED_TILE_MESH_BYTES);
+            if tile_mesh_bytes(&got) > MAX_SINGLE_TILE_MESH_BYTES {
+                assert!(!huge_producer.tile_meshes.contains_key(&0));
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn scheduler_append_and_edits_match_fresh_producer_and_keep_no_snapshot_refs() {
+    use canvas_model::dash::Dash;
+
+    let camera = Camera::default();
+    let dashed_blue = StrokeStyle {
+        dash: Some(Dash { phase: 0.75, solid_from: None, fitted: false }),
+        kind: BrushKind::Pen,
+        color: BLUE.color,
+    };
+    for outlines_only in [false, true] {
+        let producer = if outlines_only { MeshProducer::outlines_only() } else { MeshProducer::default() };
+        let mut scheduler = Scheduler::new(producer);
+        let (mut scene, center) = framing_scene();
+        let mut check_frame = |scene: &Scene, stepped: bool, label: &str| {
+            if stepped {
+                scheduler.history_stepped();
+            }
+            let (document, view, interaction) = parts(scene, &camera, VIEW[0], VIEW[1], &[]);
+            let refs: Vec<usize> = document.scene.tiles().iter().map(Arc::strong_count).collect();
+            let plan = scheduler.plan(&FrameInput { document: &document, view: &view, interaction: &interaction });
+            assert_eq!(document.scene.tiles().iter().map(Arc::strong_count).collect::<Vec<_>>(), refs, "{label}: snapshot refs");
+            let tile_data = &document.scene.tiles()[0];
+            let planned = &plan.scenes[0].tiles[0];
+            let c = std::array::from_fn(|axis| ((f64::from(tile_data.bounds[axis]) + f64::from(tile_data.bounds[axis + 2])) / 2.0) as f32);
+            if let Some(content) = &planned.content {
+                let all: Vec<usize> = (0..tile_data.strokes.len()).collect();
+                assert_mesh_tile_bits_eq(content, &fresh_centered(outlines_only, &tile_job(planned.id, tile_data, c, &all)), label);
+            }
+            if let Some(added) = &planned.added {
+                let from = planned.added_after.unwrap();
+                let suffix: Vec<usize> = (from..tile_data.strokes.len()).collect();
+                assert_mesh_tile_bits_eq(added, &fresh_centered(outlines_only, &tile_job(planned.id, tile_data, c, &suffix)), &format!("{label} added"));
+            }
+        };
+
+        check_frame(&scene, false, "initial");
+        scene.add(curve_stroke(CanvasPos::default(), 20.0, 20.0, RED));
+        check_frame(&scene, false, "append solid");
+        scene.add(curve_stroke(CanvasPos::default(), 20.0, 45.0, dashed_blue));
+        check_frame(&scene, false, "append dashed");
+        let last_change = scene.add(curve_stroke(CanvasPos::default(), 20.0, 70.0, MARKER)).unwrap();
+        check_frame(&scene, false, "append highlighter");
+        assert_eq!(center.map(f32::to_bits), std::array::from_fn(|axis| ((f64::from(scene.tiles()[0].bounds[axis]) + f64::from(scene.tiles()[0].bounds[axis + 2])) / 2.0) as f32).map(f32::to_bits));
+
+        let restyle = scene.edit(&camera, VIEW, &[(0, 1)], [0.0; 2], |s, _, _| {
+            canvas_model::scene::StrokeEdit::Replace(s.restyled(BLUE))
+        });
+        check_frame(&scene, false, "restyle edit");
+        scene.apply_all(&restyle, false);
+        check_frame(&scene, true, "undo restyle");
+
+        let mut erased = Vec::new();
+        scene.erase(&camera, VIEW, [[535.0, 410.0], [535.0, 435.0]], 3.0, EraseMode::Part, &mut erased);
+        assert!(!erased.is_empty());
+        check_frame(&scene, false, "part erase");
+        scene.apply_all(&erased, false);
+        check_frame(&scene, true, "undo erase");
+
+        scene.apply(&last_change, false);
+        check_frame(&scene, true, "undo last append");
+        scene.apply(&last_change, true);
+        check_frame(&scene, true, "redo last append");
+    }
+}
+
+#[test]
+fn shared_batches_prepare_each_root_and_dash_once_and_release_on_clear() {
+    use canvas_model::scene::{PointMap, SharedPoints};
+    for outlines in [false, true] {
+        let points: Arc<[Point]> = (0..256).map(|i| Point {
+            x: i as f32, y: (i % 7) as f32, width: 2.0,
+        }).collect();
+        let weak = Arc::downgrade(&points);
+        let mut scene = Scene::default();
+        let shared = SharedPoints::from(points)
+            .mapped(PointMap::Paste { scale: 1.25, base: [0.25, -1.5], zoom: 1.0 });
+        scene.insert_shared(&CanvasPos::default(), RED, 1, 1.0, shared, &mut Vec::new());
+        let plain = &scene.tiles()[0];
+        let mut dashed = plain.as_ref().clone();
+        dashed.strokes[0].style.dash = Some(Dash::default());
+        let mut producer = if outlines { MeshProducer::outlines_only() } else { MeshProducer::default() };
+        for round in 0..2 {
+            let jobs: Vec<_> = (0..36).map(|i| tile_job(
+                i + round * 36, if i % 2 == 0 { plain } else { &dashed }, [i as f32 + 0.125, -0.25], &[0],
+            )).collect();
+            for (job, got) in jobs.iter().zip(producer.produce_all(&jobs)) {
+                assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines, job), "parallel shared bases");
+            }
+            assert_eq!(producer.prepared_bases, 2);
+            assert_eq!(producer.shared_meshes.len(), 2);
+        }
+        drop(dashed);
+        drop(scene);
+        assert!(weak.upgrade().is_none());
+        producer.clear();
+        assert_eq!(producer.cached_mesh_bytes(), (0, 0));
+        assert!(producer.shared_meshes.is_empty());
+    }
+}
+
+#[test]
+fn shared_mesh_rebuilds_when_only_the_dash_changes() {
+    use canvas_model::scene::{PointMap, SharedPoints};
+    let shared = SharedPoints::from(Arc::<[Point]>::from([
+        Point { x: 0.0, y: 0.0, width: 2.0 },
+        Point { x: 100.0, y: 0.0, width: 2.0 },
+    ])).mapped(PointMap::Paste { scale: 1.0, base: [0.0; 2], zoom: 1.0 });
+    let mut scene = Scene::default();
+    scene.insert_shared(&CanvasPos::default(), RED, 1, 1.0, shared, &mut Vec::new());
+    let mut producer = MeshProducer::outlines_only();
+    let mut tile = scene.tiles()[0].as_ref().clone();
+    let mut previous = None;
+    for dash in [None, Some(Dash::default()), Some(Dash { phase: 0.75, ..Dash::default() })] {
+        tile.strokes[0].style.dash = dash;
+        let job = tile_job(0, &tile, [0.0; 2], &[0]);
+        let actual = producer.produce(&job);
+        assert_mesh_tile_bits_eq(&actual, &fresh_centered(true, &job), "same points with a new dash");
+        assert_ne!(previous, tile.fingerprint(1));
+        previous = tile.fingerprint(1);
+    }
+}
+
+#[test]
+fn recoloring_rotated_and_appended_strokes_reuses_geometry_and_matches_fresh_runs() {
+    use canvas_model::scene::{AffineMap, StrokeEdit};
+
+    let camera = Camera::default();
+    for outlines_only in [false, true] {
+        let (mut scene, center) = framing_scene();
+        let mut producer = if outlines_only { MeshProducer::outlines_only() } else { MeshProducer::default() };
+        for y in [20.0, 40.0, 60.0] {
+            scene.add(curve_stroke(CanvasPos::default(), 20.0, y, RED));
+        }
+        scene.transform_affine(&camera, VIEW, &[(0, 1), (0, 2), (0, 3)], [500.0, 400.0], AffineMap {
+            linear: [0.0, -1.0, 1.0, 0.0], translate: [100.0, 0.0], width_scale: 1.0,
+        });
+        let check = |producer: &mut MeshProducer, scene: &Scene, label: &str| {
+            let tile = &scene.tiles()[0];
+            let all: Vec<_> = (0..tile.strokes.len()).collect();
+            let job = tile_job(0, tile, center, &all);
+            let got = producer.produce_all(&[job]).pop().unwrap();
+            assert_mesh_tile_bits_eq(&got, &fresh_centered(outlines_only, &tile_job(0, tile, center, &all)), label);
+            assert_eq!(producer.rebuilds, 1, "{label}");
+            let entry = &producer.tile_meshes[&0];
+            let bytes = cached_tile_bytes(&entry.tile, entry.stamps.as_ref().unwrap().capacity());
+            assert_eq!(producer.cached_mesh_bytes().1, bytes + producer.last_added.as_ref().map_or(0, |a| a.bytes));
+            assert!(bytes <= MAX_SINGLE_TILE_MESH_BYTES);
+        };
+        check(&mut producer, &scene, "rotated");
+        scene.add(curve_stroke(CanvasPos::default(), 80.0, 75.0, MARKER));
+        check(&mut producer, &scene, "append");
+        let edits = scene.edit(&camera, VIEW, &[(0, 2), (0, 4)], [0.0; 2], |s, _, _| {
+            StrokeEdit::Replace(s.restyled(StrokeStyle { color: 0x7012_3456, ..s.style }))
+        });
+        check(&mut producer, &scene, "split pen and recolor highlight");
+        scene.apply_all(&edits, false);
+        check(&mut producer, &scene, "merge on undo");
+        scene.apply_all(&edits, true);
+        check(&mut producer, &scene, "redo");
+        scene.add(curve_stroke(CanvasPos::default(), 90.0, 90.0, BLUE));
+        check(&mut producer, &scene, "append after recolor");
+        assert_eq!(producer.append_hits, 2);
+    }
+}
+
+mod zoom;

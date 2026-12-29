@@ -11,7 +11,7 @@ import 'vello_frame_queue.dart';
 
 class ScreenUpload implements PictureHolder {
   ScreenUpload(this.compositor, {this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
-    this.memory.join(this);
+    this.memory.join(this, onResume: _resume);
   }
 
   final PictureMemory memory;
@@ -19,8 +19,9 @@ class ScreenUpload implements PictureHolder {
   int _keptBytes = 0;
   int _making = 0;
   bool _retired = false;
-  final _pageImages = <String, ({ui.Image image, ui.Rect target})>{};
-  final _drawing = <String>{};
+  bool _lost = false;
+  final _pageImages = <(String, ui.Rect), ({ui.Image image, ui.Rect target})>{};
+  final _drawing = <(String, ui.Rect)>{};
   final _pageRefs = <int, int>{};
   int _pageBytes = 0;
 
@@ -30,7 +31,10 @@ class ScreenUpload implements PictureHolder {
   @override
   void letGo(Kept rank, int bytes) {
     final target = this.bytes - bytes;
-    if (rank == Kept.shown) invalidate();
+    if (rank == Kept.shown) {
+      _lost = _lost || _queue.pending || shownFrame != null;
+      invalidate();
+    }
     if (_keptBytes > 0) _dropImages();
     if (_pageImages.isEmpty || this.bytes <= target) return;
     for (final key in _pageImages.keys.toList()) {
@@ -39,25 +43,32 @@ class ScreenUpload implements PictureHolder {
     }
   }
 
+  void _resume() {
+    if (!_lost) return;
+    _lost = false;
+    frames?.changed(FrameReason.texture);
+  }
+
   void drawPageImage(String key, VelloCanvas canvas, ui.Size viewport, ui.Image Function(ui.Rect) make,
       {ui.Rect Function()? bounds}) {
     if (canvas.refused != null) return;
-    var cached = _pageImages.remove(key);
+    final screen = ui.Rect.fromLTWH(0, 0, canvas.width.toDouble(), canvas.height.toDouble());
+    final sx = viewport.width / canvas.width, sy = viewport.height / canvas.height;
+    var area = screen;
+    if (bounds != null) {
+      final visible = bounds().intersect(ui.Offset.zero & viewport);
+      if (visible.isEmpty) return;
+      final pixels = viewport * canvas.pixelRatio;
+      area = ui.Rect.fromLTRB(
+        pixels.width == canvas.width ? (visible.left / sx).floorToDouble() : 0,
+        pixels.height == canvas.height ? (visible.top / sy).floorToDouble() : 0,
+        (visible.right / sx).ceilToDouble(),
+        (visible.bottom / sy).ceilToDouble(),
+      ).intersect(screen);
+    }
+    final raster = (key, area);
+    var cached = _pageImages.remove(raster);
     if (cached == null) {
-      final screen = ui.Rect.fromLTWH(0, 0, canvas.width.toDouble(), canvas.height.toDouble());
-      final sx = viewport.width / canvas.width, sy = viewport.height / canvas.height;
-      var area = screen;
-      if (bounds != null) {
-        final visible = bounds().intersect(ui.Offset.zero & viewport);
-        if (visible.isEmpty) return;
-        final pixels = viewport * canvas.pixelRatio;
-        area = ui.Rect.fromLTRB(
-          pixels.width == canvas.width ? (visible.left / sx).floorToDouble() : 0,
-          pixels.height == canvas.height ? (visible.top / sy).floorToDouble() : 0,
-          (visible.right / sx).ceilToDouble(),
-          (visible.bottom / sy).ceilToDouble(),
-        ).intersect(screen);
-      }
       final size = area.width.toInt() * area.height.toInt() * 4;
       if (!memory.room(size, Kept.spare)) {
         letGo(Kept.spare, memory.used + size - memory.limit);
@@ -77,8 +88,8 @@ class ScreenUpload implements PictureHolder {
       _pageRefs[ids.idOf(image)] = 1;
       cached = (image: image, target: ui.Rect.fromLTWH(area.left * sx, area.top * sy, area.width * sx, area.height * sy));
     }
-    _drawing.add(key);
-    _pageImages[key] = cached;
+    _drawing.add(raster);
+    _pageImages[raster] = cached;
     final image = cached.image;
     canvas.drawImageRect(image, ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()), cached.target, ui.Paint());
   }
@@ -90,7 +101,7 @@ class ScreenUpload implements PictureHolder {
     }
   }
 
-  void _dropPage(String key) {
+  void _dropPage((String, ui.Rect) key) {
     final image = _pageImages.remove(key)!.image;
     _releasePage(ids.idOf(image), image);
     image.dispose();
@@ -210,6 +221,7 @@ class ScreenUpload implements PictureHolder {
     });
     final need = request.images.values.fold(request.scene.outputBytes, (sum, image) => sum + image.width * image.height * 4);
     if (!memory.room(need, Kept.near)) {
+      _lost = _lost || memory.hidden;
       _dropImages();
       retirePending();
       return null;

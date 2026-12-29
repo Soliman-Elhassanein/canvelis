@@ -1,7 +1,10 @@
+import 'dart:async' show Timer;
 import 'dart:math' as math;
 
+import 'package:canvelis/canvas/render/flutter_presenter.dart' show CanvasPainter;
 import 'package:canvelis/ink_layer.dart';
 import 'package:canvelis/main.dart';
+import 'package:canvelis/records.dart' show RunRecords;
 import 'package:canvelis/screens/brush_cursor.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
@@ -43,7 +46,7 @@ void main() {
   }
 
   Future<void> open(WidgetTester tester, {Size size = _desktop, DeviceSettings settings = _settings, double uiScale = 1,
-      bool inkLayer = false}) async {
+      bool inkLayer = false, RunRecords? records}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -54,6 +57,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: AppScaleWrapper(scale: uiScale, child: StatefulBuilder(
       builder: (context, setState) => CanvasScreen(
         inkLayer: inkLayer,
+        records: records,
         settings: saved,
         onUpdateSettings: (next) async {
           setState(() => saved = next);
@@ -153,6 +157,85 @@ void main() {
     }
   });
 
+  for (final (initial, wait, highlighter, cancel) in [
+    (16, 17, false, false),
+    (16, 550, false, false),
+    (550, 17, false, false),
+    (16, 550, true, true),
+  ]) {
+    testWidgets('stylus clock records each sample once delays=$initial/$wait cancel=$cancel', (tester) async {
+      final records = RunRecords(recordFrameMemory: false);
+      await open(tester, records: records);
+      await lift(tester, await press(tester, const [Offset(540, 260), Offset(540, 340)]));
+      final seed = ink()!;
+      if (highlighter) await tool(tester, 'Highlighter');
+      final brush = selected(tester);
+      final first = records.lines.length;
+      final pen = await tester.createGesture(kind: stylus);
+      await pen.down(start, timeStamp: const Duration(milliseconds: 1000));
+      await tester.pump(Duration(milliseconds: initial));
+      await pen.moveTo(start + const Offset(4, 0), timeStamp: const Duration(milliseconds: 1016));
+      await tester.pump();
+      await tester.pump(Duration(milliseconds: wait));
+      await pen.moveTo(start + const Offset(80, 0), timeStamp: const Duration(milliseconds: 1033));
+      await tester.pump(const Duration(milliseconds: 17));
+      if (cancel) {
+        await pen.cancel(timeStamp: const Duration(milliseconds: 1050));
+      } else {
+        await pen.up(timeStamp: const Duration(milliseconds: 1050));
+      }
+      await tester.pump();
+      final rows = records.lines.skip(first).where((row) => row['kind'] == 'input').toList();
+      expect(rows.map((row) => (row['phase'], row['os_event_us'])), [
+        ('down', 1000000), ('move', 1016000), ('move', 1033000), (cancel ? 'cancel' : 'up', 1050000),
+      ]);
+      expect(rows.map((row) => row['input_id']).toSet(), hasLength(4));
+      expect(rows.map((row) => row['frame_id']).whereType<int>().toSet(), hasLength(4));
+      expect(rows.map((row) => row['gesture']), everyElement('draw'));
+      expect(selected(tester), brush);
+      final drawn = ink()!;
+      expect(drawn.left, lessThanOrEqualTo(start.dx));
+      expect(drawn.right, greaterThanOrEqualTo(start.dx + 80));
+      expect(core.debugSessionStats().strokeCount, BigInt.two);
+      core.undo();
+      expect(ink(), seed);
+      core.redo();
+      expect(ink(), drawn);
+      core.undo();
+      core.undo();
+      expect(core.canUndo(), isFalse);
+      expect(ink(), isNull);
+    });
+  }
+
+  for (final (down, drift, rest, move) in [
+    (1000, 1016, 1033, 1500),
+    (1000, 1100, 1050, 1060),
+    (0, 0, 0, 0),
+    (1000, 1016, 0, 1033),
+  ]) {
+    testWidgets('stylus clock keeps a true or unclocked hold at $move ms', (tester) async {
+      await open(tester);
+      final pen = await tester.createGesture(kind: stylus);
+      await pen.down(start, timeStamp: Duration(milliseconds: down));
+      await tester.pump();
+      await pen.moveTo(start + const Offset(2, 0), timeStamp: Duration(milliseconds: drift));
+      await tester.pump();
+      await pen.moveTo(start + const Offset(4, 0), timeStamp: Duration(milliseconds: rest));
+      await tester.pump();
+      await tester.pump(delay);
+      expect(selected(tester), core.Tool.erasePart);
+      await pen.moveTo(start + const Offset(80, 0), timeStamp: Duration(milliseconds: move));
+      await tester.pump();
+      expect(selected(tester), core.Tool.erasePart);
+      await pen.cancel(timeStamp: Duration(milliseconds: move));
+      await tester.pump();
+      expect(selected(tester), core.Tool.draw);
+      expect(core.canUndo(), isFalse);
+      expect(ink(), isNull);
+    });
+  }
+
   testWidgets('dots, slow writing, other pointers and disabled holds keep writing', (tester) async {
     await open(tester);
     final dot = await press(tester, [start], kind: stylus);
@@ -177,6 +260,372 @@ void main() {
       expect(ink(), isNotNull);
     }
   });
+
+  testWidgets('stylus clock hides provisional ink and resumes on queued motion', (tester) async {
+    await open(tester);
+    core.FrameOut visible() => tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter).whereType<CanvasPainter>().single.presentedFrame!;
+    final pen = await tester.createGesture(kind: stylus);
+    await pen.down(start, timeStamp: const Duration(milliseconds: 1000));
+    await pen.moveTo(start + const Offset(4, 0), timeStamp: const Duration(milliseconds: 1016));
+    await tester.pump();
+    expect(visible().activeTransform, isNotNull);
+    await tester.pump(delay);
+    expect(selected(tester), core.Tool.erasePart);
+    expect(visible().activeTransform, isNull);
+    expect(visible().activeTip, isNull);
+    await pen.moveTo(start + const Offset(80, 0), timeStamp: const Duration(milliseconds: 1033));
+    await tester.pump();
+    expect(visible().activeTransform, isNotNull);
+    await pen.up(timeStamp: const Duration(milliseconds: 1050));
+    await tester.pump();
+    expect(ink()!.left, lessThanOrEqualTo(start.dx));
+    core.undo();
+    expect(ink(), isNull);
+  });
+
+  for (final touch in [false, true]) {
+    testWidgets('stylus clock stalled handoff erases and undoes after ${touch ? 'touch preemption' : 'queued mouse lift'}', (tester) async {
+      final records = RunRecords(recordFrameMemory: false);
+      await open(tester, records: records, settings: _settings.copyWith(
+          eraserMode: EraserMode.stroke, palmRejection: true, fingerToPan: false));
+      const top = Offset(540, 260), bottom = Offset(540, 340);
+      if (touch) await lift(tester, await press(tester, const [top, bottom]));
+      final first = records.lines.length;
+      final previous = await tester.startGesture(touch ? const Offset(700, 400) : top,
+          pointer: 77, kind: touch ? PointerDeviceKind.touch : PointerDeviceKind.mouse);
+      await tester.pump();
+      if (!touch) {
+        await previous.moveTo(bottom);
+        await tester.pump();
+      }
+      final down = records.lines.skip(first).firstWhere((row) => row['kind'] == 'input');
+      expect((down['pointer'], down['gesture']), (77, 'draw'));
+      expect(down['frame_id'], isA<int>());
+      final handoff = records.lines.length;
+      if (!touch) await previous.up();
+      final pen = await tester.createGesture(pointer: 42, kind: stylus);
+      await pen.down(start, timeStamp: const Duration(milliseconds: 1000));
+      await tester.pump(delay);
+      final batch = records.lines.skip(handoff).where((row) => row['kind'] == 'input').toList();
+      expect(batch.map((row) => (row['pointer'], row['phase'])), [if (!touch) (77, 'up'), (42, 'down')]);
+      expect(batch.map((row) => row['frame_id']).toSet(), hasLength(1));
+      expect(batch.last['frame_id'], isA<int>());
+      expect(batch.last['frame_id'], isNot(down['frame_id']));
+      expect(batch.last['gesture'], 'draw');
+      expect(selected(tester), core.Tool.eraseStroke);
+      final seed = ink()!;
+      expect(seed.contains(const Offset(540, 300)), isTrue);
+      expect(core.debugSessionStats().strokeCount, BigInt.one);
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(find.ancestor(of: find.byType(CanvasDock), matching: find.byWidgetPredicate(
+          (widget) => widget is IgnorePointer && widget.ignoring)), findsNothing);
+      await pen.moveTo(const Offset(580, 300), timeStamp: const Duration(milliseconds: 1660));
+      await tester.pump();
+      expect(ink(), isNull);
+      await pen.up(timeStamp: const Duration(milliseconds: 1676));
+      if (touch) await previous.up(timeStamp: const Duration(milliseconds: 1680));
+      await tester.pump();
+      expect(selected(tester), core.Tool.draw);
+      expect(ink(), isNull);
+      core.undo();
+      expect(ink(), seed);
+      core.undo();
+      expect(ink(), isNull);
+      expect(core.canUndo(), isFalse);
+    });
+  }
+
+  for (final cancel in [false, true]) {
+    testWidgets('stylus clock queued mouse release prevents late straightening cancel=$cancel', (tester) async {
+      await open(tester);
+      final mouse = await press(tester, const [Offset(540, 260), Offset(540, 340)]);
+      if (cancel) {
+        await mouse.cancel();
+      } else {
+        await mouse.up();
+      }
+      await tester.pump(delay);
+      expect(ring(), findsNothing);
+      expect(ink()!.contains(const Offset(540, 300)), isTrue);
+      expect(core.debugSessionStats().undoLen, BigInt.one);
+      core.undo();
+      expect(ink(), isNull);
+      expect(core.canUndo(), isFalse);
+    });
+  }
+
+  testWidgets('stylus clock stalled first cutoff keeps the earlier mouse visible', (tester) async {
+    final records = RunRecords(recordFrameMemory: false);
+    await open(tester, records: records);
+    final mouse = await tester.startGesture(start, pointer: 77, kind: PointerDeviceKind.mouse);
+    await mouse.moveTo(const Offset(570, 300));
+    final pen = await tester.startGesture(const Offset(740, 350), pointer: 42, kind: stylus);
+    await tester.pump(delay);
+    final rows = records.lines.where((row) => row['kind'] == 'input').toList();
+    expect(rows.map((row) => row['gesture']), ['draw', 'draw', 'ignored']);
+    expect(rows.map((row) => row['frame_id']).toSet(), hasLength(1));
+    expect(rows.first['frame_id'], isA<int>());
+    expect(selected(tester), core.Tool.draw);
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter).whereType<CanvasPainter>().single;
+    expect(painter.presentedFrame!.activeTransform, isNotNull);
+    await pen.cancel();
+    await mouse.moveTo(const Offset(600, 300));
+    await mouse.up();
+    await tester.pump();
+    expect(ink()!.right, greaterThanOrEqualTo(600));
+    core.undo();
+    expect(ink(), isNull);
+  });
+
+  testWidgets('stylus clock a second pen cannot claim an existing stroke', (tester) async {
+    await open(tester);
+    final owner = await tester.startGesture(start, pointer: 77, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    final other = await tester.startGesture(const Offset(740, 350), pointer: 42, kind: stylus);
+    await tester.pump(delay);
+    expect(selected(tester), core.Tool.draw);
+    await other.cancel();
+    await owner.moveTo(start + const Offset(100, 0));
+    await owner.up();
+    await tester.pump();
+    expect(ink()!.right, greaterThanOrEqualTo(600));
+    core.undo();
+    expect(ink(), isNull);
+  });
+
+  Future<void> interruptBeforeCutoff(WidgetTester tester) async {
+    Timer(const Duration(milliseconds: 510), () {
+      tester.binding.handlePointerEvent(const PointerMoveEvent(
+        pointer: 42, device: 1, kind: stylus, position: Offset(580, 300), delta: Offset(80, 0),
+        timeStamp: Duration(milliseconds: 1510), buttons: kPrimaryButton,
+      ));
+      tester.binding.handlePointerEvent(const PointerMoveEvent(
+        pointer: 42, device: 1, kind: stylus, position: Offset(580, 300),
+        timeStamp: Duration(milliseconds: 1511), buttons: kPrimaryButton | kSecondaryStylusButton,
+      ));
+    });
+    await tester.pump(const Duration(milliseconds: 520));
+  }
+
+  for (final consumed in [false, true]) {
+    testWidgets('stylus clock touch preemption releases the dock consumed=$consumed', (tester) async {
+      final records = RunRecords(recordFrameMemory: false);
+      await open(tester, records: records, settings: _settings.copyWith(
+          eraserMode: EraserMode.stroke, fingerToPan: false, palmRejection: true));
+      await lift(tester, await press(tester, const [Offset(540, 260), Offset(540, 340)]));
+      final seed = ink()!;
+      final first = records.lines.length;
+      final finger = await tester.startGesture(const Offset(700, 400), pointer: 77);
+      if (consumed) await tester.pump();
+      final pen = await tester.createGesture(pointer: 42, kind: stylus);
+      await pen.down(start, timeStamp: const Duration(milliseconds: 1000));
+      await interruptBeforeCutoff(tester);
+      final rows = records.lines.skip(first).where((row) => row['kind'] == 'input').toList();
+      expect(rows.map((row) => (row['pointer'], row['phase'])), [(77, 'down'), (42, 'down'), (42, 'move')]);
+      expect(rows.map((row) => row['input_id']).toSet(), hasLength(3));
+      expect(rows.map((row) => row['frame_id']), everyElement(isA<int>()));
+      expect(rows.map((row) => row['frame_id']).toSet(), hasLength(consumed ? 2 : 1));
+      expect(rows[1]['frame_id'], rows.last['frame_id']);
+      expect(selected(tester), core.Tool.draw);
+      expect(ink(), isNull);
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(find.byType(CanvasDock), findsOneWidget);
+      final blocked = find.ancestor(of: find.byType(CanvasDock), matching: find.byWidgetPredicate(
+          (widget) => widget is IgnorePointer && widget.ignoring)).evaluate().isNotEmpty;
+      await pen.up(timeStamp: const Duration(milliseconds: 1700));
+      await finger.up(timeStamp: const Duration(milliseconds: 1710));
+      await tester.pump();
+      core.undo();
+      expect(ink(), seed);
+      core.undo();
+      expect(core.canUndo(), isFalse);
+      expect(blocked, isFalse);
+    });
+  }
+
+  testWidgets('stylus clock secondary ends the erase before its first cutoff', (tester) async {
+    final records = RunRecords(recordFrameMemory: false);
+    await open(tester, records: records, settings: _settings.copyWith(eraserMode: EraserMode.stroke));
+    await lift(tester, await press(tester, const [Offset(540, 260), Offset(540, 340)]));
+    final seed = ink()!;
+    final first = records.lines.length;
+    final pen = await tester.createGesture(pointer: 42, kind: stylus);
+    await pen.down(start, timeStamp: const Duration(milliseconds: 1000));
+    await interruptBeforeCutoff(tester);
+    final rows = records.lines.skip(first).where((row) => row['kind'] == 'input').toList();
+    expect(rows.map((row) => (row['phase'], row['os_event_us'])), [('down', 1000000), ('move', 1510000)]);
+    expect(rows.map((row) => row['input_id']).toSet(), hasLength(2));
+    expect(rows.map((row) => row['frame_id']).toSet(), hasLength(1));
+    expect(rows.first['frame_id'], isA<int>());
+    expect(selected(tester), core.Tool.draw);
+    expect(ink(), isNull);
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(find.byType(CanvasDock), findsOneWidget);
+    final blocked = find.ancestor(of: find.byType(CanvasDock), matching: find.byWidgetPredicate(
+        (widget) => widget is IgnorePointer && widget.ignoring)).evaluate().isNotEmpty;
+    final mouse = await tester.startGesture(const Offset(700, 400), pointer: 77, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await pen.up(timeStamp: const Duration(milliseconds: 1700));
+    await mouse.moveTo(const Offset(800, 400));
+    await tester.pump();
+    await mouse.up();
+    await tester.pump();
+    expect(ink()!.right, greaterThanOrEqualTo(800));
+    core.undo();
+    expect(ink(), isNull);
+    core.undo();
+    expect(ink(), seed);
+    core.undo();
+    expect(core.canUndo(), isFalse);
+    expect(blocked, isFalse);
+  });
+
+  for (final erasing in [false, true]) {
+    testWidgets('stylus clock competing mouse completes after interruption erasing=$erasing', (tester) async {
+      final records = RunRecords(recordFrameMemory: false);
+      await open(tester, records: records, settings: _settings.copyWith(eraserMode: EraserMode.stroke));
+      await lift(tester, await press(tester, const [Offset(540, 260), Offset(540, 340)]));
+      final seed = ink()!;
+      final first = records.lines.length;
+      final pen = await tester.createGesture(pointer: 42, kind: stylus);
+      await pen.down(start, timeStamp: const Duration(milliseconds: 1000));
+      await tester.pump();
+      await tester.pump(delay);
+      expect(selected(tester), core.Tool.eraseStroke);
+      if (erasing) {
+        await pen.moveTo(const Offset(512, 300), timeStamp: const Duration(milliseconds: 1510));
+        await tester.pump();
+      }
+      await pen.moveTo(Offset(erasing ? 580 : 504, 300),
+          timeStamp: Duration(milliseconds: erasing ? 1520 : 1016));
+      final mouse = await tester.startGesture(const Offset(700, 400), pointer: 77, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await pen.up(timeStamp: const Duration(milliseconds: 1540));
+      await mouse.moveTo(const Offset(800, 400));
+      await tester.pump();
+      await mouse.up();
+      await tester.pump();
+      expect(selected(tester), core.Tool.draw);
+      expect(ink()!.right, greaterThanOrEqualTo(800));
+      final rows = records.lines.skip(first).where((row) => row['kind'] == 'input').toList();
+      final owner = rows.where((row) => row['pointer'] == 42).toList();
+      final other = rows.where((row) => row['pointer'] == 77).toList();
+      expect(other.map((row) => row['phase']), ['down', 'move', 'up']);
+      expect(other.map((row) => row['gesture']), everyElement('draw'));
+      expect(other.map((row) => row['frame_id']).toSet(), hasLength(3));
+      expect(owner.map((row) => row['phase']), ['down', if (erasing) 'move', 'move', 'up']);
+      expect(rows.map((row) => row['frame_id']), everyElement(isA<int>()));
+      expect(owner[owner.length - 2]['frame_id'], other.first['frame_id']);
+      expect(owner[owner.length - 2]['gesture'], erasing ? 'draw' : 'ignored');
+      expect(owner.last['gesture'], 'ignored');
+      core.undo();
+      if (erasing) {
+        expect(ink(), isNull);
+        core.undo();
+      }
+      expect(ink(), seed);
+      core.undo();
+      expect(core.canUndo(), isFalse);
+    });
+  }
+
+  for (final end in ['secondary', 'competing', 'tool', 'inactive']) {
+    testWidgets('stylus clock armed interruption keeps input joins for $end', (tester) async {
+      final records = RunRecords(recordFrameMemory: false);
+      await open(tester, records: records, settings: _settings.copyWith(palmRejection: false));
+      final pen = await tester.createGesture(pointer: 42, kind: stylus);
+      await pen.down(start, timeStamp: const Duration(milliseconds: 1000));
+      await tester.pump();
+      await tester.pump(delay);
+      expect(selected(tester), core.Tool.erasePart);
+      await pen.moveTo(start + const Offset(4, 0), timeStamp: const Duration(milliseconds: 1016));
+      switch (end) {
+        case 'secondary':
+          await pen.updateWithCustomEvent(const PointerMoveEvent(
+            pointer: 42, kind: stylus, position: Offset(504, 300),
+            timeStamp: Duration(milliseconds: 1033), buttons: kPrimaryButton | kSecondaryStylusButton,
+          ));
+        case 'competing':
+          final other = await tester.startGesture(const Offset(700, 400), pointer: 77);
+          await other.cancel();
+        case 'tool':
+          await tool(tester, 'Highlighter');
+        case 'inactive':
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+      await tester.pump();
+      await pen.up(timeStamp: const Duration(milliseconds: 1066));
+      await tester.pump();
+      expect(selected(tester), end == 'tool' ? core.Tool.highlight : core.Tool.draw);
+      expect(ink(), isNull);
+      expect(core.canUndo(), isFalse);
+      final rows = records.lines.where((row) => row['kind'] == 'input' && row['pointer'] == 42).toList();
+      expect(rows.map((row) => row['phase']), ['down', 'move', 'up']);
+      expect(rows.map((row) => row['input_id']).toSet(), hasLength(3));
+      expect(rows.map((row) => row['frame_id']), everyElement(isA<int>()));
+      expect(rows[1]['frame_id'], isNot(rows.first['frame_id']));
+      expect(rows[1]['gesture'], 'ignored');
+    });
+  }
+
+  for (final (wait, time) in [(17, 1500), (550, 1016)]) {
+    testWidgets('stylus clock respects delivery and equal drift $wait/$time', (tester) async {
+      await open(tester);
+      final pen = await tester.createGesture(kind: stylus);
+      await pen.down(start, timeStamp: const Duration(milliseconds: 1000));
+      await pen.moveTo(start + const Offset(4, 0), timeStamp: const Duration(milliseconds: 1016));
+      await tester.pump(Duration(milliseconds: wait));
+      await pen.moveTo(start + const Offset(80, 0), timeStamp: Duration(milliseconds: time));
+      await pen.up(timeStamp: const Duration(milliseconds: 1510));
+      await tester.pump();
+      expect(ink()!.left, lessThanOrEqualTo(start.dx));
+      core.undo();
+      expect(ink(), isNull);
+    });
+  }
+
+  for (final (time, erases) in [(1499, false), (1500, true)]) {
+    testWidgets('stylus clock batches motion and release at $time ms', (tester) async {
+      final records = RunRecords(recordFrameMemory: false);
+      await open(tester, records: records, settings: _settings.copyWith(eraserMode: EraserMode.stroke));
+      await lift(tester, await press(tester, const [Offset(492, 260), Offset(492, 340)]));
+      final behind = ink()!;
+      await lift(tester, await press(tester, const [Offset(540, 260), Offset(540, 340)]));
+      final seed = ink()!;
+      final first = records.lines.length;
+      final pen = await tester.createGesture(kind: stylus);
+      await pen.down(start, timeStamp: const Duration(milliseconds: 1000));
+      await tester.pump();
+      await tester.pump(delay);
+      expect(selected(tester), core.Tool.eraseStroke);
+      await pen.moveTo(start + const Offset(4, 0), timeStamp: const Duration(milliseconds: 1016));
+      await pen.moveTo(start + const Offset(80, 0), timeStamp: Duration(milliseconds: time));
+      await pen.up(timeStamp: const Duration(milliseconds: 1510));
+      await tester.pump();
+      final rows = records.lines.skip(first).where((row) => row['kind'] == 'input').toList();
+      expect(rows.map((row) => row['phase']), ['down', 'move', 'move', 'up']);
+      expect(rows.map((row) => row['input_id']).toSet(), hasLength(4));
+      expect(rows.map((row) => row['frame_id']), everyElement(isA<int>()));
+      expect(rows.skip(1).map((row) => row['frame_id']).toSet(), hasLength(1));
+      expect(rows.first['frame_id'], isNot(rows.last['frame_id']));
+      final frames = records.lines.where((row) => row['kind'] == 'frame');
+      expect(frames.singleWhere((row) => row['frame_id'] == rows.first['frame_id'])['samples'], 1);
+      expect(frames.singleWhere((row) => row['frame_id'] == rows.last['frame_id'])['samples'], 3);
+      expect(selected(tester), core.Tool.draw);
+      expect(core.debugSessionStats().strokeCount, erases ? BigInt.one : BigInt.from(3));
+      if (erases) expect(ink()!.right, lessThan(start.dx));
+      core.undo();
+      expect(ink(), seed);
+      core.undo();
+      expect(ink(), behind);
+      core.undo();
+      expect(core.canUndo(), isFalse);
+      expect(ink(), isNull);
+    });
+  }
 
   testWidgets('the eraser cursor appears at 500 ms and interruptions end the temporary tool', (tester) async {
     await open(tester, settings: _settings.copyWith(palmRejection: false, fingerToPan: false));

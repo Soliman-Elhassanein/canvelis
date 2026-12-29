@@ -41,7 +41,7 @@ void main() {
       for (var i = 0; i < strokes.length; i++) {
         final points = strokes[i];
         expect(points, replayStroke(42, bounds, i));
-        expect(points.length, i == 29 ? 10000 : inInclusiveRange(40, 120));
+        expect(points.length, replaySamples(42, i));
         expect(points.every(bounds.contains), isTrue);
         final steps = List.generate(points.length - 1,
           (j) => (points[j + 1] - points[j]).distance);
@@ -84,6 +84,7 @@ void main() {
       for (final line in frames) {
         line.addAll({'depth': depth, 'run_phase': phase,
           'visible_tiles': frame.tiles.length,
+          'active_outline_values': frame.activeMesh.outlinePoints.length,
           'active_indices': frame.activeMesh.indices.length,
           'hidden_strokes': ?hiddenStrokes});
       }
@@ -146,6 +147,7 @@ void main() {
           hiddenStrokes: count);
         expect(frame.tiles, isEmpty,
           reason: '$count deep strokes must add no drawing work at 1x');
+        expect(frame.activeMesh.outlinePoints, isEmpty);
         expect(frame.activeMesh.indices, isEmpty);
       }
     }
@@ -203,15 +205,18 @@ void main() {
       }
 
       Future<void> stroke(List<Offset> points, int id, RunRecords records) async {
+        final start = records.lines.length;
         final kind = [PointerDeviceKind.stylus, PointerDeviceKind.touch,
           PointerDeviceKind.mouse][id % 3];
+        final pacer = ReplayPacer();
         final gesture = await tester.startGesture(origin + points.first,
           pointer: id + 1, kind: kind);
-        await tester.pump(interval);
+        await tester.pump();
         for (var i = 1; i < points.length; i++) {
-          await gesture.moveTo(origin + points[i], timeStamp: interval * i);
-          await tester.pump(interval);
-          if (i + 1 < points.length && points.length < 10000) {
+          await pacer.beforeSample(i);
+          await gesture.moveTo(origin + points[i], timeStamp: replayTime(i));
+          await tester.pump();
+          if (i + 1 < points.length) {
             final painter = tester.widget<CustomPaint>(canvas).painter! as CanvasPainter;
             final activeTip = painter.frame.activeTip;
             if (activeTip != null) {
@@ -226,11 +231,16 @@ void main() {
             }
           }
         }
-        await gesture.up();
-        await tester.pump(interval);
+        await pacer.beforeSample(points.length);
+        await gesture.up(timeStamp: replayTime(points.length));
+        await tester.pump();
+        for (final row in records.lines.skip(start)) {
+          row['duration'] = replayDuration(id);
+          row['stroke_index'] = id;
+        }
       }
 
-      await stroke(replayStroke(42, bounds, 0), 0, cold);
+      await stroke(replayStroke(42, bounds, replayActions), replayActions, cold);
       await export('cold_prediction_$prediction', cold);
       await tester.pumpWidget(const SizedBox.shrink());
       final records = RunRecords();
@@ -247,10 +257,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
       }
       final warmed = Stopwatch()..start();
-      for (var i = 1; i <= 30; i++) {
+      for (var i = 0; i < replayActions; i++) {
         await stroke(replayStroke(42, bounds, i), i, records);
       }
-      var nextStroke = 31;
+      var nextStroke = replayActions + 1;
       while (warmed.elapsed < const Duration(seconds: 60)) {
         await stroke(replayStroke(42, bounds, nextStroke), nextStroke, records);
         nextStroke++;
@@ -275,6 +285,7 @@ void main() {
       await interrupted.up();
       await tester.pump(interval);
       final painter = tester.widget<CustomPaint>(canvas).painter! as CanvasPainter;
+      expect(painter.frame.activeMesh.outlinePoints, isEmpty);
       expect(painter.frame.activeMesh.indices, isEmpty);
 
       final frames = records.lines.where((r) => r['kind'] == 'frame').toList();

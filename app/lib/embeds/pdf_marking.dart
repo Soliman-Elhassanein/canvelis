@@ -73,7 +73,7 @@ class PdfMarking {
       if (mark.ours && !_moving(mark, false)) mark,
     for (final mark in canvasMarksOn(page))
       if (!_moving(mark, true)) mark,
-    for (final fresh in _reading.pdf.undrawn)
+    for (final fresh in _reading.pdf.pendingOverlays)
       if (fresh.page == page && (fresh.mark is! PdfNoteMark || _reading.pdf.marks[page] == null)) fresh.mark,
     if (_destination case final at? when _pageAt(at.index) == page) _movedNote(_press!.note, at),
     if (_stroke case final stroke? when _pageAt(stroke.index) == page) _markOf(stroke, stroke.points),

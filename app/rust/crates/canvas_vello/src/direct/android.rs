@@ -199,6 +199,8 @@ impl Hardware {
             return Ok(hardware.clone());
         }
         let hardware = Arc::new(Self::open()?);
+        #[cfg(feature = "direct-probes")]
+        eprintln!("direct android device opened");
         *shared = Some(hardware.clone());
         Ok(hardware)
     }
@@ -262,6 +264,8 @@ impl Hardware {
 
 pub struct Target {
     pub info: TargetInfo,
+    #[cfg(feature = "direct-probes")]
+    probe: super::Probe,
     hardware: Arc<Hardware>,
     gpu: Mutex<Gpu>,
     shares: Mutex<Shares>,
@@ -271,7 +275,11 @@ pub struct Target {
 
 impl Target {
     pub fn open(id: u64) -> Result<Self, String> {
+        #[cfg(feature = "direct-probes")]
+        let start = std::time::Instant::now();
         let hardware = Hardware::shared()?;
+        #[cfg(feature = "direct-probes")]
+        eprintln!("direct android id={id} adapter={:?} open_ns={}", hardware.name, start.elapsed().as_nanos());
         Ok(Self {
             info: TargetInfo {
                 id,
@@ -292,6 +300,8 @@ impl Target {
             shares: Mutex::new(Shares { ring: Ring::new(SLOTS) }),
             lost: AtomicBool::new(false),
             reserved_bytes: AtomicU64::new(0),
+            #[cfg(feature = "direct-probes")]
+            probe: super::Probe::default(),
         })
     }
 
@@ -314,9 +324,9 @@ impl Target {
 
     pub fn acquire(&self, slot: usize, generation: u64, _known_serial: u64) -> Result<Shared, Refusal> {
         self.live()?;
-        let gpu = self.gpu.lock().map_err(|_| Refusal::Lost)?;
+        let gpu = measure_direct!(self.probe.presentation_lock, self.gpu.lock()).map_err(|_| Refusal::Lost)?;
         let image = gpu.images.get(slot).and_then(Option::as_ref).ok_or(Refusal::Invalid)?;
-        self.shares.lock().map_err(|_| Refusal::Lost)?.ring.acquire(slot, generation)?;
+        measure_direct!(self.probe.presentation_lock, self.shares.lock()).map_err(|_| Refusal::Lost)?.ring.acquire(slot, generation)?;
         Ok(Shared {
             serial: image.serial,
             width: image.width,
@@ -362,6 +372,8 @@ impl Target {
             return Err(refusal);
         }
         self.reserved_bytes.store(gpu.residency.reserved(), Ordering::Release);
+        #[cfg(feature = "direct-probes")]
+        self.probe.peak_reserved_bytes.fetch_max(gpu.residency.reserved(), Ordering::Relaxed);
         let done = self.draw(&mut gpu, slot, size, &scenes);
         gpu.tiles.recycle_scenes(scenes);
         {
@@ -420,10 +432,10 @@ impl Target {
         draw_scenes(&mut draw.renderer, &mut draw.resources, &mut encoder, onto, scenes)
             .map_err(|_| Refusal::Lost)?;
         let index = self.hardware.queue.submit([encoder.finish()]);
-        let waited = self.hardware.device.poll(wgpu::PollType::Wait {
+        let waited = measure_direct!(self.probe.fence, self.hardware.device.poll(wgpu::PollType::Wait {
             submission_index: Some(index),
             timeout: Some(std::time::Duration::from_secs(5)),
-        });
+        }));
         drop(old);
         if waited.is_err() {
             self.hardware.lost.store(true, Ordering::Release);
@@ -439,12 +451,12 @@ impl Target {
         if slot >= SLOTS {
             return Err(Refusal::Invalid);
         }
-        let mut gpu = self.gpu.lock().map_err(|_| Refusal::Lost)?;
+        let mut gpu = measure_direct!(self.probe.presentation_lock, self.gpu.lock()).map_err(|_| Refusal::Lost)?;
         let (width, height) = {
             let image = gpu.images.get(slot).and_then(Option::as_ref).ok_or(Refusal::Invalid)?;
             (image.width, image.height)
         };
-        self.shares.lock().map_err(|_| Refusal::Lost)?.ring.acquire(slot, generation)?;
+        measure_direct!(self.probe.presentation_lock, self.shares.lock()).map_err(|_| Refusal::Lost)?.ring.acquire(slot, generation)?;
         let mut imported = false;
         let result = (|| -> Result<(), Refusal> {
             let needs_surface = gpu.surfaces[slot]
@@ -494,10 +506,10 @@ impl Target {
             );
             let index = self.hardware.queue.submit([encoder.finish()]);
             self.hardware.queue.present(output);
-            let waited = self.hardware.device.poll(wgpu::PollType::Wait {
+            let waited = measure_direct!(self.probe.fence, self.hardware.device.poll(wgpu::PollType::Wait {
                 submission_index: Some(index),
                 timeout: Some(std::time::Duration::from_secs(5)),
-            });
+            }));
             if waited.is_err() {
                 self.hardware.lost.store(true, Ordering::Release);
             }
@@ -507,7 +519,7 @@ impl Target {
             Ok(())
         })();
         if let Err(refusal) = result {
-            let _ = self.shares.lock().map(|mut s| s.ring.release(slot, generation));
+            let _ = measure_direct!(self.probe.presentation_lock, self.shares.lock()).map(|mut s| s.ring.release(slot, generation));
             if refusal == Refusal::Lost {
                 self.lose();
             }
@@ -517,10 +529,10 @@ impl Target {
     }
 
     pub fn detach_slot(&self, slot: usize) {
-        let _ = self.hardware.device.poll(wgpu::PollType::Wait {
+        let _ = measure_direct!(self.probe.fence, self.hardware.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(2)),
-        });
+        }));
         if let Ok(mut gpu) = self.gpu.lock() {
             if let Some(entry) = gpu.surfaces.get_mut(slot) {
                 *entry = None;
@@ -529,10 +541,10 @@ impl Target {
     }
 
     pub fn detach_window(&self) {
-        let _ = self.hardware.device.poll(wgpu::PollType::Wait {
+        let _ = measure_direct!(self.probe.fence, self.hardware.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(2)),
-        });
+        }));
         if let Ok(mut gpu) = self.gpu.lock() {
             for entry in &mut gpu.surfaces {
                 *entry = None;
@@ -543,10 +555,10 @@ impl Target {
 
 impl Drop for Target {
     fn drop(&mut self) {
-        let _ = self.hardware.device.poll(wgpu::PollType::Wait {
+        let _ = measure_direct!(self.probe.fence, self.hardware.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(5)),
-        });
+        }));
         if let Ok(mut gpu) = self.gpu.lock() {
             for entry in &mut gpu.surfaces {
                 *entry = None;
@@ -563,5 +575,7 @@ impl Drop for Target {
                 }
             }
         }
+        #[cfg(feature = "direct-probes")]
+        eprintln!("direct id={} {:?}", self.info.id, self.probe);
     }
 }

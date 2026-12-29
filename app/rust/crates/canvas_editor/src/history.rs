@@ -101,13 +101,20 @@ impl Session {
     pub fn can_redo(&self) -> bool { self.embeds_idle() && !self.history.redo.is_empty() }
 
     pub(crate) fn apply_stroke_changes(&mut self, changes: &[(u64, Change)], forward: bool) {
-        let mut by_page: HashMap<u64, Vec<Change>> = HashMap::new();
+        let Some(&(first_pid, _)) = changes.first() else { return; };
+        if changes.iter().all(|(pid, _)| *pid == first_pid) {
+            if let Some(scene) = self.scene_by_id_mut(first_pid) {
+                scene.apply_all_refs(changes.iter().map(|(_, ch)| ch), forward);
+            }
+            return;
+        }
+        let mut by_page: HashMap<u64, Vec<&Change>> = HashMap::new();
         for (pid, ch) in changes {
-            by_page.entry(*pid).or_default().push(ch.clone());
+            by_page.entry(*pid).or_default().push(ch);
         }
         for (pid, list) in by_page {
             if let Some(scene) = self.scene_by_id_mut(pid) {
-                scene.apply_all(&list, forward);
+                scene.apply_all_refs(list, forward);
             }
         }
     }
@@ -261,4 +268,231 @@ impl Session {
         self.publish();
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use canvas_model::asset::{sha256, ImageMime};
+    use canvas_model::coords::CanvasPos;
+    use canvas_model::paper::SpaceKind;
+    use canvas_model::scene::{Scene, TileStroke};
+    use canvas_model::stroke::{Point, StrokeStyle};
+
+    use crate::embeds::images::{AddAt, IntakeItem};
+    use crate::embeds::LayerStep;
+    use crate::pages::{CanvasConfig, CoverRequest};
+    use crate::tools::{SelectMode, Tool};
+
+    fn line_stroke(group: u32, y: f32, color: u32) -> TileStroke {
+        let style = StrokeStyle { color, ..StrokeStyle::DEFAULT_PEN };
+        let pts = [Point { x: 0.0, y, width: 2.0 }, Point { x: 40.0, y, width: 2.0 }];
+        TileStroke::new(style, group, pts.into(), [0.0, 0.0], 1.0)
+    }
+
+    fn key(bytes: &[u8]) -> OrderKey {
+        OrderKey::from_bytes(bytes).unwrap()
+    }
+
+    type TileDigest = (CanvasPos, OrderKey, Vec<(u32, u32)>);
+    type SceneDigest = (Vec<usize>, Vec<TileDigest>, Vec<(u32, OrderKey, EmbedPlace)>);
+
+    fn scene_digest(scene: &Scene) -> SceneDigest {
+        let drawing_ids = scene.drawing_ids().collect();
+        let tiles = scene
+            .tiles()
+            .iter()
+            .map(|tile| {
+                let strokes = tile.strokes.iter().map(|s| (s.group, s.style.color)).collect();
+                (tile.origin.clone(), tile.order.clone(), strokes)
+            })
+            .collect();
+        let embeds = scene.embeds.iter().map(|e| (e.id, e.order.clone(), e.place.clone())).collect();
+        (drawing_ids, tiles, embeds)
+    }
+
+    #[test]
+    fn apply_stroke_changes_reverses_per_page_and_ignores_missing_pages() {
+        let mut session = Session::default();
+        session.set_viewport(1280.0, 800.0);
+        session.new_configured_canvas(CanvasConfig {
+            space_kind: SpaceKind::Pages,
+            page_width_mm: 210.0,
+            page_height_mm: 297.0,
+            infinite_zoom: false,
+            default_paper: Default::default(),
+            cover: CoverRequest {
+                has_cover: false,
+                built_in_design: None,
+                show_title: false,
+                image_asset_id: None,
+                pdf_page_index: None,
+            },
+            assets: Vec::new(),
+        });
+        session.add_page(false);
+        let pages = session.list_pages();
+        let p0 = pages[0].page_id;
+        let p1 = pages[1].page_id;
+
+        for (pid, base_group) in [(p0, 1u32), (p1, 101u32)] {
+            let scene = session.scene_by_id_mut(pid).unwrap();
+            let o = CanvasPos::default();
+            scene.insert_with(&o, |_| line_stroke(base_group, 10.0, 0xFF00_0000));
+            scene.insert_with(&o, |_| line_stroke(base_group + 1, 20.0, 0xFF00_0000));
+            scene.start_fresh_tile();
+            scene.insert_with(&o, |_| line_stroke(base_group + 2, 30.0, 0xFF00_0000));
+        }
+
+        let k0 = session.scene_by_id(p0).unwrap().tiles()[1].order.clone();
+        let k1 = key(&[0x70]);
+        let k2 = key(&[0x60]);
+        let o0 = session.scene_by_id(p0).unwrap().tiles()[0].origin.clone();
+        let o1 = o0.shifted([12.0, 4.0]);
+        let o2 = o1.shifted([8.0, -6.0]);
+        let p0_orig1 = session.scene_by_id(p0).unwrap().tiles()[0].strokes[0].clone();
+        let p1_orig1 = session.scene_by_id(p1).unwrap().tiles()[0].strokes[0].clone();
+        let p0_ins = line_stroke(50, 50.0, 0xFF11_1111);
+        let p0_rep = line_stroke(51, 60.0, 0xFF22_2222);
+        let p1_ins = line_stroke(150, 50.0, 0xFF33_3333);
+
+        let before_p0 = session.scene_by_id(p0).unwrap().clone();
+        let before_p1 = session.scene_by_id(p1).unwrap().clone();
+        let before_d0 = scene_digest(&before_p0);
+        let before_d1 = scene_digest(&before_p1);
+
+        let missing_change = Change::MoveTile { tile: 0, origins: Box::new((o0.clone(), o1.clone())) };
+        session.apply_stroke_changes(&[], true);
+        session.apply_stroke_changes(&[], false);
+        session.apply_stroke_changes(&[(999_999, missing_change.clone())], true);
+        assert_eq!(scene_digest(session.scene_by_id(p0).unwrap()), before_d0);
+        assert_eq!(scene_digest(session.scene_by_id(p1).unwrap()), before_d1);
+
+        let changes = vec![
+            (p0, Change::ReorderTile { tile: 1, before: k0.clone(), after: k1.clone() }),
+            (p1, Change::Splice { tile: 0, index: 0, removed: vec![], inserted: vec![p1_ins] }),
+            (999_999, missing_change),
+            (p0, Change::MoveTile { tile: 0, origins: Box::new((o0.clone(), o1.clone())) }),
+            (p0, Change::Splice { tile: 0, index: 0, removed: vec![], inserted: vec![p0_ins] }),
+            (p1, Change::Splice { tile: 0, index: 1, removed: vec![p1_orig1], inserted: vec![] }),
+            (p0, Change::ReorderTile { tile: 1, before: k1, after: k2.clone() }),
+            (p0, Change::MoveTile { tile: 0, origins: Box::new((o1, o2.clone())) }),
+            (p0, Change::Splice { tile: 0, index: 1, removed: vec![p0_orig1], inserted: vec![p0_rep] }),
+        ];
+
+        session.apply_stroke_changes(&changes, true);
+        let after_p0 = session.scene_by_id(p0).unwrap().clone();
+        let after_p1 = session.scene_by_id(p1).unwrap().clone();
+        let after_d0 = scene_digest(&after_p0);
+        let after_d1 = scene_digest(&after_p1);
+
+        assert_eq!(after_p0.tiles()[1].order, k2);
+        assert_eq!(after_p0.tiles()[0].origin, o2);
+        assert_eq!(after_p0.drawing_ids().collect::<Vec<_>>(), vec![1, 0]);
+        assert_eq!(after_p0.tiles()[0].strokes.iter().map(|s| s.group).collect::<Vec<_>>(), vec![50, 51, 2]);
+        assert_eq!(after_p1.tiles()[0].strokes.iter().map(|s| s.group).collect::<Vec<_>>(), vec![150, 102]);
+        assert_eq!(scene_digest(&before_p0), before_d0);
+        assert_eq!(scene_digest(&before_p1), before_d1);
+
+        session.apply_stroke_changes(&changes, false);
+        assert_eq!(scene_digest(session.scene_by_id(p0).unwrap()), before_d0);
+        assert_eq!(scene_digest(session.scene_by_id(p1).unwrap()), before_d1);
+        assert_eq!(scene_digest(&after_p0), after_d0);
+        assert_eq!(scene_digest(&after_p1), after_d1);
+    }
+
+    #[test]
+    fn mixed_commands_and_merged_restyle_preserve_undo_order_and_snapshots() {
+        let mut session = Session::default();
+        session.set_viewport(1280.0, 800.0);
+
+        for (id, y) in [(1u64, 240.0), (2u64, 290.0)] {
+            session.pointer_down(id, 300.0, y, None, 0);
+            session.pointer_move(id, 500.0, y, None, 4_000);
+            session.pointer_up(id, 8_000);
+        }
+        let png = include_bytes!("../../../../test/fixtures/embeds/clean/opaque.png");
+        let ticket = session.begin_add_images(AddAt::Center);
+        let added = session.add_images(&ticket, &[IntakeItem {
+            bytes: png.as_slice().into(),
+            width_px: 64,
+            height_px: 48,
+            mime: ImageMime::Png,
+            name: "photo.png".into(),
+            sha256: sha256(png),
+        }]);
+        assert_eq!(added.added.len(), 1);
+        session.pointer_down(3, 450.0, 219.0, None, 0);
+        for step in 1..=10 {
+            session.pointer_move(3, 850.0 + step as f64 * 30.0, 219.0, None, step * 4_000);
+        }
+        session.pointer_up(3, 44_000);
+
+        session.set_tool(Tool::Select);
+        session.set_select_mode(SelectMode::Rectangle);
+        session.pointer_down(4, 200.0, 180.0, None, 0);
+        session.pointer_move(4, 800.0, 480.0, None, 4_000);
+        session.pointer_up(4, 8_000);
+        assert_eq!(session.selection_count(), 3);
+
+        let before_transform = session.snapshot();
+        session.transform_selection([400.0, 300.0], 1.1, 0.0, [25.0, -15.0]);
+        let after_transform = session.snapshot();
+        assert!(session.reorder_selection(LayerStep::Up));
+        let after_reorder = session.snapshot();
+
+        let undo_len_before_restyle = session.history.undo.len();
+        session.restyle_selection(false, Some(0xFFAA_0000), None, false);
+        session.restyle_selection(false, Some(0xFF00_AA00), None, true);
+        assert_eq!(session.history.undo.len(), undo_len_before_restyle + 1);
+        let after_restyle = session.snapshot();
+
+        let visible_digest = |scene: &Scene| {
+            let drawing_ids: Vec<usize> = scene
+                .drawing_ids()
+                .filter(|&id| !scene.tiles()[id].strokes.is_empty())
+                .collect();
+            let tiles: Vec<_> = scene
+                .tiles()
+                .iter()
+                .filter(|tile| !tile.strokes.is_empty())
+                .map(|tile| {
+                    let strokes: Vec<_> = tile.strokes.iter().map(|s| (s.group, s.style.color)).collect();
+                    (tile.origin.clone(), tile.order.clone(), strokes)
+                })
+                .collect();
+            let embeds: Vec<_> = scene
+                .embeds
+                .iter()
+                .map(|e| (e.id, e.order.clone(), e.place.clone()))
+                .collect();
+            (drawing_ids, tiles, embeds)
+        };
+
+        let states = [
+            visible_digest(&before_transform.scene),
+            visible_digest(&after_transform.scene),
+            visible_digest(&after_reorder.scene),
+            visible_digest(&after_restyle.scene),
+        ];
+        assert_ne!(states[2], states[3]);
+        assert_ne!(states[1], states[2]);
+        assert_ne!(states[0], states[1]);
+        let snaps = [before_transform, after_transform, after_reorder, after_restyle];
+
+        for expected in states[..3].iter().rev() {
+            session.undo();
+            assert_eq!(&visible_digest(&session.snapshot().scene), expected);
+            for (snap, state) in snaps.iter().zip(&states) {
+                assert_eq!(&visible_digest(&snap.scene), state);
+            }
+        }
+        for expected in &states[1..] {
+            session.redo();
+            assert_eq!(&visible_digest(&session.snapshot().scene), expected);
+            for (snap, state) in snaps.iter().zip(&states) {
+                assert_eq!(&visible_digest(&snap.scene), state);
+            }
+        }
+    }
 }

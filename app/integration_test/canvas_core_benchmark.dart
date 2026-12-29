@@ -6,13 +6,38 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:canvelis/src/rust/scene.dart';
 
-const strokeCounts = [10000, 100000];
+import 'stroke_replay.dart';
+
+const handwritingCount = 10000;
 const fixtureSeed = 42;
 const seedOutlinesPerStroke = 1;
 const minFrames = 1000;
-const minActions = 30;
+const minActions = replayActions;
 
 enum Operation { draw, pan, zoom }
+
+const benchmarkOperations = {
+  handwritingCount: Operation.values,
+  100000: [Operation.pan, Operation.zoom],
+};
+
+List<String> steadyInkPhases(int? seeded) => seeded == null || seeded == handwritingCount
+    ? const ['no-input redraw', 'pen', 'drag', 'pen after clone']
+    : const ['no-input redraw', 'drag'];
+
+Map<int, List<Operation>> benchmarkCases(int count, String operation) {
+  if (count != 0 && !benchmarkOperations.containsKey(count)) {
+    throw ArgumentError.value(count, 'CANVAS_COUNT');
+  }
+  final cases = <int, List<Operation>>{};
+  for (final entry in benchmarkOperations.entries) {
+    if (count != 0 && count != entry.key) continue;
+    final selected = entry.value.where((op) => operation.isEmpty || op.name == operation).toList();
+    if (selected.isNotEmpty) cases[entry.key] = selected;
+  }
+  if (cases.isEmpty) throw ArgumentError.value(operation, 'CANVAS_OPERATION', 'Unsupported for CANVAS_COUNT=$count');
+  return cases;
+}
 
 class ExpectedMotion {
   const ExpectedMotion.pan(Offset delta)
@@ -265,7 +290,7 @@ class FixtureAudit {
     }
     paintedBounds = painted;
     return Object.hash(pose, active?.scale, active?.translateX,
-      active?.translateY, frame.activeMesh.indices.length);
+      active?.translateY, frame.activeMesh.outlinePoints.length);
   }
 
   bool inside(Rect bounds, double scale, double x, double y) =>
@@ -275,8 +300,31 @@ class FixtureAudit {
     bounds.bottom * scale + y <= clip.bottom;
 }
 
-Map<String, Object?> scoreOperation(List<Map<String, Object?>> frames,
-    {required int actions, String? coverageError}) {
+void recordPenEvidence(ReplayFrame row, Iterable<ReplayFrame> lines, core.FrameOut frame) {
+  final input = lines.where((line) => line['kind'] == 'input' && line['frame_id'] == row['frame_id']).singleOrNull;
+  if (input == null || input['input_type'] != 'pen' || input['gesture'] != 'draw') return;
+  row['pen_phase'] = input['phase'];
+  row['pen_arrival_us'] = input['arrival_us'];
+  if (frame.activeTransform != null && (frame.activeMesh.outlinePoints.isNotEmpty || frame.activeMesh.indices.isNotEmpty)) {
+    row['ink_state'] = 'active';
+  } else if (frame.activeTransform == null && frame.activeLast == null &&
+      frame.activeMesh.outlinePoints.isEmpty && frame.activeMesh.indices.isEmpty) {
+    row['ink_state'] = 'released';
+  }
+}
+
+Map<String, Object?> scoreOperation(List<ReplayFrame> frames,
+    {required int actions, String? coverageError, bool handwriting = false}) {
+  if (!handwriting) return _score(frames, actions, minFrames, minActions, coverageError);
+  final error = coverageError ?? (actions == replayActions ? null : 'Incomplete handwriting replay');
+  final result = scoreReplay(frames, fixtureSeed, (rows, strokes, expected) =>
+    _score(rows, strokes, expected, strokes, error));
+  result['actions'] = actions;
+  return result;
+}
+
+Map<String, Object?> _score(List<ReplayFrame> frames, int actions, int requiredFrames,
+    int requiredActions, String? coverageError) {
   final durations = <int>[];
   var ambiguous = 0;
   var unmatched = 0;
@@ -292,7 +340,7 @@ Map<String, Object?> scoreOperation(List<Map<String, Object?>> frames,
   }
   durations.sort();
   final valid = coverageError == null && unmatched == 0 && ambiguous == 0 &&
-    durations.length >= minFrames && actions >= minActions;
+    durations.length >= requiredFrames && actions >= requiredActions;
   int percentile(int percent) => durations[(durations.length * percent + 99) ~/ 100 - 1];
   final p95 = valid ? percentile(95) : null;
   final p99 = valid ? percentile(99) : null;
@@ -310,9 +358,9 @@ Map<String, Object?> scoreOperation(List<Map<String, Object?>> frames,
   };
 }
 
-String scoreCount(Iterable<String?> verdicts) {
+String scoreCount(int count, Iterable<String?> verdicts) {
   final rows = verdicts.toList();
   if (rows.contains('fail')) return 'fail';
-  return rows.length == Operation.values.length && rows.every((v) => v == 'pass')
+  return rows.length == benchmarkOperations[count]!.length && rows.every((v) => v == 'pass')
       ? 'pass' : 'pending';
 }

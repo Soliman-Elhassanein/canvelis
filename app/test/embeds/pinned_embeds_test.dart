@@ -40,6 +40,17 @@ class _Page extends WebPage {
 
   final asked = <String>[];
   bool listening = false;
+  final captures = <Completer<Uint8List>>[];
+  bool block = false;
+
+  @override
+  Future<Uint8List?> systemPicture() {
+    if (!block) return super.systemPicture();
+    final capture = Completer<Uint8List>();
+    captures.add(capture);
+    return capture.future;
+  }
+
   void disconnect() => super.fail(WebTrouble.unreachable);
 
   void load(String address, {bool back = false}) {
@@ -315,6 +326,69 @@ void main() {
     await tester.pump();
     expect(started.single.asked, ['wake', 'back']);
     expect(windows.used, id);
+  });
+
+  testWidgets('save limits pictures, export waits its turn and microphone release bypasses both', (tester) async {
+    await show(tester);
+    final ids = [for (var i = 0; i < 3; i++) await pinned(tester, '$i.example')];
+    windows.use(ids.last);
+    await tester.pump();
+    for (final page in started) {
+      page.block = true;
+    }
+    final save = windows.renewPictures();
+    await tester.pump();
+    expect(started.map((page) => page.captures.length), [1, 1, 0]);
+    final card = _card(ids.first);
+    final export = windows.areaPictures([card], card.pictureRect);
+    started.last.listening = true;
+    windows.release();
+    expect(started.last.captures, hasLength(1));
+    await tester.pump(const Duration(milliseconds: 501));
+    await tester.pump();
+    expect(started.last.disposed, isTrue);
+    started.last.captures.single.complete(png);
+    started.first.captures.first.complete(png);
+    await tester.pump();
+    expect(started.first.captures, hasLength(2));
+    started.first.captures.last.complete(png);
+    started[1].captures.single.complete(png);
+    await save;
+    expect((await export)[card.assetId], png);
+    expect(started.last.captures, hasLength(1));
+  });
+
+  testWidgets('an export cannot return pixels from a replaced website', (tester) async {
+    await show(tester);
+    final id = await pinned(tester, 'a.example');
+    final card = _card(id);
+    final page = started.single..block = true;
+    final result = expectLater(windows.areaPictures([card], card.pictureRect), throwsStateError);
+    await tester.pump();
+    windows.tab(id)
+      ..close()
+      ..open();
+    page.captures.single.complete(png);
+    await result;
+    await tester.pump();
+  });
+
+  testWidgets('a late microphone picture cannot close a reactivated tab', (tester) async {
+    await show(tester);
+    final id = await pinned(tester, 'a.example');
+    windows.use(id);
+    await tester.pump();
+    final page = started.single
+      ..block = true
+      ..listening = true;
+    windows.release();
+    windows.use(id);
+    page.captures.single.complete(png);
+    await tester.pump();
+    expect(windows.tab(id).page, same(page));
+    expect(windows.used, id);
+    expect(page.disposed, isFalse);
+    page.listening = false;
   });
 
   testWidgets('a page that may be listening is closed, not kept', (tester) async {

@@ -70,6 +70,8 @@ struct Shares {
 
 pub struct Target {
     pub info: TargetInfo,
+    #[cfg(feature = "direct-probes")]
+    probe: super::Probe,
     gpu: Mutex<Gpu>,
     shares: Mutex<Shares>,
     device: wgpu::Device,
@@ -85,6 +87,8 @@ pub struct Target {
 
 impl Target {
     pub fn open(id: u64) -> Result<Self, String> {
+        #[cfg(feature = "direct-probes")]
+        let start = std::time::Instant::now();
         let instance = crate::instance::start(wgpu::Backends::VULKAN);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -152,6 +156,8 @@ impl Target {
                 bits & (1 << i) != 0 && types[i as usize].contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
             })
         });
+        #[cfg(feature = "direct-probes")]
+        eprintln!("direct vulkan id={id} adapter={:?} open_ns={}", adapter_info.name, start.elapsed().as_nanos());
         Ok(Self {
             info: TargetInfo { id, adapter: adapter_info.name, device_uuid, driver_uuid, limits },
             device,
@@ -163,6 +169,8 @@ impl Target {
             memory_type,
             lost,
             reserved_bytes: AtomicU64::new(0),
+            #[cfg(feature = "direct-probes")]
+            probe: super::Probe::default(),
             gpu: Mutex::new(Gpu {
                 tiles: Tiles::default(),
                 images: (0..SLOTS).map(|_| None).collect(),
@@ -189,7 +197,7 @@ impl Target {
 
     pub fn acquire(&self, slot: usize, generation: u64, known_serial: u64) -> Result<Shared, Refusal> {
         self.live()?;
-        let mut shares = self.shares.lock().map_err(|_| Refusal::Lost)?;
+        let mut shares = measure_direct!(self.probe.presentation_lock, self.shares.lock()).map_err(|_| Refusal::Lost)?;
         let handles = shares.handles.get(slot).copied().flatten().ok_or(Refusal::Invalid)?;
         shares.ring.acquire(slot, generation)?;
         let fds = if handles.serial == known_serial {
@@ -263,6 +271,8 @@ impl Target {
             return Err(refusal);
         }
         self.reserved_bytes.store(gpu.residency.reserved(), Ordering::Release);
+        #[cfg(feature = "direct-probes")]
+        self.probe.peak_reserved_bytes.fetch_max(gpu.residency.reserved(), Ordering::Relaxed);
         let done = self.draw(&mut gpu, slot, owed, frame, &scenes);
         gpu.tiles.recycle_scenes(scenes);
         {
@@ -339,10 +349,10 @@ impl Target {
             hal.add_signal_semaphore(handles.acquire, None);
         }
         let index = self.queue.submit(commands.into_iter().flatten());
-        let waited = self.device.poll(wgpu::PollType::Wait {
+        let waited = measure_direct!(self.probe.fence, self.device.poll(wgpu::PollType::Wait {
             submission_index: Some(index),
             timeout: Some(std::time::Duration::from_secs(5)),
-        });
+        }));
         drop(old);
         if waited.is_err() || self.lost.load(Ordering::Acquire) {
             return Err((Refusal::Lost, Owed::Acquire));
@@ -498,10 +508,12 @@ impl Drop for Target {
                 }
             }
         }
-        let _ = self.device.poll(wgpu::PollType::Wait {
+        let _ = measure_direct!(self.probe.fence, self.device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(5)),
-        });
+        }));
+        #[cfg(feature = "direct-probes")]
+        eprintln!("direct id={} {:?}", self.info.id, self.probe);
     }
 }
 
@@ -1262,6 +1274,48 @@ mod tests {
         let delta_mb = after.saturating_sub(before) as f64 / 1024.0;
         close(info.id);
         assert!(delta_mb < 12.0, "expected bounded RSS across 16 threads, delta={delta_mb:.1} MiB");
+    }
+
+    #[test]
+    fn paired_targets_keep_a_reader_alive_across_resize_and_close() {
+        use super::super::{close, discard, open as open_global, render_owned, target};
+        let _gpu = crate::gpu::testing::exclusive();
+        let canvas = match open_global() {
+            Ok(info) => info.id,
+            Err(why) if std::env::var_os("CANVELIS_REQUIRE_GPU").is_some() => panic!("no direct GPU: {why}"),
+            Err(_) => return,
+        };
+        let lift = open_global().unwrap().id;
+        let draw = |id, generation, size| {
+            render_owned(id, generation, size, vec![boxed(1)], vec![1], vec![], vec![flat(1, None)]).unwrap()
+        };
+        let reader = target(lift).unwrap();
+        let weak = Arc::downgrade(&reader);
+        let held = draw(lift, 1, (64, 64));
+        reader.take(held.slot, 1, 0);
+        for (generation, size) in [(1, (128, 96)), (2, (96, 128))] {
+            let ready = draw(canvas, generation, size);
+            discard(canvas, ready.slot, generation).unwrap();
+        }
+        let resized = draw(lift, 2, (96, 48));
+        assert_ne!(held.slot, resized.slot);
+        assert_eq!(reader.ring(|r| r.release(held.slot as usize, 2)), Err(Refusal::Stale));
+        std::thread::spawn(move || close(lift)).join().unwrap();
+        assert_eq!(discard(lift, resized.slot, 2), Err(Refusal::Gone));
+        let pixels = reader.consume(held.slot, 1);
+        assert_eq!(pixels.len(), 64 * 64 * 4);
+        assert_eq!(pixels[0..4], [0x12, 0x34, 0xab, 0xff]);
+        #[cfg(feature = "direct-probes")]
+        {
+            assert_eq!(reader.probe.presentation_lock.calls.load(Ordering::Relaxed), 1);
+            assert_eq!(reader.probe.fence.calls.load(Ordering::Relaxed), 2);
+            assert_eq!(reader.probe.peak_reserved_bytes.load(Ordering::Relaxed), (64 * 64 + 96 * 48 * 2) * 4);
+        }
+        drop(reader);
+        assert!(weak.upgrade().is_none());
+        let ready = draw(canvas, 3, (128, 96));
+        discard(canvas, ready.slot, 3).unwrap();
+        close(canvas);
     }
 
     #[test]

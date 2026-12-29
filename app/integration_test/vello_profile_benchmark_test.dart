@@ -25,7 +25,6 @@ import 'canvas_core_benchmark.dart';
 import 'heavy_benchmark.dart';
 import 'heavy_metrics.dart';
 import 'heavy_scene.dart';
-import 'stroke_replay.dart';
 import 'vello_benchmark_metrics.dart';
 import 'vello_mixed_benchmark.dart';
 import 'vello_perf_focus_benchmark.dart';
@@ -215,13 +214,14 @@ class _BenchWindow implements MixedBenchHost {
     Future<void> Function() action, {
     required List<Map<String, Object?>> collected,
     bool realDelay = true,
+    bool handwriting = false,
   }) async {
-    if (realDelay) {
+    if (realDelay && !handwriting) {
       await tester.runAsync(() => Future<void>.delayed(cadence));
     }
     final start = records.lines.length;
     await action();
-    await tester.pump(cadence);
+    await tester.pump(handwriting ? null : cadence);
     final inkPath = actualInkPath;
     final compPath = actualCompositionPath;
     final directUsed = direct?.usedInLastPaint ?? false;
@@ -244,6 +244,7 @@ class _BenchWindow implements MixedBenchHost {
         .where((row) => row['kind'] == 'frame')
         .toList();
     for (final f in stepFrames) {
+      if (handwriting) recordPenEvidence(f, records.lines.skip(start), painter.frame);
       f['actual_ink_path'] = inkPath;
       f['composition_path'] = compPath;
       f['direct_used'] = directUsed;
@@ -387,28 +388,9 @@ void main() {
             palette.evaluate().isEmpty ? null : tester.getRect(palette).shift(-window.origin),
           );
 
-          core.setTool(tool: core.Tool.draw);
-          final drawFrames = <Map<String, Object?>>[];
-          var expectedDrawSteps = 0;
-          for (var a = 0; a < 4; a++) {
-            final pts = replayStroke(fixtureSeed, bounds, a);
-            final g = await tester.startGesture(window.origin + pts.first,
-                kind: PointerDeviceKind.stylus);
-            await window.measureStep(() async {}, collected: drawFrames);
-            expectedDrawSteps++;
-            for (var i = 1; i < pts.length; i++) {
-              await window.measureStep(
-                () => g.moveTo(window.origin + pts[i], timeStamp: window.cadence * i),
-                collected: drawFrames,
-              );
-              expectedDrawSteps++;
-            }
-            await window.measureStep(
-              () => g.up(timeStamp: window.cadence * pts.length),
-              collected: drawFrames,
-            );
-            expectedDrawSteps++;
-          }
+          final drawFrames = strokes == handwritingCount
+              ? await measureHandwriting(tester, window, bounds.shift(window.origin), fixtureSeed)
+              : null;
 
           final panColdFrames = <Map<String, Object?>>[];
           final panSteadyFrames = <Map<String, Object?>>[];
@@ -451,13 +433,9 @@ void main() {
           }
 
           await window.drain();
-          result['draw'] = scoreVelloOperation(
-            drawFrames,
-            rendererMode: mode,
-            timingSource: 'FrameTiming',
-            expectedActionFrames: expectedDrawSteps,
-            adapter: adapterName,
-          );
+          if (drawFrames != null) {
+            result['draw'] = scoreHandwriting(drawFrames, fixtureSeed, mode, adapterName, requireDirectDraws: true);
+          }
           result['pan_cold'] = scoreVelloOperation(
             panColdFrames,
             rendererMode: mode,
@@ -1062,7 +1040,7 @@ void main() {
         }
       }
 
-      workloads['pen_10k'] = await runPenWorkload(10000);
+      workloads['pen_10k'] = await runPenWorkload(handwritingCount);
       writeReport();
       workloads['pen_100k'] = await runPenWorkload(100000);
       writeReport();
@@ -1271,21 +1249,20 @@ void main() {
         Future<void> runCycle(int cycle) async {
           core.setTool(tool: core.Tool.draw);
           final id = BigInt.from(++strokeId);
-          final tBase = strokeId * (balanced ? 32000 : 10000);
           final x0 = balanced ? center.dx - 47 : 120.0 + (cycle % 15) * 40.0;
           final y0 = balanced ? center.dy + 11 : 180.0 + ((cycle ~/ 15) % 10) * 40.0;
-          core.pointerDown(id: id, x: x0, y: y0, tUs: BigInt.from(tBase));
+          core.pointerDown(id: id, x: x0, y: y0, tUs: BigInt.from(soakTimestampUs(strokeId, 0)));
           for (var s = 1; s <= 6; s++) {
             core.pointerMove(
               id: id,
               x: x0 + s * 12.0,
               y: y0 + (s.isEven ? 6.0 : -6.0),
-              tUs: BigInt.from(tBase + s * 4000),
+              tUs: BigInt.from(soakTimestampUs(strokeId, s)),
             );
             window._rebuild();
             await tester.pump(window.cadence);
           }
-          core.pointerUp(id: id, tUs: BigInt.from(tBase + 28000));
+          core.pointerUp(id: id, tUs: BigInt.from(soakTimestampUs(strokeId, 7)));
           window._rebuild();
           await tester.pump(window.cadence);
           if (balanced && (!core.canUndo() || core.canRedo())) {
@@ -1455,9 +1432,10 @@ void main() {
     }, timeout: Timeout(Duration(minutes: soakMinutes + 10)));
   }
 
-  if (suite == 'mixed') {
+  if (suite == 'mixed' || suite == 'mixed_check') {
     testWidgets('mixed synthetic workloads and release latency controls', (tester) async {
       await runMixedBenchmarkSuite(
+        check: suite == 'mixed_check',
         tester: tester,
         binding: binding,
         mode: _rendererMode(),
@@ -1467,7 +1445,7 @@ void main() {
         readMemory: _linuxMemory,
         writeReport: writeReport,
       );
-    }, timeout: const Timeout(Duration(minutes: 15)));
+    }, timeout: const Timeout(Duration(minutes: 28)));
   }
 
   if (suite == 'perf_focus') {

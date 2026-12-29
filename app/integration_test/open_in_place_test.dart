@@ -6,6 +6,7 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/canvas_file.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,6 +98,12 @@ void main() {
     return path;
   }
 
+  final TestVariant<Object?> platform;
+  if (kDebugMode) {
+    platform = const TargetPlatformVariant({TargetPlatform.linux});
+  } else {
+    platform = const DefaultTestVariant();
+  }
   testWidgets('opening an outside file saves 5 strokes in place without touching data folder', (tester) async {
     final dataCanvas = '${dataDir.path}/canvas.cnvl';
     await createSampleCanvas(dataCanvas, strokes: 2);
@@ -129,7 +136,7 @@ void main() {
 
     expect(_snapshotFiles(outsideDir).keys, ['sketch.cnvl']);
     expect(_snapshotFiles(dataDir), dataBefore);
-  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+  }, variant: platform);
 
   for (final scenario in ['move', 'rename', 'delete', 'readOnly', 'replace']) {
     testWidgets('lost or changed file ($scenario) protects the original and offers recovery', (tester) async {
@@ -232,25 +239,29 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
-    }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+    }, variant: platform);
   }
 
-  test('1,000-stroke open p95 <= 300 ms and save overhead p95 <= 2 ms', () async {
+  testWidgets('1,000-stroke open p95 <= 300 ms and save overhead p95 <= 2 ms', (_) async {
     final targetPath = '${outsideDir.path}/thousand.cnvl';
+    final baselinePath = '${outsideDir.path}/baseline.cnvl';
     await createSampleCanvas(targetPath, strokes: 1000);
+    await File(targetPath).copy(baselinePath);
 
-    final warm = await core.canvasFileOpen(path: targetPath);
-    await core.openDocument(bytes: warm.bytes);
+    final warm = await core.loadCanvasPath(path: targetPath);
+    expect(warm.status, core.OpenStatus.ok);
+    final id = warm.canvasId;
 
     final openTimesUs = <int>[];
     late CanvasHandle handle;
     for (var i = 0; i < 20; i++) {
       final sw = Stopwatch()..start();
-      final opened = await core.canvasFileOpen(path: targetPath);
-      await core.openDocument(bytes: opened.bytes);
+      final opened = await core.loadCanvasPath(path: targetPath);
       core.invalidateTiles();
       core.frame(width: 1280, height: 720, frameIntervalUs: BigInt.from(8_333));
       sw.stop();
+      expect(opened.status, core.OpenStatus.ok);
+      expect(opened.canvasId, id);
       openTimesUs.add(sw.elapsedMicroseconds);
       handle = opened.handle!;
     }
@@ -260,32 +271,38 @@ void main() {
       'p95=${openP95Ms.toStringAsFixed(2)} ms');
     expect(openP95Ms, lessThanOrEqualTo(300.0));
 
-    final store = LocalStore(directory: dataDir.path);
-    final id = LocalStore.newCanvasId();
-    await store.write(await core.saveDocument(canvasId: id));
-    final warmSave = await core.canvasFileSave(
-      handle: handle,
-      bytes: await core.saveDocument(canvasId: id),
-      journalDir: journalDir.path,
-    );
-    handle = warmSave.handle!;
+    Future<int> save({required bool inPlace}) async {
+      final sw = Stopwatch()..start();
+      final target = inPlace
+          ? core.saveTarget(handle: handle, journalDir: journalDir.path)
+          : core.pathTarget(path: baselinePath);
+      final result = await core.saveCanvas(target: target, canvasId: id);
+      sw.stop();
+      expect(result.status, core.SaveStatus.saved, reason: result.message);
+      if (inPlace) handle = result.handle!;
+      return sw.elapsedMicroseconds;
+    }
 
+    await save(inPlace: false);
+    await save(inPlace: true);
+    core.loadScene(seed: BigInt.from(8), strokes: 1000);
+    final expected = await core.saveDocument(canvasId: id);
     final baselineUs = <int>[];
     final safeUs = <int>[];
     for (var i = 0; i < 20; i++) {
-      final bytesA = await core.saveDocument(canvasId: id);
-      final sw0 = Stopwatch()..start();
-      await store.write(bytesA);
-      sw0.stop();
-      baselineUs.add(sw0.elapsedMicroseconds);
-
-      final bytesB = await core.saveDocument(canvasId: id);
-      final sw1 = Stopwatch()..start();
-      final res = await core.canvasFileSave(handle: handle, bytes: bytesB, journalDir: journalDir.path);
-      sw1.stop();
-      expect(res.status, core.SaveStatus.saved);
-      handle = res.handle!;
-      safeUs.add(sw1.elapsedMicroseconds);
+      if (i.isEven) {
+        baselineUs.add(await save(inPlace: false));
+        safeUs.add(await save(inPlace: true));
+      } else {
+        safeUs.add(await save(inPlace: true));
+        baselineUs.add(await save(inPlace: false));
+      }
+    }
+    for (final path in [baselinePath, targetPath]) {
+      expect(listEquals(await File(path).readAsBytes(), expected), isTrue, reason: path);
+      final reopened = await core.loadCanvasPath(path: path);
+      expect(reopened.status, core.OpenStatus.ok);
+      expect(reopened.canvasId, id);
     }
 
     final baseP50Ms = _percentile(baselineUs, 0.50) / 1000.0;
@@ -293,9 +310,9 @@ void main() {
     final safeP50Ms = _percentile(safeUs, 0.50) / 1000.0;
     final safeP95Ms = _percentile(safeUs, 0.95) / 1000.0;
     final overheadP95Ms = safeP95Ms - baseP95Ms;
-    debugPrint('open_in_place 1000-stroke save (20 runs): previous store p50/p95='
+    debugPrint('open_in_place 1000-stroke save (20 runs): pathTarget p50/p95='
       '${baseP50Ms.toStringAsFixed(2)}/${baseP95Ms.toStringAsFixed(2)} ms, '
-      'canvas_file p50/p95=${safeP50Ms.toStringAsFixed(2)}/${safeP95Ms.toStringAsFixed(2)} ms, '
+      'saveTarget p50/p95=${safeP50Ms.toStringAsFixed(2)}/${safeP95Ms.toStringAsFixed(2)} ms, '
       'p95 overhead=${overheadP95Ms.toStringAsFixed(2)} ms');
     expect(overheadP95Ms, lessThanOrEqualTo(2.0));
   });

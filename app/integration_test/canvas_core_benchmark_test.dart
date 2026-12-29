@@ -79,6 +79,9 @@ class _Window with WidgetsBindingObserver {
   Size get size => _geometry.size;
   late final double refresh;
   late final Duration cadence;
+  int drawAction = 0;
+  int drawSample = 0;
+  int drawStart = 0;
   late VoidCallback _rebuildCanvas;
   AppLifecycleState? _interruption;
   RasterRegions? raster;
@@ -281,6 +284,7 @@ class _Window with WidgetsBindingObserver {
     for (var action = 0; action < actions; action++) {
       switch (operation) {
         case Operation.draw:
+          drawAction = action;
           final committedBefore = audit.committedPoints;
           final points = replayStroke(fixtureSeed, bounds, action);
           final start = origin + points.first;
@@ -289,27 +293,34 @@ class _Window with WidgetsBindingObserver {
             throw StateError('Draw action $action starts at $start on '
               '${hits.isEmpty ? 'nothing' : hits.first.runtimeType}, not on the canvas');
           }
-          final gesture = await tester.startGesture(start,
-            kind: PointerDeviceKind.stylus);
+          final pacer = ReplayPacer();
+          Future<void> drawStep(int sample, Future<void> Function() dispatch) async {
+            await pacer.beforeSample(sample);
+            drawSample = sample;
+            drawStart = records.lines.length;
+            await dispatch();
+            await step(true, null);
+          }
+          TestGesture? pen;
           late final int activePoints;
           try {
-            await step(true, null);
-            if (frame.activeMesh.indices.isEmpty) {
+            await drawStep(0, () async {
+              pen = await tester.startGesture(start, kind: PointerDeviceKind.stylus);
+            });
+            if (frame.activeMesh.outlinePoints.isEmpty) {
               throw StateError('Draw action did not start a visible stroke');
             }
             for (var i = 1; i < points.length; i++) {
-              await gesture.moveTo(origin + points[i], timeStamp: cadence * i);
-              await step(true, null);
+              await drawStep(i, () => pen!.moveTo(origin + points[i], timeStamp: replayTime(i)));
             }
             activePoints = frame.activeMesh.outlinePoints.length;
           } catch (_) {
-            await gesture.cancel();
+            await pen?.cancel();
             rethrow;
           }
-          await gesture.up(timeStamp: cadence * points.length);
-          await step(true, null);
+          await drawStep(points.length, () => pen!.up(timeStamp: replayTime(points.length)));
           final committed = audit.committedPoints - committedBefore;
-          if (frame.activeLast != null || frame.activeMesh.indices.isNotEmpty ||
+          if (frame.activeLast != null || frame.activeMesh.indices.isNotEmpty || frame.activeMesh.outlinePoints.isNotEmpty ||
               activePoints == 0 || committed != activePoints) {
             throw StateError('Draw action did not commit all visible ink '
               '(expected $activePoints outline values, added $committed)');
@@ -377,7 +388,7 @@ void main() {
         final window = _Window(tester, RunRecords());
         try {
           await window.open();
-          final audit = await window.prime(strokeCounts.first);
+          final audit = await window.prime(handwritingCount);
           await check(window, audit);
         } finally {
           await tester.pumpWidget(const SizedBox.shrink());
@@ -419,7 +430,7 @@ void main() {
     try {
       await window.run(Operation.draw, 1, audit, (_, _) async {
         await window.tester.pump(window.cadence);
-        startedInk = window.frame.activeMesh.indices.isNotEmpty;
+        startedInk = window.frame.activeMesh.outlinePoints.isNotEmpty;
         binding._simulateLifecycle(AppLifecycleState.inactive);
         binding._simulateLifecycle(AppLifecycleState.resumed);
         await window.tester.pump(window.cadence);
@@ -430,6 +441,7 @@ void main() {
     }
     expect(interruption?.message, 'Canvas replay interrupted by lifecycle state inactive');
     expect(startedInk, isTrue);
+    expect(window.frame.activeMesh.outlinePoints, isEmpty);
     expect(window.frame.activeMesh.indices, isEmpty);
     expect(audit.committedOutlines, greaterThan(committedBefore));
     expect(window.records.lines.last['phase'], 'cancel');
@@ -589,10 +601,10 @@ void main() {
       [(two, original), (one, original)]), throwsStateError);
   });
 
-  test('count passes only with three passing operations', () {
-    expect(scoreCount(['pass', 'pass', 'pass']), 'pass');
-    expect(scoreCount(['pass', 'pass', 'invalid']), 'pending');
-    expect(scoreCount(['pass', 'fail']), 'fail');
+  test('10k passes only with three passing operations', () {
+    expect(scoreCount(10000, ['pass', 'pass', 'pass']), 'pass');
+    expect(scoreCount(10000, ['pass', 'pass', 'invalid']), 'pending');
+    expect(scoreCount(10000, ['pass', 'fail']), 'fail');
   });
 
   test('nearest rank scores threshold, invalid timing, and budget miss', () {
@@ -792,7 +804,7 @@ void main() {
         var bounds = Rect.fromCenter(center: box.center, width: 0, height: 0);
         for (var stroke = 0; stroke < 20; stroke++) {
           final id = BigInt.from(1000 + stroke);
-          final points = replayStroke(fixtureSeed, box, stroke);
+          final points = replayStroke(fixtureSeed, box, stroke, rasterEdit: true);
           for (final (i, point) in points.indexed) {
             final tUs = BigInt.from(stroke * 1000000 + i * 1000);
             if (i == 0) {
@@ -899,6 +911,7 @@ void main() {
           'deferred_before': deferredBefore,
           'deferred_after': raster.deferred.length,
           'from_cache': raster.shift(window.frame) != null,
+          'active_ink_outline_values': window.frame.activeMesh.outlinePoints.length,
           'active_ink_indices': window.frame.activeMesh.indices.length,
         };
         if (draw) {
@@ -908,7 +921,7 @@ void main() {
         await gesture.up();
         await tester.pump();
         result['committed_mesh'] = window.frame.tiles.any((tile) => tile.changedMesh != null);
-        result['active_ink_after_up'] = window.frame.activeMesh.indices.length;
+        result['active_ink_after_up'] = window.frame.activeMesh.outlinePoints.length + window.frame.activeMesh.indices.length;
         result['pending_after_up'] = raster.pending.length;
         result['patched_after_up'] = raster.patches.length;
         result['deferred_after_up'] = raster.deferred.length;
@@ -1101,7 +1114,7 @@ void main() {
         await close(drawn);
         final drawGesture = drawOpen['at_first_frame']! as Map<String, Object?>;
         final drawnInk = (drawOpen['parity_after_swap']! as Map)['exact_ink_pixels'] as int;
-        if (drawGesture['from_cache'] != true || drawGesture['active_ink_indices'] == 0 ||
+        if (drawGesture['from_cache'] != true || drawGesture['active_ink_outline_values'] == 0 ||
             drawGesture['pending_after_up'] != 0 || drawGesture['patched_after_up'] == 0 ||
             drawOpen['rebuilt_regions'] != drawGesture['patched_after_up'] || drawnInk <= exactBefore ||
             drawGesture['committed_mesh'] != true || drawGesture['active_ink_after_up'] != 0) {
@@ -1231,18 +1244,9 @@ void main() {
 
   const selectedCount = int.fromEnvironment('CANVAS_COUNT');
   const selectedOperation = String.fromEnvironment('CANVAS_OPERATION');
-  if (selectedCount != 0 && !strokeCounts.contains(selectedCount)) {
-    throw ArgumentError.value(selectedCount, 'CANVAS_COUNT');
-  }
-  if (selectedOperation.isNotEmpty &&
-      !Operation.values.any((op) => op.name == selectedOperation)) {
-    throw ArgumentError.value(selectedOperation, 'CANVAS_OPERATION');
-  }
-
-  for (final count in strokeCounts) {
-    if (selectedCount != 0 && selectedCount != count) continue;
-    for (final operation in Operation.values) {
-      if (selectedOperation.isNotEmpty && selectedOperation != operation.name) continue;
+  for (final entry in benchmarkCases(selectedCount, selectedOperation).entries) {
+    final count = entry.key;
+    for (final operation in entry.value) {
       testWidgets('$count ${operation.name}', (tester) async {
         expect(kProfileMode, isTrue, reason: 'Run native timing in profile mode');
         final poses = <int>[];
@@ -1262,10 +1266,11 @@ void main() {
           window = _Window(tester, validation ? RunRecords() : records);
           try {
             await window.open();
+            final interval = operation == Operation.draw ? null : window.cadence;
             final auditBeforeWarmup = await window.prime(count);
             final warmActions = operation == Operation.draw ? 3 : 2;
             await window.run(operation, warmActions, auditBeforeWarmup, (_, _) async {
-              await tester.pump(window.cadence);
+              await tester.pump(interval);
               auditBeforeWarmup.frame(window.frame, verifyGeometry: false);
             });
             final audit = await window.prime(count);
@@ -1276,12 +1281,12 @@ void main() {
             fixtureBounds ??= audit.paintedBounds;
             if (signature != audit.signature) throw StateError('Fixture replay changed');
             await window.run(operation, minActions, audit, (score, motion) async {
-              if (!validation) {
-                await tester.runAsync(() => Future<void>.delayed(window.cadence));
+              if (!validation && interval != null) {
+                await tester.runAsync(() => Future<void>.delayed(interval));
               }
               final before = motion == null ? null : window.frame;
-              final start = window.records.lines.length;
-              await tester.pump(window.cadence);
+              final start = operation == Operation.draw ? window.drawStart : window.records.lines.length;
+              await tester.pump(interval);
               Map<String, Object?>? scoredRow;
               if (score) {
                 final stepFrames = window.records.lines.skip(start)
@@ -1289,6 +1294,12 @@ void main() {
                 if (!validation) {
                   for (final row in stepFrames) {
                     row['scored_operation'] = operation.name;
+                    if (operation == Operation.draw) {
+                      recordPenEvidence(row, window.records.lines.skip(start), window.frame);
+                      row['stroke_index'] = window.drawAction;
+                      row['sample_index'] = window.drawSample;
+                      row['duration'] = replayDuration(window.drawAction);
+                    }
                     scored.add(row);
                   }
                 }
@@ -1355,7 +1366,7 @@ void main() {
           if (coverageError != null) break;
         }
         final verdict = scoreOperation(scored, actions: completedActions,
-          coverageError: coverageError);
+          coverageError: coverageError, handwriting: operation == Operation.draw);
         rows[key] = {
           ...records.metadata(refreshHz: window.refresh, prediction: false),
           'operation': operation.name,
@@ -1374,7 +1385,7 @@ void main() {
           'width': window.size.width,
           'height': window.size.height,
           'device_pixel_ratio': tester.view.devicePixelRatio,
-          'cadence_us': window.cadence.inMicroseconds,
+          'cadence_us': (operation == Operation.draw ? replayInterval : window.cadence).inMicroseconds,
           'warmup_actions': operation == Operation.draw ? 3 : 2,
           'renderer_mode': rasterMode ? 'raster_regions' : RendererPolicy.fromEnvironment().modeName,
           if (rasterMode) ...{
@@ -1389,7 +1400,7 @@ void main() {
           ...verdict,
         };
         final counts = binding.reportData!['counts']! as Map<String, String>;
-        counts['$count'] = scoreCount(Operation.values.map((op) =>
+        counts['$count'] = scoreCount(count, benchmarkOperations[count]!.map((op) =>
           (rows['${count}_${op.name}'] as Map<String, Object?>?)?['verdict'] as String?));
       }, timeout: const Timeout(Duration(hours: 2)));
     }

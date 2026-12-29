@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' show log;
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -51,6 +52,7 @@ class VisualWindows {
   bool _disposed = false;
   int _generation = 0;
   Timer? _first;
+  final _snapshots = <(int, String, _View?), ui.Image>{};
   Future<void>? _saving;
   Future<void>? _stopped;
 
@@ -465,18 +467,31 @@ class VisualWindows {
   }
 
   void _save(int target, String code, ui.Image image, {_View? refresh}) {
-    _saving = (_saving ?? Future.value()).then((_) async {
+    final key = (target, code, refresh);
+    _snapshots[key]?.dispose();
+    _snapshots[key] = image;
+    _saving ??= Future.microtask(_flush);
+  }
+
+  Future<void> _flush() async {
+    while (_snapshots.isNotEmpty) {
+      final key = _snapshots.keys.first;
+      final (target, code, refresh) = key;
+      final image = _snapshots.remove(key)!;
       try {
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        if (!_disposed && (refresh == null || refresh == _refreshing) && bytes != null && engine.visual(target)?.$1 == code &&
-            engine.setVisualPicture(target, bytes.buffer.asUint8List())) {
+        if (!_disposed && !_snapshots.containsKey(key) && (refresh == null || refresh == _refreshing) &&
+            bytes != null && engine.visual(target)?.$1 == code && engine.setVisualPicture(target, bytes.buffer.asUint8List())) {
           edited();
           _changed();
         }
+      } catch (error, stack) {
+        log('Saving a visual failed', error: error, stackTrace: stack);
       } finally {
         image.dispose();
       }
-    });
+    }
+    _saving = null;
   }
 
   void _close() {
@@ -562,6 +577,10 @@ class VisualWindows {
 
   void dispose() {
     _disposed = true;
+    for (final image in _snapshots.values) {
+      image.dispose();
+    }
+    _snapshots.clear();
     _stopProbe();
     prompt?.dispose();
     _close();

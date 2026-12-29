@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show setEquals, visibleForTesting;
 import 'package:flutter/material.dart' show Colors, IconData, Icons;
 import 'package:flutter/rendering.dart';
 
+import 'drag_backdrop.dart';
 import 'edge_slices.dart';
 import 'embed_images.dart';
 import 'frame_presenter.dart';
@@ -64,16 +65,18 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
        _ownsEmbeds = embeds == null,
        embeds = embeds ?? EmbedImages((id) => imageAssetBytes(assetId: id), memory: composer?.memory ?? vello?.memory) {
     this.screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false), memory: this.embeds.memory);
-    this.embeds.addListener(invalidateScreen);
+    this.embeds.addListener(_imagesChanged);
   }
 
   final RetainedInk _ink;
+  late final _backdrop = DragBackdrop(embeds.memory);
   VelloTiles? get vello => _ink.vello;
   final VelloComposer? composer;
   late final ScreenUpload screenUpload;
   final EmbedImages embeds;
   final bool _ownsEmbeds;
-  late final texts = TextBoxes(memory: embeds.memory, round: roundEmbeds);
+  FrameOut? _frame;
+  late final texts = TextBoxes(memory: embeds.memory, round: roundEmbeds, visible: () => _frame?.pinned);
   @override
   double pixelRatio = 1;
   bool _disposed = false;
@@ -240,13 +243,17 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   @override
   Map<int, ui.Image> assets = const {};
 
+  bool _tileReady(core.VisibleTile tile, double ratio, {required bool interim}) {
+    final cache = vello;
+    return cache != null && !cache.coversCommittedWithTexture && cache.canPaint(tile, ratio, interim: interim);
+  }
+
   void _paintTiles(ui.Canvas canvas, List<core.VisibleTile> tiles, bool dark, double ratio,
       {ScreenInk? ink, bool rough = false}) {
     final cache = vello;
     final interim = rough || cache?.moving == true;
     for (final tile in tiles) {
-      if (canvas is! VelloCanvas && cache != null &&
-          (ink == null || !cache.coversCommittedWithTexture && cache.canPaint(tile, ratio, interim: interim))) {
+      if (canvas is! VelloCanvas && cache != null && (ink == null || _tileReady(tile, ratio, interim: interim))) {
         ink?.flush(canvas);
         _withTransform(canvas, tile.transform, () => cache.paint(canvas, tile, ratio, interim: interim));
         continue;
@@ -322,12 +329,14 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   @override
   void update(FrameOut frame) {
     _alive();
+    _frame = frame;
     _lastGlow = _shownGlow;
     _shownGlow = null;
     _lastInkPath = InkPresentationPath.unknown;
     _lastCompositionPath = CompositionPresentationPath.unknown;
     composer?.writing = frame.activeTransform != null || frame.pages.any((page) => page.activeTransform != null);
     _ink.update(frame, pixelRatio);
+    if (!_canReuseStillInk(frame)) _backdrop.clear();
     if (vello != null) {
       if (_patchPicture != null && (_patch == null || frame.changed != null || _ink.lastChangedMeshTiles != 0)) {
         _dropPatch();
@@ -384,10 +393,22 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     for (final MapEntry(:key, :value) in assets.entries) ...[key, value],
   ];
 
+  int _imageRevision = 0;
+
+  void _imagesChanged() {
+    _imageRevision++;
+    _dropScreen();
+  }
+
   @override
   void invalidateScreen() {
-    _dropPatch();
     _raised.clear();
+    _dropScreen();
+  }
+
+  void _dropScreen() {
+    _backdrop.clear();
+    _dropPatch();
     screenUpload.invalidate();
     screenFrame = null;
     _outlineImage?.image.dispose();
@@ -401,6 +422,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     bool deviceAligned, {
     bool selectionChrome = true,
   }) {
+    _frame = frame;
     _above.clear();
     _between.clear();
     _cardsPastEdges = const [];
@@ -433,6 +455,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         infinite: infinite, covers: covers, floating: floating, raised: hasRaised,
         hasComposer: composer != null, livePages: livePages.isNotEmpty);
     if (path == _FramePath.ready) {
+      if (!floating && _backdrop.bytes != 0) _backdrop.clear();
       screenFrame = frame;
       final recorder = covers || floating ? null : ui.PictureRecorder();
       if (recorder == null) upload.invalidate();
@@ -551,6 +574,52 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     return false;
   }
 
+  bool _canReuseStillInk(FrameOut frame) {
+    if (frame.spaceKind != SpaceKind.infinite || frame.activeTransform != null) {
+      return false;
+    }
+    if (_hasFloatingInk(frame)) {
+      return vello?.coversCommittedWithTexture != true && vello?.directEligible != true && !RaisedCards.hasRaised(frame);
+    }
+    final previous = screenFrame;
+    final cache = vello;
+    if (cache != null && (cache is DirectVelloTiles || cache.moving || previous != null && frame.selection == null)) {
+      return false;
+    }
+    return frame.tiles.isNotEmpty && frame.pages.isEmpty && !embeds.memory.hidden &&
+        frame.pinnedEmbeds.isEmpty && frame.floatingEmbeds.isEmpty && livePages.isEmpty &&
+        (previous == null || !_hasFloatingInk(previous));
+  }
+
+  List<BackdropRun> _stillRuns(FrameOut frame, ScreenInk ink) {
+    final FrameOut(:tiles) = frame;
+    final ratio = ink.ratio;
+    final dark = selectionDark(frame);
+    final interim = vello?.moving ?? false;
+    final runs = <BackdropRun>[];
+    var first = 0;
+    while (first < tiles.length) {
+      final ready = _tileReady(tiles[first], ratio, interim: interim);
+      var end = first + 1;
+      while (end < tiles.length && _tileReady(tiles[end], ratio, interim: interim) == ready) {
+        end++;
+      }
+      final run = tiles.sublist(first, end);
+      runs.add((
+        content: ready ? null : [
+          viewport, ratio, overlap, dark,
+          for (final tile in run) ...[tile.transform, _ink[tile.id]],
+        ],
+        draw: (canvas) {
+          _paintTiles(canvas, run, dark, ratio, ink: ink);
+          ink.flush(canvas);
+        },
+      ));
+      first = end;
+    }
+    return runs;
+  }
+
   bool _paintSyncScreen(
     ui.Canvas canvas,
     FrameOut frame,
@@ -586,7 +655,12 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       if (infinite) {
         composed = _paintInfiniteBase(base, frame, ratio);
         if (!direct) {
-          _paintSheet(under, frame, null, frame.tiles, selectionDark(frame), ratio, live, ink: ink, rough: rough, aligned: deviceAligned);
+          if (!rough && !_exporting && _canReuseStillInk(frame)) {
+            _backdrop.paint(under, ink, _stillRuns(frame, ink));
+          } else {
+            _paintSheet(under, frame, null, frame.tiles, selectionDark(frame), ratio, live,
+                ink: ink, rough: rough, aligned: deviceAligned);
+          }
         }
       } else {
         _paintPages(base, frame, over: under, onInk: direct ? null : (canvas, page, shown, dark, {isDesk = false}) {
@@ -1335,6 +1409,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   void relieve() {
+    _backdrop.clear();
     for (final image in _damagedImages.values) {
       image.dispose();
     }
@@ -1462,12 +1537,13 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     final (width, height) = (canvas.width, canvas.height);
     final key = 'page:${width}x$height:${viewport.width}x${viewport.height}:${frame.id} ${frame.name} ${frame.textStamp} ${frame.pageWidth} ${frame.rect} '
         '${pageInk.toARGB32()} ${pagePaper.toARGB32()} ${pageSheet.toARGB32()} ${pageLine.toARGB32()} '
-        '${pageSubtleInk.toARGB32()} $far ${embeds.bytes}';
-    screenUpload.drawPageImage(key, canvas, viewport, (_) => texts.pagePicture(
+        '${pageSubtleInk.toARGB32()} $far $pixelRatio $_imageRevision ${embeds.bytes}';
+    screenUpload.drawPageImage(key, canvas, viewport, (area) => texts.pagePicture(
       frame,
       viewport,
       width,
       height,
+      area: area,
       ink: pageInk,
       paper: pagePaper,
       sheetColor: pageSheet,
@@ -1475,7 +1551,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       subtleInk: pageSubtleInk,
       imageOf: imageOf,
       farPreview: far,
-    ));
+    ), bounds: roundEmbeds ? () => frame.pictureRect : null);
   }
 
   void _paintTexts(ui.Canvas canvas, List<EmbedFrame> frames) {
@@ -1631,7 +1707,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   @override
   void dispose() {
     _disposed = true;
-    embeds.removeListener(invalidateScreen);
+    embeds.removeListener(_imagesChanged);
     _screenAbove?.dispose();
     _screenAbove = null;
     _over?.dispose();
@@ -1647,8 +1723,10 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     for (final icon in _icons.values) {
       icon.dispose();
     }
+    _frame = null;
     texts.dispose();
     screenUpload.dispose();
+    _backdrop.dispose();
     if (_ownsEmbeds) embeds.dispose();
     relieve();
   }
@@ -1669,14 +1747,33 @@ ui.Rect moveHandle(ui.Rect box) => ui.Rect.fromCenter(center: box.center, width:
 ui.Rect rotateHandle(ui.Rect box) =>
     ui.Rect.fromCenter(center: box.topCenter.translate(0, -selectionRotateHandle), width: 48, height: 48);
 
+ui.Rect _glowBox(core.Transform transform, ui.Path path) {
+  final box = path.getBounds();
+  if (box.isEmpty) return ui.Rect.zero;
+  final core.Transform(:scale, :translateX, :translateY) = transform;
+  final placed = ui.Rect.fromLTRB(box.left * scale + translateX, box.top * scale + translateY,
+      box.right * scale + translateX, box.bottom * scale + translateY);
+  const singlePrecision = 1 / (1 << 21);
+  return placed.inflate((translateX.abs() + translateY.abs() + placed.longestSide) * singlePrecision);
+}
+
+ui.Rect _aroundBoth(ui.Rect a, ui.Rect b) => a.isEmpty ? b : b.isEmpty ? a : a.expandToInclude(b);
+
+double _antialiasMargin(ui.Canvas canvas) {
+  final m = canvas.getTransform();
+  return 2 / math.min(math.sqrt(m[0] * m[0] + m[1] * m[1]), math.sqrt(m[4] * m[4] + m[5] * m[5]));
+}
+
 void paintGlow(ui.Canvas canvas, List<Glow> glow) {
-  final darkened = <ui.Color, int>{};
-  for (final (_, paths) in glow) {
-    for (final (_, paint) in paths) {
-      if (paint.blendMode == ui.BlendMode.darken) darkened.update(paint.color, (n) => n + 1, ifAbsent: () => 1);
+  final darkened = <ui.Color, (int, ui.Rect)>{};
+  for (final (transform, paths) in glow) {
+    for (final (path, paint) in paths) {
+      if (paint.blendMode != ui.BlendMode.darken) continue;
+      final box = _glowBox(transform, path);
+      darkened.update(paint.color, (kept) => (kept.$1 + 1, _aroundBoth(kept.$2, box)), ifAbsent: () => (1, box));
     }
   }
-  darkened.removeWhere((_, n) => n == 1);
+  darkened.removeWhere((_, marks) => marks.$1 == 1 || marks.$2.isEmpty);
   void draw(bool Function(ui.Paint) wanted, ui.Paint Function(ui.Paint) paintFor) {
     for (final (transform, paths) in glow) {
       canvas
@@ -1692,9 +1789,11 @@ void paintGlow(ui.Canvas canvas, List<Glow> glow) {
 
   bool together(ui.Paint paint) => paint.blendMode == ui.BlendMode.darken && darkened.containsKey(paint.color);
   draw((paint) => !together(paint), (paint) => paint);
-  for (final color in darkened.keys) {
+  if (darkened.isEmpty) return;
+  final margin = _antialiasMargin(canvas);
+  for (final MapEntry(key: color, value: (_, box)) in darkened.entries) {
     final flat = ui.Paint()..color = color;
-    canvas.saveLayer(null, ui.Paint()..blendMode = ui.BlendMode.darken);
+    canvas.saveLayer(box.inflate(margin), ui.Paint()..blendMode = ui.BlendMode.darken);
     draw((paint) => together(paint) && paint.color == color, (_) => flat);
     canvas.restore();
   }

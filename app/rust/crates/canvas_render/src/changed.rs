@@ -43,6 +43,11 @@ fn join<T: PartialOrd + Copy>(a: [T; 4], b: [T; 4]) -> [T; 4] {
 }
 
 fn differing(old: &[Ink], new: &[Ink]) -> [Option<[f32; 4]>; 2] {
+    let same = |(old, new): &(&Ink, &Ink)| old.identity == new.identity;
+    let leading = old.iter().zip(new).take_while(same).count();
+    let (old, new) = (&old[leading..], &new[leading..]);
+    let trailing = old.iter().rev().zip(new.iter().rev()).take_while(same).count();
+    let (old, new) = (&old[..old.len() - trailing], &new[..new.len() - trailing]);
     let identities = |ink: &[Ink]| ink.iter().map(|ink| ink.identity).collect::<HashSet<_>>();
     let (before, after) = (identities(old), identities(new));
     let kept = |ink: &[Ink], other: &HashSet<_>| -> Vec<_> {

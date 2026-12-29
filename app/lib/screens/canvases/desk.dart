@@ -14,15 +14,39 @@ extension _Desk on _CanvasesScreenState {
     unawaited(_openCanvasOrShowInfo(entry, preview, origin: origin));
   }
 
+  String? _nextVisiblePreview(Set<String> waiting) {
+    final cards = _cardsKey.currentContext?.findRenderObject();
+    final grid = cards is RenderSliverPadding ? cards.child : null;
+    if (grid is! RenderSliverGrid || grid.geometry == null) return null;
+    final trash = _tab == _LibraryTab.trash;
+    final shown = trash ? _trashed.length : _shownCanvases.length;
+    String? nearby;
+    for (var card = grid.firstChild; card != null; card = grid.childAfter(card)) {
+      final index = grid.indexOf(card);
+      if (index >= shown) break;
+      final path = trash ? _trashed[index].payloadPath : _shownCanvases[index].path;
+      if (!waiting.contains(path)) continue;
+      final top = grid.childMainAxisPosition(card);
+      if (top + card.size.height > 0 && top < grid.constraints.remainingPaintExtent) return path;
+      nearby ??= path;
+    }
+    return nearby;
+  }
+
   Widget _buildBody(String currentLabel) {
     final t = BrandTokens.of(context);
     final atTop = CanvasFolder.parentPath(widget.rootPath, _currentPath) == null;
     final recent = atTop && _tab == _LibraryTab.recent;
     final trash = _tab == _LibraryTab.trash;
-    final entries = _loading || trash ? const <FolderEntry>[] : _entries;
-    final folders = entries.where((e) => e.kind == FolderEntryKind.folder).toList();
-    final canvases = recent ? _recent : entries.where((e) => e.kind != FolderEntryKind.folder).toList();
-    if (_byName && !recent) canvases.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final (:folders, :canvases) = _listing.resolve(
+      entries: _entries,
+      recentEntries: _recent,
+      loading: _loading,
+      recent: recent,
+      trash: trash,
+      byName: _byName,
+    );
+    _shownCanvases = canvases;
     return LayoutBuilder(builder: (context, box) {
       final phone = box.maxWidth < 670;
       final tablet = box.maxWidth < 990;
@@ -103,7 +127,7 @@ extension _Desk on _CanvasesScreenState {
             SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.symmetric(vertical: 18),
               child: Center(child: Text(recent ? 'No recent canvases' : 'No canvases here yet',
                 style: TextStyle(color: t.graphite))))),
-          SliverPadding(padding: padding.copyWith(bottom: 40), sliver: SliverGrid.builder(
+          SliverPadding(key: _cardsKey, padding: padding.copyWith(bottom: 40), sliver: SliverGrid.builder(
             key: trash ? const ValueKey('desk-trash') : recent ? const ValueKey('desk-recent-row') : null,
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns, mainAxisExtent: (_listView ? 80 : cell / 1.56 + 74) + (trash ? 20 : 0),
@@ -370,4 +394,93 @@ class _PaperOutline extends CustomPainter {
 
   @override
   bool shouldRepaint(_PaperOutline old) => old.color != color;
+}
+
+@visibleForTesting
+class DeskListing {
+  List<FolderEntry>? _source;
+  List<FolderEntry> _folders = const [];
+  List<FolderEntry> _canvases = const [];
+  List<FolderEntry>? _canvasesByName;
+
+  ({List<FolderEntry> folders, List<FolderEntry> canvases}) resolve({
+    required List<FolderEntry> entries,
+    required List<FolderEntry> recentEntries,
+    required bool loading,
+    required bool recent,
+    required bool trash,
+    required bool byName,
+  }) {
+    if (loading || trash) {
+      return (folders: const [], canvases: recent ? recentEntries : const []);
+    }
+    if (recent) {
+      return (folders: const [], canvases: recentEntries);
+    }
+    final source = _source;
+    if (!identical(entries, source)) {
+      if (source == null || !_sameEntries(entries, source)) {
+        _source = entries;
+        if (entries.isEmpty) {
+          _folders = const [];
+          _canvases = const [];
+        } else {
+          final folders = <FolderEntry>[];
+          final canvases = <FolderEntry>[];
+          for (final entry in entries) {
+            if (entry.kind == FolderEntryKind.folder) {
+              folders.add(entry);
+            } else {
+              canvases.add(entry);
+            }
+          }
+          _folders = List<FolderEntry>.unmodifiable(folders);
+          _canvases = List<FolderEntry>.unmodifiable(canvases);
+        }
+        _canvasesByName = null;
+      } else {
+        _source = entries;
+      }
+    }
+
+    if (!byName || _canvases.length < 2) {
+      return (folders: _folders, canvases: _canvases);
+    }
+    return (folders: _folders, canvases: _canvasesByName ??= _sortByName(_canvases));
+  }
+
+  static List<FolderEntry> _sortByName(List<FolderEntry> canvases) {
+    final keyed = [for (final entry in canvases) (entry: entry, lower: entry.name.toLowerCase())];
+    keyed.sort(_compareByName);
+    return List<FolderEntry>.unmodifiable([for (final item in keyed) item.entry]);
+  }
+
+  static bool _sameEntry(FolderEntry a, FolderEntry b) =>
+      identical(a, b) ||
+      (a.path == b.path &&
+          a.name == b.name &&
+          a.kind == b.kind &&
+          a.modified == b.modified &&
+          a.reason == b.reason);
+
+  static bool _sameEntries(List<FolderEntry> a, List<FolderEntry> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_sameEntry(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  static int _compareByName(
+    ({FolderEntry entry, String lower}) a,
+    ({FolderEntry entry, String lower}) b,
+  ) {
+    final ci = a.lower.compareTo(b.lower);
+    if (ci != 0) return ci;
+    final byTime = b.entry.modified.compareTo(a.entry.modified);
+    if (byTime != 0) return byTime;
+    final exact = a.entry.name.compareTo(b.entry.name);
+    if (exact != 0) return exact;
+    return a.entry.path.compareTo(b.entry.path);
+  }
 }
