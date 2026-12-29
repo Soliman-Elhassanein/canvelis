@@ -73,6 +73,9 @@ void logFailure(String what, [Object? error, StackTrace? stack]) {
   _written = _written.then((_) => _write(path, head, body)).whenComplete(() => _waiting--);
 }
 
+@visibleForTesting
+Future<void> get pendingFailureWrites => _written;
+
 Future<void> failuresWritten() => _written.timeout(const Duration(seconds: 1), onTimeout: () {});
 
 bool hasLegacyFailures(String log) {
