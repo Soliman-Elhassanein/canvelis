@@ -11,7 +11,8 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `web_picture`
+// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `start_recording_clock`, `web_picture`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -142,6 +143,17 @@ Future<AudioState> pauseAudio() => RustLib.instance.api.crateApiPauseAudio();
 
 Future<AudioState> seekAudio({required BigInt at}) =>
     RustLib.instance.api.crateApiSeekAudio(at: at);
+
+Future<AudioState> pauseAudioRequest({required BigInt request}) =>
+    RustLib.instance.api.crateApiPauseAudioRequest(request: request);
+
+Future<AudioState> seekAudioRequest({
+  required BigInt request,
+  required BigInt at,
+}) => RustLib.instance.api.crateApiSeekAudioRequest(request: request, at: at);
+
+Future<AudioState> stopAudioRequest({required BigInt request}) =>
+    RustLib.instance.api.crateApiStopAudioRequest(request: request);
 
 Future<AudioState> stopAudio() => RustLib.instance.api.crateApiStopAudio();
 

@@ -690,11 +690,11 @@ pub fn press_record(id: u32) -> AudioState { crate::recorder::send(crate::record
 
 pub fn answer_record(request: u64, allow: bool, folder: String, key: u64) -> AudioState {
     let clock = std::sync::Arc::new(canvas_editor::Recording::new(key));
-    let state = crate::recorder::send(crate::recorder::Command::Answer(request, allow, folder, clock.clone()));
-    if state.mode == AudioMode::Recording && state.request == request && allow {
-        session().recording = Some(clock);
-    }
-    state
+    crate::recorder::send(crate::recorder::Command::Answer(request, allow, folder, clock))
+}
+
+pub(crate) fn start_recording_clock(clock: std::sync::Arc<canvas_editor::Recording>) {
+    session().recording = Some(clock);
 }
 
 pub fn play_audio(id: u32, path: String, at: u64) -> AudioState {
@@ -704,6 +704,18 @@ pub fn play_audio(id: u32, path: String, at: u64) -> AudioState {
 pub fn pause_audio() -> AudioState { crate::recorder::send(crate::recorder::Command::Pause) }
 
 pub fn seek_audio(at: u64) -> AudioState { crate::recorder::send(crate::recorder::Command::Seek(at)) }
+
+pub fn pause_audio_request(request: u64) -> AudioState {
+    crate::recorder::send(crate::recorder::Command::PauseRequest(request))
+}
+
+pub fn seek_audio_request(request: u64, at: u64) -> AudioState {
+    crate::recorder::send(crate::recorder::Command::SeekRequest(request, at))
+}
+
+pub fn stop_audio_request(request: u64) -> AudioState {
+    crate::recorder::send(crate::recorder::Command::StopRequest(request))
+}
 
 pub fn stop_audio() -> AudioState { crate::recorder::send(crate::recorder::Command::Stop) }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:canvelis/canvas/render/flutter_presenter.dart' show CanvasPainter;
 import 'package:canvelis/canvas/render/ink_replay.dart' show InkReplay, replayCount;
 import 'package:canvelis/embeds/recorder_box.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
@@ -396,6 +397,20 @@ void main() {
     await frames(tester);
     await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
     await pumpUntilFound(tester, find.byKey(ValueKey('recorder-stop-$id')));
+    final owner = core.audioState().request;
+    var previous = BigInt.zero;
+    BigInt capture(String phase) {
+      final state = core.audioState();
+      final detail = '$phase, owner=$owner, request=${state.request}, id=${state.id}, '
+          'samples=${state.samples}, previous=$previous, error=${state.error}';
+      expect(state.mode, core.AudioMode.recording, reason: detail);
+      expect(state.id, id, reason: detail);
+      expect(state.request, owner, reason: detail);
+      expect(state.error, isNull, reason: detail);
+      expect(state.samples, greaterThanOrEqualTo(previous), reason: detail);
+      return previous = state.samples;
+    }
+
     final canvasId = List.filled(16, 7);
     Future<List<int>> snapshot() async =>
         (await tester.runAsync(() => core.saveDocument(canvasId: canvasId).timeout(_audioTimeout)))!;
@@ -408,15 +423,11 @@ void main() {
       final y = 150.0 + i * 3;
       final time = BigInt.from(i * 40000);
       core.setPenStyle(color: color + i, widthPx: 2);
-      final before = core.audioState().samples;
+      final before = capture('before stroke $i');
       core.pointerDown(id: pointer, x: 200, y: y, tUs: time);
-      final target = core.audioState().samples + BigInt.from(960);
-      await pumpUntil(tester, () {
-        final state = core.audioState();
-        expect(state.mode, core.AudioMode.recording);
-        expect(state.id, id);
-        return state.samples >= target;
-      }, waitingFor: 'capture during stroke $i');
+      final target = capture('down $i') + BigInt.from(960);
+      await pumpUntil(tester, () => capture('stroke $i, target=$target') >= target,
+          waitingFor: 'capture during stroke $i');
       if (i == 0) {
         for (var j = 1; j < 20; j++) {
           core.pointerMove(id: pointer, x: 200.0 + j * 5, y: y + (j % 4) * 4, tUs: time + BigInt.from(j * 1000));
@@ -432,7 +443,7 @@ void main() {
         coreChanged(tester);
         await frames(tester);
         saves.add((i + 1, await snapshot()));
-        expect(core.audioState().mode, core.AudioMode.recording);
+        capture('saved after stroke $i');
       }
     }
     await tester.tap(find.byKey(ValueKey('recorder-stop-$id')));
@@ -763,7 +774,17 @@ void main() {
     final pen = await tester.startGesture(const Offset(220, 220), kind: PointerDeviceKind.stylus);
     await pen.moveBy(const Offset(100, 30));
     await frames(tester);
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 90)));
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter).whereType<CanvasPainter>().single;
+    expect(painter.presentedFrame!.activeTransform, isNotNull);
+    final held = core.audioState().samples;
+    await pumpUntil(tester, () {
+      final state = core.audioState();
+      expect(state.mode, core.AudioMode.recording);
+      expect(state.id, id);
+      return state.samples > held;
+    }, waitingFor: 'capture progress with the pen held before close');
+    final beforeClose = core.audioState().samples;
     final screen = tester.state(find.byType(CanvasScreen)) as WidgetsBindingObserver;
     await tester.runAsync(screen.didRequestAppExit);
     await settleAudio(tester, core.AudioMode.idle);
@@ -777,6 +798,8 @@ void main() {
     });
     final frame = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
     final stroke = core.replayStrokes(group: frame.replay!.single.index).single;
+    expect(stroke.start, lessThanOrEqualTo(held));
+    expect(stroke.end, greaterThanOrEqualTo(beforeClose));
     expect(stroke.end, greaterThan(stroke.start));
     expect(stroke.end, lessThanOrEqualTo(length));
   });

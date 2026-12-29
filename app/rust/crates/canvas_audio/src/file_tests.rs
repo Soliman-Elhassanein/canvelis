@@ -89,6 +89,43 @@ fn clocks_resume_and_seek_with_silent_devices() {
 }
 
 #[test]
+fn interrupted_take_reopens_with_the_original_tones_in_order() {
+    let path = std::env::temp_dir().join(format!("ordered-{}.opus", std::process::id()));
+    let tone = |period: usize| -> Vec<i16> {
+        (0..48_000).map(|i| if i % period < period / 2 { 8000 } else { -8000 }).collect()
+    };
+    let first = tone(96);
+    let second = tone(48);
+    let mut writer = Writer::create(&path).unwrap();
+    writer.push(&first).unwrap();
+    writer.push(&second).unwrap();
+    writer.push(&first[..733]).unwrap();
+    writer.finish().unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.pop().unwrap();
+    fs::write(&path, bytes).unwrap();
+    let mut reader = Reader::open(&path).unwrap();
+    assert_eq!(reader.len_samples(), 96_000 - 312);
+    let mut decoded = vec![0; 96_000];
+    let n = reader.read(&mut decoded).unwrap();
+    assert_eq!(n, 96_000 - 312);
+    assert_eq!(reader.read(&mut [0; 1]).unwrap(), 0);
+    drop(reader);
+    let mut reopened = Reader::open(&path).unwrap();
+    let mut block = [0; 4800];
+    for (at, sign) in [(72_000, 1), (24_000, -1)] {
+        reopened.seek(at as u64).unwrap();
+        assert_eq!(reopened.read(&mut block).unwrap(), block.len());
+        assert_eq!(&block[..], &decoded[at..at + block.len()]);
+        let correlation = block.iter().zip(&block[48..])
+            .map(|(&x, &y)| i64::from(x) * i64::from(y)).sum::<i64>();
+        assert_eq!(correlation.signum(), sign, "sample {at}");
+    }
+    drop(reopened);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn damaged_pages_end_playback_at_the_last_verified_page() {
     let path = std::env::temp_dir().join(format!("damaged-{}.opus", std::process::id()));
     let mut writer = Writer::create(&path).unwrap();
