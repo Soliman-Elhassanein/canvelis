@@ -13,6 +13,7 @@ const MAX_REPLAY_EVENTS: usize = FADE as usize + 2;
 pub(crate) struct LaserTrack {
     pub(crate) samples: Arc<Vec<LaserSample>>,
     by_key: HashMap<u64, Vec<usize>>,
+    off_page: Option<u64>,
 }
 
 impl LaserTrack {
@@ -24,7 +25,7 @@ impl LaserTrack {
         for indices in by_key.values_mut() {
             indices.sort_by_key(|&i| samples[i].at);
         }
-        Self { samples, by_key }
+        Self { samples, by_key, off_page: None }
     }
 
     fn append(&mut self, sample: LaserSample) {
@@ -38,12 +39,15 @@ impl Session {
         let Some(clock) = self.recording.as_ref().filter(|r| r.running() && r.key != 0) else { return; };
         let key = clock.key;
         let at = clock.samples();
+        if phase > 3 { return; }
+        let resume = self.laser.off_page.take() == Some(key) && phase == 1;
+        let phase = if resume { 0 } else { phase };
         let last = self.laser.samples.last().filter(|s| {
             s.key == key && (s.phase < 2 || (s.phase == 2 && phase == 3))
         });
         if phase != 0 && last.is_none() { return; }
-        if phase > 3 { return; }
-        let point = if phase < 2 && x.is_finite() && y.is_finite() {
+        let positioned = phase < 2 && x.is_finite() && y.is_finite();
+        let point = if positioned {
             let [w, h] = self.view.viewport;
             match self.document.space {
                 Space::Infinite { .. } => Some((0, self.view.camera.screen_to_canvas(x, y, w, h))),
@@ -57,9 +61,14 @@ impl Session {
         if let Some((page, pos)) = point {
             let phase = if last.is_some_and(|s| s.page != page) { 0 } else { phase };
             self.laser.append(LaserSample { key, at, phase, page, pos });
-        } else if let Some(last) = last {
-            let phase = if phase == 2 { 2 } else { 3 };
-            self.laser.append(LaserSample { at, phase, ..last.clone() });
+        } else {
+            if positioned {
+                self.laser.off_page = Some(key);
+            }
+            if let Some(last) = last {
+                let phase = if phase == 2 { 2 } else { 3 };
+                self.laser.append(LaserSample { at, phase, ..last.clone() });
+            }
         }
     }
 
