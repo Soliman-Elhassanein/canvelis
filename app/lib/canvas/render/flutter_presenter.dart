@@ -336,7 +336,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     _lastCompositionPath = CompositionPresentationPath.unknown;
     composer?.writing = frame.activeTransform != null || frame.pages.any((page) => page.activeTransform != null);
     _ink.update(frame, pixelRatio);
-    if (!_dragsOverStillInk(frame)) _backdrop.clear();
+    if (!_canReuseStillInk(frame)) _backdrop.clear();
     if (vello != null) {
       if (_patchPicture != null && (_patch == null || frame.changed != null || _ink.lastChangedMeshTiles != 0)) {
         _dropPatch();
@@ -455,6 +455,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         infinite: infinite, covers: covers, floating: floating, raised: hasRaised,
         hasComposer: composer != null, livePages: livePages.isNotEmpty);
     if (path == _FramePath.ready) {
+      if (!floating && _backdrop.bytes != 0) _backdrop.clear();
       screenFrame = frame;
       final recorder = covers || floating ? null : ui.PictureRecorder();
       if (recorder == null) upload.invalidate();
@@ -573,10 +574,22 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     return false;
   }
 
-  bool _dragsOverStillInk(FrameOut frame) =>
-      vello?.coversCommittedWithTexture != true && vello?.directEligible != true &&
-      frame.spaceKind == SpaceKind.infinite && _hasFloatingInk(frame) &&
-      frame.activeTransform == null && !RaisedCards.hasRaised(frame);
+  bool _canReuseStillInk(FrameOut frame) {
+    if (frame.spaceKind != SpaceKind.infinite || frame.activeTransform != null) {
+      return false;
+    }
+    if (_hasFloatingInk(frame)) {
+      return vello?.coversCommittedWithTexture != true && vello?.directEligible != true && !RaisedCards.hasRaised(frame);
+    }
+    final previous = screenFrame;
+    final cache = vello;
+    if (cache != null && (cache is DirectVelloTiles || cache.moving || previous != null && frame.selection == null)) {
+      return false;
+    }
+    return frame.tiles.isNotEmpty && frame.pages.isEmpty && !embeds.memory.hidden &&
+        frame.pinnedEmbeds.isEmpty && frame.floatingEmbeds.isEmpty && livePages.isEmpty &&
+        (previous == null || !_hasFloatingInk(previous));
+  }
 
   List<BackdropRun> _stillRuns(FrameOut frame, ScreenInk ink) {
     final FrameOut(:tiles) = frame;
@@ -642,7 +655,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       if (infinite) {
         composed = _paintInfiniteBase(base, frame, ratio);
         if (!direct) {
-          if (!rough && !_exporting && _dragsOverStillInk(frame)) {
+          if (!rough && !_exporting && _canReuseStillInk(frame)) {
             _backdrop.paint(under, ink, _stillRuns(frame, ink));
           } else {
             _paintSheet(under, frame, null, frame.tiles, selectionDark(frame), ratio, live,

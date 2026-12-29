@@ -4,11 +4,13 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/picture_memory.dart';
+import 'package:canvelis/canvas/render/renderer_policy.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/frames.dart';
@@ -70,6 +72,74 @@ void main() {
     if (!reuse) presenter.embeds.memory.relieve(hidden: true);
     return presenter;
   }
+
+  test('box selection redraws the outline without rasterizing unchanged CPU ink', () async {
+    final presenter = make(), reference = make(reuse: false);
+    addTearDown(presenter.dispose);
+    addTearDown(reference.dispose);
+    SelectionOut box(List<double> outline) => SelectionOut(
+      outline: Float32List.fromList(outline),
+      bounds: Float32List.fromList([8, 8, 36, 36]),
+      pivot: Float32List(0),
+      moved: Float32List(0),
+      scale: 1,
+      angle: 0,
+      hasInk: outline.isEmpty,
+      hasEmbed: false,
+    );
+
+    Future<Uint8List> check(FrameOut frame, int rasters) async {
+      calls.count = 0;
+      final pixels = await _pixels(presenter, frame, 1.5);
+      expect(calls.count, rasters);
+      expect(presenter.screenFrame, same(frame));
+      expect(pixels, await _pixels(reference, frame, 1.5));
+      return pixels;
+    }
+
+    final original = await check(infiniteFrame([_tile(color: 0xff0077ff)]), 1);
+    final selected = box([]);
+    expect(await check(infiniteFrame([_tile()], selection: selected), 0), original);
+    final outline = box([8, 8, 36, 8, 36, 36, 8, 36]);
+    expect(await check(infiniteFrame([_tile()], selection: outline), 0), isNot(original));
+    expect(await check(infiniteFrame([_tile()], selection: selected), 0), original);
+    expect(await check(infiniteFrame([_tile(color: 0xffee5533)], selection: selected), 1), isNot(original));
+    expect(await check(infiniteFrame([_tile(color: 0xff0077ff)], selection: selected), 1), original);
+    expect(await check(infiniteFrame([_tile(x: 4.25)], selection: selected), 1), isNot(original));
+    presenter.embeds.memory.relieve(hidden: false);
+    await check(infiniteFrame([_tile(x: 4.25)], selection: selected), 1);
+  });
+
+  test('a box reuses unchanged ink while application readback tiles are pending', () async {
+    final presenter = RendererPolicy.resolve(
+      platform: TargetPlatform.linux, isWeb: false, gpuDefine: false, composeDefine: false,
+    ).createPresenter(frames: Frames())..viewport = _small;
+    final reference = make(reuse: false);
+    addTearDown(presenter.dispose);
+    addTearDown(reference.dispose);
+    final box = SelectionOut(
+      outline: Float32List.fromList([8, 8, 36, 8, 36, 36, 8, 36]),
+      bounds: Float32List.fromList([8, 8, 36, 36]),
+      pivot: Float32List(0),
+      moved: Float32List(0),
+      scale: 1,
+      angle: 0,
+      hasInk: false,
+      hasEmbed: false,
+    );
+    final first = infiniteFrame([_tile(id: 2, color: 0xff0077ff)]);
+    final next = infiniteFrame([_tile(id: 2)], selection: box);
+    calls.count = 0;
+    final original = _pixels(presenter, first, 1);
+    expect(calls.count, 1);
+    expect(presenter.vello!.debugPending, greaterThan(0));
+    final outlined = _pixels(presenter, next, 1);
+    expect(calls.count, 1);
+    expect(presenter.screenFrame, same(next));
+    expect(await original, await _pixels(reference, first, 1));
+    expect(await outlined, await _pixels(reference, next, 1));
+    expect(await outlined, isNot(await original));
+  });
 
   test('a drag rasterizes unchanged ink once and matches a full raster after every change', () async {
     final presenter = make(), reference = make(reuse: false);

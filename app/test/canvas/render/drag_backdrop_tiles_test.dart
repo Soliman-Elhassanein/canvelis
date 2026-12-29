@@ -138,6 +138,35 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init(handler: _calls));
 
+  test('box selection reuses mixed pending runs and recovers after pressure', () async {
+    final pair = _Pair();
+    addTearDown(pair.dispose);
+    FrameOut box(bool released) => infiniteFrame([_tile(1), _tile(2), _tile(3)], selection: SelectionOut(
+      outline: released ? Float32List(0) : Float32List.fromList([8, 8, 36, 8, 36, 36, 8, 36]),
+      bounds: Float32List.fromList([8, 8, 36, 36]),
+      pivot: Float32List(0),
+      moved: Float32List(0),
+      scale: 1,
+      angle: 0,
+      hasInk: released,
+      hasEmbed: false,
+    ));
+    await pair.check('initial', infiniteFrame([
+      _tile(1, color: _red), _tile(2, color: _green), _tile(3, color: _blue),
+    ]), rasters: 1);
+    await pair.finish(1, _green);
+    await pair.check('ready center', box(false), rasters: 2);
+    await pair.check('release', box(true), rasters: 0);
+    expect(pair.held, greaterThan(0));
+    pair.reusing.embeds.memory.relieve(hidden: false);
+    expect(pair.held, 0);
+    await pair.check('recover', box(false), rasters: 2);
+    await pair.check('release after pressure', box(true), rasters: 0);
+    await pair.finish(3);
+    await pair.check('ready', box(true), rasters: 0);
+    expect(pair.held, 0);
+  });
+
   test('a drag reuses each run of pending tiles until its readiness or content changes', () async {
     final pair = _Pair();
     addTearDown(pair.dispose);
