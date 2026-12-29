@@ -9,6 +9,48 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _cap = 256 * 1024 * 1024;
 
+final class _FailedWrites extends IOOverrides {
+  _FailedWrites(this.snapshot, this.partial);
+
+  final File snapshot;
+  final bool partial;
+
+  @override
+  File createFile(String path) {
+    final file = super.createFile(path);
+    return path.endsWith('.part') ? _FailedStage(file, snapshot, partial) : file;
+  }
+}
+
+class _FailedStage implements File {
+  _FailedStage(this.file, this.snapshot, this.partial);
+
+  final File file;
+  final File snapshot;
+  final bool partial;
+
+  @override
+  void createSync({bool recursive = false, bool exclusive = false}) =>
+      file.createSync(recursive: recursive, exclusive: exclusive);
+
+  @override
+  void writeAsBytesSync(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) {
+    file.writeAsBytesSync(partial ? bytes.sublist(0, bytes.length ~/ 2) : bytes, mode: mode, flush: flush);
+    file.copySync(snapshot.path);
+    if (partial) throw FileSystemException('Write failed', file.path, const OSError('No space left on device', 28));
+  }
+
+  @override
+  File renameSync(String newPath) =>
+      throw FileSystemException('Rename failed', newPath, const OSError('Permission denied', 13));
+
+  @override
+  void deleteSync({bool recursive = false}) => file.deleteSync(recursive: recursive);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _DirectoryOpens {
   _DirectoryOpens(Directory directory) : _fd = _init(_nonBlocking) {
     final path = directory.path.toNativeUtf8();
@@ -138,9 +180,9 @@ void main() {
       expect(opens.take(), 0);
     });
 
-    test('a rebuild sizes the cache once and matches a clean rebuild after edits, renames and deletes', () async {
+    test('a rebuild lists the cache before each write and matches a clean rebuild after edits, renames and deletes', () async {
       await search.reconcile();
-      expect(opens.take(), 2);
+      expect(opens.take(), 7);
       await search.reconcile();
       expect(opens.take(), 1);
       expect(files(), hasLength(6));
@@ -149,12 +191,22 @@ void main() {
       File('${root.path}/Doc 3.cnvl').renameSync('${root.path}/Moved.cnvl');
       File('${root.path}/Doc 4.cnvl').deleteSync();
       await search.reconcile();
-      expect(opens.take(), 2);
+      expect(opens.take(), 3);
       final hits = await find(search);
       expect(opens.take(), 0);
       expect(files(), hasLength(5));
       expect(hits, hasLength(5));
       expect(hits, await find(LibrarySearch(root.path, cache: '${scratch.path}/clean')));
+    });
+
+    test('every write lists the cache again even when nothing else changed it', () async {
+      var hits = 0;
+      await for (final _ in search.query('target')) {
+        hits++;
+        expect(opens.take(), 1);
+      }
+      expect(hits, 6);
+      expect(opens.take(), 0);
     });
 
     test('an existing cache file growing during a scan still counts against the limit', () async {
@@ -200,8 +252,28 @@ void main() {
         }
       }
       expect(hits, 6);
-      expect(opens.take(), 4);
+      expect(opens.take(), 7);
       expect(files().map((file) => file.uri.pathSegments.last).toSet(), {...shards}..removeAll(shards.sublist(2, 4)));
+    });
+
+    test('swapping and removing outside files is counted by the very next write', () async {
+      final (:shards, :size) = await measureShards();
+      fill('outside a', _cap - 4 * size);
+      var hits = 0;
+      await for (final _ in search.query('target')) {
+        hits++;
+        if (hits == 1) {
+          File('${cache.path}/outside a').deleteSync();
+          fill('outside b', _cap - size);
+        }
+        if (hits == 3) File('${cache.path}/outside b').deleteSync();
+        expect(bytes(), lessThanOrEqualTo(_cap));
+      }
+      expect(hits, 6);
+      expect(
+        files().map((file) => file.uri.pathSegments.last),
+        unorderedEquals([shards.first, ...shards.skip(3)]),
+      );
     });
 
     test('an index entry growing in place counts against the limit on the next write of a small cache', () async {
@@ -211,41 +283,75 @@ void main() {
         if (++hits == 2) fill(shards.first, _cap - size);
       }
       expect(hits, 6);
-      expect(opens.take(), 1);
+      expect(opens.take(), 6);
       expect(bytes(), _cap);
       expect(files().map((file) => file.uri.pathSegments.last), unorderedEquals(shards.take(2)));
     });
 
-    test('an index entry growing in place in a large cache is noticed within one pass of bounded checks', () async {
+    test('an index entry growing in place in a large cache counts before the next write', () async {
       final (:shards, :size) = await measureShards();
       final others = [for (var i = 0; i < 100; i++) '${i.isEven ? 'pdf-' : ''}${'$i'.padLeft(64, '0')}'];
       for (final name in others) {
         fill(name, 1);
       }
-      final lastMeasured = files().last.uri.pathSegments.last;
+      final lastListed = files().last.uri.pathSegments.last;
       opens.take();
       var hits = 0;
       await for (final _ in search.query('target')) {
-        if (++hits == 2) fill(lastMeasured, _cap - 2 * size - 99);
+        if (++hits == 2) fill(lastListed, _cap - 2 * size - 99);
       }
       expect(hits, 6);
-      expect(opens.take(), 1);
-      expect(bytes(), lessThanOrEqualTo(_cap + size));
+      expect(opens.take(), 6);
+      expect(bytes(), lessThanOrEqualTo(_cap));
       final stored = files().map((file) => file.uri.pathSegments.last).toSet();
-      expect(stored.intersection(shards.skip(3).toSet()), isEmpty);
+      expect(stored.intersection(shards.skip(2).toSet()), isEmpty);
     });
 
-    test('a failed replacement counts its leftover file and never passes the byte limit', () async {
+    test('a failed rename frees the staged bytes for the next shard', () async {
       final (:shards, :size) = await measureShards();
       fill('outside', _cap - 3 * size);
       Directory('${cache.path}/${shards[1]}').createSync();
       expect(await find(search), hasLength(6));
-      expect(opens.take(), 2);
-      expect(files().where((file) => file.path.endsWith('.part')), hasLength(1));
-      expect(File('${cache.path}/${shards[2]}').existsSync(), isTrue);
-      expect(File('${cache.path}/${shards[3]}').existsSync(), isFalse);
+      expect(opens.take(), 6);
+      expect(
+        files().map((file) => file.uri.pathSegments.last),
+        unorderedEquals(['outside', shards[0], shards[2], shards[3]]),
+      );
+      expect(Directory('${cache.path}/${shards[1]}').existsSync(), isTrue);
       expect(bytes(), _cap);
     });
+
+    for (final partial in [true, false]) {
+      final failure = partial ? 'partial ENOSPC write' : 'permission-denied rename';
+      test('a $failure at full quota preserves the old shard and permits retry', () async {
+        final (:shards, :size) = await measureShards();
+        await search.reconcile();
+        final shard = File('${cache.path}/${shards.first}');
+        final original = shard.readAsBytesSync();
+        final unrelated = File('${cache.path}/other.part')..writeAsStringSync('other');
+        fill('outside', _cap - bytes());
+        await save('Doc 0', 'TARGET');
+        final snapshot = File('${scratch.path}/attempt');
+        final hits = await IOOverrides.runWithIOOverrides(
+          () => find(LibrarySearch(root.path, cache: scratch.path)),
+          _FailedWrites(snapshot, partial),
+        );
+        expect(hits, hasLength(6));
+        expect(snapshot.lengthSync(), partial ? size ~/ 2 : size);
+        expect(shard.readAsBytesSync(), original);
+        expect(unrelated.readAsStringSync(), 'other');
+        expect(
+          files().map((file) => file.uri.pathSegments.last),
+          unorderedEquals(['outside', 'other.part', ...shards]),
+        );
+        expect(bytes(), _cap);
+        expect(await find(LibrarySearch(root.path, cache: scratch.path)), hits);
+        final replacement = shard.readAsBytesSync();
+        expect(replacement, isNot(original));
+        expect(replacement.take(snapshot.lengthSync()), snapshot.readAsBytesSync());
+        expect(bytes(), _cap);
+      });
+    }
 
     test('a cancelled update leaves later updates to size the cache again', () async {
       final (:shards, :size) = await measureShards();
@@ -260,7 +366,7 @@ void main() {
       search = LibrarySearch(root.path, cache: scratch.path);
       opens.take();
       expect(await find(search), hasLength(6));
-      expect(opens.take(), 1);
+      expect(opens.take(), 5);
       expect(bytes(), _cap);
     });
 
@@ -288,7 +394,7 @@ void main() {
       search = LibrarySearch(root.path, cache: scratch.path);
       opens.take();
       expect(await find(search), hasLength(6));
-      expect(opens.take(), 1);
+      expect(opens.take(), 6);
       expect(shard.readAsStringSync(), isNot(before));
       expect(String.fromCharCodes(reader.readSync(before.length)), before);
       expect(files().where((file) => file.path.endsWith('.part')), isEmpty);

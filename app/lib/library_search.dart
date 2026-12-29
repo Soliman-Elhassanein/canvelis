@@ -176,8 +176,6 @@ class _Source {
   }
 }
 
-typedef _CacheUsage = (_Stamp, Set<String>);
-
 class _Shard {
   _Shard(this.canvasId, this.sources);
   final String? canvasId;
@@ -197,46 +195,35 @@ class _Shard {
   }
 
   static Future<void> _pending = Future.value();
-  static var _batch = <String, _CacheUsage>{};
-
-  static void startBatch() => _batch = {};
 
   Future<void> write(File file, String revision) {
     return _pending = _pending.then((_) async {
-      final batch = _batch;
-      final known = batch.remove(file.parent.path);
       try {
-        batch[file.parent.path] = await Isolate.run(() => _replace(file, revision, known));
+        final stage = File('${file.path}.${CanvasFolder.randomToken()}.part');
+        await Isolate.run(() => _replace(file, stage, revision));
       } on FileSystemException {
         return;
       }
     });
   }
 
-  static _Stamp _stamp(Directory cache) {
-    final stat = cache.statSync();
-    return (stat.size, stat.modified, stat.changed);
-  }
-
-  _CacheUsage _replace(File file, String revision, _CacheUsage? known) {
+  void _replace(File file, File stage, String revision) {
     final body = jsonEncode([revision, canvasId, sources]);
     final bytes = utf8.encode('${_digest(body)}$body');
-    final cache = file.parent..createSync(recursive: true);
-    final stamp = _stamp(cache);
-    final paths = known != null && known.$1 == stamp
-        ? known.$2
-        : {for (final entry in cache.listSync(followLinks: false).whereType<File>()) entry.path};
+    file.parent.createSync(recursive: true);
     var remaining = 256 * 1024 * 1024;
-    for (final path in paths) {
-      if (path != file.path) remaining -= File(path).lengthSync();
-      if (remaining < bytes.length) return (stamp, paths);
+    for (final other in file.parent.listSync(followLinks: false).whereType<File>()) {
+      if (other.path != file.path) remaining -= other.lengthSync();
     }
-    if (remaining < bytes.length) return (stamp, paths);
-    final stage = File('${file.path}.${CanvasFolder.randomToken()}.part');
-    stage.writeAsBytesSync(bytes);
-    stage.renameSync(file.path);
-    paths.add(file.path);
-    return (_stamp(cache), paths);
+    if (remaining < bytes.length) return;
+    stage.createSync(exclusive: true);
+    try {
+      stage.writeAsBytesSync(bytes);
+      stage.renameSync(file.path);
+    } on FileSystemException {
+      stage.deleteSync();
+      rethrow;
+    }
   }
 
   List<LibraryHit> find(SearchMatch entry, String needle, String revision, Set<SearchKind> kinds) {
@@ -468,7 +455,6 @@ class LibrarySearch {
         !kinds.contains(SearchKind.pdf)) {
       return;
     }
-    _Shard.startBatch();
     for (final entry in entries) {
       if (!current()) return;
       if (entry.isFolder) continue;
