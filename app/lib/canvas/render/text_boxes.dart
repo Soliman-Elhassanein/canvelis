@@ -9,6 +9,7 @@ import 'picture_memory.dart';
 import 'pinned_card.dart';
 import 'text_box.dart';
 import 'typed_page_layout.dart';
+import 'vello_compose.dart' show VelloImageIds;
 
 const _mostDrawnDirectly = 100;
 const _paintsUntilSharp = 8;
@@ -77,7 +78,8 @@ class TextBoxes implements PictureFile {
   final Iterable<EmbedFrame>? Function()? _visible;
   final _kept = <int, ({int stamp, double width, TextBoxLayout layout})>{};
   final _keptPages = <int, ({int stamp, double width, int ink, int paper, int sheet, int line, int subtle, TypedPageLayout layout})>{};
-  final _pagePreviews = <int, ({int stamp, int ink, int paper, int sheet, int line, String title, bool hadImage, int used, Image image})>{};
+  final _pagePreviews = <int, ({int stamp, int ink, int paper, int sheet, int line, String title, int source, int used, Image image})>{};
+  final _pageImageIds = VelloImageIds();
   final _layers = <_TextLayer>[];
   int _paints = 0;
 
@@ -204,6 +206,34 @@ class TextBoxes implements PictureFile {
     return layout;
   }
 
+  static Rect _seenOnPage(EmbedFrame frame, Size viewport) {
+    final at = frame.pictureRect;
+    final scale = frame.textScale;
+    return Rect.fromLTWH(-at.left / scale, -at.top / scale, viewport.width / scale, viewport.height / scale);
+  }
+
+  String pageImageKey(TypedPageLayout layout, EmbedFrame frame, Size viewport,
+      Image? Function(int assetId, double side) imageOf, {required bool farPreview}) {
+    if (layout.images.isEmpty) return '';
+    if (farPreview) return ' ${_previewSource(layout, imageOf)}';
+    final seen = _seenOnPage(frame, viewport);
+    final images = StringBuffer();
+    for (final slice in layout.images) {
+      final id = slice.assetId;
+      if (id == null || slice.missing || !slice.rect.overlaps(seen)) continue;
+      final image = imageOf(id, slice.rect.longestSide);
+      images.write(' $id:${image == null ? 0 : _pageImageIds.idOf(image)}');
+    }
+    return images.toString();
+  }
+
+  int _previewSource(TypedPageLayout layout, Image? Function(int assetId, double side)? imageOf) {
+    final first = layout.images.where((image) => image.sheet == 0).firstOrNull;
+    if (first == null || first.missing || first.assetId == null) return 0;
+    final image = imageOf?.call(first.assetId!, layout.sheets.firstOrNull?.width ?? layout.box.width);
+    return image == null ? 0 : _pageImageIds.idOf(image);
+  }
+
   Image? _farPreviewOf(
     EmbedFrame frame,
     TypedPageLayout layout, {
@@ -220,8 +250,7 @@ class TextBoxes implements PictureFile {
       lineColor.toARGB32(),
     );
     final first = layout.sheets.isEmpty ? (Offset.zero & layout.box) : layout.sheets.first;
-    final firstImage = layout.images.where((img) => img.sheet == 0 && img.assetId != null && !img.missing).firstOrNull;
-    final hadImage = firstImage != null && imageOf?.call(firstImage.assetId!, first.width) != null;
+    final source = _previewSource(layout, imageOf);
     final old = _pagePreviews[frame.id];
     if (old != null &&
         old.stamp == frame.textStamp &&
@@ -230,7 +259,7 @@ class TextBoxes implements PictureFile {
         old.sheet == sheetArgb &&
         old.line == lineArgb &&
         old.title == frame.name &&
-        old.hadImage == hadImage) {
+        old.source == source) {
       _pagePreviews[frame.id] = (
         stamp: old.stamp,
         ink: old.ink,
@@ -238,7 +267,7 @@ class TextBoxes implements PictureFile {
         sheet: old.sheet,
         line: old.line,
         title: old.title,
-        hadImage: old.hadImage,
+        source: source,
         used: _paints,
         image: old.image,
       );
@@ -265,7 +294,7 @@ class TextBoxes implements PictureFile {
       sheet: sheetArgb,
       line: lineArgb,
       title: frame.name,
-      hadImage: hadImage,
+      source: source,
       used: _paints,
       image: image,
     );
@@ -330,7 +359,7 @@ class TextBoxes implements PictureFile {
       ..scale(scale);
     layout.paint(
       canvas,
-      seen: Rect.fromLTWH(-at.left / scale, -at.top / scale, viewport.width / scale, viewport.height / scale),
+      seen: _seenOnPage(frame, viewport),
       imageOf: imageOf,
     );
     canvas.restore();

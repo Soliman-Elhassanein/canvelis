@@ -11,7 +11,9 @@ import 'drag_backdrop.dart';
 import 'edge_slices.dart';
 import 'embed_images.dart';
 import 'frame_presenter.dart';
+import 'live_run_bands.dart';
 import 'paper_painter.dart';
+import 'picture_memory.dart';
 import 'vello_compose.dart';
 import 'vello_screen_ink.dart';
 import 'vello_screen_upload.dart';
@@ -54,10 +56,169 @@ enum _FramePath {
   }
 }
 
+typedef _CommittedTile = (BigInt, BigInt?, core.Transform, TileInk);
+typedef _CommittedView = ({
+  (int, int)? batch,
+  InkMark? mark,
+  BigInt? epoch,
+  bool floating,
+  ui.Size viewport,
+  double ratio,
+  bool dark,
+  HighlighterOverlap overlap,
+});
+
+class _CpuInkWork {
+  final _timer = Stopwatch();
+  int attempts = 0;
+  int attemptedUs = 0;
+  int accepted = 0;
+  int acceptedUs = 0;
+
+  void start() {
+    attempts++;
+    _timer
+      ..reset()
+      ..start();
+  }
+
+  void stop() {
+    _timer.stop();
+    attemptedUs += _timer.elapsedMicroseconds;
+  }
+
+  void accept() {
+    accepted++;
+    acceptedUs += _timer.elapsedMicroseconds;
+  }
+}
+
+typedef _BackdropPaint = ({ScreenBackdrop? backdrop, _CpuInkWork? work});
+
+class _SelectionBackdrop implements PictureHolder {
+  _SelectionBackdrop(this.upload);
+
+  final ScreenUpload upload;
+  ScreenBackdrop? _picture;
+  _CommittedView? _view;
+  List<_CommittedTile> _tiles = const [];
+  late InkCost _cost;
+
+  @override
+  int get bytes {
+    final cached = _picture;
+    if (cached == null) return 0;
+    return _tiles.length * 64 + (upload.holdsBackdrop(cached.picture) ? 0 : cached.bytes);
+  }
+
+  @override
+  void letGo(Kept rank, int bytes) => clear();
+
+  void clear() {
+    _picture?.picture.dispose();
+    _picture = null;
+    _tiles = const [];
+    _view = null;
+  }
+
+  void validate(FrameOut frame, RetainedInk retained) {
+    final view = _view;
+    if (view == null) return;
+    final (start, end) = view.batch ?? (0, frame.tiles.length);
+    if (view.floating != retained.hasFloating || view.mark != frame.mark ||
+        view.epoch != frame.presentationEpoch || end > frame.tiles.length || _tiles.length != end - start ||
+        view.dark != selectionDark(frame) || view.overlap != retained.overlap) {
+      clear();
+      return;
+    }
+    for (var i = start; i < end; i++) {
+      final tile = frame.tiles[i];
+      final (id, generation, transform, ink) = _tiles[i - start];
+      if (tile.id != id || tile.contentGeneration != generation || tile.transform != transform ||
+          !identical(retained[id], ink)) {
+        clear();
+        return;
+      }
+    }
+  }
+
+  _BackdropPaint paint(ui.Canvas canvas, FrameOut frame, RetainedInk retained, ScreenInk ink,
+      PictureMemory memory, void Function(ui.Canvas) draw, {(int, int)? batch}) {
+    validate(frame, retained);
+    final view = (
+      batch: batch,
+      mark: frame.mark,
+      epoch: frame.presentationEpoch,
+      floating: retained.hasFloating,
+      viewport: ink.viewport,
+      ratio: ink.ratio,
+      dark: selectionDark(frame),
+      overlap: retained.overlap,
+    );
+    if (_view == view && _picture != null) {
+      final work = batch == null ? null : submission;
+      work?.start();
+      try {
+        ink.chargeReplay(_cost);
+        canvas.drawPicture(_picture!.picture);
+      } finally {
+        work?.stop();
+      }
+      return (backdrop: _picture, work: work);
+    }
+    clear();
+    final tiles = <_CommittedTile>[];
+    final (start, end) = batch ?? (0, frame.tiles.length);
+    for (var i = start; i < end; i++) {
+      final tile = frame.tiles[i];
+      final content = retained[tile.id];
+      if (content == null) {
+        draw(canvas);
+        return (backdrop: null, work: null);
+      }
+      tiles.add((tile.id, tile.contentGeneration, tile.transform, content));
+    }
+    final before = ink.usage;
+    final vertices = ink.vertexBytes;
+    final work = batch == null ? null : recording;
+    work?.start();
+    final recorder = ui.PictureRecorder();
+    final ui.Picture picture;
+    try {
+      draw(ui.Canvas(recorder));
+      picture = recorder.endRecording();
+    } catch (_) {
+      if (recorder.isRecording) recorder.endRecording().dispose();
+      rethrow;
+    } finally {
+      work?.stop();
+    }
+    canvas.drawPicture(picture);
+    final nested = (picture: picture, bytes: picture.approximateBytesUsed + ink.vertexBytes - vertices);
+    _cost = (pixels: ink.usage.pixels - before.pixels, runs: ink.usage.runs - before.runs);
+    if (_cost.runs == 0 || !memory.room(nested.bytes + tiles.length * 64, Kept.spare)) {
+      picture.dispose();
+      return (backdrop: _cost.runs == 0 ? null : nested, work: null);
+    }
+    _picture = nested;
+    _tiles = tiles;
+    _view = view;
+    return (backdrop: nested, work: work);
+  }
+
+  late final recording = _CpuInkWork();
+  late final submission = _CpuInkWork();
+}
+
 class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenStyle, LayeredPresenter, InkPathReporter {
   FlutterPresenter({
+    bool reuseLiveBands = const bool.fromEnvironment('CANVELIS_LIVE_RUN_BANDS'),
     EmbedImages? embeds,
     VelloTiles? vello,
+    this.packCommittedAxis = const bool.fromEnvironment('CANVELIS_PACK_COMMITTED_AXIS', defaultValue: true),
+    this.packAxisSelection = const bool.fromEnvironment('CANVELIS_PACK_AXIS_SELECTION'),
+    this.packSelection = const bool.fromEnvironment('CANVELIS_PACK_SELECTION'),
+    this.reuseCpuInk = const bool.fromEnvironment('CANVELIS_CPU_INK_REUSE'),
     this.composer,
     void Function(List<RetainedTileAck>)? onRetainedAcks,
     ScreenUpload? screenUpload,
@@ -65,11 +226,49 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
        _ownsEmbeds = embeds == null,
        embeds = embeds ?? EmbedImages((id) => imageAssetBytes(assetId: id), memory: composer?.memory ?? vello?.memory) {
     this.screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false), memory: this.embeds.memory);
-    this.embeds.addListener(_imagesChanged);
+    this.embeds.addListener(_dropScreen);
+    _liveBands = reuseLiveBands ? LiveRunBands(this.embeds.memory) : null;
+    this.embeds.memory.join(_backdrop);
+    this.embeds.memory.join(_floatingRuns);
   }
 
   final RetainedInk _ink;
-  late final _backdrop = DragBackdrop(embeds.memory);
+  late final LiveRunBands? _liveBands;
+  int get liveBandBytes => _liveBands?.bytes ?? 0;
+  int get reusedLiveRuns => _liveBands?.reused ?? 0;
+  final bool packSelection;
+  final bool packAxisSelection;
+  final bool packCommittedAxis;
+  int _committedAxisBatches = 0;
+  int get committedAxisBatches => _committedAxisBatches;
+  bool get _packFloating => packSelection || packAxisSelection;
+  int _axisSelections = 0;
+  int get axisSelections => _axisSelections;
+  final bool reuseCpuInk;
+
+  ({
+    int recordAttempts, int recordAttemptUs, int recordings, int recordUs,
+    int replayAttempts, int submitAttemptUs, int replays, int submitUs,
+  }) get cpuInkStats => (
+    recordAttempts: _backdrop.recording.attempts,
+    recordAttemptUs: _backdrop.recording.attemptedUs,
+    recordings: _backdrop.recording.accepted,
+    recordUs: _backdrop.recording.acceptedUs,
+    replayAttempts: _backdrop.submission.attempts,
+    submitAttemptUs: _backdrop.submission.attemptedUs,
+    replays: _backdrop.submission.accepted,
+    submitUs: _backdrop.submission.acceptedUs,
+  );
+
+  late final _dragBackdrop = DragBackdrop(embeds.memory);
+  late final _backdrop = _SelectionBackdrop(screenUpload);
+  late final _floatingRuns = FloatingRuns(embeds.memory);
+
+  void _clearSelectionInk() {
+    _backdrop.clear();
+    _floatingRuns.clear();
+  }
+
   VelloTiles? get vello => _ink.vello;
   final VelloComposer? composer;
   late final ScreenUpload screenUpload;
@@ -248,12 +447,27 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     return cache != null && !cache.coversCommittedWithTexture && cache.canPaint(tile, ratio, interim: interim);
   }
 
+  void _drawCommittedBatch(ui.Canvas canvas, ScreenInk ink, List<(VelloInk, InkPlacement)> pieces) {
+    if (pieces.isEmpty) return;
+    if (ink.tryDrawAxisSelection(canvas, pieces)) {
+      ink.committedAxisBatches++;
+    } else {
+      for (final (content, placement) in pieces) {
+        ink.add(canvas, content, placement);
+      }
+      ink.flush(canvas);
+    }
+    pieces.clear();
+  }
+
   void _paintTiles(ui.Canvas canvas, List<core.VisibleTile> tiles, bool dark, double ratio,
-      {ScreenInk? ink, bool rough = false}) {
+      {ScreenInk? ink, bool rough = false, bool pack = false}) {
     final cache = vello;
     final interim = rough || cache?.moving == true;
+    final pending = pack ? <(VelloInk, InkPlacement)>[] : null;
     for (final tile in tiles) {
       if (canvas is! VelloCanvas && cache != null && (ink == null || _tileReady(tile, ratio, interim: interim))) {
+        if (pending != null) _drawCommittedBatch(canvas, ink!, pending);
         ink?.flush(canvas);
         _withTransform(canvas, tile.transform, () => cache.paint(canvas, tile, ratio, interim: interim));
         continue;
@@ -270,9 +484,15 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
           _withTransform(canvas, tile.transform, () => canvas.drawInk(content));
         }
       } else if (content != null) {
-        ink!.add(canvas, content, _placed(tile.transform, _still), marks: rough ? picture!.highlightersFor(overlap, dark) : null);
+        final placement = _placed(tile.transform, _still);
+        if (pending != null) {
+          pending.add((content, placement));
+        } else {
+          ink!.add(canvas, content, placement, marks: rough ? picture!.highlightersFor(overlap, dark) : null);
+        }
       }
     }
+    if (pending != null) _drawCommittedBatch(canvas, ink!, pending);
   }
 
   void _paintActive(ui.Canvas canvas, LiveInk? live, double ratio, bool aligned, ScreenInk? ink) {
@@ -305,7 +525,12 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     } else {
       final raised = RaisedCards.hasRaisedIn(cards);
       _aroundRaisedLive(canvas, cards, () {
-        _paintTiles(canvas, tiles, dark, ratio, ink: ink, rough: rough);
+        final selection = frame.selection;
+        final pack = packCommittedAxis && ink != null && !rough && !_exporting &&
+            frame.spaceKind == SpaceKind.infinite && live == null && cards.isEmpty &&
+            selection != null && selection.hasInk && selection.pivot.isEmpty && selection.moved.isEmpty &&
+            !_ink.hasFloating && vello is! DirectVelloTiles && vello?.preferGpu == false;
+        _paintTiles(canvas, tiles, dark, ratio, ink: ink, rough: rough, pack: pack);
         if (raised) ink?.flush(canvas);
       });
       if (isDesk) {
@@ -330,13 +555,21 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   void update(FrameOut frame) {
     _alive();
     _frame = frame;
+    if (frame.activeTransform == null) _liveBands?.clear();
+    _liveBands?.reused = 0;
     _lastGlow = _shownGlow;
     _shownGlow = null;
     _lastInkPath = InkPresentationPath.unknown;
     _lastCompositionPath = CompositionPresentationPath.unknown;
     composer?.writing = frame.activeTransform != null || frame.pages.any((page) => page.activeTransform != null);
     _ink.update(frame, pixelRatio);
-    if (!_canReuseStillInk(frame)) _backdrop.clear();
+    if (!_canReuseStillInk(frame)) _dragBackdrop.clear();
+    if (_canReuseCommitted(frame)) {
+      _backdrop.validate(frame, _ink);
+      if (!_ink.hasFloating || frame.selection?.mesh != null || frame.selection?.lifted != null) _floatingRuns.clear();
+    } else {
+      _clearSelectionInk();
+    }
     if (vello != null) {
       if (_patchPicture != null && (_patch == null || frame.changed != null || _ink.lastChangedMeshTiles != 0)) {
         _dropPatch();
@@ -393,21 +626,16 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     for (final MapEntry(:key, :value) in assets.entries) ...[key, value],
   ];
 
-  int _imageRevision = 0;
-
-  void _imagesChanged() {
-    _imageRevision++;
-    _dropScreen();
-  }
-
   @override
   void invalidateScreen() {
+    _liveBands?.clear();
     _raised.clear();
     _dropScreen();
   }
 
   void _dropScreen() {
-    _backdrop.clear();
+    _dragBackdrop.clear();
+    _clearSelectionInk();
     _dropPatch();
     screenUpload.invalidate();
     screenFrame = null;
@@ -454,8 +682,10 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     final path = _FramePath.choose(_ink, committed, live, ratio, deviceAligned,
         infinite: infinite, covers: covers, floating: floating, raised: hasRaised,
         hasComposer: composer != null, livePages: livePages.isNotEmpty);
+    if (path != _FramePath.sync || !covers || !infinite || !deviceAligned || live == null) _liveBands?.clear();
+    if (path != _FramePath.sync || !_canReuseCommitted(frame) || covers) _clearSelectionInk();
     if (path == _FramePath.ready) {
-      if (!floating && _backdrop.bytes != 0) _backdrop.clear();
+      if (!floating) _dragBackdrop.clear();
       screenFrame = frame;
       final recorder = covers || floating ? null : ui.PictureRecorder();
       if (recorder == null) upload.invalidate();
@@ -611,13 +841,79 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
           for (final tile in run) ...[tile.transform, _ink[tile.id]],
         ],
         draw: (canvas) {
-          _paintTiles(canvas, run, dark, ratio, ink: ink);
+          final selection = frame.selection;
+          final pack = packCommittedAxis && selection != null && selection.hasInk &&
+              selection.pivot.isEmpty && selection.moved.isEmpty && !_ink.hasFloating &&
+              vello is! DirectVelloTiles && vello?.preferGpu == false;
+          _paintTiles(canvas, run, dark, ratio, ink: ink, pack: pack);
           ink.flush(canvas);
         },
       ));
       first = end;
     }
     return runs;
+  }
+
+  bool _cpuBatch(FrameOut frame) {
+    if (!reuseCpuInk || _exporting || frame.selection != null || _ink.hasFloating ||
+        frame.spaceKind != SpaceKind.infinite || frame.tiles.isEmpty || frame.pages.isNotEmpty ||
+        frame.pinnedEmbeds.isNotEmpty || frame.floatingEmbeds.isNotEmpty ||
+        livePages.isNotEmpty || embeds.memory.hidden) {
+      return false;
+    }
+    final cache = vello;
+    return cache != null && cache is! DirectVelloTiles && !cache.preferGpu && !cache.moving;
+  }
+
+  bool _canReuseCommitted(FrameOut frame) {
+    if (_cpuBatch(frame)) return true;
+    if (frame.spaceKind != SpaceKind.infinite || frame.tiles.isEmpty || frame.pages.isNotEmpty ||
+        frame.activeTransform != null || frame.pinnedEmbeds.isNotEmpty || livePages.isNotEmpty ||
+        embeds.memory.hidden || screenFrame != null && screenFrame!.mark != frame.mark) {
+      return false;
+    }
+    final selection = frame.selection;
+    if (_hasFloatingInk(frame)) {
+      return selection!.pivot.length == 2 && selection.moved.length == 2 && _ink.hasFloating;
+    }
+    if (selection == null && screenFrame != null && _hasFloatingInk(screenFrame!)) return false;
+    return vello == null && !_ink.hasFloating &&
+        (selection == null || selection.pivot.isEmpty && selection.moved.isEmpty &&
+            selection.mesh == null && selection.lifted == null);
+  }
+
+  _BackdropPaint _paintCpuBatch(ui.Canvas canvas, FrameOut frame, ScreenInk ink, LiveInk? live, bool aligned) {
+    final tiles = frame.tiles;
+    final cache = vello!;
+    final ratio = ink.ratio;
+    final dark = selectionDark(frame);
+    var start = 0, end = 0, first = 0;
+    for (var i = 0; i <= tiles.length; i++) {
+      if (i == tiles.length) {
+        if (live != null && !(aligned && cache.canPaint(live.tile, ratio))) break;
+      } else if (!cache.canPaint(tiles[i], ratio)) {
+        continue;
+      }
+      if (i - first > end - start) {
+        start = first;
+        end = i;
+      }
+      first = i + 1;
+    }
+    if (start == end) {
+      _backdrop.clear();
+      _paintSheet(canvas, frame, null, tiles, dark, ratio, live, ink: ink, aligned: aligned);
+      return (backdrop: null, work: null);
+    }
+    if (start > 0) _paintTiles(canvas, tiles.sublist(0, start), dark, ratio, ink: ink);
+    final backdrop = _backdrop.paint(canvas, frame, _ink, ink, embeds.memory, (target) {
+      _paintTiles(target, tiles.sublist(start, end), dark, ratio, ink: ink);
+      ink.flush(target);
+    }, batch: (start, end));
+    if (end < tiles.length) _paintTiles(canvas, tiles.sublist(end), dark, ratio, ink: ink);
+    _paintActive(canvas, live, ratio, aligned, ink);
+    ink.flush(canvas);
+    return backdrop;
   }
 
   bool _paintSyncScreen(
@@ -639,6 +935,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     final floating = _hasFloatingInk(frame);
     final directFloating = floating && cache?.canPaintFloating == true;
     final direct = committed.isNotEmpty && deviceAligned && cache?.coversCommittedWithTexture == true;
+    final cpuBatch = !rough && !direct && _cpuBatch(frame);
     final recorder = ui.PictureRecorder();
     final base = ui.Canvas(recorder);
     final under = _overPages(base);
@@ -649,17 +946,39 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         : ScreenInk(viewport, ratio, maxPixels: maxPixels ?? 1 << 21, maxRuns: maxRuns ?? 1 << 20);
     var composed = false;
     var edges = false;
+    _BackdropPaint? painted;
 
     if (rough && !direct) cache?.markScreenImperfect();
     try {
       if (infinite) {
         composed = _paintInfiniteBase(base, frame, ratio);
         if (!direct) {
-          if (!rough && !_exporting && _canReuseStillInk(frame)) {
-            _backdrop.paint(under, ink, _stillRuns(frame, ink));
+          void draw(ui.Canvas target) => _paintSheet(target, frame, null, frame.tiles, selectionDark(frame),
+              ratio, live, ink: ink, rough: rough, aligned: deviceAligned);
+          if (cpuBatch) {
+            painted = _paintCpuBatch(under, frame, ink, live, deviceAligned);
+          } else if (!rough && !_exporting && cache != null && _canReuseStillInk(frame)) {
+            _backdrop.clear();
+            _dragBackdrop.paint(under, ink, _stillRuns(frame, ink));
+            if (_packFloating && floating && cache is! DirectVelloTiles && !cache.preferGpu && _canReuseCommitted(frame)) {
+              ink.floatingRuns = _floatingRuns;
+            }
+          } else if (!_exporting && !rough && _canReuseCommitted(frame) && live == null &&
+              (cache == null || !cache.coversCommittedWithTexture &&
+                  !frame.tiles.any((tile) => cache.canPaint(tile, ratio, interim: cache.moving)))) {
+            painted = _backdrop.paint(under, frame, _ink, ink, embeds.memory, draw);
+            if (floating && (cache == null || _packFloating && cache is! DirectVelloTiles && !cache.preferGpu)) {
+              ink.floatingRuns = _floatingRuns;
+            }
           } else {
-            _paintSheet(under, frame, null, frame.tiles, selectionDark(frame), ratio, live,
-                ink: ink, rough: rough, aligned: deviceAligned);
+            if (_packFloating && !rough && !_exporting && floating && live == null &&
+                cache is! DirectVelloTiles && cache?.preferGpu == false && _canReuseCommitted(frame)) {
+              _backdrop.clear();
+              ink.floatingRuns = _floatingRuns;
+            } else if (!rough) {
+              _clearSelectionInk();
+            }
+            draw(under);
           }
         }
       } else {
@@ -676,7 +995,8 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         if (live != null) {
           _keepToPage(output, frame, live.page, past: _livePast(live), (canvas, _) {
             _paintActive(canvas, live, ratio, deviceAligned, ink);
-            ink.flush(canvas);
+            final bands = infinite && !rough && !_exporting ? _liveBands : null;
+            ink.flush(canvas, drawLive: bands == null ? null : (runs, x, y) => bands.draw(canvas, runs, x, y, ratio));
           });
         }
         if (!infinite && directFloating) {
@@ -695,6 +1015,9 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         }
       }
     } on ScreenInkBudgetExceeded {
+      if (cpuBatch) _backdrop.clear();
+      _liveBands?.clear();
+      _floatingRuns.clear();
       for (final canvas in {base, under, output}) {
         canvas.restoreToCount(1);
       }
@@ -730,9 +1053,12 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       picture.dispose();
       _over = _takeOver();
     } else {
-      upload.hold(frame, picture, over: _takeOver(), ink: lastInkPath, composition: lastCompositionPath, retire: !keepUpload);
+      upload.hold(frame, picture, over: _takeOver(), backdrop: painted?.backdrop,
+          ink: lastInkPath, composition: lastCompositionPath, retire: !keepUpload);
+      painted?.work?.accept();
     }
     if (!direct) _raised.pruneUnused();
+    _committedAxisBatches += ink.committedAxisBatches;
     return true;
   }
 
@@ -742,6 +1068,39 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     }
     final dark = selectionDark(frame);
     final pose = selection.geometryPose;
+    if (_packFloating && !rough && !_exporting && vello is! DirectVelloTiles && vello?.preferGpu != true) {
+      final pieces = <(VelloInk, InkPlacement)>[];
+      _ink.visitFloating((local, content) {
+        if (content?.inkFor(overlap, dark) case final geometry?) {
+          pieces.add((geometry, _placed(local ?? RetainedInk.identity, pose)));
+        }
+      });
+      final previous = screenFrame?.selection;
+      if (previous != null && (selection.angle != previous.angle || selection.scale != previous.scale ||
+          selection.stretch != previous.stretch)) {
+        ink.floatingRuns?.clear();
+        ink.floatingRuns = null;
+      }
+      if (packAxisSelection && ink.tryDrawAxisSelection(canvas, pieces)) {
+        _axisSelections++;
+        return;
+      }
+      if (ink.tryDrawSelection(canvas, pieces)) return;
+    }
+    if (ink.floatingRuns != null) {
+      var layers = 0;
+      var separate = false;
+      _ink.visitFloating((_, content) {
+        if (content?.inkFor(overlap, dark) case final geometry?) {
+          layers += geometry.layers.length;
+          separate = separate || geometry.layers.any((layer) => layer.blend != ui.BlendMode.srcOver);
+        }
+      });
+      if (separate && layers > 1) {
+        ink.floatingRuns!.clear();
+        ink.floatingRuns = null;
+      }
+    }
     _ink.visitFloating((local, content) {
       if (content?.inkFor(overlap, dark) case final geometry?) {
         ink.add(canvas, geometry, _placed(local ?? RetainedInk.identity, pose), marks: rough ? content!.highlightersFor(overlap, dark) : null);
@@ -998,6 +1357,47 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     );
   }
 
+  ui.Path? _darkenRegions(List<SheetInk> sheets, double ratio) {
+    final view = ui.Offset.zero & viewport;
+    ui.Path? regions;
+    for (final (:page, :dark, :inks) in sheets) {
+      if (dark) continue;
+      final area = page?.intersect(view) ?? view;
+      ui.Rect? pens;
+      for (final (t, picture) in inks) {
+        final box = _placedBox((t, picture)).inflate(1 / ratio);
+        if (!area.overlaps(box)) continue;
+        if (picture.highlightersFor(overlap, dark).isEmpty) {
+          pens = pens?.expandToInclude(box) ?? box;
+          continue;
+        }
+        final ink = picture.inkFor(overlap, dark)!;
+        final bounds = ink.contourBounds;
+        for (final layer in ink.layers) {
+          for (var i = layer.contourStart * 4; i < layer.contourEnd * 4; i += 4) {
+            final rect = ui.Rect.fromLTRB(
+              bounds[i] * t.scale + t.translateX,
+              bounds[i + 1] * t.scale + t.translateY,
+              bounds[i + 2] * t.scale + t.translateX,
+              bounds[i + 3] * t.scale + t.translateY,
+            ).inflate(1 / ratio);
+            if (layer.blend == ui.BlendMode.srcOver) {
+              pens = pens?.expandToInclude(rect) ?? rect;
+            } else if (layer.blend == ui.BlendMode.darken && pens != null) {
+              final part = rect.intersect(pens).intersect(area);
+              if (part.isEmpty) continue;
+              (regions ??= ui.Path()).addRect(ui.Rect.fromLTRB(
+                (part.left * ratio).floor() / ratio, (part.top * ratio).floor() / ratio,
+                (part.right * ratio).ceil() / ratio, (part.bottom * ratio).ceil() / ratio,
+              ));
+            }
+          }
+        }
+      }
+    }
+    return regions;
+  }
+
   bool _paintUnderTexture(ui.Canvas canvas, FrameOut frame, double ratio) {
     final texture = vello!;
     final kept = texture.keptByTexture;
@@ -1006,6 +1406,21 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     final patch = _patch;
     if (kept != null) canvas.clipRect(kept, doAntiAlias: false);
     if (patch != null) canvas.clipRect(patch, clipOp: ui.ClipOp.difference, doAntiAlias: false);
+    if (texture case DirectVelloTiles(texture: final direct?)) {
+      if (direct.exactMain && overlap == HighlighterOverlap.blend &&
+          texture.glow.any((sheet) => sheet.$2.isNotEmpty) && !_missesInk(frame)) {
+        final sheets = _ink.sheetsOf(frame);
+        if (_darkenRegions(sheets, ratio) case final regions?) {
+          final outside = ui.Path.combine(ui.PathOperation.difference, ui.Path()..addRect(ui.Offset.zero & viewport), regions);
+          canvas.save();
+          canvas.clipPath(regions, doAntiAlias: false);
+          _paintSheets(canvas, frame, regions.getBounds(), sheets, ratio);
+          canvas.restore();
+          direct.orderedInkClip = outside;
+          canvas.clipPath(outside, doAntiAlias: false);
+        }
+      }
+    }
     if (texture.pictureMoved case final moved?) canvas.transform(moved.storage);
     for (final (page, glow) in texture.glow) {
       if (glow.isEmpty) continue;
@@ -1409,7 +1824,8 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   void relieve() {
-    _backdrop.clear();
+    _dragBackdrop.clear();
+    _clearSelectionInk();
     for (final image in _damagedImages.values) {
       image.dispose();
     }
@@ -1535,9 +1951,12 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       return;
     }
     final (width, height) = (canvas.width, canvas.height);
+    final layout = texts.pageOf(frame, ink: pageInk, paper: pagePaper, sheetColor: pageSheet,
+        lineColor: pageLine, subtleInk: pageSubtleInk);
+    final images = layout == null ? '' : texts.pageImageKey(layout, frame, viewport, imageOf, farPreview: far);
     final key = 'page:${width}x$height:${viewport.width}x${viewport.height}:${frame.id} ${frame.name} ${frame.textStamp} ${frame.pageWidth} ${frame.rect} '
         '${pageInk.toARGB32()} ${pagePaper.toARGB32()} ${pageSheet.toARGB32()} ${pageLine.toARGB32()} '
-        '${pageSubtleInk.toARGB32()} $far $pixelRatio $_imageRevision ${embeds.bytes}';
+        '${pageSubtleInk.toARGB32()} $far $pixelRatio $images';
     screenUpload.drawPageImage(key, canvas, viewport, (area) => texts.pagePicture(
       frame,
       viewport,
@@ -1707,7 +2126,11 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   @override
   void dispose() {
     _disposed = true;
-    embeds.removeListener(_imagesChanged);
+    embeds.removeListener(_dropScreen);
+    _clearSelectionInk();
+    _liveBands?.dispose();
+    embeds.memory.leave(_backdrop);
+    embeds.memory.leave(_floatingRuns);
     _screenAbove?.dispose();
     _screenAbove = null;
     _over?.dispose();
@@ -1726,7 +2149,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     _frame = null;
     texts.dispose();
     screenUpload.dispose();
-    _backdrop.dispose();
+    _dragBackdrop.dispose();
     if (_ownsEmbeds) embeds.dispose();
     relieve();
   }

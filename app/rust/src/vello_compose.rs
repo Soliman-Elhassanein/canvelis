@@ -1,6 +1,16 @@
 use canvas_vello::compose::{self, Blend, Composition, Op};
 use canvas_vello::Raster;
 
+#[unsafe(no_mangle)]
+pub extern "C" fn canvelis_image_generation(id: u64) -> u64 {
+    compose::image_stats(id).map_or(0, |(serial, _)| serial)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn canvelis_image_uploads(id: u64) -> i64 {
+    compose::image_stats(id).map_or(-1, |(_, uploads)| uploads as i64)
+}
+
 const FILL: u32 = 0;
 const IMAGE: u32 = 1;
 const CLIP: u32 = 2;
@@ -62,8 +72,9 @@ pub(crate) fn screen_runs(width: u16, height: u16, words: &[u32], values: &[f64]
         || points.len() > 1 << 24 || counts.len() > 1 << 19 {
         return None;
     }
-    let raster = compose(width, height, words, values, points, counts, false)?;
-    Some(encode_runs(usize::from(width), &raster.pixels))
+    let ops = decode(words, values)?;
+    compose::with_cpu_pixels(&Composition { width, height, ops: &ops, points, counts },
+        |pixels| encode_runs(usize::from(width), pixels))
 }
 
 fn encode_runs(width: usize, pixels: &[u8]) -> Vec<u32> {
@@ -92,6 +103,73 @@ fn encode_runs(width: usize, pixels: &[u8]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn owned_runs(width: u16, height: u16, words: &[u32], values: &[f64], points: &[f32], counts: &[u32])
+        -> Option<Vec<u32>> {
+        let raster = compose(width, height, words, values, points, counts, false)?;
+        Some(encode_runs(usize::from(width), &raster.pixels))
+    }
+
+    #[test]
+    fn screen_runs_match_owned_pixels_for_clipped_translucent_overlaps() {
+        let words = [CLIP, FILL, 0x80ff0000, 1, STROKE, 0x800000ff, 1, POP];
+        let values = [1., 1., 16., 10., 1., 0., 0., 1., 0., 0., 3.5];
+        let points = [-2., 2.5, 12., 2.5, 12., 12., -2., 12., 4., -1., 14., 11.];
+        let expected = owned_runs(17, 11, &words, &values, &points, &[4, 2]).unwrap();
+        let runs = expected.as_chunks::<4>().0;
+        assert!(runs.iter().any(|r| r[3] >> 24 > 128));
+        assert!(runs.iter().any(|r| r[3] >> 24 < 128));
+        assert!(runs.iter().all(|r| r[0] >= 1 && r[1] <= 16 && (1..10).contains(&r[2])));
+        assert_eq!(screen_runs(17, 11, &words, &values, &points, &[4, 2]), Some(expected));
+    }
+
+    #[test]
+    fn screen_runs_match_owned_rejections_and_enforce_tile_limits() {
+        let rejects = |w, h, words: &[u32], values: &[f64], points: &[f32], counts: &[u32]| {
+            assert_eq!(owned_runs(w, h, words, values, points, counts), None);
+            assert_eq!(screen_runs(w, h, words, values, points, counts), None);
+        };
+        rejects(0, 1, &[], &[], &[], &[]);
+        rejects(1, 0, &[], &[], &[], &[]);
+        rejects(compose::MAX_SIDE + 1, 1, &[], &[], &[], &[]);
+        rejects(8, 8, &[FILL, 0], &[], &[], &[]);
+        rejects(8, 8, &[CLIP], &[0., 0., 4., 4.], &[], &[]);
+        rejects(8, 8, &[STROKE, u32::MAX, 1], &[1.], &[0., 1.], &[2]);
+        rejects(8, 8, &[STROKE, u32::MAX, 1], &[1.], &[0., f32::NAN], &[1]);
+        assert_eq!(screen_runs(1025, 1024, &[], &[], &[], &[]), None);
+        assert_eq!(screen_runs(1, 1, &[], &[], &[], &vec![0; (1 << 19) + 1]), None);
+    }
+
+    #[test]
+    fn screen_runs_match_owned_pixels_at_tile_limit() {
+        let words = [STROKE, 0x80765432, 1];
+        let points = [-1., 0.5, 1025., 1023.5];
+        let owned = || owned_runs(1024, 1024, &words, &[3.5], &points, &[2]).unwrap();
+        let borrowed = || screen_runs(1024, 1024, &words, &[3.5], &points, &[2]).unwrap();
+        assert_eq!(owned(), borrowed());
+
+        if !cfg!(debug_assertions) && std::env::var_os("CANVELIS_BENCH_SCREEN_RUNS").is_some() {
+            let measure = |render: &dyn Fn() -> Vec<u32>| {
+                let start = std::time::Instant::now();
+                std::hint::black_box(render());
+                start.elapsed()
+            };
+            let mut copies = Vec::new();
+            let mut borrows = Vec::new();
+            for round in 0..30 {
+                if round % 2 == 0 {
+                    copies.push(measure(&owned));
+                    borrows.push(measure(&borrowed));
+                } else {
+                    borrows.push(measure(&borrowed));
+                    copies.push(measure(&owned));
+                }
+            }
+            copies.sort_unstable();
+            borrows.sort_unstable();
+            eprintln!("1024x1024 screen runs p50 owned {:?}, borrowed {:?}", copies[14], borrows[14]);
+        }
+    }
 
     #[test]
     fn screen_runs_join_identical_pixels_and_keep_coverage() {

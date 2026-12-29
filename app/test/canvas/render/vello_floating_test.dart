@@ -82,6 +82,15 @@ void main() {
       c.drawRect(const Rect.fromLTWH(8, 0, 8, 4), Paint()..color = const Color(0xFF00ACC1));
     });
     assets[3] = Uint8List.fromList([1, 2, 3, 4]);
+    assets[4] = await _png(256, 256, (c) {
+      for (var x = 0; x < 256; x += 16) {
+        c.drawRect(Rect.fromLTWH(x.toDouble(), 0, 8, 256), Paint()..color = const Color(0xFF1E88E5));
+      }
+    });
+    assets[5] = await _png(128, 128, (c) {
+      c.drawRect(const Rect.fromLTWH(0, 0, 64, 128), Paint()..color = const Color(0xFFE53935));
+      c.drawRect(const Rect.fromLTWH(64, 0, 64, 128), Paint()..color = const Color(0xFF1E88E5));
+    });
   });
 
   for (final gpu in [false, true]) {
@@ -168,6 +177,8 @@ void main() {
       expect(composer.windowFrames, 0, reason: 'the first paint is Flutter while the image decodes');
       await settle('first view');
       await matches('first view', views: 1);
+      expect(composer.bytes - composer.heldBytes, lessThanOrEqualTo(160 * 120 * _ratio * _ratio * 4),
+          reason: 'the magnified view fits its physical display area');
       if (_requireGpu && gpu) expect(composer.windowGpuFrames, greaterThan(0), reason: 'the GPU drew it');
       if (!gpu) expect(composer.windowGpuFrames, 0);
 
@@ -225,6 +236,18 @@ void main() {
       await matches('content that cannot decode, with its text', views: 0);
       expect(composer.windowFrames, drawn, reason: 'Flutter draws the placeholder');
       expect(ready, greaterThan(0));
+
+      windows = [_window(1, 4, const Rect.fromLTWH(75.25, 80.25, 112.5, 112.5))];
+      await tester.pumpWidget(build(vello: true));
+      await settle('downscaled at half a physical pixel');
+      await matches('downscaled at half a physical pixel', views: 1);
+
+      windows = [_window(1, 5, const Rect.fromLTWH(75.25, 80.25, 128, 128))];
+      await tester.pumpWidget(build(vello: true));
+      await settle('double size at half a physical pixel');
+      await matches('double size at half a physical pixel', views: 1);
+      expect(composer.bytes - composer.heldBytes, lessThanOrEqualTo(256 * 256 * 4),
+          reason: 'a double-size picture fits its physical display area');
 
       await tester.pumpWidget(const SizedBox.shrink());
       expect(composer.windows, 0, reason: 'a closed layer lets go of every view');

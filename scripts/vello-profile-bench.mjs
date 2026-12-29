@@ -14,20 +14,20 @@ const ANDROID_APP = 'com.canvelis.canvelis';
 
 const NO_PATH = new Set(['unknown', 'unavailable']);
 
-export function completeHandwriting(draw, seed, singleNormal = false) {
+export function completeHandwriting(draw, seed, single = false) {
   const complete = (row, expected) => ['pass', 'fail'].includes(row?.verdict) &&
     row.expected_action_frames === expected && row.frames_total === expected && row.valid_samples === expected;
   if (draw?.replay_hz !== 60 || draw.replay_clock !== 'synthetic' || draw.replay_seed !== seed) return false;
+  if (draw.replay_contacts !== undefined && draw.replay_contacts !== (single ? 1 : 30)) return false;
   const groups = draw.by_duration;
   const normal = groups?.normal?.expected_samples;
-  const normalCount = singleNormal ? 1 : 27;
-  if (!Number.isInteger(normal) || normal < normalCount * 40 || normal > normalCount * 119) return false;
-  const schedule = singleNormal ? { normal } : { normal, long: 240, very_long: 600, extreme: 1200 };
+  const normals = single ? 1 : 27;
+  if (!Number.isInteger(normal) || normal < normals * 40 || normal > normals * 119) return false;
+  const schedule = single ? { normal } : { normal, long: 240, very_long: 600, extreme: 1200 };
   if (Object.keys(groups).length !== Object.keys(schedule).length) return false;
-  if (draw.replay_contacts !== undefined && draw.replay_contacts !== (singleNormal ? 1 : 30)) return false;
   let total = 0;
   for (const [name, samples] of Object.entries(schedule)) {
-    const releases = name === 'normal' ? normalCount : 1;
+    const releases = name === 'normal' ? normals : 1;
     const row = groups[name];
     if (!complete(row, samples + releases) || row.expected_samples !== samples ||
         !Number.isSafeInteger(row.observed_contact_us) || row.observed_contact_us <= 0 ||
@@ -38,9 +38,9 @@ export function completeHandwriting(draw, seed, singleNormal = false) {
   return complete(draw, total);
 }
 
-export function handwritingCadenceMatches(draw, singleNormal = false) {
-  const durations = singleNormal ? ['normal'] : ['normal', 'long', 'very_long', 'extreme'];
-  return draw?.cadence_verdict === 'pass' && durations.every((name) => {
+export function handwritingCadenceMatches(draw, single = false) {
+  const labels = single ? ['normal'] : ['normal', 'long', 'very_long', 'extreme'];
+  return draw?.cadence_verdict === 'pass' && labels.every((name) => {
     const row = draw.by_duration?.[name];
     return row?.cadence_verdict === 'pass' &&
       Math.abs(row.expected_samples * 1000000 / row.observed_contact_us - 60) <= 3;
@@ -51,13 +51,13 @@ export function validateMixedHandwriting(data, suite) {
   if (data?.suite !== suite || !['mixed', 'mixed_check'].includes(suite)) return ['mixed_suite_mismatch'];
   const errors = [];
   for (const seed of [101, 202]) {
-    const seedKey = `mixed_scene_seed_${seed}`;
-    for (const z of [-2, 0, 3]) {
-      const scale = `log10_${z}`;
-      const draw = data.workloads?.[seedKey]?.scales?.[scale]?.write;
-      const single = suite === 'mixed_check' && z !== 0;
-      if (!completeHandwriting(draw, seed, single)) errors.push(`incomplete_${seedKey}_${scale}_write`);
-      else if (!handwritingCadenceMatches(draw, single)) errors.push(`cadence_mismatch_${seedKey}_${scale}_write`);
+    const key = `mixed_scene_seed_${seed}`;
+    for (const zoom of [-2, 0, 3]) {
+      const scale = `log10_${zoom}`;
+      const draw = data?.workloads?.[key]?.scales?.[scale]?.write;
+      const single = suite === 'mixed_check' && zoom !== 0;
+      if (!completeHandwriting(draw, seed, single)) errors.push(`incomplete_${key}_${scale}_write`);
+      else if (!handwritingCadenceMatches(draw, single)) errors.push(`cadence_mismatch_${key}_${scale}_write`);
     }
   }
   return errors;
@@ -155,7 +155,7 @@ export function parseArgs(argv) {
   }
   const heavy = HEAVY_SUITES.has(opts.suite);
   opts.modes ??= heavy ? ['native_default'] : ['vello_direct', 'vello_cpu'];
-  opts.timeoutSec ??= heavy ? 5400 : 1800;
+  opts.timeoutSec ??= opts.suite === 'heavy' ? 7200 : heavy ? 5400 : 1800;
   if (!Number.isInteger(opts.repeat) || opts.repeat < 1) throw new Error('--repeat needs a whole number of runs');
   if (opts.device && !heavy) throw new Error(`--device runs only these suites: ${[...HEAVY_SUITES].join(', ')}`);
   if (opts.fullScenes && !heavy) throw new Error(`--full-scenes runs only these suites: ${[...HEAVY_SUITES].join(', ')}`);
@@ -351,7 +351,8 @@ function runOnHyprland({ modeName, target, bundleDir, opts, run }) {
       runErrors.push(...validateHeavyRun(data));
     } else if (opts.suite === 'mixed' || opts.suite === 'mixed_check') {
       runErrors.push(...validateMixedHandwriting(data, opts.suite));
-      for (const seedKey of ['mixed_scene_seed_101', 'mixed_scene_seed_202']) {
+      for (const seed of [101, 202]) {
+        const seedKey = `mixed_scene_seed_${seed}`;
         const w = workloads[seedKey];
         if (!w || !w.scales || !w.revisit) {
           runErrors.push(`missing_${seedKey}`);
@@ -529,6 +530,7 @@ export function heavyRows(datas) {
         const scores = runs.map((spaces) => spaces[space]?.[content]?.actions?.[action]).filter(Boolean);
         const time = (name) => middle(scores.map((score) => score.frame_time[name]).filter((us) => us !== null));
         const p95s = scores.map((score) => score.frame_time.p95_us).filter((us) => us !== null);
+        const video = action === 'write' ? runs.map((spaces) => spaces[space]?.[content]?.video) : [];
         const total = (name) => {
           const sums = {};
           for (const score of scores) {
@@ -541,6 +543,7 @@ export function heavyRows(datas) {
           content,
           action,
           runs: scores.length,
+          ...(video.some(Array.isArray) ? { video: video.flatMap((pairs) => pairs?.length ? pairs : [null]) } : {}),
           frames: middle(scores.map((score) => score.frames)),
           p50_us: time('p50_us'),
           p95_us: time('p95_us'),
@@ -572,11 +575,19 @@ export function heavyTable(rows) {
   };
   const head = ['Canvas', 'Content', 'Action', 'Frames', 'Middle ms', '95% ms', '99% ms', 'Longest ms', 'Late', 'Memory MB', 'Blank', 'Path',
     'Why not the fast path', '95% between runs', 'Change shown 95% ms'];
+  const showVideo = rows.some((row) => row.video);
+  if (showVideo) head.push('Video gap p95 ms (save / idle)');
+  const pair = (sample) => {
+    const save = sample?.save_gap?.p95_us;
+    const idle = sample?.control_gap?.p95_us;
+    return save > 0 && idle > 0 ? `${ms(save)} / ${ms(idle)}` : 'missing';
+  };
   const lines = rows.map((row) => [
     row.space, row.content, row.action, row.frames, ms(row.p50_us), ms(row.p95_us), ms(row.p99_us), ms(row.max_us), row.late_frames,
     row.memory_peak_bytes === null ? '–' : Math.round(row.memory_peak_bytes / 1048576), row.blank_frames, shares(row.ink_paths),
     shares(row.reasons), row.p95_spread === null ? '–' : `${(row.p95_spread * 100).toFixed(1)}%`,
     ms(row.change_shown_p95_us),
+    ...(showVideo ? [row.video?.map(pair).join(', ') ?? '–'] : []),
   ]);
   return [head, head.map(() => '---'), ...lines].map((cells) => `| ${cells.join(' | ')} |`).join('\n') + '\n';
 }

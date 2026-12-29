@@ -471,7 +471,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     final text = embed.kind == EmbedKind.text ? widget.textOf?.call(embed.id) : null;
     return KeyedSubtree(
         key: ValueKey('floating-picture-${embed.id}'),
-        child: text == null ? _picture(embed) : Stack(fit: StackFit.expand, children: [_input(embed, Semantics(
+        child: text == null ? _picture(embed, fit.rect.topLeft) : Stack(fit: StackFit.expand, children: [_input(embed, Semantics(
           label: '${embed.name}, floating, ${text.text}',
           onTap: () => widget.editText?.call(embed.id, null),
           child: ColoredBox(
@@ -485,7 +485,7 @@ class FloatingLayerState extends State<FloatingLayer> {
     );
   }
 
-  Widget _picture(FloatingEmbedOut embed) => _input(embed, Semantics(
+  Widget _picture(FloatingEmbedOut embed, Offset origin) => _input(embed, Semantics(
               image: true,
               enabled: true,
               onTap: () => _toggleActions(embed.id),
@@ -499,7 +499,7 @@ class FloatingLayerState extends State<FloatingLayer> {
                   child: CustomPaint(
                   size: Size.infinite,
                   painter: _EmbedPainter(widget.images, embed.picture, embed.damaged, widget.pixelRatio,
-                      widget.composer, floatingSlot(embed.id)),
+                      widget.composer, floatingSlot(embed.id), origin: origin),
                 ),
                 ),
               ),
@@ -713,9 +713,11 @@ class _Words extends CustomPainter {
 }
 
 class _EmbedPainter extends CustomPainter {
-  _EmbedPainter(this.images, this.assetId, this.damaged, this.pixelRatio, this.composer, this.slot, {this.window = false});
+  _EmbedPainter(this.images, this.assetId, this.damaged, this.pixelRatio, this.composer, this.slot,
+      {this.window = false, this.origin = Offset.zero});
 
   final bool window;
+  final Offset origin;
 
   final EmbedImages images;
   final int assetId;
@@ -724,10 +726,45 @@ class _EmbedPainter extends CustomPainter {
   final VelloComposer? composer;
   final Object slot;
 
+  static double _oddMultipleBelow(double pixels, double source) {
+    final factor = (pixels / source).ceil() - 1;
+    return source * (factor.isOdd ? factor : factor - 1);
+  }
+
+  bool _showPicture(Canvas canvas, Size size, VelloComposer composer) {
+    final image = images.lookup(assetId, size.longestSide, pixelRatio);
+    if (image == null) {
+      composer.refused('no image yet', slot: slot);
+      return false;
+    }
+    final pixels = size * pixelRatio;
+    final position = origin * pixelRatio;
+    final phase = Offset(position.dx % 1, position.dy % 1);
+    final source = Size(image.width.toDouble(), image.height.toDouble());
+    final target = pixels.width >= 2 * source.width && pixels.height >= 2 * source.height
+        ? Offset.zero & Size(_oddMultipleBelow(pixels.width, source.width), _oddMultipleBelow(pixels.height, source.height))
+        : phase & pixels;
+    final recording = VelloCanvas(Size(target.right, target.bottom), 1, composer.idOf);
+    recording.drawImageRect(image, Offset.zero & source, target, Paint()..filterQuality = FilterQuality.low);
+    final scene = recording.finish();
+    if (scene == null) {
+      composer.refused(recording.refused ?? 'no image yet', slot: slot);
+      return false;
+    }
+    canvas.save();
+    canvas.scale(size.width / target.width, size.height / target.height);
+    canvas.translate(-target.left, -target.top);
+    final shown = composer.show(canvas, scene, 1, slot: slot);
+    canvas.restore();
+    return shown;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final composer = this.composer;
-    if (composer != null && !size.isEmpty) {
+    if (composer != null && !size.isEmpty && !window && assetId > 0 && !damaged && !images.failed(assetId)) {
+      if (_showPicture(canvas, size, composer)) return;
+    } else if (composer != null && !size.isEmpty) {
       final recording = VelloCanvas(size, pixelRatio, composer.idOf);
       images.paint(recording, Offset.zero & size, assetId, pageWidth: window ? size.width : null, damaged: damaged, pixelRatio: pixelRatio);
       final scene = recording.finish();

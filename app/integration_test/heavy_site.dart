@@ -1,30 +1,190 @@
 import 'dart:convert';
+import 'dart:developer' show Timeline;
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'heavy_metrics.dart';
+
+const _periodMs = 2000;
+const _repeats = 300;
+
+int heavyVideoPhaseUs(int mediaUs) => mediaUs < 0 ? mediaUs : mediaUs % (_periodMs * 1000);
+
+Iterable<Uint8List> heavyVideoClip({required bool shortLoop}) sync* {
+  final seed = base64.decode(_clip.join());
+  if (shortLoop) {
+    yield seed;
+    return;
+  }
+  const segmentData = 0x30, info = 0xd1, tracks = 0x106, tags = 0x163, cluster = 0x1e2;
+  final source = ByteData.sublistView(seed);
+  final cues = cluster + 7 + source.getUint16(cluster + 5);
+  if (source.getUint32(segmentData - 12) != 0x18538067 ||
+      source.getUint32(info) != 0x1549a966 ||
+      source.getFloat64(tracks - 8) != _periodMs ||
+      source.getUint32(tracks) != 0x1654ae6b ||
+      source.getUint32(tags) != 0x1254c367 ||
+      source.getUint32(cluster) != 0x1f43b675 ||
+      source.getUint32(cluster + 7) != 0xe78100a3 ||
+      source.getUint32(cues) != 0x1c53bb6b) {
+    throw StateError('Expected the two-second, single-cluster heavy WebM fixture');
+  }
+  final blocks = Uint8List.sublistView(seed, cluster + 10, cues);
+  const clusterHeader = 13;
+  final segmentSize = tags - info + _repeats * (clusterHeader + blocks.length);
+  final header = Uint8List(segmentData + tags - info)
+    ..setRange(0, segmentData, seed)
+    ..setRange(segmentData, segmentData + tags - info, seed, info);
+  ByteData.sublistView(header)
+    ..setUint64(segmentData - 8, (1 << 56) | segmentSize)
+    ..setFloat64(segmentData + tracks - info - 8, (_periodMs * _repeats).toDouble());
+  yield header;
+  for (var i = 0; i < _repeats; i++) {
+    final prefix = ByteData(clusterHeader)
+      ..setUint32(0, 0x1f43b675)
+      ..setUint8(4, 0x20)
+      ..setUint16(5, blocks.length + 6)
+      ..setUint16(7, 0xe784)
+      ..setUint32(9, i * _periodMs);
+    yield prefix.buffer.asUint8List();
+    yield blocks;
+  }
+}
 
 class HeavySite {
-  HeavySite._(this._server) {
+  HeavySite._(this._server, this._shortLoop) {
     _server.listen(_answer);
   }
 
-  static Future<HeavySite> start() async => HeavySite._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
+  static Future<HeavySite> start({bool shortLoop = const bool.fromEnvironment('CANVELIS_HEAVY_SHORT_LOOP')}) async =>
+      HeavySite._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0), shortLoop);
 
   final HttpServer _server;
+  final bool _shortLoop;
   final _said = <String>{};
+  int _scene = 0;
+  final video = <HeavyVideoFrame>[];
+  final capture = <({int number, int callbackUs, int sentUs, int? dropped})>[];
 
-  String get address => 'http://127.0.0.1:${_server.port}/';
+  void beginCapture() {
+    final lastFrame = video.lastOrNull;
+    final lastCapture = capture.lastOrNull;
+    video.clear();
+    capture.clear();
+    if (lastFrame != null && lastCapture != null) {
+      video.add(lastFrame);
+      capture.add(lastCapture);
+    }
+  }
+
+  final _epochUs = DateTime.now().microsecondsSinceEpoch - Timeline.now;
+  int? _originUs;
+  bool _clockInvalid = false;
+
+  int? get presentationOffsetUs => _clockInvalid || _originUs == null ? null : _originUs! - _epochUs;
+
+  List<HeavyVideoFrame> get presentations {
+    final offset = presentationOffsetUs;
+    if (offset == null) return const [];
+    return [
+      for (final f in video)
+        (atUs: offset + f.shownUs, shownUs: f.shownUs, mediaUs: heavyVideoPhaseUs(f.mediaUs), sequence: f.sequence),
+    ];
+  }
+
+  Map<String, Object?> evidence(int startUs, int endUs, {bool raw = false}) {
+    final offset = presentationOffsetUs;
+    final gaps = <Map<String, Object?>>[];
+    var maxDelay = 0;
+    int? dropped;
+    final included = <int>[];
+    for (var i = 0; i < video.length; i++) {
+      final frame = video[i], sample = capture[i];
+      final at = offset == null ? frame.atUs : frame.shownUs + offset;
+      if (at < startUs) continue;
+      if (i > 0 && (offset == null ? video[i - 1].atUs : video[i - 1].shownUs + offset) > endUs) break;
+      if (included.isEmpty && i > 0) included.add(i - 1);
+      included.add(i);
+      final delay = sample.callbackUs - frame.shownUs;
+      if (delay > maxDelay) maxDelay = delay;
+      if (i == 0) continue;
+      final previous = video[i - 1], last = capture[i - 1];
+      final missed = frame.sequence - previous.sequence - 1;
+      final lost = sample.number - last.number - 1;
+      final delta = sample.dropped == null || last.dropped == null ? null : sample.dropped! - last.dropped!;
+      if (delta != null) dropped = (dropped ?? 0) + delta;
+      if (missed == 0 && lost == 0 && (delta ?? 0) == 0 && previous.mediaUs != frame.mediaUs) continue;
+      gaps.add({
+        'sequence': [previous.sequence, frame.sequence],
+        'shown_us': [previous.shownUs, frame.shownUs],
+        'media_us': [previous.mediaUs, frame.mediaUs],
+        'missing_callbacks': missed - lost,
+        'missing_reports': lost,
+        'browser_dropped': delta,
+      });
+    }
+    return {
+      'playback': _shortLoop ? 'short_loop' : 'continuous',
+      'max_callback_delay_us': included.isEmpty ? null : maxDelay,
+      'clock_valid': offset != null,
+      'browser_dropped': dropped,
+      'gaps': gaps,
+      if (raw) 'video_us': [for (final i in included) [video[i].atUs, video[i].shownUs, video[i].mediaUs, video[i].sequence]],
+      if (raw) 'video_capture': [for (final i in included) captureRow(i)],
+    };
+  }
+
+  Map<String, int?> captureRow(int i) => {
+    'callback': capture[i].number,
+    'callback_us': capture[i].callbackUs,
+    'sent_us': capture[i].sentUs,
+    'dropped': capture[i].dropped,
+    'raw_media_us': video[i].mediaUs,
+    'phase_us': heavyVideoPhaseUs(video[i].mediaUs),
+  };
+
+  String get address => 'http://127.0.0.1:${_server.port}/?scene=$_scene';
 
   bool said(String what) => _said.contains(what);
 
-  void forget() => _said.clear();
+  void forget() {
+    _scene++;
+    _originUs = null;
+    _clockInvalid = false;
+    video.clear();
+    capture.clear();
+    _said.clear();
+  }
 
   Future<void> _answer(HttpRequest request) async {
     final response = request.response;
     switch (request.uri.path) {
       case '/said':
-        _said.add(request.uri.query);
+        if (request.uri.queryParameters['scene'] == '$_scene') _said.add(request.uri.queryParameters['event'] ?? '');
+      case '/frame':
+        final query = request.uri.queryParameters;
+        if (query['scene'] == '$_scene') {
+          final origin = int.tryParse(query['origin'] ?? '');
+          _originUs ??= origin;
+          if (origin == null || origin != _originUs) _clockInvalid = true;
+          final received = Timeline.now;
+          final sent = int.tryParse(query['sent'] ?? '') ?? -1;
+          for (final row in request.uri.queryParametersAll['frame'] ?? const <String>[]) {
+            final values = row.split(',').map(int.tryParse).toList();
+            if (values.length != 6) {
+              _clockInvalid = true;
+              continue;
+            }
+            if (sent < 0 || values.take(5).any((value) => value == null)) _clockInvalid = true;
+            video.add((atUs: received, shownUs: values[0] ?? -1, mediaUs: values[1] ?? -1, sequence: values[2] ?? -1));
+            capture.add((number: values[3] ?? -1, callbackUs: values[4] ?? -1, sentUs: sent, dropped: values[5]));
+          }
+        }
       case '/clip':
         response.headers.contentType = ContentType('video', 'webm');
-        response.add(base64.decode(_clip.join()));
+        for (final part in heavyVideoClip(shortLoop: _shortLoop)) {
+          response.add(part);
+        }
       default:
         response.headers.contentType = ContentType.html;
         response.write(_page);
@@ -41,9 +201,34 @@ const _page = '''
 <video id="clip" muted loop playsinline style="display:block;width:100%"></video>
 <p id="count" style="margin:12px">0</p>
 <script>
-const say = (what) => fetch('/said?' + what);
+const scene = new URLSearchParams(location.search).get('scene');
+const originUs = Math.round(performance.timeOrigin * 1000);
+const say = (what) => fetch('/said?scene=' + scene + '&event=' + what);
+const pending = [];
+let callback = 0;
+let sending = false;
+const micros = () => Math.round(performance.now() * 1000);
+setInterval(async () => {
+  if (sending || !pending.length) return;
+  const rows = pending.splice(0, 60);
+  sending = true;
+  try {
+    await fetch('/frame?scene=' + scene + '&origin=' + originUs + '&sent=' + micros() + '&frame=' + rows.join('&frame='));
+  } finally {
+    sending = false;
+  }
+}, 200);
+function frame(now, metadata) {
+  const observed = micros();
+  clip.requestVideoFrameCallback(frame);
+  const shown = Math.round(metadata.presentationTime * 1000);
+  const media = Math.round(metadata.mediaTime * 1000000);
+  const dropped = clip.getVideoPlaybackQuality?.().droppedVideoFrames;
+  pending.push([shown, media, metadata.presentedFrames, ++callback, observed, dropped].join(','));
+}
 fetch('/clip').then((reply) => reply.blob()).then((file) => {
   clip.src = URL.createObjectURL(file);
+  if (clip.requestVideoFrameCallback) clip.requestVideoFrameCallback(frame);
   const play = () => clip.play().catch((error) => say('refused-' + error.name));
   onpointerdown = play;
   play();

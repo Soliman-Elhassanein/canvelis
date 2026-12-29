@@ -21,11 +21,11 @@ test('release checks keep going after failure and timings run only by name', (t)
   assert.equal(all.status, 1);
   assert.ok(existsSync(path.join(bin, 'canvelis-build', 'engine')));
   assert.match(all.stdout, /core_smoke_test.dart.*FAIL.*selection_test.dart.*PASS/s);
-  assert.doesNotMatch(all.stdout, /active_geometry|benchmark|manual_run|ink_latency|brand_experience_perf|local_files|runs_test/);
+  assert.doesNotMatch(all.stdout, /active_geometry|benchmark|manual_run|ink_latency|live_stroke_breakdown|brand_experience_perf|local_files|runs_test/);
   assert.match(all.stdout, /websites_test.dart .*passkey/);
   const files = readdirSync(new URL('../app/integration_test', import.meta.url), { recursive: true })
     .filter((file) => file.endsWith('_test.dart') && !/_(benchmark|perf)_test\.dart$/.test(file))
-    .filter((file) => !['active_geometry', 'ink_latency', 'local_files', 'manual_run', 'runs'].includes(path.basename(file, '_test.dart')));
+    .filter((file) => !['active_geometry', 'ink_latency', 'live_stroke_breakdown', 'local_files', 'manual_run', 'runs'].includes(path.basename(file, '_test.dart')));
   const dense = ['selection_repair_test.dart', 'vello_mixed_pixel_test.dart'];
   const profileCommand = (file) => `run drive --profile --driver=test_driver/integration_test.dart --target=integration_test/${file} -d linux`;
   assert.deepEqual(all.stdout.match(/^run drive .*$/gm), dense.map(profileCommand));
@@ -33,10 +33,13 @@ test('release checks keep going after failure and timings run only by name', (t)
   const pixels = run(...dense);
   assert.equal(pixels.status, 0, pixels.stderr);
   assert.deepEqual(pixels.stdout.match(/^run .*$/gm), dense.map(profileCommand));
-  const named = run('ink_latency_test.dart', 'canvas_core_benchmark_test.dart');
+  const named = run('ink_latency_test.dart', 'canvas_core_benchmark_test.dart', 'live_stroke_breakdown_test.dart');
   assert.equal(named.status, 0);
   assert.match(named.stdout, /ink_latency_test.dart.*PASS/s);
   assert.match(named.stdout, /drive --profile .*canvas_core_benchmark_test.dart/);
+  assert.deepEqual(named.stdout.match(/^run .*live_stroke_breakdown.*$/gm), [
+    'run drive --profile --driver=test_driver/integration_test.dart --target=integration_test/live_stroke_breakdown_test.dart -d linux',
+  ]);
   assert.doesNotMatch(named.stdout, /core_smoke/);
   assert.doesNotMatch(named.stdout, /CANVELIS_ACTIVE_GEOMETRY/);
   const probe = run('active_geometry_test.dart');

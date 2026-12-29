@@ -1,4 +1,9 @@
+use std::ops::Range;
+
 use crate::stroke::Point;
+
+mod growing;
+pub use growing::GrowingMesh;
 
 const ROUND_JOIN_TURN: f32 = 44.0_f32.to_radians();
 const SHARP_CORNER_TURN: f32 = 75.0_f32.to_radians();
@@ -6,7 +11,7 @@ const CURVE_TOLERANCE: f32 = 0.02;
 const CURVE_STEP_TURN: f32 = 2.0_f32.to_radians();
 const MAX_CURVE_PIECES: u32 = 24;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct MeshMark {
     pub index_start: usize,
     pub vertex_start: usize,
@@ -20,6 +25,34 @@ pub struct Mesh {
     pub indices: Vec<u32>,
     pub outline_points: Vec<f32>,
     pub outline_counts: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct OutlineStrip {
+    start: usize,
+    from: usize,
+    left: Vec<[f32; 2]>,
+    right: Vec<[f32; 2]>,
+}
+
+impl OutlineStrip {
+    fn restart(&mut self, start: usize, (left, right): ([f32; 2], [f32; 2])) {
+        self.start = start;
+        self.from = self.left.len();
+        self.push((left, right));
+    }
+
+    fn push(&mut self, (left, right): ([f32; 2], [f32; 2])) {
+        self.left.push(left);
+        self.right.push(right);
+    }
+}
+
+fn edge_pair(p: Point, normal: [f32; 2], offset: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+    (
+        [p.x + offset[0] - normal[0], p.y + offset[1] - normal[1]],
+        [p.x + offset[0] + normal[0], p.y + offset[1] + normal[1]],
+    )
 }
 
 impl Mesh {
@@ -170,10 +203,18 @@ impl Mesh {
             self.fan(first, offset, 0.0, std::f32::consts::TAU);
             return;
         }
-        let mut previous = self.edges(first,
-            normals[0].map(|n| n * first.width / 2.0), offset);
+        let previous = self.start_triangles(first, normals[0], offset);
+        self.join_triangles(points, normals, offset, 1..points.len(), previous);
+        self.cap_triangles(points, normals, offset);
+    }
+
+    fn start_triangles(&mut self, first: Point, normal: [f32; 2], offset: [f32; 2]) -> u32 {
+        self.edges(first, normal.map(|n| n * first.width / 2.0), offset)
+    }
+
+    fn join_triangles(&mut self, points: &[Point], normals: &[[f32; 2]], offset: [f32; 2], range: Range<usize>, mut previous: u32) -> u32 {
         let miter_above = (ROUND_JOIN_TURN / 2.0).cos();
-        for i in 1..points.len() {
+        for i in range {
             let p = points[i];
             let incoming = normals[i - 1];
             let mut outgoing = None;
@@ -201,7 +242,11 @@ impl Mesh {
                 previous = self.edges(p, next.map(|n| n * p.width / 2.0), offset);
             }
         }
-        self.fan(first, offset, normals[0][1].atan2(normals[0][0]), std::f32::consts::PI);
+        previous
+    }
+
+    fn cap_triangles(&mut self, points: &[Point], normals: &[[f32; 2]], offset: [f32; 2]) {
+        self.fan(points[0], offset, normals[0][1].atan2(normals[0][0]), std::f32::consts::PI);
         let last = *points.last().unwrap();
         let normal = *normals.last().unwrap();
         self.fan(last, offset, (-normal[1]).atan2(-normal[0]), std::f32::consts::PI);
@@ -228,14 +273,8 @@ impl Mesh {
         }
     }
 
-    fn flush_outline_strip(
-        &mut self,
-        start: (Point, [f32; 2]),
-        end: (Point, [f32; 2]),
-        left: &[[f32; 2]],
-        right: &[[f32; 2]],
-        offset: [f32; 2],
-    ) {
+    fn flush_outline_strip(&mut self, strip: &OutlineStrip, start: (Point, [f32; 2]), end: (Point, [f32; 2]), offset: [f32; 2]) {
+        let (left, right) = (&strip.left[strip.from..], &strip.right[strip.from..]);
         if left.len() < 2 || right.len() < 2 {
             return;
         }
@@ -267,18 +306,15 @@ impl Mesh {
     }
 
     fn append_strip_outline(&mut self, points: &[Point], normals: &[[f32; 2]], offset: [f32; 2]) {
+        let mut strip = OutlineStrip::default();
+        strip.restart(0, edge_pair(points[0], normals[0].map(|n| n * points[0].width / 2.0), offset));
+        self.join_outline(points, normals, offset, 1..points.len() - 1, &mut strip);
+        self.finish_outline(points, normals, offset, &mut strip);
+    }
+
+    fn join_outline(&mut self, points: &[Point], normals: &[[f32; 2]], offset: [f32; 2], range: Range<usize>, strip: &mut OutlineStrip) {
         let miter_above = (ROUND_JOIN_TURN / 2.0).cos();
-        let edge_pair = |p: Point, normal: [f32; 2]| -> ([f32; 2], [f32; 2]) {
-            (
-                [p.x + offset[0] - normal[0], p.y + offset[1] - normal[1]],
-                [p.x + offset[0] + normal[0], p.y + offset[1] + normal[1]],
-            )
-        };
-        let mut strip_start = 0usize;
-        let (l0, r0) = edge_pair(points[0], normals[0].map(|n| n * points[0].width / 2.0));
-        let mut left = vec![l0];
-        let mut right = vec![r0];
-        for i in 1..points.len() - 1 {
+        for i in range {
             let p = points[i];
             let incoming = normals[i - 1];
             let next = normals[i];
@@ -289,63 +325,49 @@ impl Mesh {
             let mut keep_strip = false;
             if cosine > miter_above {
                 let miter = sum.map(|n| n / length * (p.width / 2.0) / cosine);
-                let (cand_l, cand_r) = edge_pair(p, miter);
-                let prev_l = *left.last().unwrap();
-                let prev_r = *right.last().unwrap();
+                let (cand_l, cand_r) = edge_pair(p, miter, offset);
+                let prev_l = *strip.left.last().unwrap();
+                let prev_r = *strip.right.last().unwrap();
                 let left_adv = (cand_l[0] - prev_l[0]) * dir_in[0] + (cand_l[1] - prev_l[1]) * dir_in[1];
                 let right_adv = (cand_r[0] - prev_r[0]) * dir_in[0] + (cand_r[1] - prev_r[1]) * dir_in[1];
                 let next_len = (points[i + 1].x - p.x).hypot(points[i + 1].y - p.y);
                 let sin_half = (1.0 - cosine * cosine).max(0.0).sqrt();
                 let retreat = (p.width / 2.0) * sin_half / cosine;
                 if left_adv > 0.0 && right_adv > 0.0 && retreat < next_len * 0.85 {
-                    left.push(cand_l);
-                    right.push(cand_r);
+                    strip.push((cand_l, cand_r));
                     keep_strip = true;
                 }
             }
             if !keep_strip {
-                let (end_l, end_r) = edge_pair(p, incoming.map(|n| n * p.width / 2.0));
-                left.push(end_l);
-                right.push(end_r);
-                self.flush_outline_strip(
-                    (points[strip_start], normals[strip_start]),
-                    (p, incoming),
-                    &left,
-                    &right,
-                    offset,
-                );
-                left.clear();
-                right.clear();
-                strip_start = i;
-                let (start_l, start_r) = edge_pair(p, next.map(|n| n * p.width / 2.0));
-                left.push(start_l);
-                right.push(start_r);
+                strip.push(edge_pair(p, incoming.map(|n| n * p.width / 2.0), offset));
+                self.flush_outline_strip(strip, (points[strip.start], normals[strip.start]), (p, incoming), offset);
+                strip.restart(i, edge_pair(p, next.map(|n| n * p.width / 2.0), offset));
             }
         }
+    }
+
+    fn finish_outline(&mut self, points: &[Point], normals: &[[f32; 2]], offset: [f32; 2], strip: &mut OutlineStrip) {
         let last_idx = points.len() - 1;
         let last = points[last_idx];
         let end_normal = normals[last_idx - 1];
-        let (end_l, end_r) = edge_pair(last, end_normal.map(|n| n * last.width / 2.0));
-        left.push(end_l);
-        right.push(end_r);
-        self.flush_outline_strip(
-            (points[strip_start], normals[strip_start]),
-            (last, end_normal),
-            &left,
-            &right,
-            offset,
-        );
+        strip.push(edge_pair(last, end_normal.map(|n| n * last.width / 2.0), offset));
+        self.flush_outline_strip(strip, (points[strip.start], normals[strip.start]), (last, end_normal), offset);
     }
-
 }
 
 fn normals(points: &[Point]) -> Vec<[f32; 2]> {
-    points.windows(2).map(|pair| {
+    let mut normals = Vec::with_capacity(points.len().saturating_sub(1));
+    extend_normals(points, &mut normals);
+    normals
+}
+
+fn extend_normals(points: &[Point], normals: &mut Vec<[f32; 2]>) {
+    normals.extend(points[normals.len()..].windows(2).map(|pair| {
         let dx = pair[1].x - pair[0].x;
         let dy = pair[1].y - pair[0].y;
         let length = dx.hypot(dy);
         [-dy / length, dx / length]
-    }).collect()
+    }));
 }
 
 pub(crate) fn push_unique(unique: &mut Vec<Point>, p: Point) {
@@ -357,8 +379,12 @@ pub(crate) fn push_unique(unique: &mut Vec<Point>, p: Point) {
 
 fn dedup_points(points: &[Point]) -> Vec<Point> {
     let mut unique = Vec::with_capacity(points.len());
-    for &p in points { push_unique(&mut unique, p); }
+    extend_unique(&mut unique, points.iter().copied());
     unique
+}
+
+fn extend_unique(unique: &mut Vec<Point>, points: impl Iterator<Item = Point>) {
+    for p in points { push_unique(unique, p); }
 }
 
 fn turn_angle(before: Point, vertex: Point, after: Point) -> f32 {
@@ -414,6 +440,7 @@ fn span_turn(points: &[Point], idx: usize) -> f32 {
 fn push_catmull_span(
     chain: &[Point],
     j: usize,
+    turn: f32,
     push: &mut impl FnMut(Point),
 ) {
     let p1 = chain[j];
@@ -437,7 +464,6 @@ fn push_catmull_span(
     let t3 = knot(t2, p2, p3);
     let knots = [t0, t1, t2, t3];
     let avg_width = (0.5 * (p1.width + p2.width)).max(1e-6);
-    let turn = span_turn(chain, j).max(span_turn(chain, j + 1));
     let bend = [0.25_f32, 0.5, 0.75]
         .into_iter()
         .map(|s| chord_deviation(catmull_rom_point(p0, p1, p2, p3, knots, t1 + s * (t2 - t1)), p1, p2))
@@ -487,7 +513,10 @@ pub(crate) fn append_spans(unique: &[Point], spans: std::ops::Range<usize>, curv
         } else {
             let from = if starts_chain { j } else { j - 1 };
             let to = if ends_chain { j + 1 } else { j + 2 };
-            push_catmull_span(&unique[from..=to], j - from, &mut push);
+            let chain = &unique[from..=to];
+            let index = j - from;
+            let turn = span_turn(chain, index).max(span_turn(chain, index + 1));
+            push_catmull_span(chain, index, turn, &mut push);
         }
         starts_chain = ends_chain;
     }
@@ -557,7 +586,8 @@ pub(crate) fn tail_curve_bounds(points: &[Point], settled: usize) -> [f32; 4] {
                     (want_from.saturating_sub(chain_start + pos)).min(chain.len() - 1)
                 };
                 for j in first_span..chain.len() - 1 {
-                    push_catmull_span(chain, j, &mut |p| union_point_bounds(&mut bounds, p, [0.0, 0.0]));
+                    let turn = span_turn(chain, j).max(span_turn(chain, j + 1));
+                    push_catmull_span(chain, j, turn, &mut |p| union_point_bounds(&mut bounds, p, [0.0, 0.0]));
                 }
             }
             if end == slice.len() - 1 {
@@ -666,7 +696,10 @@ mod tests {
             if chain.len() < 3 {
                 chain.iter().copied().for_each(&mut push);
             } else {
-                for j in 0..chain.len() - 1 { push_catmull_span(chain, j, &mut push); }
+                for j in 0..chain.len() - 1 {
+                    let turn = span_turn(chain, j).max(span_turn(chain, j + 1));
+                    push_catmull_span(chain, j, turn, &mut push);
+                }
             }
             if end == unique.len() - 1 { break; }
             start = end;

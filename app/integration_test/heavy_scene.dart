@@ -28,7 +28,14 @@ class HeavySize {
       {'strokes': strokes, 'highlighters': highlighters, 'images': images, 'pdf_pages': pdfPages, 'ink_zooms': _inkZooms, 'screens_of_ink': [for (final panes in _panes) panes * panes]};
 }
 
-typedef HeavyEmbeds = ({List<int> images, List<int> pdfs, int? website});
+typedef HeavyEmbeds = ({List<int> images, List<int> pdfs, int? website, int? visual});
+
+const _visual = '''
+<body style="margin:0;background:#1848ce">
+<script>
+onpointerdown = () => document.body.style.background = '#ce4818';
+</script>
+</body>''';
 
 const heavySeed = 173;
 const heavyPdf = 'heavy.pdf';
@@ -226,8 +233,15 @@ Future<HeavyEmbeds> addEmbeds(
       throw StateError('the website was not added');
     }
   }
+  int? visual;
+  if (Platform.isLinux) {
+    final rect = at(0.37, 0.57, 0.15, 0.5);
+    final shown = [rect.left, rect.top, rect.width, rect.height];
+    visual = core.addVisual(name: 'Colour switch', code: _visual, rect: shown);
+    if (!core.pinEmbed(id: visual, shown: shown, width: 320)) throw StateError('the visual was not pinned');
+  }
   core.clearSelection();
-  return (images: images, pdfs: pdfs, website: website);
+  return (images: images, pdfs: pdfs, website: website, visual: visual);
 }
 
 void _place(int id, ui.Rect rect) {

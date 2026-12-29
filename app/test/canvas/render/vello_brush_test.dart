@@ -256,6 +256,104 @@ void main() {
       });
     }
 
+    for (final (scale, x, y) in [(1.0, 0.0, 9.9375), (12.0, -450.25, 9.25)]) {
+      test('$backend: fractional tile origin at ${scale}x preserves an aligned stroke edge across pans', () async {
+        final (presenter, cache) = await open(const ui.Size(160, 120));
+        final ink = _Ink()..strokes(_blue, 0, 0.0625, count: 1, length: 120, width: 2, slope: 0);
+        FrameOut at(double dy, {bool content = false}) =>
+            infinite([ink.tile(1, x: x, y: y + dy, scale: scale, content: content)]);
+        presenter.update(at(0, content: true));
+        await ready(cache, 1);
+        final jobs = cache.debugJobs;
+        for (final dy in [0.0, 0.25, 0.5, 0.75, 1.0]) {
+          final frame = at(dy);
+          presenter.update(frame);
+          expect(cache.canPaint(frame.tiles.single, 1), isTrue);
+          if (dy != dy.roundToDouble()) continue;
+          final before = cache.debugDraws;
+          final rgba = ByteData.sublistView(await shot(presenter, frame, 1, vello: true));
+          expect(cache.debugDraws - before, greaterThanOrEqualTo(scale == 1 ? 1 : 2));
+          for (final column in [60, 61, 62, 63]) {
+            final offset = ((10 + dy.toInt()) * 160 + column) * 4;
+            expect(rgba.getUint32(offset - 160 * 4), 0xffffffff, reason: 'paper at x=$column dy=$dy');
+            expect(rgba.getUint32(offset), 0x1565c0ff, reason: 'ink at x=$column dy=$dy');
+          }
+        }
+        await ready(cache, 1);
+        expect(cache.debugJobs, jobs, reason: 'fractional panning reuses the raster grid');
+      });
+    }
+
+    test('$backend: a fractionally moved copy matches a cold raster without rerasterizing its source', () async {
+      const size = ui.Size(160, 120);
+      final ink = _Ink()..strokes(_blue, 0, 0, count: 6, length: 100, width: 3, slope: 0);
+      FrameOut at(double y, {bool content = false, int view = 1, double pan = 0}) => infinite([
+        ink.tile(1, x: 5, y: 4.25 + pan, scale: 0.45158, content: content),
+        ink.tile(2, x: 65, y: y + pan, scale: 0.45158, content: content),
+      ], view: view);
+
+      final (presenter, cache) = await open(size);
+      presenter.update(at(10.25, content: true));
+      await ready(cache, 2);
+      final jobs = cache.debugJobs;
+      presenter.update(at(11.25));
+      await ready(cache, 2);
+      expect(cache.debugJobs, jobs, reason: 'whole pixel move');
+      presenter.update(infinite([at(11.25).tiles.first], view: 1));
+      final moved = at(69.5, content: true);
+      presenter.update(moved);
+      await ready(cache, 2);
+      final shown = await shot(presenter, moved, 1, vello: true);
+      final (cold, fresh) = await open(size);
+      cold.update(moved);
+      await ready(fresh, 2);
+      expect(shown, await shot(cold, moved, 1, vello: true));
+      expect(cache.debugJobs, jobs + 1, reason: 'only the copy changed pixel phase');
+
+      final panned = at(69.5, view: 2, pan: 0.25);
+      presenter.update(panned);
+      presenter.update(panned);
+      await ready(cache, 2);
+      expect(cache.debugJobs, jobs + 1, reason: 'camera pan and redraw reuse both rasters');
+
+      presenter.update(at(70.25, view: 2, pan: 0.25));
+      await ready(cache, 2);
+      expect(cache.debugJobs, jobs + 1, reason: 'the copy returned to its cached pixel phase');
+      presenter.update(at(70, view: 2, pan: 0.25));
+      presenter.update(at(70.125, view: 2, pan: 0.25));
+      await ready(cache, 2);
+      expect(cache.debugStale, 1, reason: 'the first pending placement cannot replace the second');
+    });
+
+    test('$backend: a settled 12x zoom matches a cold 12x raster across a cell boundary', () async {
+      final ink = _Ink();
+      for (var i = 0; i < 64; i++) {
+        ink.strokes(i.isEven ? _blue : _red, 0, i * 0.375, count: 1, length: 120, width: 2, slope: 0);
+      }
+
+      Future<Uint8List> render({required bool zoom}) async {
+        final (presenter, cache) = await open(const ui.Size(160, 120));
+        if (zoom) {
+          presenter.update(infinite([ink.tile(1)]));
+          await ready(cache, 1);
+        }
+        final tile = ink.tile(1, x: -450.25, y: -72.375, scale: 12, content: !zoom);
+        final frame = infinite([tile]);
+        presenter.update(frame);
+        expect(cache.moving, zoom);
+        await ready(cache, 1);
+        expect(cache.canPaint(tile, 1), isTrue);
+        final before = cache.debugDraws;
+        final pixels = await shot(presenter, frame, 1, vello: true);
+        expect(cache.debugDraws - before, greaterThanOrEqualTo(2));
+        return pixels;
+      }
+
+      final cold = await render(zoom: false);
+      final settled = await render(zoom: true);
+      expect(settled, cold, reason: 'the power-of-two preview must not affect settled pixels');
+    });
+
     for (final (x, y) in [(-900.0, -700.0), (-900.3, -700.45)]) {
       test('$backend: exact deep zoom at ($x, $y) draws clipped cells that meet without seams', () async {
         final (presenter, cache) = await open(const ui.Size(160, 120));

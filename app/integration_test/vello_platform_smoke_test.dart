@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/pump.dart';
+import 'vello_benchmark_metrics.dart' show isSoftwareAdapter;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -42,6 +43,10 @@ void main() {
 
     final texture = direct.texture!;
     if (texture.opened && direct.usedInLastPaint) {
+      final adapter = texture.adapter;
+      expect(adapter, isNotNull);
+      expect(adapter!.trim(), isNotEmpty);
+      expect(isSoftwareAdapter(adapter), isFalse, reason: 'direct adapter: $adapter');
       final path = direct.activePath;
       expect(path, anyOf(VelloPresentationPath.gpuDirect, VelloPresentationPath.mixed));
       for (var step = 0; step < 4; step++) {
@@ -52,7 +57,8 @@ void main() {
       final stats = await texture.platformStats();
       expect(stats['failure'], anyOf(null, ''));
       expect(stats['presented'], greaterThan(0));
-      debugPrint('vello platform smoke: path=${path.name}, stats=$stats');
+      expect(stats['activeTargets'], 1);
+      debugPrint('vello platform smoke: adapter=$adapter, path=${path.name}, stats=$stats');
     } else {
       expect(mode, isNot(DirectMode.force), reason: 'force mode must not silently fall back: ${texture.failure}');
       expect(direct.activePath, isNot(VelloPresentationPath.gpuDirect),
@@ -66,10 +72,15 @@ void main() {
       expect(direct.ready, greaterThan(0), reason: 'Vello CPU fallback rasterizes the synthetic strokes');
       expect(direct.gpuTiles, 0, reason: 'automatic fallback uses software Vello');
       expect(pictures.lastInkPath, InkPresentationPath.cpuReadback);
+      expect(texture.failure, isNotNull, reason: 'a slow direct start is not a capability refusal');
+      expect(texture.targetId, isNull);
+      expect(direct.usedInLastPaint, isFalse);
       debugPrint('vello platform smoke: degraded safely path=${direct.activePath.name}, failure=${texture.failure}');
     }
 
     await tester.pumpWidget(const SizedBox.shrink());
     await texture.flushCloses();
+    expect(texture.targetId, isNull);
+    if (texture.adapter != null) expect((await texture.globalStats())['activeTargets'], 0);
   });
 }

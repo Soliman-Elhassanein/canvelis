@@ -15,6 +15,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/pump.dart';
+import 'direct_darken_probe.dart';
+import 'vello_ink_diagnostics.dart' show pixelDetail;
 import 'vello_parity.dart';
 
 const _skip = String.fromEnvironment('CANVELIS_VELLO_DIRECT') != 'force';
@@ -262,6 +264,73 @@ void main() {
     },
     skip: _skip,
   );
+
+  Future<void> rotationCrossing(WidgetTester tester, {required bool multiply}) async {
+    const size = Size(800, 700);
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
+    core.setTool(tool: core.Tool.draw);
+    core.setPenKind(ballpoint: true, dashed: false);
+    core.setPenStyle(color: multiply ? 0xffff9494 : 0xff00ff00, widthPx: 18);
+    _lines(1, left: 310, right: 490, top: 350);
+    if (multiply) {
+      core.setTool(tool: core.Tool.highlight);
+      core.setHighlighterStyle(color: 0xffff0000, widthPx: 18);
+    } else {
+      core.setPenStyle(color: 0xffff0000, widthPx: 18);
+    }
+    _lines(1, left: 310, right: 490, top: 400, first: 2);
+    await tester.pumpWidget(appAt(size));
+    await tester.pump();
+    final pictures = canvasPainter(tester).presenter as FlutterPresenter;
+    final texture = (pictures.vello! as DirectVelloTiles).texture!;
+    if (multiply) pictures.overlap = HighlighterOverlap.darken;
+    Future<void> waitFor(bool Function() ready) async {
+      for (var i = 0; i < 200 && !ready(); i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(ready(), isTrue);
+    }
+
+    final ratio = tester.view.devicePixelRatio;
+    Future<void> crossing(int color) async {
+      final pixels = await screenPixels(ratio);
+      final offset = (400 * ratio).round() * (size.width * ratio).round() + (400 * ratio).round();
+      expect(channelGap(pixels.getUint32(offset * 4), color), lessThan(16));
+    }
+
+    await waitFor(() => texture.exactCovering);
+    core.setTool(tool: core.Tool.select);
+    core.setSelectMode(mode: core.SelectMode.rectangle);
+    core.pointerDown(id: BigInt.from(3), x: 290, y: 325, tUs: BigInt.from(30000));
+    core.pointerMove(id: BigInt.from(3), x: 510, y: 375, tUs: BigInt.from(34000));
+    core.pointerUp(id: BigInt.from(3), tUs: BigInt.from(38000));
+    coreChanged(tester);
+    await tester.pump();
+    expect(core.selectionCount(), 1);
+    final top = canvasPainter(tester).frame.selection!.bounds[1];
+    final id = BigInt.from(4);
+    core.pointerDown(id: id, x: 400, y: top - selectionRotateHandle, tUs: BigInt.from(40000));
+    core.pointerMove(id: id, x: 460, y: 350, tUs: BigInt.from(44000));
+    coreChanged(tester);
+    await tester.pump();
+    await waitFor(() => texture.floatingExact && texture.exactMain);
+    await crossing(multiply ? 0xff9494ff : 0x00ff00ff);
+    core.pointerUp(id: id, tUs: BigInt.from(48000));
+    coreChanged(tester);
+    await tester.pump();
+    final committed = multiply ? 0xff5656ff : 0xff0000ff;
+    await crossing(committed);
+    await waitFor(() => texture.exactCovering);
+    await crossing(committed);
+    await texture.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets('a rotation crossing returns below later ink on the first dropped frame',
+      (tester) => rotationCrossing(tester, multiply: false), skip: _skip);
+  testWidgets('a rotated pen drops below a multiply highlighter with identical effective color',
+      (tester) => rotationCrossing(tester, multiply: true), skip: _skip);
 
   testWidgets(
     'a cloned selection moves, turns, resizes and drops on the texture without a stale or doubled frame',
@@ -750,6 +819,8 @@ void main() {
     skip: RendererPolicy.fromEnvironment().directMode != DirectMode.on,
   );
 
+  testWidgets('highlighters darken the composited pen edge at 375', checkDirectDarken, skip: _skip);
+
   testWidgets('highlighters over and under pen ink match the painter on every paper', (tester) async {
     core.PaperSpecOut paper(core.PaperPattern pattern, int color) => core.PaperSpecOut(pattern: pattern, paperColor: color,
         basePattern: pattern, spacingMm: 5, marginEnabled: false, marginMm: 25, lineColor: 0xff8090a0, imageCoverFit: true);
@@ -804,25 +875,42 @@ void main() {
         CanvasPainter(painter().frame, pictures, recording: blank.endRecording()).paint(canvas, size);
         final drawn = await picturePixels(recorder.endRecording(), size, ratio);
         var all = 0, near = 0, far = 0, worst = 0;
+        int? firstNear, firstFar, worstIndex;
         for (var y = (clearOfControls.top * ratio).round(); y < (clearOfControls.bottom * ratio).round(); y++) {
           for (var x = (clearOfControls.left * ratio).round(); x < (clearOfControls.right * ratio).round(); x++) {
             if (marks.any((mark) => mark.contains(Offset(x / ratio, y / ratio)))) continue;
-            final gap = channelGap(shown.getUint32((y * width + x) * 4), drawn.getUint32((y * width + x) * 4));
+            final i = (y * width + x) * 4;
+            final gap = channelGap(shown.getUint32(i), drawn.getUint32(i));
             all++;
-            if (gap > 2) near++;
-            if (gap > 40) far++;
-            worst = math.max(worst, gap);
+            if (gap > 2) {
+              firstNear ??= i;
+              near++;
+            }
+            if (gap > 40) {
+              firstFar ??= i;
+              far++;
+            }
+            if (gap > worst) {
+              worstIndex = i;
+              worst = gap;
+            }
           }
         }
-        debugPrint('highlighters $step: over 2 ${(near / all * 100).toStringAsFixed(2)}%, over 40 $far of $all, worst $worst');
-        expect(near / all, lessThan(0.025), reason: '$step: only soft edges may differ');
-        expect(far / all, lessThan(0.002), reason: step);
+        String detail(int? i) => i == null ? 'none' :
+            pixelDetail(Uint8List.sublistView(drawn), Uint8List.sublistView(shown), width, i);
+        final evidence = 'highlighters $step ratio=$ratio, stroke order: four pens, yellow highlight, '
+            'green highlight, red pen, pink highlight, over 2 $near of $all '
+            '(${(near / all * 100).toStringAsFixed(4)}%), over 40 $far of $all, '
+            'first >2 ${detail(firstNear)}, first >40 ${detail(firstFar)}, worst $worst ${detail(worstIndex)}';
+        debugPrint(evidence);
+        expect(near / all, lessThan(0.025), reason: '$evidence: only soft edges may differ');
+        expect(far / all, lessThan(0.002), reason: evidence);
       }
 
       for (final color in [0xfffdfbf5, 0xff1c1c1e]) {
         for (final pattern in [core.PaperPattern.blank, core.PaperPattern.dotted, core.PaperPattern.lined]) {
           for (final overlap in HighlighterOverlap.values) {
-            final step = '${pattern.name} ${overlap.name} on ${color.toRadixString(16)} at $size';
+            final step = '${pattern.name} ${overlap.name} on ${color.toRadixString(16)} at ${size.width}x${size.height}';
             expect(core.setPaper(spec: paper(pattern, color), allPages: true), isNull);
             pictures.overlap = overlap;
             core.pan(dx: next.isEven ? 1 : -1, dy: 0);
@@ -853,7 +941,7 @@ void main() {
       for (final color in [0xfffdfbf5, 0xff1c1c1e]) {
         for (final overlap in HighlighterOverlap.values) {
           for (final (what, top, right) in [('a part', 340.0, 150.0), ('everything', 330.0, 300.0)]) {
-            final step = '$what ${overlap.name} on ${color.toRadixString(16)} at $size';
+            final step = '$what lined ${overlap.name} on ${color.toRadixString(16)} at ${size.width}x${size.height}';
             expect(core.setPaper(spec: paper(core.PaperPattern.lined, color), allPages: true), isNull);
             pictures.overlap = overlap;
             core.clearSelection();

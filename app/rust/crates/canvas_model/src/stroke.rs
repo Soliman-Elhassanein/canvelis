@@ -3,7 +3,7 @@ mod fountain;
 use crate::coords::CanvasPos;
 use crate::figure::{Figure, Spot};
 use crate::predictor::Predictor;
-use crate::shape::{curve_bounds, tail_curve_bounds, Mesh};
+use crate::shape::{curve_bounds, tail_curve_bounds, GrowingMesh, Mesh};
 use crate::straighten::straighten;
 
 pub const PEN_WIDTH_PX: f32 = 3.0;
@@ -169,6 +169,14 @@ impl Stroke {
         let px = self.px_per_unit;
         let [x, y] = self.predictor.predict(frame_interval_us)?.map(|v| (v / px) as f32);
         Some(Point { x, y, width: last.width })
+    }
+
+    pub fn live_mesh<'a>(&self, growing: &'a mut GrowingMesh, prediction_us: Option<u64>) -> &'a Mesh {
+        let unchanging = match &self.fountain {
+            Some(nib) => nib.unchanging(),
+            None => self.points.len().saturating_sub(self.smoothing),
+        };
+        growing.follow(&self.points, unchanging, prediction_us.and_then(|us| self.prediction(us)), self.style.dash)
     }
 
     pub fn mesh(&self, target: &mut Mesh, prediction_us: Option<u64>) {

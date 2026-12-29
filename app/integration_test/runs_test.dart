@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -53,14 +54,27 @@ void main() {
   });
 
   testWidgets('30 second deep zoom round trip and hidden strokes', (tester) async {
-    tester.view.physicalSize = const Size(1440, 900) * tester.view.devicePixelRatio;
-    addTearDown(tester.view.resetPhysicalSize);
+    const viewport = Size(1440, 900);
     core.loadScene(seed: BigInt.from(42), strokes: 10000);
     final records = RunRecords();
-    await tester.pumpWidget(MaterialApp(home: CanvasScreen(inkLayer: false, records: records)));
+    await tester.pumpWidget(OverflowBox(
+      alignment: Alignment.topLeft,
+      minWidth: viewport.width,
+      maxWidth: viewport.width,
+      minHeight: viewport.height,
+      maxHeight: viewport.height,
+      child: Builder(builder: (context) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(size: viewport),
+        child: MaterialApp(home: CanvasScreen(inkLayer: false, records: records)),
+      )),
+    ));
     final canvas = find.byWidgetPredicate((widget) => widget is CustomPaint &&
       widget.painter is CanvasPainter);
     final size = tester.getSize(canvas);
+    final surface = ui.PlatformDispatcher.instance.view(id: tester.view.viewId)!.physicalSize;
+    expect(tester.view.physicalSize, surface, reason: 'Keep the Flutter view at the native compositor size');
+    expect(size, viewport);
+    expect(tester.getTopLeft(canvas), Offset.zero);
     final center = size.center(Offset.zero);
     final refresh = tester.view.display.refreshRate > 0 ? tester.view.display.refreshRate
       : double.tryParse(const String.fromEnvironment('REFRESH_HZ')) ?? 0;
@@ -240,7 +254,7 @@ void main() {
         }
       }
 
-      await stroke(replayStroke(42, bounds, replayActions), replayActions, cold);
+      await stroke(replayStroke(42, bounds, 0), 0, cold);
       await export('cold_prediction_$prediction', cold);
       await tester.pumpWidget(const SizedBox.shrink());
       final records = RunRecords();
@@ -260,7 +274,7 @@ void main() {
       for (var i = 0; i < replayActions; i++) {
         await stroke(replayStroke(42, bounds, i), i, records);
       }
-      var nextStroke = replayActions + 1;
+      var nextStroke = replayActions;
       while (warmed.elapsed < const Duration(seconds: 60)) {
         await stroke(replayStroke(42, bounds, nextStroke), nextStroke, records);
         nextStroke++;

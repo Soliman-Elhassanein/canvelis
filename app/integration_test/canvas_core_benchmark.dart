@@ -21,9 +21,15 @@ const benchmarkOperations = {
   100000: [Operation.pan, Operation.zoom],
 };
 
-List<String> steadyInkPhases(int? seeded) => seeded == null || seeded == handwritingCount
-    ? const ['no-input redraw', 'pen', 'drag', 'pen after clone']
-    : const ['no-input redraw', 'drag'];
+List<String> inkLatencyPhases(int? seeded, {bool dragSelection = true}) {
+  final write = seeded == null || seeded == handwritingCount;
+  return [
+    'no-input redraw',
+    if (write) 'pen',
+    if (dragSelection) 'drag',
+    if (write) 'pen after clone',
+  ];
+}
 
 Map<int, List<Operation>> benchmarkCases(int count, String operation) {
   if (count != 0 && !benchmarkOperations.containsKey(count)) {

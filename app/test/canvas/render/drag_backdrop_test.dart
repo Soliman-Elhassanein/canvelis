@@ -164,6 +164,7 @@ void main() {
     await check('ratio held', kept, _drag(5), 1, ratio: 1);
     await check('pan', [_tile(), _tile(id: 2, x: 12)], _drag(5), 3);
     await check('order', [_tile(id: 2, x: 12), _tile()], _drag(5), 3);
+    await check('order settled after the view mark changes', [_tile(id: 2, x: 12), _tile()], _drag(5), 3);
     await check('order held', [_tile(id: 2, x: 12), _tile()], _drag(6), 1);
     await check('edit', [_tile(id: 2, x: 12, color: 0xff22bb00), _tile()], _drag(6), 3);
     await check('erase', [_tile()], _drag(6), 2);
@@ -211,6 +212,9 @@ void main() {
     await _pixels(presenter, moved, 1);
     expect(memory.used, charged);
     memory.relieve(hidden: false);
+    expect(memory.used, presenter.screenUpload.bytes);
+    expect(memory.used, greaterThan(0));
+    presenter.screenUpload.releaseHeld();
     expect(memory.used, 0);
     calls.count = 0;
     await _pixels(presenter, moved, 1);
@@ -220,6 +224,8 @@ void main() {
     expect(memory.used, 0);
     await _pixels(presenter, moved, 1);
     presenter.update(dropped);
+    expect(memory.used, presenter.screenUpload.bytes);
+    presenter.screenUpload.releaseHeld();
     expect(memory.used, 0);
     await _pixels(presenter, dropped, 1);
     expect(memory.used, 0);
@@ -239,6 +245,8 @@ void main() {
     addTearDown(reference.dispose);
     final first = infiniteFrame([_tile(color: 0xff0077ff)], selection: _drag(0));
     expect(await _pixels(presenter, first, 1), await _pixels(reference, first, 1));
+    expect(memory.used, presenter.screenUpload.bytes);
+    presenter.screenUpload.releaseHeld();
     expect(memory.used, 0);
     calls.count = 0;
     await _pixels(presenter, infiniteFrame([_tile()], selection: _drag(2)), 1);

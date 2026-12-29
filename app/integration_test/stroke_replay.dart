@@ -48,6 +48,50 @@ int _sampleCount(math.Random random, int stroke) => switch (stroke) {
 
 typedef ReplayFrame = Map<String, Object?>;
 
+ReplayFrame replayCadence(int samples, int? observedUs) {
+  final hz = observedUs == null || observedUs <= 0 ? null : samples * 1000000 / observedUs;
+  return {
+    'observed_hz': hz,
+    'cadence_verdict': hz == null ? 'invalid' : (hz - replayHz).abs() <= replayHz * 0.05 ? 'pass' : 'mismatch',
+  };
+}
+
+class StrokeMeasurements {
+  final active = <ReplayFrame>[];
+  final release = <ReplayFrame>[];
+  int syntheticUs = 0;
+  int observedUs = 0;
+
+  ReplayFrame get contact => {
+    ...replayCadence(active.length, observedUs),
+    'synthetic_contact_us': syntheticUs,
+    'observed_contact_us': observedUs,
+  };
+}
+
+Map<String, StrokeMeasurements> replayGroups(List<ReplayFrame> frames, int seed) {
+  final groups = <String, StrokeMeasurements>{};
+  var offset = 0;
+  for (var action = 0; action < replayActions; action++) {
+    final group = groups.putIfAbsent(replayDuration(action), StrokeMeasurements.new);
+    final end = offset + replaySamples(seed, action);
+    if (end >= frames.length) throw StateError('Incomplete stroke $action or missing release');
+    final down = frames[offset]['pen_arrival_us'];
+    final up = frames[end]['pen_arrival_us'];
+    if (down is! int || up is! int || up <= down ||
+        frames[offset]['pen_phase'] != 'down' || frames[end]['pen_phase'] != 'up') {
+      throw StateError('Invalid contact evidence for stroke $action');
+    }
+    group.syntheticUs += replayTime(end - offset).inMicroseconds;
+    group.observedUs += up - down;
+    group.active.addAll(frames.getRange(offset, end));
+    group.release.add(frames[end]);
+    offset = end + 1;
+  }
+  if (offset != frames.length) throw StateError('Unexpected replay frames');
+  return groups;
+}
+
 Map<String, Object?> scoreReplay(List<ReplayFrame> frames, int seed,
     Map<String, Object?> Function(List<ReplayFrame>, int, int) score, {int contacts = replayActions}) {
   if (contacts != 1 && contacts != replayActions) throw ArgumentError.value(contacts, 'contacts');
@@ -90,14 +134,11 @@ Map<String, Object?> scoreReplay(List<ReplayFrame> frames, int seed,
     final expected = offset - start;
     final rows = frames.skip(start).take(expected).toList();
     final metrics = score(rows, strokes.length, expected);
-    final observedHz = complete ? (expected - strokes.length) * 1000000 / elapsedUs : null;
     groups[label] = {
       ...metrics,
+      ...replayCadence(expected - strokes.length, complete ? elapsedUs : null),
       'synthetic_contact_us': syntheticUs,
       'observed_contact_us': complete ? elapsedUs : null,
-      'observed_hz': observedHz,
-      'cadence_verdict': observedHz == null ? 'invalid' :
-          (observedHz - replayHz).abs() <= replayHz * 0.05 ? 'pass' : 'mismatch',
       'expected_samples': expected - strokes.length,
       'expected_releases': strokes.length,
       if (!complete) 'verdict': 'invalid',
@@ -119,7 +160,8 @@ Map<String, Object?> scoreReplay(List<ReplayFrame> frames, int seed,
     'replay_contacts': contacts,
     'by_duration': groups,
     'cadence_verdict': frames.length != offset || groups.values.any((g) => g['cadence_verdict'] == 'invalid')
-        ? 'invalid' : groups.values.any((g) => g['cadence_verdict'] == 'mismatch') ? 'mismatch' : 'pass',
+        ? 'invalid'
+        : groups.values.any((g) => g['cadence_verdict'] == 'mismatch') ? 'mismatch' : 'pass',
     'verdict': combined('verdict'),
     if (result.containsKey('timing_verdict')) 'timing_verdict': combined('timing_verdict'),
   };

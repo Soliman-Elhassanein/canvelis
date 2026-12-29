@@ -718,8 +718,10 @@ impl Session {
                 return StrokeEdit::Keep;
             }
             let style = StrokeStyle { dash: s.style.dash, kind, color: color.unwrap_or(s.style.color) };
-            let widest = s.iter_points().map(|p| p.width).fold(0.0f32, f32::max);
-            let factor = width_px.map_or(1.0, |w| (f64::from(w) / scale) as f32 / widest);
+            let factor = width_px.map_or(1.0, |w| {
+                let widest = s.iter_points().map(|p| p.width).fold(0.0f32, f32::max);
+                (f64::from(w) / scale) as f32 / widest
+            });
             let resize = factor.is_finite() && factor != 1.0;
             if style == s.style && !resize {
                 return StrokeEdit::Keep;

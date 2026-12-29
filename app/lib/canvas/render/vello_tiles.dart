@@ -146,6 +146,20 @@ class VelloInk {
     return offsets;
   }
 
+  late final ui.Rect pointBounds = _pointBounds();
+
+  ui.Rect _pointBounds() {
+    var left = double.infinity, top = double.infinity;
+    var right = double.negativeInfinity, bottom = double.negativeInfinity;
+    for (var i = 0; i < points.length; i += 2) {
+      left = math.min(left, points[i]);
+      top = math.min(top, points[i + 1]);
+      right = math.max(right, points[i]);
+      bottom = math.max(bottom, points[i + 1]);
+    }
+    return ui.Rect.fromLTRB(left, top, right, bottom);
+  }
+
   late final Float32List contourBounds = _contourBounds();
 
   Float32List _contourBounds() {
@@ -582,7 +596,7 @@ class VelloInk {
 }
 
 typedef _Cell = (int, int)?;
-typedef _Job = ({BigInt tile, int version, double scale, _Cell cell});
+typedef _Job = ({BigInt tile, int version, double scale, _Cell cell, ui.Offset phase});
 
 class _Piece {
   _Piece(this.surface, this.source, this.destination, this.blend);
@@ -623,6 +637,8 @@ class _Entry {
   }
 }
 
+typedef _ContourIndex = ({ui.Rect bounds, Uint32List starts, Float64List boxes});
+
 class _Ink {
   _Ink(
     this.ink,
@@ -630,9 +646,12 @@ class _Ink {
     required this.contentGeneration,
     required this.overlap,
     required this.darkPaper,
-  })  : starts = Uint32List(ink.counts.length),
-        boxes = Float64List(ink.counts.length * 4) {
+  });
+
+  _ContourIndex _measure() {
     final points = ink.points, counts = ink.counts;
+    final starts = Uint32List(counts.length);
+    final boxes = Float64List(counts.length * 4);
     var left = double.infinity, top = double.infinity;
     var right = double.negativeInfinity, bottom = double.negativeInfinity;
     var start = 0;
@@ -654,17 +673,19 @@ class _Ink {
       bottom = math.max(bottom, b);
       start += counts[i];
     }
-    bounds = ui.Rect.fromLTRB(left, top, right, bottom);
+    return (bounds: ui.Rect.fromLTRB(left, top, right, bottom), starts: starts, boxes: boxes);
   }
 
   final VelloInk ink;
-  final int version;
+  int version;
+  int? viewRevision;
+  Transform? placement;
   final BigInt? contentGeneration;
   final HighlighterOverlap overlap;
   final bool darkPaper;
-  final Uint32List starts;
-  final Float64List boxes;
-  late final ui.Rect bounds;
+  _ContourIndex? _measured;
+  _ContourIndex get contours => _measured ??= _measure();
+  ui.Rect get bounds => contours.bounds;
 
   final levels = <double, Map<_Cell, _Entry>>{};
   double? scale;
@@ -690,6 +711,7 @@ class _PlanTile {
     required this.tile,
     required this.scale,
     required this.target,
+    required this.phase,
     required this.onScreen,
     required this.ink,
   });
@@ -706,6 +728,7 @@ class _PlanTile {
   final VisibleTile tile;
   final double scale;
   final double target;
+  final ui.Offset phase;
   final List<_Cell>? onScreen;
   final _Ink ink;
 
@@ -839,6 +862,8 @@ class VelloTiles implements PictureHolder {
 
   int get debugJobs => _started;
 
+  ui.Rect? get debugLiveBounds => _inks[liveId]?._measured?.bounds;
+
   int get debugStale => _stale;
 
   int get debugEvictions => _evictions;
@@ -877,7 +902,11 @@ class VelloTiles implements PictureHolder {
     _floatingIds = value == null ? const {} : {for (final p in value.pieces) p.id};
   }
 
-  void showView(int? revision, {InkPose? rested, InkMark? mark, InkPages pages = noPages}) {}
+  int? _viewRevision;
+
+  void showView(int? revision, {InkPose? rested, InkMark? mark, InkPages pages = noPages}) {
+    _viewRevision = revision;
+  }
 
   bool paintFloating() => false;
 
@@ -993,8 +1022,21 @@ class VelloTiles implements PictureHolder {
       if (ink == null) continue;
       final scale = tile.transform.scale * ratio;
       if (ink.visible && ink.scale != null && ink.scale != scale) moving = true;
+      final previous = ink.placement;
+      if (!live && _viewRevision != null && ink.viewRevision == _viewRevision &&
+          ink.scale == scale && previous != null && previous != tile.transform) {
+        final dx = (tile.transform.translateX - previous.translateX) * ratio;
+        final dy = (tile.transform.translateY - previous.translateY) * ratio;
+        if ((dx != dx.roundToDouble() || dy != dy.roundToDouble()) &&
+            _rasterPhase(ink, tile.transform, scale) != _pixelPhase(tile.transform)) {
+          _clearRasters(ink);
+          ink.version = ++_versions;
+        }
+      }
       if (ink.seen != _clock) visibleKnown++;
       ink
+        ..viewRevision = _viewRevision
+        ..placement = tile.transform
         ..visible = true
         ..scale = scale
         ..seen = _clock;
@@ -1128,11 +1170,28 @@ class VelloTiles implements PictureHolder {
   static bool _whole(_Ink ink, double scale) =>
       ink.bounds.width * scale + 4 <= _side && ink.bounds.height * scale + 4 <= _side;
 
-  static List<_Cell>? _cells(_Ink ink, double scale, ui.Rect need) {
+  ui.Offset _rasterPhase(_Ink ink, Transform transform, double target) {
+    final cached = ink.levels[target];
+    if (cached != null) return cached.values.first.job.phase;
+    for (final job in _scheduler.runningJobs) {
+      if (job.version == ink.version && job.scale == target) return job.phase;
+    }
+    return _pixelPhase(transform);
+  }
+
+  ui.Offset _pixelPhase(Transform transform) {
+    final x = transform.translateX * _ratio, y = transform.translateY * _ratio;
+    if (!x.isFinite || !y.isFinite) return ui.Offset.zero;
+    return ui.Offset(x - x.roundToDouble(), y - y.roundToDouble());
+  }
+
+  static List<_Cell>? _cellsBounds(_Ink ink, double scale, double nL, double nT, double nR, double nB,
+      {ui.Offset? phase}) {
     if (_whole(ink, scale)) return const [null];
     final size = _cellPx / scale;
-    final c0 = (need.left / size).floor(), c1 = math.max(c0, (need.right / size).ceil() - 1);
-    final r0 = (need.top / size).floor(), r1 = math.max(r0, (need.bottom / size).ceil() - 1);
+    final shift = (phase ?? ink.levels[scale]!.values.first.job.phase) / scale;
+    final c0 = ((nL + shift.dx) / size).floor(), c1 = math.max(c0, ((nR + shift.dx) / size).ceil() - 1);
+    final r0 = ((nT + shift.dy) / size).floor(), r1 = math.max(r0, ((nB + shift.dy) / size).ceil() - 1);
     if ((c1 - c0 + 1) * (r1 - r0 + 1) > _maxCells) return null;
     return [
       for (var r = r0; r <= r1; r++)
@@ -1140,21 +1199,27 @@ class VelloTiles implements PictureHolder {
     ];
   }
 
-  static List<_Cell>? _cellsBounds(_Ink ink, double scale, double nL, double nT, double nR, double nB) {
-    if (_whole(ink, scale)) return const [null];
-    final size = _cellPx / scale;
-    final c0 = (nL / size).floor(), c1 = math.max(c0, (nR / size).ceil() - 1);
-    final r0 = (nT / size).floor(), r1 = math.max(r0, (nB / size).ceil() - 1);
-    if ((c1 - c0 + 1) * (r1 - r0 + 1) > _maxCells) return null;
-    return [
-      for (var r = r0; r <= r1; r++)
-        for (var c = c0; c <= c1; c++) (c, r),
-    ];
+  bool _hasVisibleSpan(Float32List points, Transform transform) {
+    final middle = points.length ~/ 4 * 2;
+    final span = ui.Rect.fromPoints(ui.Offset(points[0], points[1]), ui.Offset(points[middle], points[middle + 1]));
+    if (span.isEmpty || !span.isFinite) return false;
+    if (_viewport.isEmpty) return true;
+    final invS = 1.0 / transform.scale;
+    final view = ui.Rect.fromLTRB(
+      -transform.translateX * invS,
+      -transform.translateY * invS,
+      (_viewport.width - transform.translateX) * invS,
+      (_viewport.height - transform.translateY) * invS,
+    );
+    return view.isFinite && !view.intersect(span).isEmpty;
   }
 
   List<_Entry>? _cover(_Ink ink, Transform transform, double ratio, {required bool interim, double within = 4}) {
     final scale = transform.scale * ratio;
     if (!scale.isFinite || scale <= 0) return null;
+    if (!ink.still && ink.levels.isEmpty && ink._measured == null && _hasVisibleSpan(ink.ink.points, transform)) {
+      return null;
+    }
     final b = ink.bounds;
     double nL = b.left, nT = b.top, nR = b.right, nB = b.bottom;
     if (!_viewport.isEmpty) {
@@ -1346,6 +1411,7 @@ class VelloTiles implements PictureHolder {
           tile: tile,
           scale: scale,
           target: target,
+          phase: entry?.job.phase ?? _rasterPhase(ink, transform, target),
           onScreen: null,
           ink: ink,
         );
@@ -1355,7 +1421,8 @@ class VelloTiles implements PictureHolder {
           incompleteTiles.add(planTile);
         }
       } else {
-        final onScreen = _cellsBounds(ink, target, nL, nT, nR, nB);
+        final phase = _rasterPhase(ink, transform, target);
+        final onScreen = _cellsBounds(ink, target, nL, nT, nR, nB, phase: phase);
         if (onScreen == null) {
           if (shown != null) {
             for (final entry in shown) {
@@ -1374,7 +1441,7 @@ class VelloTiles implements PictureHolder {
             kept.add(entry);
             cost += entry.bytes;
           } else {
-            missing.add((tile: tile.id, version: ink.version, scale: target, cell: cell));
+            missing.add((tile: tile.id, version: ink.version, scale: target, cell: cell, phase: phase));
             cost += estimate;
           }
         }
@@ -1391,6 +1458,7 @@ class VelloTiles implements PictureHolder {
           tile: tile,
           scale: scale,
           target: target,
+          phase: phase,
           onScreen: onScreen,
           ink: ink,
         );
@@ -1471,7 +1539,7 @@ class VelloTiles implements PictureHolder {
           moreWanted = true;
           return;
         }
-        final job = (tile: t.tile.id, version: t.ink.version, scale: t.target, cell: null);
+        final job = (tile: t.tile.id, version: t.ink.version, scale: t.target, cell: null, phase: t.phase);
         ranks[job] = _target;
         wanted.add(job);
       } else {
@@ -1507,12 +1575,13 @@ class VelloTiles implements PictureHolder {
       for (final t in accepted) {
         if (bytes >= byteBudget) break;
         if (t.whole) continue;
-        final aheadCells = _cells(t.ink, t.target, _need(t.ink, t.tile.transform, t.scale, ahead: _aheadPx));
+        final area = _need(t.ink, t.tile.transform, t.scale, ahead: _aheadPx);
+        final aheadCells = _cellsBounds(t.ink, t.target, area.left, area.top, area.right, area.bottom, phase: t.phase);
         if (aheadCells == null) continue;
         final onScreen = t.onScreen!;
         for (final cell in aheadCells) {
           if (onScreen.contains(cell)) continue;
-          final job = (tile: t.tile.id, version: t.ink.version, scale: t.target, cell: cell);
+          final job = (tile: t.tile.id, version: t.ink.version, scale: t.target, cell: cell, phase: t.phase);
           final entry = keptAt(t.ink, job.scale, job.cell);
           final size = entry?.bytes ?? _estimate(t.ink, job.scale, job.cell);
           if (bytes + size > byteBudget) continue;
@@ -1564,9 +1633,12 @@ class VelloTiles implements PictureHolder {
     _started++;
     final cell = job.cell;
     final scale = job.scale;
-    final rect = cell == null ? null : _cellRect(ink, scale, cell);
+    final rect = cell == null ? null : _cellRect(ink, scale, cell).shift(-job.phase / scale);
     final origin = rect?.topLeft ??
-        ui.Offset((ink.bounds.left * scale).floorToDouble() / scale, (ink.bounds.top * scale).floorToDouble() / scale);
+        ui.Offset(
+          ((ink.bounds.left * scale + job.phase.dx).floorToDouble() - job.phase.dx) / scale,
+          ((ink.bounds.top * scale + job.phase.dy).floorToDouble() - job.phase.dy) / scale,
+        );
     final area = rect == null ? ui.Rect.largest : ui.Rect.fromLTWH(0, 0, _cellPx.toDouble(), _cellPx.toDouble());
     final clip = rect?.inflate(_marginPx / scale);
     final pieces = <_Piece>[];
@@ -1677,6 +1749,7 @@ class VelloTiles implements PictureHolder {
 
   static VelloRequest? _request(_Ink ink, VelloLayer layer, ui.Offset origin, ui.Rect? clip, double scale) {
     final source = ink.ink;
+    final (:starts, :boxes, bounds: _) = ink.contours;
     final points = <double>[];
     final counts = <int>[];
     final colors = <int>[];
@@ -1687,9 +1760,9 @@ class VelloTiles implements PictureHolder {
       final before = counts.length;
       final end = i + source.fillCounts[f];
       for (; i < end; i++) {
-        final start = ink.starts[i], n = source.counts[i];
+        final start = starts[i], n = source.counts[i];
         if (clip != null) {
-          final box = ui.Rect.fromLTRB(ink.boxes[i * 4], ink.boxes[i * 4 + 1], ink.boxes[i * 4 + 2], ink.boxes[i * 4 + 3]);
+          final box = ui.Rect.fromLTRB(boxes[i * 4], boxes[i * 4 + 1], boxes[i * 4 + 2], boxes[i * 4 + 3]);
           if (box.right < clip.left || box.left > clip.right || box.bottom < clip.top || box.top > clip.bottom) {
             continue;
           }
@@ -1771,7 +1844,10 @@ class VelloTiles implements PictureHolder {
 
   void _drop(BigInt id) {
     final ink = _inks.remove(id);
-    if (ink == null) return;
+    if (ink != null) _clearRasters(ink);
+  }
+
+  void _clearRasters(_Ink ink) {
     for (final cells in ink.levels.values) {
       for (final entry in cells.values) {
         entry.dispose();
@@ -1891,6 +1967,20 @@ class InkPoints {
     if (length + 2 > _values.length) _values = Float64List(_values.length * 2)..setRange(0, length, _values);
     _values[length++] = x;
     _values[length++] = y;
+  }
+
+  void addAxis(Float32List source, int first, int end, double a, double d, double tx, double ty, double ratio) {
+    final needed = length + end - first;
+    if (needed > _values.length) {
+      _values = Float64List(1 << (needed - 1).bitLength)..setRange(0, length, _values);
+    }
+    final target = _values;
+    var at = length;
+    for (var i = first; i < end; i += 2) {
+      target[at++] = (a * source[i] + tx) * ratio;
+      target[at++] = (d * source[i + 1] + ty) * ratio;
+    }
+    length = at;
   }
 
   void clip(int start, ui.Rect rect) {

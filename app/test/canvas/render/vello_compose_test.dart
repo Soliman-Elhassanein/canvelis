@@ -14,9 +14,11 @@ import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart';
 import 'package:canvelis/src/rust/stroke.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/painting.dart' show debugDisableShadows;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../integration_test/vello_benchmark_metrics.dart' show summarizeMicros;
 import '../../support/frames.dart';
 import '../../support/render_frames.dart' show f32, square, styled, spread, tile;
 
@@ -36,6 +38,18 @@ Future<Uint8List> _png(int width, int height, void Function(ui.Canvas) draw) asy
   final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
   image.dispose();
   return png.buffer.asUint8List();
+}
+
+class _PagePhotos extends EmbedImages {
+  _PagePhotos() : super((id) => imageAssetBytes(assetId: id));
+
+  List<int>? lookups;
+
+  @override
+  ui.Image? lookup(int id, double side, double pixelRatio) {
+    lookups?.add(id);
+    return super.lookup(id, side, pixelRatio);
+  }
 }
 
 class _Job {
@@ -511,6 +525,198 @@ void main() {
       reference.dispose();
       full.dispose();
       await fake.finish(0);
+    });
+
+    ui.Image pageRaster(FlutterPresenter presenter, List<EmbedFrame> pinned) {
+      final upload = presenter.screenUpload;
+      final canvas = VelloCanvas(presenter.viewport, 1, upload.ids.idOf, completeFrame: true)..save();
+      presenter.paintOnPage(canvas, pinned, -1);
+      canvas.restore();
+      upload.trimPageImages();
+      return canvas.finish()!.images.values.single;
+    }
+
+    test('a typed page replaces its placeholder after equal-byte eviction and decode', () async {
+      const size = ui.Size(375, 300);
+      final rect = Float64List.fromList([10, 10, 320, 240]);
+      final id = addTypedPage(name: 'Page', text: '![Photo](asset:$photo)', images: [photo], rect: rect)!;
+      final pinned = [
+        _embed(-1, 0, [0, 0, 375, 300]),
+        EmbedFrame(id: id, name: 'Page', assetId: 0, textStamp: 1, kind: EmbedKind.page, pageWidth: 320,
+            damaged: false, selected: false, fullLength: false, seeThrough: false, rect: rect),
+      ];
+      final presenter = withUpload(PictureMemory(), _FakeCompositor(), size);
+      addTearDown(presenter.dispose);
+      final embeds = presenter.embeds;
+      final upload = presenter.screenUpload;
+      ui.Image raster() => pageRaster(presenter, pinned);
+      Future<void> decode(int asset) async {
+        final ready = Completer<void>();
+        embeds.onChanged = ready.complete;
+        embeds.follow({asset: size});
+        embeds.lookup(asset, 320, 1);
+        await ready.future;
+        embeds.onChanged = null;
+        expect(embeds.has(asset), isTrue);
+      }
+      await decode(wide);
+      final bytes = embeds.bytes;
+      embeds.follow({photo: size});
+      final placeholder = raster();
+      embeds.letGo(Kept.spare, bytes);
+      await decode(photo);
+      expect(embeds.bytes, bytes);
+      final loaded = raster();
+      final pixels = (await loaded.toByteData())!.buffer.asUint8List();
+      expect(pixels, isNot(equals((await placeholder.toByteData())!.buffer.asUint8List())));
+      expect(raster(), same(loaded));
+      await decode(wide);
+      expect(raster(), same(loaded));
+      upload.trimPageImages(keep: 0);
+      expect(placeholder.debugDisposed, isTrue);
+      expect(loaded.debugDisposed, isTrue);
+      expect((await raster().toByteData())!.buffer.asUint8List(), pixels);
+    });
+
+    test('a far typed page refreshes when the same photo decodes at full resolution', () async {
+      const size = ui.Size(120, 160);
+      final rect = Float64List.fromList([0, 0, 100, 140]);
+      final id = addTypedPage(name: 'Page', text: '![Photo](asset:$photo)', images: [photo],
+          paperWidthMm: 210, paperHeightMm: 297, rect: rect)!;
+      final pinned = [
+        _embed(-1, 0, [0, 0, 120, 160]),
+        EmbedFrame(id: id, name: 'Page', assetId: 0, textStamp: 1, kind: EmbedKind.page, pageWidth: 320,
+            damaged: false, selected: false, fullLength: false, seeThrough: false, rect: rect),
+      ];
+      final presenter = withUpload(PictureMemory(), _FakeCompositor(), size);
+      addTearDown(presenter.dispose);
+      final embeds = presenter.embeds;
+      ui.Image raster() => pageRaster(presenter, pinned);
+      final small = Completer<void>();
+      embeds.onChanged = small.complete;
+      embeds.lookup(photo, 1, 1);
+      await small.future;
+      await pumpEventQueue();
+      expect(embeds.lookup(photo, 1, 1)!.width, 1);
+      final full = Completer<void>();
+      embeds.onChanged = full.complete;
+      final coarse = raster();
+      await full.future;
+      embeds.onChanged = null;
+      expect(embeds.lookup(photo, 320, 1)!.width, 8);
+      final sharp = raster();
+      expect(raster(), same(sharp));
+      final unrelated = Completer<void>();
+      embeds.onChanged = unrelated.complete;
+      embeds.lookup(wide, 16, 1);
+      await unrelated.future;
+      embeds.onChanged = null;
+      expect(raster(), same(sharp));
+      final pixels = (await sharp.toByteData())!.buffer.asUint8List();
+      expect(pixels, isNot(equals((await coarse.toByteData())!.buffer.asUint8List())));
+      presenter.relieve();
+      expect((await raster().toByteData())!.buffer.asUint8List(), pixels);
+    });
+
+    test('warm typed pages reuse visible rasters and isolate photo eviction', () async {
+      const size = ui.Size(780, 240);
+      final hidden = registerImageAsset(bytes: await _png(4, 4, (c) => c.drawColor(const ui.Color(0xffcc7733), ui.BlendMode.src)),
+          widthPx: 4, heightPx: 4, mimeIsJpeg: false);
+      final photos = _PagePhotos();
+      final upload = ScreenUpload(_FakeCompositor(), memory: photos.memory);
+      final presenter = FlutterPresenter(embeds: photos, screenUpload: upload)..viewport = size;
+      addTearDown(photos.dispose);
+      addTearDown(presenter.dispose);
+      final pinned = [_embed(-1, 0, [0, 0, size.width, size.height])];
+      for (final (i, asset) in [photo, wide, wide].indexed) {
+        final far = i == 2;
+        final rect = Float64List.fromList([10 + i * 330.0, 0, far ? 100 : 320, far ? 140 : 800]);
+        final body = far ? '' : List.filled(40, 'Line').join('\n');
+        final id = addTypedPage(name: 'Page $i', text: '![Visible](asset:$asset)\n\n$body\n\n![Hidden](asset:$hidden)',
+            images: [asset, hidden], paperWidthMm: 210, paperHeightMm: 297, rect: rect)!;
+        final page = EmbedFrame(id: id, name: 'Page $i', assetId: 0, textStamp: 1, kind: EmbedKind.page, pageWidth: 320,
+            damaged: false, selected: false, fullLength: false, seeThrough: false, rect: rect);
+        pinned.add(page);
+        final slices = presenter.texts.pageOf(page, ink: presenter.pageInk, paper: presenter.pagePaper,
+            sheetColor: presenter.pageSheet, lineColor: presenter.pageLine, subtleInk: presenter.pageSubtleInk)!.images;
+        expect(slices.map((slice) => slice.assetId), [asset, hidden]);
+        expect(slices.first.missing, isFalse);
+        expect(slices.first.rect.bottom, lessThanOrEqualTo(size.height));
+        expect(slices.last.missing, isFalse);
+        if (far) {
+          expect(slices.last.sheet, 0);
+        } else {
+          expect(slices.last.rect.top, greaterThanOrEqualTo(size.height));
+        }
+      }
+      Future<void> decode(int asset) async {
+        final ready = Completer<void>();
+        photos.onChanged = ready.complete;
+        photos.lookup(asset, 320, 1);
+        await ready.future;
+        photos.onChanged = null;
+        expect(photos.has(asset), isTrue);
+      }
+      VelloScene render() {
+        final canvas = VelloCanvas(size, 1, upload.ids.idOf, completeFrame: true)..save();
+        presenter.paintOnPage(canvas, pinned, -1);
+        canvas.restore();
+        upload.trimPageImages();
+        return canvas.finish()!;
+      }
+      await decode(photo);
+      await decode(wide);
+      final warm = render().images.values.toList();
+      expect(warm, hasLength(3));
+      final lookups = <int>[];
+      photos.lookups = lookups;
+      var created = 0;
+      final previous = ui.Image.onCreate;
+      ui.Image.onCreate = (_) => created++;
+      try {
+        for (var i = 0; i < 3; i++) {
+          expect(render().images.values, warm);
+        }
+      } finally {
+        ui.Image.onCreate = previous;
+        photos.lookups = null;
+      }
+      expect(created, 0);
+      expect(lookups, everyElement(isIn([photo, wide])));
+      if (Platform.environment['CANVELIS_BENCH_PAGE_IMAGES'] == '1') {
+        const warmups = 200;
+        for (var i = 0; i < warmups; i++) {
+          render();
+        }
+        final timer = Stopwatch();
+        final samples = List.generate(1001, (_) {
+          timer
+            ..reset()
+            ..start();
+          final scene = render();
+          timer.stop();
+          expect(scene.images.values, warm);
+          return timer.elapsedMicroseconds;
+        });
+        debugPrint('typed page CPU warmups=$warmups pages=${warm.length} lookups_per_frame=${lookups.length / 3} created=$created '
+            '${summarizeMicros(samples)}');
+      }
+      expect(photos.has(hidden), isFalse);
+      await decode(hidden);
+      expect(render().images.values, warm);
+      final pixels = (await warm.first.toByteData())!.buffer.asUint8List();
+      photos.follow({wide: size, hidden: size});
+      photos.letGo(Kept.spare, photos.bytes);
+      expect(photos.has(photo), isFalse);
+      photos.follow({photo: size, wide: size, hidden: size});
+      await decode(photo);
+      final refreshed = render().images.values.toList();
+      expect(refreshed.first, isNot(same(warm.first)));
+      expect(refreshed.skip(1), warm.skip(1));
+      expect((await refreshed.first.toByteData())!.buffer.asUint8List(), pixels);
+      expect(render().images.values, refreshed);
+      upload.trimPageImages(keep: 0);
+      expect([...warm, refreshed.first].every((image) => image.debugDisposed), isTrue);
     });
 
     test('a typed page reserves its raster before painting and releases it when hidden', () async {
