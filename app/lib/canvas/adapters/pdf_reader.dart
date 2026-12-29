@@ -22,6 +22,10 @@ typedef PdfRasterArea = ({int page, int pageWidth, int pageHeight, int left, int
 
 const _keptPages = 4;
 
+int _pageRenders = 0;
+
+Future<int> pdfPageRenderCount() => PdfWorker.shared.run(() => _pageRenders);
+
 class _OpenDocument {
   _OpenDocument(this.file, this.document, this.password, this.stamp) : length = stamp.length;
 
@@ -252,8 +256,11 @@ TransferableTypedData _render(String path, PdfRasterArea area, {required bool ov
   pixels.asTypedList(bytes).fillRange(0, bytes, 0xFF);
   final bitmap = pdfium.FPDFBitmap_CreateEx(area.width, area.height, pdf.FPDFBitmap_BGRA, pixels.cast(), stride);
   if (bitmap == nullptr) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen, 'no bitmap');
-  void draw() => pdfium.FPDF_RenderPageBitmap(
-      bitmap, page, -area.left, -area.top, area.pageWidth, area.pageHeight, 0, pdf.FPDF_ANNOT);
+  void draw() {
+    if (const bool.fromEnvironment('PDF_RASTER_BENCH')) _pageRenders++;
+    pdfium.FPDF_RenderPageBitmap(
+        bitmap, page, -area.left, -area.top, area.pageWidth, area.pageHeight, 0, pdf.FPDF_ANNOT);
+  }
   try {
     if (overlayNotes) {
       withoutPdfNotes(page, draw);

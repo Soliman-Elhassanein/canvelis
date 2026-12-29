@@ -1,20 +1,26 @@
-import 'dart:ui' show AppExitResponse;
+import 'dart:async';
+import 'dart:ui' show AppExitResponse, PictureRecorder;
 import 'dart:io';
 
 import 'package:canvelis/screens/canvas_dock.dart';
 
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
+import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
+import 'package:canvelis/canvas/render/vello_scheduler.dart';
 import 'package:canvelis/embeds/floating_layer.dart';
+import 'package:canvelis/embeds/open_pdf.dart';
 import 'package:canvelis/embeds/pdf_pages_view.dart';
 import 'package:canvelis/embeds/pinned_embeds.dart';
+import 'package:canvelis/embeds/pdf_rasters.dart';
 import 'package:canvelis/embeds/pdf_reading.dart';
 import 'package:canvelis/embeds/pdf_window.dart';
 import 'package:canvelis/embeds/pdf_search_bar.dart';
 import 'package:canvelis/settings.dart' show DeviceSettings, PdfTool;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/theme/brand.dart' show pdfLineColor;
+import 'package:flutter/foundation.dart' show Uint8List, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +30,26 @@ import '../../support/pdf_windows.dart';
 import '../../support/pills.dart';
 import '../../support/text_boxes.dart' show loadTextFonts, keep, openCanvas;
 import '../../support/pump.dart';
+
+class _Marks extends Fake implements PdfMarkStore {
+  @override
+  List<PdfChange> canvasMarks() => [];
+}
+
+class _Memory extends PictureMemory {
+  bool failNext = false;
+  int failures = 0;
+
+  @override
+  bool room(int bytes, Kept rank) {
+    if (failNext) {
+      failNext = false;
+      failures++;
+      throw StateError('raster allocation failed');
+    }
+    return super.room(bytes, rank);
+  }
+}
 
 double _zoom(WidgetTester tester, int id) => tester.getRect(window(id)).width / tester.getSize(find.byType(PdfWindow)).width;
 
@@ -35,8 +61,206 @@ Future<void> _pullLeft(WidgetTester tester, int id, {required double by}) async 
   await wait(tester, 3);
 }
 
+PdfReading _reader(OpenPdf pdf, double width, {double zoom = 1}) => PdfReading(
+  pdf: pdf, parts: const [(first: 2, count: 1)], place: (page: 2, down: 0, across: 0, zoom: zoom),
+  onSettled: (_) {}, onPick: () {}, find: () {}, marks: _Marks(),
+)..show(Size(width, 400), 1);
+
+Future<List<int>> _pixels(WidgetTester tester, PdfReading reading) async {
+  final recorder = PictureRecorder();
+  PdfPagesPainter(reading).paint(Canvas(recorder), Size(reading.width, 400));
+  final picture = recorder.endRecording();
+  return (await tester.runAsync(() async {
+    final image = await picture.toImage(reading.width.round(), 400);
+    final data = await image.toByteData();
+    image.dispose();
+    picture.dispose();
+    return data!.buffer.asUint8List();
+  }))!;
+}
+
 void main() {
   setUpPdfWindows();
+
+  testWidgets('a released raster finishing after overlay retirement cannot become an unmarked fallback', (tester) async {
+    final shelf = PdfShelf(WorkOrder(), opened: (_) {}, saveFailed: (_, error) => fail('$error'));
+    final pdf = shelf.take(file().path);
+    await pumpWork(tester, () => pdf.rasters != null);
+    final pending = Completer<Uint8List>();
+    pdf.rasters!.dispose();
+    final pages = pdf.rasters = PdfRasters((area, {wanted}) => pending.future, pdf.contents!.sizes,
+        shelf.work, memory: shelf.memory);
+    final key = pages.wholeKey(2, 258);
+    final area = pages.areaOf(key);
+    pages.want(1, [key]);
+    pages.release(1);
+    pdf.change(const [AddPdfMark(2, PdfTextMark(id: 'canvelis-released', color: 0xffc98a42,
+        kind: PdfTextMarkKind.highlight, lines: [(left: .1, top: .1, right: .6, bottom: .25)]))]);
+    expect(pdf.undrawn, hasLength(1));
+    await pumpWork(tester, () => pdf.undrawn.isEmpty);
+    expect(pages.whole(2, 516), isNull);
+    expect(pages.bytes, greaterThan(0));
+    pending.complete(Uint8List(area.width * area.height * 4));
+    await pumpWork(tester, () => pages.bytes == 0 || pages.tile(key) != null);
+    expect(pages.whole(2, 516), isNull);
+    expect(pages.bytes, 0);
+    shelf.dispose();
+    await wait(tester, 3);
+  });
+
+  testWidgets('a change to two pages retries the visible second page at its new version', (tester) async {
+    final memory = _Memory();
+    final shelf = PdfShelf(WorkOrder(), memory: memory, opened: (_) {}, saveFailed: (_, error) => fail('$error'));
+    final pdf = shelf.take(file().path);
+    await pumpWork(tester, () => pdf.rasters != null);
+    final pages = pdf.rasters!;
+    final key = pages.wholeKey(2, 516);
+    memory.failNext = true;
+    final reading = _reader(pdf, 540);
+    await pumpWork(tester, () => memory.failures == 1 && pdf.marks[2] != null);
+    expect(pages.tile(key), isNull);
+    void refuseReplacement() {
+      if (pages.tile(key) != null) memory.failNext = true;
+    }
+    pages.addListener(refuseReplacement);
+    pdf.change(const [
+      AddPdfMark(1, PdfTextMark(id: 'canvelis-offscreen', color: 0xffc98a42,
+          kind: PdfTextMarkKind.highlight, lines: [(left: .1, top: .1, right: .6, bottom: .25)])),
+      AddPdfMark(2, PdfTextMark(id: 'canvelis-visible', color: 0xffc98a42,
+          kind: PdfTextMarkKind.highlight, lines: [(left: .1, top: .1, right: .6, bottom: .25)])),
+    ]);
+    await pumpWork(tester, () => pages.tile(key) != null);
+    pages.removeListener(refuseReplacement);
+    memory.failNext = false;
+    final first = await _pixels(tester, reading);
+    final version = pages.versionOf(pages.tile(key));
+    pages.redraw(2);
+    await pumpWork(tester, () => pages.upToDate(2));
+    expect(await _pixels(tester, reading), orderedEquals(first));
+    expect(version, 1);
+    expect(memory.failures, 1);
+    expect(pdf.undrawn, isEmpty);
+    reading.dispose();
+    shelf.dispose();
+    await wait(tester, 3);
+  });
+
+  testWidgets('a width queued after a change paints the first native result once and retires on eviction', (tester) async {
+    final memory = _Memory();
+    final shelf = PdfShelf(WorkOrder(), memory: memory, opened: (_) {}, saveFailed: (_, error) => fail('$error'));
+    final pdf = shelf.take(file().path);
+    await pumpWork(tester, () => pdf.rasters != null);
+    final pages = pdf.rasters!;
+    final old = _reader(pdf, 270);
+    final a = pages.wholeKey(2, 258);
+    final b = pages.wholeKey(2, 516);
+    await pumpWork(tester, () => pages.tile(a) != null && pdf.marks[2] != null);
+    old.dispose();
+    pdf.change(const [AddPdfMark(2, PdfTextMark(id: 'canvelis-queued', color: 0xffc98a42,
+        kind: PdfTextMarkKind.highlight, lines: [(left: .1, top: .1, right: .6, bottom: .25)]))]);
+    final next = _reader(pdf, 540);
+    void refuseReplacement() {
+      if (pages.tile(b) != null) memory.failNext = true;
+    }
+    pages.addListener(refuseReplacement);
+    await pumpWork(tester, () => pages.tile(b) != null);
+    pages.removeListener(refuseReplacement);
+    memory.failNext = false;
+    final first = await _pixels(tester, next);
+    expect(memory.failures, 0);
+    expect(pages.versionOf(pages.tile(b)), pages.pageVersion(2));
+    expect(pdf.undrawn, hasLength(1));
+    final current = pages.tile(b);
+    pages.letGo(Kept.spare, pages.bytes);
+    await tester.pump();
+    expect(pages.tile(a), isNull);
+    expect(pages.tile(b), same(current));
+    expect(pdf.undrawn, isEmpty);
+    pages.redraw(2);
+    await pumpWork(tester, () => pages.upToDate(2));
+    expect(await _pixels(tester, next), orderedEquals(first));
+    next.dispose();
+    shelf.dispose();
+    await wait(tester, 3);
+  });
+
+  testWidgets('adjacent stale and fresh PDF tiles each paint the highlight once', (tester) async {
+    final memory = _Memory();
+    final shelf = PdfShelf(WorkOrder(), memory: memory, opened: (_) {}, saveFailed: (_, error) => fail('$error'));
+    final pdf = shelf.take(file().path);
+    await pumpWork(tester, () => pdf.rasters != null);
+    final pages = pdf.rasters!;
+    final reading = _reader(pdf, 1350, zoom: 2.5);
+    final spot = reading.spotOf(0)!;
+    final tiles = tilesOf(reading.scroll!, spot, pages, 1);
+    expect(tiles, hasLength(2));
+    final whole = pages.wholeKey(2, spot.width.round());
+    await pumpWork(tester, () => pages.upToDate(2) && pdf.marks[2] != null);
+    pages.want(reading, [tiles.first, whole, tiles.last]);
+    final blank = await _pixels(tester, reading);
+    memory.failNext = true;
+    pdf.change(const [AddPdfMark(2, PdfTextMark(id: 'canvelis-tiles', color: 0xffc98a42,
+        kind: PdfTextMarkKind.highlight, lines: [(left: .1, top: .01, right: .5, bottom: .06)]))]);
+    final pending = await _pixels(tester, reading);
+    await pumpWork(tester, () => pages.versionOf(pages.tile(tiles.last)) == 1);
+    expect(memory.failures, 1);
+    expect(pages.versionOf(pages.tile(tiles.first)), 0);
+    final mixed = await _pixels(tester, reading);
+    pages.redraw(2);
+    await pumpWork(tester, () => pages.upToDate(2));
+    final settled = await _pixels(tester, reading);
+    List<int> strip(List<int> pixels, int x) => [
+      for (var y = 150; y < 260; y++) ...pixels.getRange((y * 1350 + x) * 4, (y * 1350 + x + 100) * 4),
+    ];
+    for (final x in [800, 1150]) {
+      final expected = strip(x == 800 ? pending : settled, x);
+      expect(listEquals(strip(blank, x), expected), isFalse);
+      expect(strip(mixed, x), orderedEquals(expected));
+    }
+    reading.dispose();
+    shelf.dispose();
+    await wait(tester, 3);
+  });
+
+  testWidgets('shared widths paint a highlight once while one redraw fails twice', (tester) async {
+    final memory = _Memory();
+    final shelf = PdfShelf(WorkOrder(), memory: memory, opened: (_) {}, saveFailed: (_, error) => fail('$error'));
+    final pdf = shelf.take(file().path);
+    await pumpWork(tester, () => pdf.rasters != null);
+    final pages = pdf.rasters!;
+    final small = _reader(pdf, 270);
+    final large = _reader(pdf, 540);
+    final a = pages.wholeKey(2, 258);
+    final b = pages.wholeKey(2, 516);
+    await pumpWork(tester, () => pages.tile(a) != null && pages.tile(b) != null && pdf.marks[2] != null);
+    final oldA = pages.tile(a);
+    final oldB = pages.tile(b);
+    final blank = await _pixels(tester, small);
+    final blankLarge = await _pixels(tester, large);
+    memory.failNext = true;
+    pdf.change(const [AddPdfMark(2, PdfTextMark(id: 'canvelis-shared', color: 0xffc98a42,
+        kind: PdfTextMarkKind.highlight, lines: [(left: .1, top: .1, right: .6, bottom: .25)]))]);
+    final pending = await _pixels(tester, small);
+    expect(listEquals(blank, pending), isFalse);
+    await pumpWork(tester, () => pages.tile(b) != oldB);
+    expect(memory.failures, 1);
+    memory.failNext = true;
+    pages.want(small, [a]);
+    await wait(tester, 2);
+    expect(memory.failures, 2);
+    expect(pages.tile(a), same(oldA));
+    expect(await _pixels(tester, small), orderedEquals(pending));
+    final partial = await _pixels(tester, large);
+    expect(listEquals(blankLarge, partial), isFalse);
+    pages.redraw(2);
+    await pumpWork(tester, () => pages.upToDate(2));
+    expect(await _pixels(tester, large), orderedEquals(partial));
+    expect(pdf.undrawn, isEmpty);
+    small.dispose();
+    large.dispose();
+    shelf.dispose();
+    await wait(tester, 3);
+  });
 
   for (final width in [375, 820, 1280]) {
     testWidgets('Floating PDF allows app exit at $width', (tester) async {
@@ -496,6 +720,36 @@ void main() {
       await close(tester);
     });
   }
+
+  testWidgets('restoring discarded rasters keeps the reader position and foreign marks', (tester) async {
+    File('test/fixtures/pdf/poppler.pdf').copySync('${folder.path}/PDFs/poppler.pdf');
+    add(link: 'poppler.pdf', pages: [(0, 1)]);
+    await open(tester);
+    final reading = readingOf(tester);
+    reading.zoomAt(Offset.zero, 1.2);
+    await wait(tester);
+    await wheel(tester, tester.getCenter(find.byType(PdfPagesView)), 45);
+    final place = reading.place;
+    expect(place.down, greaterThan(0));
+    final marks = reading.pdf.marks[0]!.whereType<PdfTextMark>().toList();
+    expect(marks, hasLength(3));
+    final pages = reading.pdf.rasters!;
+    final key = pages.wholeKey(0, (reading.spotOf(0)!.width * reading.pixelRatio).round());
+    Future<List<int>> pixels() async =>
+        (await tester.runAsync(() async => (await pages.tile(key)!.toByteData())!.buffer.asUint8List()))!;
+    await pumpWork(tester, () => pages.tile(key) != null);
+    final before = pages.tile(key)!;
+    final original = await pixels();
+    pages.memory.relieve(hidden: true);
+    expect(pages.whole(0, key.width), isNull);
+    expect(before.debugDisposed, isTrue);
+    pages.memory.resume();
+    await pumpWork(tester, () => pages.tile(key) != null);
+    expect(await pixels(), orderedEquals(original));
+    expect(reading.place, place);
+    expect(reading.pdf.marks[0]!.whereType<PdfTextMark>(), orderedEquals(marks));
+    await close(tester);
+  });
 
   testWidgets('comments from another app open read-only on all three text mark kinds', (tester) async {
     File('test/fixtures/pdf/poppler.pdf').copySync('${folder.path}/PDFs/poppler.pdf');

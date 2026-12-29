@@ -33,8 +33,8 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
   final PictureMemory memory;
 
   final _images = <PdfRasterKey, ui.Image>{};
-  final _stale = <PdfRasterKey>{};
-  final _failed = <PdfRasterKey>{};
+  final _versions = <ui.Image, int>{};
+  final _failed = <PdfRasterKey, int>{};
   final _wants = <Object, ({List<PdfRasterKey> inView, List<PdfRasterKey> near, bool trim})>{};
   late final _work = VelloScheduler<PdfRasterKey>(_order, _draw, maxActive: 1);
   Object? _lastOwner;
@@ -77,14 +77,14 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
     _startWaiting(owner: owner);
   }
 
+  bool _neededAsFallback(PdfRasterKey key) => key.column < 0 && _wants.values.any((want) =>
+      want.inView.any((next) => next.page == key.page && next.column < 0 && !_images.containsKey(next)));
+
   void _trim({int? page}) {
     for (final key in _images.keys.toList()) {
       if (page != null && key.page != page) continue;
       if (_wanted(key)) continue;
-      if (key.column < 0 && _wants.values.any((want) =>
-          want.inView.any((next) => next.page == key.page && next.column < 0 && !_images.containsKey(next)))) {
-        continue;
-      }
+      if (_neededAsFallback(key)) continue;
       _drop(key);
     }
   }
@@ -96,13 +96,16 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
   }
 
   void _startWaiting({Object? owner}) {
-    final inView = [for (final want in _wants.values) ...want.inView.where(_missing)];
-    final near = [for (final want in _wants.values) ...want.near.where(_missing)];
+    if (_failed.isNotEmpty) _failed.removeWhere((key, _) => !_wanted(key));
+    final inView = [for (final want in _wants.values) ...want.inView.where(_canDraw)];
+    final near = [for (final want in _wants.values) ...want.near.where(_canDraw)];
     _lastOwner = _work.running == 0 && inView.length + near.length <= _work.maxWaiting ? owner : null;
     _work.want(inView, near: near);
   }
 
-  bool _missing(PdfRasterKey key) => !memory.hidden && !_failed.contains(key) && (!_images.containsKey(key) || _stale.contains(key));
+  bool _missing(PdfRasterKey key) => !memory.hidden && versionOf(_images[key]) < pageVersion(key.page);
+
+  bool _canDraw(PdfRasterKey key) => _missing(key) && (_failed[key] ?? 0) < 2;
 
   ui.Image? whole(int page, int width) {
     final exact = _images[wholeKey(page, width)];
@@ -117,13 +120,24 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
 
   ui.Image? tile(PdfRasterKey key) => _images[key];
 
-  void redraw(int page) {
-    _stale.addAll(_images.keys.where((key) => key.page == page));
-    _redrawn[page] = (_redrawn[page] ?? 0) + 1;
+  void redraw(int page) => redrawPages({page});
+
+  Map<int, int> redrawPages(Set<int> pages) {
+    final versions = {for (final page in pages) page: pageVersion(page) + 1};
+    _redrawn.addAll(versions);
+    _failed.removeWhere((key, _) => pages.contains(key.page));
     _startWaiting();
+    return versions;
   }
 
   final _redrawn = <int, int>{};
+
+  int pageVersion(int page) => _redrawn[page] ?? 0;
+
+  int versionOf(ui.Image? image) => _versions[image] ?? -1;
+
+  bool hasOlderImage(int page, int version) => _images.entries.any((entry) =>
+      entry.key.page == page && versionOf(entry.value) < version);
 
   bool upToDate(int page) => !_wants.values.any((want) =>
       [...want.inView, ...want.near].any((key) => key.page == page && _missing(key)));
@@ -151,8 +165,8 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
   }
 
   Future<void> _draw(PdfRasterKey key) async {
-    while (!_disposed && _wanted(key) && _missing(key)) {
-      final version = _redrawn[key.page];
+    while (!_disposed && _wanted(key) && _canDraw(key)) {
+      final version = pageVersion(key.page);
       try {
         final area = areaOf(key);
         final old = _images[key];
@@ -165,29 +179,38 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
           if (_disposed || memory.hidden) return false;
           if (_shown(key)) return true;
           if (_warnings != warnings || memory.used > memory.limit) return false;
-          return (!trim && !_trimming) || _wanted(key);
+          return _wanted(key) || !trim && (!_trimming || _neededAsFallback(key));
         }
 
         _making = extra;
         final pixels = await _render(area, wanted: () => !_disposed && !memory.hidden && _wanted(key));
+        if (version != pageVersion(key.page)) continue;
         if (!keep()) return;
         final image = await pdfAreaImage(pixels, area);
+        if (version != pageVersion(key.page)) {
+          image.dispose();
+          continue;
+        }
         if (!keep()) {
           image.dispose();
           return;
         }
         _making = 0;
-        _drop(key);
+        _failed.remove(key);
+        _drop(key, replacing: true);
         _images[key] = image;
+        _versions[image] = version;
         if (key.column < 0 && (trim || _trimming)) _trim(page: key.page);
         _bytes += image.width * image.height * 4;
-        if (version != _redrawn[key.page]) _stale.add(key);
         memory.room(0, _shown(key) ? Kept.shown : Kept.near);
+        _evictionPending = false;
         notifyListeners();
       } catch (error, stack) {
         if (_disposed || memory.hidden || !_wanted(key)) return;
+        if (version != pageVersion(key.page)) continue;
         log('Drawing a PDF page failed', error: error, stackTrace: stack);
-        _failed.add(key);
+        _failed[key] = (_failed[key] ?? 0) + 1;
+        return;
       } finally {
         _lastOwner = null;
         _making = 0;
@@ -195,12 +218,21 @@ class PdfRasters extends ChangeNotifier implements PictureFile {
     }
   }
 
-  void _drop(PdfRasterKey key) {
-    _stale.remove(key);
+  bool _evictionPending = false;
+
+  void _drop(PdfRasterKey key, {bool replacing = false}) {
     final image = _images.remove(key);
     if (image == null) return;
+    final version = _versions.remove(image)!;
     _bytes -= image.width * image.height * 4;
     image.dispose();
+    if (_disposed || replacing || _evictionPending || version == pageVersion(key.page)) return;
+    _evictionPending = true;
+    scheduleMicrotask(() {
+      if (!_evictionPending || _disposed) return;
+      _evictionPending = false;
+      notifyListeners();
+    });
   }
 
   @override

@@ -370,13 +370,27 @@ class PdfPagesPainter extends CustomPainter {
     final rect = pdfPageRect(spot, ratio);
     final width = math.max(1, (spot.width * ratio).round());
     final whole = rasters.whole(page, width);
+    void overlay(ui.Image? image) {
+      for (final mark in reading.pdf.missingFrom(page, rasters.versionOf(image))) {
+        paintPdfMark(canvas, mark, rect, reading.pdf.contents!.sizes[page]);
+      }
+    }
+
+    if (whole != null) _drawImage(canvas, whole, rect, whole.width == width);
+    if (reading.pdf.undrawn.isNotEmpty) overlay(whole);
     if (whole == null) return;
-    _drawImage(canvas, whole, rect, whole.width == width);
     for (final key in tilesOf(scroll, spot, rasters, ratio)) {
       final tile = rasters.tile(key);
       if (tile == null) continue;
-      _drawImage(canvas, tile, Rect.fromLTWH(rect.left + key.column * pdfTileSide / ratio,
-          rect.top + key.row * pdfTileSide / ratio, tile.width / ratio, tile.height / ratio), true);
+      final bounds = Rect.fromLTWH(rect.left + key.column * pdfTileSide / ratio,
+          rect.top + key.row * pdfTileSide / ratio, tile.width / ratio, tile.height / ratio);
+      _drawImage(canvas, tile, bounds, true);
+      if (reading.pdf.undrawn.isNotEmpty) {
+        canvas.save();
+        canvas.clipRect(bounds);
+        overlay(tile);
+        canvas.restore();
+      }
     }
   }
 

@@ -131,8 +131,19 @@ class OpenPdf extends ChangeNotifier {
   final links = <int, List<PdfLink>>{};
   final marks = <int, List<PdfMark>>{};
   final _asked = <int>{};
-  final _undrawn = <({int page, PdfMark mark}), bool>{};
+  final _undrawn = <({int page, PdfMark mark}), int?>{};
   Iterable<({int page, PdfMark mark})> get undrawn => _undrawn.keys;
+
+  Iterable<({int page, PdfMark mark})> get pendingOverlays =>
+      _undrawn.keys.where((fresh) => fresh.mark is PdfNoteMark || _undrawn[fresh] == null);
+
+  Iterable<PdfMark> missingFrom(int page, int version) sync* {
+    for (final entry in _undrawn.entries) {
+      final fresh = entry.key;
+      if (fresh.page != page || fresh.mark is PdfNoteMark) continue;
+      if (entry.value case final applied? when applied > version) yield fresh.mark;
+    }
+  }
 
   Future<void> wantLinks(List<int> pages) async {
     final missing = [for (final page in pages) if (!links.containsKey(page)) page];
@@ -179,7 +190,7 @@ class OpenPdf extends ChangeNotifier {
     }
     for (final change in changes.whereType<AddPdfMark>()) {
       marks[change.page]?.add(change.mark);
-      if (change.mark.origin == null) _undrawn[(page: change.page, mark: change.mark)] = false;
+      if (change.mark.origin == null) _undrawn[(page: change.page, mark: change.mark)] = null;
     }
     _unsaved.addAll(changes);
     _pause?.cancel();
@@ -189,8 +200,10 @@ class OpenPdf extends ChangeNotifier {
   }
 
   Future<void> _apply(List<PdfChange> changes, {required List<int> unread}) async {
+    final applied = changePdf(path, changes);
+    final versions = rasters?.redrawPages({for (final change in changes) change.page});
     try {
-      await changePdf(path, changes);
+      await applied;
     } catch (error, stack) {
       logFailure('Marking a PDF failed', error, stack);
     }
@@ -198,17 +211,17 @@ class OpenPdf extends ChangeNotifier {
     _asked.removeAll(unread);
     unawaited(wantMarks(unread));
     for (final fresh in _undrawn.keys.toList()) {
-      if (changes.any((change) => identical(change.mark, fresh.mark))) _undrawn[fresh] = true;
-    }
-    for (final page in {for (final change in changes) change.page}) {
-      rasters?.redraw(page);
+      if (changes.any((change) => identical(change.mark, fresh.mark))) {
+        _undrawn[fresh] = versions?[fresh.page];
+      }
     }
     _drawn();
   }
 
   void _drawn() {
     final before = _undrawn.length;
-    _undrawn.removeWhere((fresh, applied) => applied && rasters!.upToDate(fresh.page));
+    _undrawn.removeWhere((fresh, version) => version != null && rasters!.upToDate(fresh.page) &&
+        !rasters!.hasOlderImage(fresh.page, version));
     if (_undrawn.length != before) notifyListeners();
   }
 
