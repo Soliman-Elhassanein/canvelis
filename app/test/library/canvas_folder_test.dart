@@ -265,6 +265,27 @@ void main() {
     expect(destDir.listSync(followLinks: false), isEmpty);
   });
 
+  test('filename order follows kind, prefix, folded name and parent after external changes', () async {
+    final path = canvasRoot.resolveSymbolicLinksSync();
+    Directory('$path/My Lab').createSync();
+    Directory('$path/alpha').createSync();
+    Directory('$path/Beta').createSync();
+    final first = File('$path/alpha/LAB.cnvl')..createSync();
+    final second = File('$path/Beta/lab.CNVL')..createSync();
+    final middle = File('$path/Lab Book.cnvl')..createSync();
+    final last = File('$path/A Lab.cnvl')..createSync();
+    File('$path/.Lab.cnvl').createSync();
+
+    Future<List<String>> paths() async => [
+      for (final entry in await CanvasFolder.search(path, path, 'LaB')) entry.path,
+    ];
+
+    expect(await paths(), ['$path/My Lab', first.path, second.path, middle.path, last.path]);
+    final moved = first.renameSync('$path/alpha/Other Lab.cnvl');
+    second.deleteSync();
+    expect(await paths(), ['$path/My Lab', middle.path, last.path, moved.path]);
+  });
+
   test('search supports subfolder scope vs searchAll, excludes Trash/symlinks, and handles 500 items under 200ms', () async {
     final year1 = Directory('${canvasRoot.path}/Year 1')..createSync();
     final physics = Directory('${year1.path}/Physics')..createSync();
