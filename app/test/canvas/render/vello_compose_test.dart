@@ -1020,6 +1020,86 @@ void main() {
       expect(memory.used, 0);
     });
 
+    test('screen upload reuses one displaced view and releases it before touching a pending view', () async {
+      final memory = PictureMemory(limit: 928);
+      final fake = _FakeCompositor();
+      final upload = ScreenUpload(fake, memory: memory);
+      final images = [for (var i = 0; i < 3; i++) await _image(4, 4, (_) {})];
+      for (final image in images) {
+        addTearDown(image.dispose);
+      }
+      final ids = images.map(upload.ids.idOf).toList();
+      Future<void> render(int index, {bool pressure = false, bool fail = false}) async {
+        final scene = _record(idOf: upload.ids.idOf, (c) => c.drawImage(images[index], ui.Offset.zero, ui.Paint()));
+        final request = ScreenUploadRequest(scene, _paged([]), 1, 0, const []);
+        final job = fake.jobs.length;
+        expect(upload.submit(request), isFalse);
+        await pumpEventQueue();
+        expect(fake.jobs, hasLength(job + 1));
+        expect(memory.used, lessThanOrEqualTo(memory.limit));
+        if (pressure) {
+          expect(memory.used, 928);
+          memory.relieve(hidden: false);
+          expect(memory.used, 864);
+          expect(fake.dropped.last, ids[0]);
+        }
+        await fake.finish(job, fail: fail);
+        await upload.whenIdle;
+        expect(request.images, isEmpty);
+        if (!fail) expect(upload.shownFrame, same(request.frame));
+      }
+
+      await render(0);
+      await render(1);
+      expect(memory.used, 528);
+      await render(0);
+      expect(fake.put_, ids.take(2).toList());
+      expect(fake.dropped, isEmpty);
+      await render(2);
+      expect(fake.dropped, [ids[1]]);
+      await render(0);
+      await render(1, pressure: true);
+      expect(fake.put_, [...ids, ids[1]]);
+      expect(fake.dropped, [ids[1], ids[2], ids[0]]);
+      await render(0, fail: true);
+      expect(memory.used, 400);
+      expect(fake.dropped, unorderedEquals(fake.put_));
+      await render(0);
+      await render(1);
+      upload.dispose();
+      expect(fake.dropped, unorderedEquals(fake.put_));
+      expect(memory.used, 0);
+    });
+
+    test('screen upload gives back displaced registrations before retrying a refused put', () async {
+      final fake = _FakeCompositor();
+      final upload = ScreenUpload(fake);
+      final a = await _image(4, 4, (_) {}), b = await _image(4, 4, (_) {});
+      addTearDown(a.dispose);
+      addTearDown(b.dispose);
+      addTearDown(upload.dispose);
+      ScreenUploadRequest request(ui.Image image) => ScreenUploadRequest(
+          _record(idOf: upload.ids.idOf, (c) => c.drawImage(image, ui.Offset.zero, ui.Paint())), _paged([]), 1, 0, const []);
+      upload.submit(request(a));
+      await pumpEventQueue();
+      await fake.finish(0);
+      final gate = Completer<bool>();
+      fake.putGate = gate;
+      final next = request(b);
+      upload.submit(next);
+      expect(fake.dropped, isEmpty);
+      fake.putGate = null;
+      gate.complete(false);
+      await pumpEventQueue();
+      expect(fake.dropped, [upload.ids.idOf(a)]);
+      expect(fake.put_, [upload.ids.idOf(a), upload.ids.idOf(b), upload.ids.idOf(b)]);
+      expect(fake.jobs, hasLength(2));
+      await fake.finish(1);
+      await upload.whenIdle;
+      expect(upload.shownFrame, same(next.frame));
+      expect(upload.bytes, 464);
+    });
+
     test('screen upload recovers from simulated device loss and discards a late composition', () async {
       final memory = PictureMemory(limit: 900);
       final fake = _FakeCompositor();

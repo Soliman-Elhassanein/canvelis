@@ -14,6 +14,9 @@ import 'highlighter.dart';
 import 'picture_memory.dart';
 import 'vello_scheduler.dart';
 
+Transform? activeInkTransform(Mesh mesh, Transform? at) =>
+    at != null && (mesh.indices.isNotEmpty || mesh.outlineCounts.isNotEmpty) ? at : null;
+
 typedef Glow = (Transform, List<(ui.Path, ui.Paint)>);
 typedef PageGlow = (ui.Rect? page, List<Glow> glow);
 

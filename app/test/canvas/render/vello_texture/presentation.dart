@@ -407,6 +407,8 @@ extension _PresentationCases on _TextureCases {
     test('order holds without live ink or a selection', () {
       final still = infinite([tile(1)]);
       expect(VelloTexture.keepsOrder(still), isTrue);
+      expect(VelloTexture.keepsOrder(infinite([tile(1)], live: triangles([]))), isTrue);
+      expect(VelloTexture.keepsOrder(infinite([tile(1)], live: square(0, 0, 4, 4))), isFalse);
       expect(VelloTexture.keepsOrder(infinite([tile(1)], live: triangles([0, 0, 1, 0, 0, 1]))), isFalse);
       expect(VelloTexture.keepsOrder(infinite([tile(1)], selection: selected(bounds: [0, 0, 1, 1], pivot: [0, 0]))),
           isFalse);

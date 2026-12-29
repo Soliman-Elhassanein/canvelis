@@ -17,7 +17,8 @@ class ScreenUpload implements PictureHolder {
   }
 
   final PictureMemory memory;
-  final _uploaded = <int>{};
+  final _uploaded = <int, int>{};
+  final _displaced = <int>{};
   int _keptBytes = 0;
   int _making = 0;
   bool _retired = false;
@@ -37,7 +38,7 @@ class ScreenUpload implements PictureHolder {
       _lost = _lost || _queue.pending || shownFrame != null;
       invalidate();
     }
-    if (_keptBytes > 0) _dropImages();
+    if (_keptBytes > 0) _dropIdle();
     if (_pageImages.isEmpty || this.bytes <= target) return;
     for (final key in _pageImages.keys.toList()) {
       if (this.bytes <= target) break;
@@ -120,9 +121,23 @@ class ScreenUpload implements PictureHolder {
     }
   }
 
+  void _dropIdle() {
+    if (_making == 0) {
+      _dropImages();
+      return;
+    }
+    for (final id in _displaced) {
+      compositor.drop(id);
+      _uploaded.remove(id);
+    }
+    _displaced.clear();
+    _keptBytes = 0;
+  }
+
   void _dropImages() {
     _making = 0;
-    _uploaded.forEach(compositor.drop);
+    _uploaded.keys.forEach(compositor.drop);
+    _displaced.clear();
     _uploaded.clear();
     _keptBytes = 0;
   }
@@ -219,12 +234,21 @@ class ScreenUpload implements PictureHolder {
   Future<Composed?> _render(ScreenUploadRequest request) async {
     _retired = false;
     _keptBytes = 0;
-    _uploaded.removeWhere((id) {
+    final need = request.images.values.fold(request.scene.outputBytes, (sum, image) => sum + image.width * image.height * 4);
+    final available = memory.limit - memory.used - need;
+    final previous = _displaced.toSet();
+    _displaced.clear();
+    _uploaded.removeWhere((id, size) {
       if (request.images.containsKey(id)) return false;
+      if (!previous.contains(id) && _displaced.length < 64 && _keptBytes + size <= 32 << 20 &&
+          _keptBytes + size <= available) {
+        _displaced.add(id);
+        _keptBytes += size;
+        return false;
+      }
       compositor.drop(id);
       return true;
     });
-    final need = request.images.values.fold(request.scene.outputBytes, (sum, image) => sum + image.width * image.height * 4);
     if (!memory.room(need, Kept.near)) {
       _lost = _lost || memory.hidden;
       _dropImages();
@@ -235,9 +259,13 @@ class ScreenUpload implements PictureHolder {
     Composed? result;
     try {
       for (final entry in request.images.entries) {
-        if (_uploaded.contains(entry.key)) continue;
-        if (!await compositor.put(entry.key, entry.value)) return null;
-        _uploaded.add(entry.key);
+        if (_uploaded.containsKey(entry.key)) continue;
+        if (!await compositor.put(entry.key, entry.value)) {
+          if (_retired || _displaced.isEmpty) return null;
+          _dropIdle();
+          if (!await compositor.put(entry.key, entry.value)) return null;
+        }
+        _uploaded[entry.key] = entry.value.width * entry.value.height * 4;
         if (_retired) return null;
       }
       return result = await compositor.compose(request.scene);
@@ -250,9 +278,8 @@ class ScreenUpload implements PictureHolder {
     _making = 0;
     _pixels?.image.dispose();
     _pixels = result;
-    _uploaded.removeWhere((id) {
-      final image = request.images[id]!;
-      final size = image.width * image.height * 4;
+    _uploaded.removeWhere((id, size) {
+      if (_displaced.contains(id)) return false;
       if (!_pageRefs.containsKey(id) && memory.room(size, Kept.spare)) {
         _keptBytes += size;
         return false;
@@ -268,7 +295,7 @@ class ScreenUpload implements PictureHolder {
 
   void invalidate() {
     retirePending();
-    if (_keptBytes > 0) _dropImages();
+    if (_keptBytes > 0) _dropIdle();
     _pixels?.image.dispose();
     _pixels = null;
     _shown = null;
