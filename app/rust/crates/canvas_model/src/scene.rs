@@ -627,15 +627,39 @@ pub fn tile_touches_embed(tile: &TileData, place: &EmbedPlace) -> bool {
     }
 }
 
-fn collect_backward(changes: &mut Vec<Change>, first: usize, (tile, index): (usize, usize), old: TileStroke, new: Option<TileStroke>) {
-    match changes[first..].last_mut() {
-        Some(Change::Splice { index: start, removed, inserted, .. }) if *start == index + 1 => {
-            *start = index;
-            removed.push(old);
-            inserted.extend(new);
+fn collect_backward(
+    changes: &mut Vec<Change>,
+    tile: usize,
+    strokes: &[TileStroke],
+    edits: impl Iterator<Item = (usize, Option<TileStroke>)>,
+) {
+    let mut edits = edits.peekable();
+    while let Some((end, next)) = edits.next() {
+        let mut index = end;
+        let mut inserted: Vec<_> = next.into_iter().collect();
+        while let Some((previous, next)) = edits.next_if(|(i, _)| *i + 1 == index) {
+            index = previous;
+            inserted.extend(next);
         }
-        _ => changes.push(Change::Splice { tile, index, removed: vec![old], inserted: new.into_iter().collect() }),
+        inserted.reverse();
+        inserted.shrink_to_fit();
+        let removed = strokes[index..=end].to_vec();
+        changes.push(Change::Splice { tile, index, removed, inserted });
     }
+}
+
+fn should_compact_deletions(batch: &[Change], len: usize) -> bool {
+    let mut remaining = len;
+    let mut shifts = 0usize;
+    let mut tail = 0;
+    for change in batch {
+        let Change::Splice { index, removed, inserted, .. } = change else { return false };
+        if !inserted.is_empty() { return false; }
+        remaining -= removed.len();
+        tail = remaining - index;
+        shifts = shifts.saturating_add(tail);
+    }
+    shifts > len + tail
 }
 
 impl Scene {
@@ -747,7 +771,7 @@ impl Scene {
         order.sort_unstable_by(|a, b| b.cmp(a));
         let mut changes = Vec::new();
         let mut cached: Option<(usize, f64, [f64; 2])> = None;
-        for run in order.chunk_by(|a, b| a.0 == b.0 && a.1 - b.1 == 1) {
+        for run in order.chunk_by(|a, b| a.0 == b.0 && a.1 > b.1) {
             let tile = run[0].0;
             if cached.is_none_or(|(id, ..)| id != tile) {
                 let (scale, pu) = self.local(camera, viewport, tile, pivot);
@@ -755,19 +779,36 @@ impl Scene {
             }
             let (_, scale, pu) = cached.unwrap();
             let first = changes.len();
-            for &(_, index) in run {
-                let stroke = &self.tiles[tile].strokes[index];
+            let strokes = &self.tiles[tile].strokes;
+            let edits = run.iter().filter_map(|&(_, index)| {
+                let stroke = &strokes[index];
                 let next = match f(stroke, scale, pu) {
-                    StrokeEdit::Keep => continue,
+                    StrokeEdit::Keep => return None,
                     StrokeEdit::Delete => None,
                     StrokeEdit::Replace(next) => Some(next.timed(stroke.time)),
                 };
-                collect_backward(&mut changes, first, (tile, index), stroke.clone(), next);
+                Some((index, next))
+            });
+            collect_backward(&mut changes, tile, strokes, edits);
+            let batch = &changes[first..];
+            if should_compact_deletions(batch, strokes.len()) {
+                let mut deleted = batch.iter().rev().flat_map(|change| {
+                    let Change::Splice { index, removed, .. } = change else { unreachable!() };
+                    *index..*index + removed.len()
+                }).peekable();
+                let mut position = 0;
+                Arc::make_mut(&mut self.tiles[tile]).strokes.retain(|_| {
+                    let keep = deleted.next_if_eq(&position).is_none();
+                    position += 1;
+                    keep
+                });
+            } else {
+                self.splice_collected(batch);
             }
-            self.splice_collected(&mut changes[first..]);
         }
-        let tiles: HashSet<usize> = changes.iter().map(|change| change.tile_index().0).collect();
-        for tile in tiles { self.refresh(tile); }
+        for batch in changes.chunk_by(|a, b| a.tile_index().0 == b.tile_index().0) {
+            self.refresh(batch[0].tile_index().0);
+        }
         changes
     }
 
@@ -791,24 +832,29 @@ impl Scene {
         }
         let pure_translate = linear == [1.0, 0.0, 0.0, 1.0];
         let width_scale = if (width_scale - 1.0).abs() <= 1e-12 { 1.0 } else { width_scale };
-        let mut by_tile: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        let mut by_tile = std::collections::BTreeMap::<usize, (Vec<usize>, bool)>::new();
         for &(tile, index) in selection {
-            by_tile.entry(tile).or_default().push(index);
+            by_tile.entry(tile).or_default().0.push(index);
         }
         let mut distinct_count = 0usize;
-        for (&tile, indices) in &mut by_tile {
+        for (&tile, (indices, adjacent)) in &mut by_tile {
             indices.sort_unstable();
-            indices.dedup();
             if tile < self.tiles.len() {
                 let len = self.tiles[tile].strokes.len();
-                indices.retain(|&i| i < len);
+                if indices.last().is_some_and(|&i| i >= len) {
+                    indices.truncate(indices.partition_point(|&i| i < len));
+                }
             }
+            indices.dedup_by(|current, previous| {
+                *adjacent |= *current - *previous == 1;
+                current == previous
+            });
             distinct_count += indices.len();
         }
         let mut changes = Vec::new();
         let mut touched_geometry = Vec::new();
         let mut scratch = Vec::new();
-        for (tile, indices) in by_tile {
+        for (tile, (indices, adjacent)) in by_tile {
             let (scale, pu) = self.local(camera, viewport, tile, pivot);
             let d = [translate_px[0] / scale, translate_px[1] / scale];
             if !d.iter().all(|v| v.is_finite()) {
@@ -826,9 +872,8 @@ impl Scene {
                 changes.push(change);
                 continue;
             }
-            let first = changes.len();
-            for &index in indices.iter().rev() {
-                let s = &self.tiles[tile].strokes[index];
+            let tile_first = changes.len();
+            let mut transform = |s: &TileStroke| {
                 let ox = f64::from(s.offset[0]) - pu[0];
                 let oy = f64::from(s.offset[1]) - pu[1];
                 let o = [m00 * ox + m01 * oy, m10 * ox + m11 * oy];
@@ -837,7 +882,7 @@ impl Scene {
                     (pu[1] + o[1] + d[1]) as f32,
                 ];
                 if !new_offset.iter().all(|v| v.is_finite()) {
-                    continue;
+                    return None;
                 }
                 let next = if pure_translate {
                     let dx = new_offset[0] - s.offset[0];
@@ -883,19 +928,41 @@ impl Scene {
                     } else {
                         let pts: Arc<[Point]> = s.iter_points().map(|p| aff.apply(&p)).collect();
                         if pts.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.width.is_finite()) {
-                            continue;
+                            return None;
                         }
                         TileStroke::new(s.style, s.group, pts, new_offset, drawn_zoom)
                     };
                     if !candidate.bounds.iter().all(|v| v.is_finite()) && s.point_count() > 0 {
-                        continue;
+                        return None;
                     }
                     candidate.timed(s.time)
                 };
-                collect_backward(&mut changes, first, (tile, index), s.clone(), Some(next));
+                Some(next)
+            };
+            if adjacent {
+                let strokes = &self.tiles[tile].strokes;
+                let edits = indices.iter().rev().filter_map(|&index| {
+                    transform(&strokes[index]).map(|next| (index, Some(next)))
+                });
+                collect_backward(&mut changes, tile, strokes, edits);
+                self.splice_collected(&changes[tile_first..]);
+            } else {
+                let mut indices = indices.into_iter().rev();
+                let first = indices.find_map(|index| transform(&self.tiles[tile].strokes[index]).map(|next| (index, next)));
+                let Some((index, next)) = first else { continue };
+                let strokes = &mut Arc::make_mut(&mut self.tiles[tile]).strokes;
+                let mut replace = |index, slot: &mut TileStroke, next: TileStroke| {
+                    let old = std::mem::replace(slot, next.clone());
+                    changes.push(Change::Splice { tile, index, removed: vec![old], inserted: vec![next] });
+                };
+                replace(index, &mut strokes[index], next);
+                for index in indices {
+                    if let Some(next) = transform(&strokes[index]) {
+                        replace(index, &mut strokes[index], next);
+                    }
+                }
             }
-            if changes.len() > first {
-                self.splice_collected(&mut changes[first..]);
+            if changes.len() > tile_first {
                 touched_geometry.push(tile);
             }
         }
@@ -1110,14 +1177,8 @@ impl Scene {
         for tile in tiles { self.refresh(tile); }
     }
 
-    fn splice_collected(&mut self, changes: &mut [Change]) {
+    fn splice_collected(&mut self, changes: &[Change]) {
         for change in changes {
-            if let Change::Splice { removed, inserted, .. } = change {
-                for strokes in [removed, inserted] {
-                    strokes.reverse();
-                    strokes.shrink_to_fit();
-                }
-            }
             self.splice(change, true);
         }
     }
@@ -1126,9 +1187,13 @@ impl Scene {
         match change {
             Change::Splice { tile, index, removed, inserted } => {
                 let (from, to) = if forward { (removed, inserted) } else { (inserted, removed) };
-                Arc::make_mut(&mut self.tiles[*tile])
-                    .strokes
-                    .splice(*index..*index + from.len(), to.iter().cloned());
+                let strokes = &mut Arc::make_mut(&mut self.tiles[*tile]).strokes;
+                let range = *index..*index + from.len();
+                if from.len() == to.len() {
+                    strokes[range].clone_from_slice(to);
+                } else {
+                    strokes.splice(range, to.iter().cloned());
+                }
             }
             Change::ReorderTile { tile, before, after } => {
                 let target = Arc::make_mut(&mut self.tiles[*tile]);
@@ -2489,6 +2554,21 @@ mod tests {
             )).collect::<Vec<_>>();
             (tile.origin.clone(), tile.order.clone(), tile.bounds.map(f32::to_bits), tile.zoom_range, tile.non_empty_strokes, ink)
         }).collect()
+    }
+
+    #[test]
+    fn deletion_compaction_depends_on_repeated_tail_moves() {
+        let stroke = edit_fixture().tiles[0].strokes[0].clone();
+        let compact = |indices: &[usize]| {
+            let batch = indices.iter().rev().map(|&index| Change::Splice {
+                tile: 0, index, removed: vec![stroke.clone()], inserted: Vec::new(),
+            }).collect::<Vec<_>>();
+            should_compact_deletions(&batch, 512)
+        };
+        assert!(!compact(&[509, 511]));
+        assert!(!compact(&[0, 2]));
+        assert!(!compact(&[507, 509, 511]));
+        assert!(compact(&[0, 2, 4]));
     }
 
     #[test]

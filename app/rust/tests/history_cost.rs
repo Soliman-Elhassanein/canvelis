@@ -101,79 +101,134 @@ fn reopen(bytes: &[u8]) {
 }
 
 #[test]
+fn history_layout_order_preserves_subsets_and_rejects_invalid_names() {
+    let default = [(1, false), (1, true), (3, false), (3, true)];
+    assert!(history_layouts(None).unwrap().eq(default));
+    assert!(history_layouts(Some("reverse")).unwrap().eq(default.into_iter().rev()));
+    assert!(history_layouts(Some("1-fragmented")).unwrap().eq([(1, true)]));
+    assert!(history_layouts(Some("3-contiguous,1-fragmented")).unwrap().eq([(3, false), (1, true)]));
+    for invalid in ["", "2-contiguous", "1-fragmented,", "reverse,1-contiguous", "3-fragmented,3-fragmented"] {
+        assert!(history_layouts(Some(invalid)).is_none(), "{invalid}");
+    }
+}
+
+fn history_layouts(spec: Option<&str>) -> Option<impl Iterator<Item = (usize, bool)>> {
+    let mut layouts = [(1, false), (1, true), (3, false), (3, true)];
+    let mut count = layouts.len();
+    match spec {
+        None => {}
+        Some("reverse") => layouts.reverse(),
+        Some(list) => {
+            count = 0;
+            for name in list.split(',') {
+                let layout = match name {
+                    "1-contiguous" => (1, false),
+                    "1-fragmented" => (1, true),
+                    "3-contiguous" => (3, false),
+                    "3-fragmented" => (3, true),
+                    _ => return None,
+                };
+                if layouts[..count].contains(&layout) { return None; }
+                *layouts.get_mut(count)? = layout;
+                count += 1;
+            }
+        }
+    }
+    Some(layouts.into_iter().take(count))
+}
+
+#[test]
 fn selection_history() {
     let bench = std::env::var("CANVELIS_HISTORY_BENCH").as_deref() == Ok("1");
     assert!(!bench || !cfg!(debug_assertions), "run history timings with --release");
+    let (layouts, custom_layout) = match std::env::var("CANVELIS_HISTORY_LAYOUT") {
+        Ok(value) => (history_layouts(Some(&value)), true),
+        Err(std::env::VarError::NotPresent) => (history_layouts(None), false),
+        Err(_) => panic!("invalid CANVELIS_HISTORY_LAYOUT"),
+    };
+    let layouts = layouts.expect("invalid CANVELIS_HISTORY_LAYOUT");
+    let actions: [usize; 4] = match std::env::var("CANVELIS_HISTORY_TRANSFORMS").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("move-rotate-resize") => [0, 1, 2, 3],
+        Ok("move-resize-rotate") => [0, 2, 1, 3],
+        Ok("rotate-move-resize") => [1, 0, 2, 3],
+        Ok("rotate-resize-move") => [1, 2, 0, 3],
+        Ok("resize-move-rotate") => [2, 0, 1, 3],
+        Ok("resize-rotate-move") => [2, 1, 0, 3],
+        _ => panic!("invalid CANVELIS_HISTORY_TRANSFORMS"),
+    };
+    assert!(bench || (!custom_layout && actions == [0, 1, 2, 3]), "history controls require CANVELIS_HISTORY_BENCH=1");
     let (count, rounds) = if bench { (8192, 21) } else { (1024, 2) };
-    for pages in [1, 3] {
-        for fragmented in [false, true] {
-            let mut states = Vec::new();
-            let mut costs: [Samples; 6] = Default::default();
-            for round in 0..rounds {
-                let mut session = fixture(pages, count, fragmented);
-                if round == 0 { states.push(saved(&session)); }
-                let mut depth = 0;
-                for page in 0..pages {
-                    assert!(session.jump_to_page(page as u32, 1));
-                    session.pointer_down(1, 350.0, 440.0, None, 0);
-                    session.pointer_move(1, 470.0, 560.0, None, 4000);
-                    session.pointer_up(1, 8000);
-                    assert_eq!(session.selection_count() as usize, count / 2);
-                    for &(_, index) in session.interaction.select.strokes().iter() {
-                        assert!(if fragmented { index % 2 == 0 } else { index < 256 });
-                    }
-                    let (b, _) = session.selection_box().unwrap();
-                    session.start_pull(2, [b[2], b[3]], Corner::Shape);
-                    session.pointer_move(2, b[2] + 20.0, b[3] + 10.0, None, 12000);
-                    assert!(session.interaction.select.gesture().is_some());
-                    session.cancel_stroke();
-                    assert!(session.interaction.select.gesture().is_none());
-                    check(&session, &states[depth], depth, 0);
+    for (pages, fragmented) in layouts {
+        let mut states = Vec::new();
+        let mut costs: [Samples; 6] = Default::default();
+        for round in 0..rounds {
+            let mut session = fixture(pages, count, fragmented);
+            if round == 0 { states.push(saved(&session)); }
+            let mut depth = 0;
+            for page in 0..pages {
+                assert!(session.jump_to_page(page as u32, 1));
+                session.pointer_down(1, 350.0, 440.0, None, 0);
+                session.pointer_move(1, 470.0, 560.0, None, 4000);
+                session.pointer_up(1, 8000);
+                assert_eq!(session.selection_count() as usize, count / 2);
+                for &(_, index) in session.interaction.select.strokes().iter() {
+                    assert!(if fragmented { index % 2 == 0 } else { index < 256 });
+                }
+                let (b, _) = session.selection_box().unwrap();
+                session.start_pull(2, [b[2], b[3]], Corner::Shape);
+                session.pointer_move(2, b[2] + 20.0, b[3] + 10.0, None, 12000);
+                assert!(session.interaction.select.gesture().is_some());
+                session.cancel_stroke();
+                assert!(session.interaction.select.gesture().is_none());
+                check(&session, &states[depth], depth, 0);
 
-                    for (index, cost) in costs[..4].iter_mut().enumerate() {
-                        cost.measure(|| match index {
-                            0 => session.nudge_selection(8.0, 5.0),
-                            1 => session.transform_selection([430.0, 500.0], 1.0, 0.25, [0.0; 2]),
-                            2 => session.resize_selection_step(12.0),
-                            _ => session.delete_selection(),
-                        });
-                        depth += 1;
-                        if round == 0 {
-                            let next = saved(&session);
-                            assert!(next != states[depth - 1]);
-                            states.push(next);
-                        }
-                        check(&session, &states[depth], depth, 0);
+                for index in actions {
+                    costs[index].measure(|| match index {
+                        0 => session.nudge_selection(8.0, 5.0),
+                        1 => session.transform_selection([430.0, 500.0], 1.0, 0.25, [0.0; 2]),
+                        2 => session.resize_selection_step(12.0),
+                        _ => session.delete_selection(),
+                    });
+                    depth += 1;
+                    if round == 0 {
+                        let next = saved(&session);
+                        assert!(next != states[depth - 1]);
+                        states.push(next);
                     }
-                }
-                for i in (0..depth).rev() {
-                    costs[4].measure(|| session.undo());
-                    check(&session, &states[i], i, depth - i);
-                }
-                for (i, state) in states.iter().enumerate().skip(1) {
-                    costs[5].measure(|| session.redo());
-                    check(&session, state, i, depth - i);
-                }
-                if round == 0 {
-                    let records: usize = session.history.undo.iter().map(|action| match action {
-                        UndoAction::Edit { strokes, .. } => strokes.len(),
-                        _ => panic!("unexpected history action"),
-                    }).sum();
-                    let before = FREED.load(Relaxed);
-                    drop(std::mem::take(&mut session.history.undo));
-                    let freed = FREED.load(Relaxed).wrapping_sub(before);
-                    for state in &states { reopen(state); }
-                    if bench {
-                        let mut hash = DefaultHasher::new();
-                        states.hash(&mut hash);
-                        println!("pages={pages} strokes_per_page={count} fragmented={fragmented} depth={depth} records={records} undo_freed_bytes={freed} digest={:016x}", hash.finish());
-                    }
+                    check(&session, &states[depth], depth, 0);
                 }
             }
-            if bench {
-                for (phase, samples) in ["move", "rotate", "resize", "delete", "undo", "redo"].into_iter().zip(costs) {
-                    samples.report(phase, samples.0.len() / rounds);
+            for i in (0..depth).rev() {
+                costs[4].measure(|| session.undo());
+                check(&session, &states[i], i, depth - i);
+            }
+            for (i, state) in states.iter().enumerate().skip(1) {
+                costs[5].measure(|| session.redo());
+                check(&session, state, i, depth - i);
+            }
+            if round == 0 {
+                let records: usize = session.history.undo.iter().map(|action| match action {
+                    UndoAction::Edit { strokes, .. } => strokes.len(),
+                    _ => panic!("unexpected history action"),
+                }).sum();
+                let before = FREED.load(Relaxed);
+                drop(std::mem::take(&mut session.history.undo));
+                let freed = FREED.load(Relaxed).wrapping_sub(before);
+                for state in &states { reopen(state); }
+                if bench {
+                    let mut hash = DefaultHasher::new();
+                    states.hash(&mut hash);
+                    println!("pages={pages} strokes_per_page={count} fragmented={fragmented} depth={depth} records={records} undo_freed_bytes={freed} digest={:016x}", hash.finish());
                 }
+            }
+        }
+        if bench {
+            let phases = ["move", "rotate", "resize", "delete", "undo", "redo"];
+            if custom_layout || actions != [0, 1, 2, 3] {
+                println!("actions={:?}", actions.map(|index| phases[index]));
+            }
+            for (phase, samples) in phases.into_iter().zip(costs) {
+                samples.report(phase, samples.0.len() / rounds);
             }
         }
     }
