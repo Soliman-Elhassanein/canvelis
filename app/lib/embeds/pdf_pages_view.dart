@@ -17,7 +17,7 @@ import 'pdf_mark_painter.dart';
 import 'pdf_rasters.dart';
 import 'pdf_reading.dart';
 
-enum PdfPress { ignore, scroll, select, draw, holdToErase, erase }
+enum PdfPress { ignore, scroll, hand, select, draw, holdToErase, erase }
 
 class PdfPagesView extends StatefulWidget {
   const PdfPagesView({super.key, required this.reading, required this.press, required this.cursor, required this.pen});
@@ -84,6 +84,11 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     _pressed = event.localPosition;
     _hold?.cancel();
     _reading.marking.dismiss();
+    if (_hand != null || press == PdfPress.hand) {
+      if (_hand == null) setState(() => _hand = event.kind);
+      _reading.picker.clear();
+      return _startScroll(event, pickWord: false);
+    }
     if (_held.isEmpty && event.buttons & kMiddleMouseButton == 0 && _reading.pressNote(_pressed, event.pointer)) {
       return;
     }
@@ -101,6 +106,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       _held.clear();
       _speed = null;
       _marking = event.pointer;
+      _leftSheet = false;
       _erasing = press == PdfPress.erase;
       _pointer = event.localPosition;
       if (_erasing) {
@@ -157,6 +163,8 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   int? _picking;
   int? _marking;
   bool _erasing = false;
+  bool _leftSheet = false;
+  PointerDeviceKind? _hand;
   bool _mayFollowLink = false;
   Offset _pressed = Offset.zero;
   Offset _pointer = Offset.zero;
@@ -179,8 +187,33 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   void _click(PointerUpEvent event, {required bool twice}) =>
       _reading.click(event.localPosition, event.timeStamp, twice: twice, links: _mayFollowLink);
 
+  bool _outsideSheet(PointerEvent event) => _reading.sheetClip?.call()?.contains(event.localPosition) == false;
+
+  bool _hiddenNoteDestination() {
+    final at = _reading.marking.noteDestination;
+    if (at == null) return false;
+    final sheet = _reading.sheetClip?.call();
+    if (sheet == null) return false;
+    final spot = _reading.spotOf(at.index);
+    if (spot == null || sheet.isEmpty) return true;
+    final view = context.findRenderObject()! as RenderBox;
+    final ratio = View.of(context).devicePixelRatio;
+    Offset snap(Offset local) {
+      final pixel = view.localToGlobal(local) * ratio;
+      return view.globalToLocal(Offset(pixel.dx.round() / ratio, pixel.dy.round() / ratio));
+    }
+    final hardClip = Rect.fromPoints(snap(sheet.topLeft), snap(sheet.bottomRight));
+    final page = pdfPageRect(spot, _reading.pixelRatio);
+    final clip = hardClip.intersect(Offset.zero & view.size).intersect(page);
+    if (clip.isEmpty) return true;
+    final size = _reading.pdf.contents!.sizes[_reading.scroll!.layout.pages[at.index]];
+    final glyph = pdfNoteBody(pdfNotePolygon((x: at.x, y: at.y), page, size));
+    return Path.combine(PathOperation.intersect, glyph, Path()..addRect(clip)).getBounds().isEmpty;
+  }
+
   void _move(PointerMoveEvent event) {
     if (event.pointer == _reading.marking.notePointer) {
+      if (_outsideSheet(event)) return _reading.marking.endNote(cancel: true);
       if (_reading.marking.dragging || (event.localPosition - _pressed).distance > _slop) {
         _reading.marking.dragNote(event.localPosition);
       }
@@ -199,6 +232,12 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       if (_erasing) {
         _erase(event.localPosition);
       } else {
+        if (_leftSheet) return;
+        if (_outsideSheet(event)) {
+          _hold?.cancel();
+          _leftSheet = true;
+          return;
+        }
         if ((event.localPosition - _pressed).distance > HoldToStraighten.slopPx) _hold?.cancel();
         _reading.marking.moveStroke(event.localPosition);
       }
@@ -242,6 +281,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _up(PointerEvent event) {
+    if (_hand != null && !mounted) return;
     if (event.pointer == _checking?.pointer) {
       if (_pendingMove == null || event is PointerCancelEvent) {
         _checking = null;
@@ -252,16 +292,25 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       return;
     }
     if (event.pointer == _picking || event.pointer == _marking) _hold?.cancel();
-    if (event.pointer == _reading.marking.notePointer) return _reading.marking.endNote(cancel: event is PointerCancelEvent);
+    if (event.pointer == _reading.marking.notePointer) {
+      return _reading.marking.endNote(
+        cancel: event is PointerCancelEvent || _outsideSheet(event) || _hiddenNoteDestination(),
+      );
+    }
     if (event.pointer == _marking) return _markEnd(event);
     if (event.pointer == _picking) return _pickEnd(event);
     if (!_held.containsKey(event.pointer)) return;
     _hold?.cancel();
     if (event is PointerUpEvent && _held.length == 1 &&
         (event.localPosition - _pressed).distance <= _slop) {
-      _click(event, twice: event.kind == PointerDeviceKind.touch);
+      if (_hand != null) {
+        if (_mayFollowLink) _reading.followLink(event.localPosition);
+      } else {
+        _click(event, twice: event.kind == PointerDeviceKind.touch);
+      }
     }
     _held.remove(event.pointer);
+    if (_held.isEmpty && _hand != null) setState(() => _hand = null);
     final speed = _speed?.getVelocity().pixelsPerSecond;
     _speed = null;
     if (_held.isNotEmpty || event is PointerCancelEvent || event.kind != PointerDeviceKind.touch) return;
@@ -320,13 +369,13 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
         }
       },
       child: MouseRegion(
-        cursor: widget.cursor,
+        cursor: _hand == PointerDeviceKind.mouse ? SystemMouseCursors.grabbing : widget.cursor,
         child: ListenableBuilder(
           listenable: _reading,
           child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: PdfPagesPainter(_reading))),
           builder: (_, child) => Stack(fit: StackFit.expand, children: [
             child!,
-            if (widget.cursor != SystemMouseCursors.precise)
+            if (_hand == null && widget.cursor != SystemMouseCursors.precise)
               for (final hit in _reading.visibleLinks)
                 Positioned.fromRect(rect: hit.rect, child: const MouseRegion(cursor: SystemMouseCursors.click)),
           ]),

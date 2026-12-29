@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:canvelis/canvas_folder.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvases.dart';
+import 'package:canvelis/screens/canvases/preview.dart' show previewImage;
 import 'package:canvelis/screens/desktop_window.dart';
 import 'package:canvelis/screens/library_results.dart';
 import 'package:canvelis/settings.dart';
@@ -13,6 +14,7 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/pump.dart';
@@ -467,6 +469,110 @@ void main() {
       semantics.dispose();
     }
   }));
+
+  testWidgets('empty infinite dotted paper reaches both edges of a wide thumbnail', (tester) async {
+    final library = Directory('${root.path}/dotted')..createSync();
+    final path = '${library.path}/Dots.cnvl';
+    await tester.runAsync(() async {
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      expect(core.setPaper(allPages: true, spec: const core.PaperSpecOut(
+        pattern: core.PaperPattern.dotted,
+        paperColor: 0xFFFFFFFF,
+        basePattern: core.PaperPattern.dotted,
+        spacingMm: 8,
+        marginEnabled: false,
+        marginMm: 25,
+        lineColor: 0xFFCBD5E1,
+        imageCoverFit: false,
+      )), isNull);
+      final bytes = await core.saveDocument(canvasId: List<int>.filled(16, 3));
+      await File(path).writeAsBytes(bytes);
+    });
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1.5;
+    for (final width in [820, 375, 1440]) {
+      final dark = width == 820;
+      tester.view.physicalSize = Size(width * 1.5, 1800);
+      await tester.pumpWidget(wrapTheme(dark, CanvasesScreen(
+        key: UniqueKey(),
+        rootPath: library.path,
+        settings: DeviceSettings(canvasFolder: library.path, penPopupShown: true),
+        previewCache: PreviewCache(cacheDirectory: cacheDir.path),
+        onOpenCanvas: (path, {origin}) async {},
+        onNewCanvas: (_) async {},
+        onOpenFile: () async {},
+        onSettingsChanged: (s) async => s,
+        onPickFolder: () async => null,
+        onRootMissing: () {},
+      )));
+      final sheet = find.byKey(ValueKey('desk-sheet-$path'));
+      final raw = find.descendant(of: sheet, matching: find.byType(RawImage));
+      await pumpUntil(tester, () => raw.evaluate().isNotEmpty && tester.widget<RawImage>(raw).image != null);
+      expect(find.descendant(of: sheet, matching: find.byKey(const ValueKey('tile-infinite-badge'))), findsOneWidget);
+      final boundary = tester.element(sheet).findAncestorRenderObjectOfType<RenderRepaintBoundary>()!;
+      final box = tester.renderObject<RenderBox>(raw);
+      final rect = box.localToGlobal(Offset.zero, ancestor: boundary) & box.size;
+      await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 2);
+        final pixels = (await image.toByteData())!;
+        final stride = image.width;
+        image.dispose();
+        for (final left in [rect.left + 8, rect.right - 48]) {
+          final colors = <int>{};
+          final mid = (rect.center.dy * 2).round();
+          for (var y = mid - 80; y < mid + 80; y++) {
+            for (var x = (left * 2).round(); x < left * 2 + 80; x++) {
+              colors.add(pixels.getUint32((y * stride + x) * 4));
+            }
+          }
+          expect(colors, contains(0xFFFFFFFF));
+          expect(colors.length, greaterThan(1), reason: 'missing dots at x=$left dark=$dark');
+        }
+      });
+    }
+  });
+
+  testWidgets('translucent infinite paper is painted once across the thumbnail', (tester) async {
+    final preview = (await tester.runAsync(() async {
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      expect(core.setPaper(allPages: true, spec: const core.PaperSpecOut(
+        pattern: core.PaperPattern.blank,
+        paperColor: 0x80000000,
+        basePattern: core.PaperPattern.grid,
+        spacingMm: 8,
+        marginEnabled: false,
+        marginMm: 25,
+        lineColor: 0xFFCBD5E1,
+        imageCoverFit: false,
+      )), isNull);
+      final bytes = await core.saveDocument(canvasId: List<int>.filled(16, 4));
+      final file = await File('${folder.path}/Translucent.cnvl').writeAsBytes(bytes);
+      return PreviewCache(cacheDirectory: cacheDir.path).getPreview(file.path);
+    }))!;
+    final key = GlobalKey();
+    await tester.pumpWidget(wrapTheme(false, Center(child: RepaintBoundary(
+      key: key,
+      child: SizedBox(
+        width: 241.5, height: 153.5,
+        child: previewImage(preview, cacheWidth: 242),
+      ),
+    ))));
+    final raw = find.descendant(of: find.byKey(key), matching: find.byType(RawImage));
+    await pumpUntil(tester, () => tester.widget<RawImage>(raw).image != null);
+    final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    await tester.runAsync(() async {
+      for (final ratio in [1.0, 1.5, 2.625]) {
+        final image = await boundary.toImage(pixelRatio: ratio);
+        final pixels = (await image.toByteData())!;
+        final row = (image.height ~/ 2) * image.width;
+        final width = image.width;
+        image.dispose();
+        for (var x = 2; x < width - 2; x++) {
+          expect(pixels.getUint8((row + x) * 4 + 3), 128, reason: 'x=$x ratio=$ratio');
+        }
+      }
+    });
+  });
 
   testWidgets('CanvasPreviewTile handles FolderEntryKind, PreviewStatus, and null pngBytes', (tester) async {
     for (final dark in [false, true]) {

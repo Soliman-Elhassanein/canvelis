@@ -571,7 +571,7 @@ class FloatingLayerState extends State<FloatingLayer> {
       _ => null,
     };
     final tools = !open ? null : switch (embed.kind) {
-      EmbedKind.pdf when window is PdfWindow => PdfBar(reading: window.reading, tool: window.tool, title: title.name),
+      EmbedKind.pdf when window is PdfWindow => PdfBar(reading: window.reading, tool: window.tool),
       EmbedKind.web when window is WebWindow => WebBar(tab: window.tab, title: title),
       EmbedKind.visual => VisualBar(windows: widget.visuals!, id: id, title: title, floating: true),
       EmbedKind.page => _pageTools(id),

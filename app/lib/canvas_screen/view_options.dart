@@ -90,7 +90,7 @@ class CanvasViewOptions {
       top: 0, left: 0, right: 0,
       child: _host.quiet(CanvasTopBar(
         cardKey: _toolbar,
-        insets: EdgeInsets.fromLTRB(layout.leftSafe, layout.topSafe, layout.rightSafe, 4),
+        insets: EdgeInsets.fromLTRB(layout.leftSafe, layout.topSafe, layout.rightSafe, layout.headerBottomPadding),
         shortcuts: layout.headerShortcuts,
         topDock: layout.toolPosition == ToolPosition.top,
         windowControls: layout.windowControls,

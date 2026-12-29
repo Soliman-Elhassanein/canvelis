@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../screens/canvas_dock.dart' show DockToolPainter;
+import '../screens/canvas_dock.dart' show DockToolKind, DockToolPainter;
 import '../settings.dart' show PdfTool;
 import '../theme/brand.dart';
+import '../theme/highlighter_icon.dart';
 import 'pdf_reading.dart';
 import 'pdf_row_menu.dart';
 import 'pdf_search_bar.dart';
@@ -23,8 +24,12 @@ class PdfToolButton extends StatelessWidget {
 
   static Widget _pictureOf(PdfTool tool) => switch (tool) {
     PdfTool.select => const _IBeamIcon(),
+    PdfTool.hand => Builder(builder: (context) => CustomPaint(
+      size: const Size.square(24),
+      painter: DockToolPainter(kind: DockToolKind.hand, tokens: BrandTokens.of(context)),
+    )),
     PdfTool.pen => const Icon(Icons.edit),
-    PdfTool.highlighter => const Icon(Icons.border_color),
+    PdfTool.highlighter => const HighlighterIcon(),
     PdfTool.eraser => const _EraserIcon(),
     PdfTool.canvas => const Icon(Icons.link),
   };
@@ -32,6 +37,8 @@ class PdfToolButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PdfRowMenu(
     owner: reading,
+    compact: MediaQuery.sizeOf(context).width >= 990 &&
+        Theme.of(context).platform != TargetPlatform.android && Theme.of(context).platform != TargetPlatform.iOS,
     button: (toggle, {required open}) => PdfHeaderButton.picture(
       IconTheme.merge(
         data: IconThemeData(color: BrandTokens.of(context).ink),
@@ -44,7 +51,7 @@ class PdfToolButton extends StatelessWidget {
       selected: open,
     ),
     choices: (close) => [
-      for (final tool in PdfTool.values) ...[
+      for (final tool in PdfTool.values.where((tool) => tool != PdfTool.hand || reading?.column != true)) ...[
         if (tool == PdfTool.canvas)
           Container(width: 1, height: 26, margin: const EdgeInsets.symmetric(horizontal: 4), color: BrandTokens.of(context).divider),
         PdfHeaderButton.picture(

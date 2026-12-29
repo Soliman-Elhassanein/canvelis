@@ -39,6 +39,7 @@ enum EraserMode {
 
 enum PdfTool {
   select('Select'),
+  hand('Hand'),
   pen('Pen'),
   highlighter('Highlighter'),
   eraser('Eraser'),

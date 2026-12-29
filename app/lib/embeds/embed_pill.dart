@@ -266,7 +266,7 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
       EmbedKind.page => 304.0,
       EmbedKind.web => 370.0,
       EmbedKind.visual => 360.0,
-      EmbedKind.pdf => 430.0,
+      EmbedKind.pdf => !widget.fullLength && widget.pin?.pinned == true ? 378.0 : 430.0,
     }, area.width - 8);
     final hit = open ? width : 64.0;
     var left = (box.center.dx - hit / 2).clamp(area.left, math.max(area.left, area.right - hit)).toDouble();

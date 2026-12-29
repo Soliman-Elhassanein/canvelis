@@ -37,6 +37,7 @@ pub enum SceneEvent {
 }
 
 pub struct View {
+    pub minimized_recorders: Arc<HashSet<u32>>,
     pub camera: Camera,
     pub viewport: [f64; 2],
     pub view_history: Vec<(Camera, bool)>,
@@ -107,6 +108,7 @@ impl Default for Session {
             laser: Default::default(),
             document: Document::default(),
             view: View {
+                minimized_recorders: Arc::default(),
                 camera: Camera::default(),
                 viewport: [0.0; 2],
                 view_history: Vec::new(),
@@ -571,6 +573,7 @@ impl Session {
     }
 
     pub(crate) fn reset_canvas_state(&mut self) {
+        self.view.minimized_recorders = Arc::default();
         self.recording = None;
         self.laser = Default::default();
         let sounds: HashSet<_> = self.clipboard.iter().filter_map(|clip| match clip {

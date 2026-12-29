@@ -114,7 +114,7 @@ class _CanvasState extends State<_Canvas> {
     final frame = _frame();
     final websites = widget.inUse.websites;
     websites.follow(frame.floatingEmbeds, pinned: frame.pinned);
-    widget.inUse.pdfs.follow(frame.floatingEmbeds);
+    widget.inUse.pdfs.follow(frame.floatingEmbeds, pinned: {for (final e in frame.pinned) if (e.pdf) e.id});
     widget.inUse.follow(frame.pinned);
     return Stack(children: [
       Positioned.fill(child: Listener(behavior: HitTestBehavior.opaque, onPointerDown: (event) {
@@ -564,23 +564,21 @@ void main() {
     await redraw(tester);
     await pressPage(tester, web);
     expect(inUse.id, web);
-    await openPill(tester, pdf);
-    await tester.tap(find.text('Use'));
-    await redraw(tester);
+    await pressPage(tester, pdf);
     expect(inUse.id, pdf);
     await pressPage(tester, web);
     expect(inUse.id, web);
     await pressPage(tester, pdf);
     expect(inUse.id, pdf);
-    expect(find.text('Done'), findsOneWidget, reason: 'the PDF stays in use');
+    expect(inUse.pdfs.readingOf(pdf), isNotNull);
     expect(started.single.asked, isEmpty);
-    await tester.tap(find.text('Done'));
-    await until(tester, () => find.text('Use').evaluate().isNotEmpty, 'the PDF at rest');
+    inUse.release();
+    await redraw(tester);
     expect(inUse.id, isNull);
     await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('a double press uses a PDF with Select or Hand but draws with the pen', (tester) async {
+  testWidgets('a single press focuses a pinned PDF with Select or Hand', (tester) async {
     tester.view
       ..physicalSize = const Size(1200, 800)
       ..devicePixelRatio = 1;
@@ -610,22 +608,25 @@ void main() {
     await twice();
     expect(find.text('Done'), findsNothing);
     for (final tool in ['Select', 'Hand']) {
+      await press(const Offset(950, 490));
       await tester.tap(find.byTooltip(tool));
       await tester.pump();
+      final pdfs = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
+      expect(pdfs.focused, isNull, reason: 'Before the first $tool press');
       time += const Duration(seconds: 1);
       await press(const Offset(600, 300));
+      expect(pdfs.focused, id, reason: 'After the first $tool press');
       await press(const Offset(450, 200));
       await openPill(tester, id);
-      expect(find.text('Done'), findsNothing, reason: 'two presses apart are not a double press');
+      expect(find.text('Use'), findsNothing);
       await tester.tap(gripOf(id));
       await settlePill(tester);
       await twice();
       await openPill(tester, id);
-      expect(find.text('Done'), findsOneWidget, reason: tool);
-      await tester.tap(find.text('Done'));
-      await tester.pump();
-      await tester.pump();
+      expect(pdfs.focused, id, reason: tool);
       expect(find.text('Done'), findsNothing);
+      await tester.tap(gripOf(id));
+      await settlePill(tester);
     }
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 3));

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -17,7 +18,7 @@ import 'canvas/render/text_box.dart';
 import 'canvas/render/recorder_rest.dart';
 import 'canvas/render/typed_page_layout.dart';
 import 'settings.dart';
-import 'src/rust/api.dart' show PaperPattern, SpaceKind;
+import 'src/rust/api.dart' show PaperPattern, PaperSpecOut, SpaceKind;
 import 'src/rust/preview.dart' show PreviewOut;
 import 'src/rust/scene.dart' show InfinitePatternFrame;
 
@@ -27,6 +28,7 @@ class PreviewResult {
   const PreviewResult({
     required this.status,
     this.pngBytes,
+    this.infinitePaper,
     this.spaceKind = SpaceKind.infinite,
     this.pageCount = 0,
     this.hasCover = false,
@@ -37,6 +39,7 @@ class PreviewResult {
 
   final double aspect;
   final Uint8List? pngBytes;
+  final PaperSpecOut? infinitePaper;
   final SpaceKind spaceKind;
   final int pageCount;
   final bool hasCover;
@@ -260,14 +263,16 @@ class PreviewCache {
         await metaFile.exists()) {
       try {
         final parts = (await metaFile.readAsString()).trim().split(':');
-        if (parts.length == 4) {
-          final kind = SpaceKind.values.asNameMap()[parts[0]];
+        final kind = SpaceKind.values.asNameMap()[parts.first];
+        if (kind != null && parts.length == (kind == SpaceKind.infinite ? 9 : 4)) {
           final pageCount = int.tryParse(parts[1]);
           final hasCover = parts[2] == '1';
           final aspect = double.tryParse(parts[3]);
-          if (kind != null && pageCount != null && aspect != null && aspect > 0) {
+          if (pageCount != null && aspect != null && aspect.isFinite && aspect > 0 &&
+              (kind == SpaceKind.pages || aspect == infiniteAspect)) {
             return PreviewResult(
               status: PreviewStatus.ready,
+              infinitePaper: kind == SpaceKind.infinite ? _readPaper(parts) : null,
               pngBytes: await cacheFile.readAsBytes(),
               spaceKind: kind,
               pageCount: pageCount,
@@ -313,12 +318,18 @@ class PreviewCache {
     }
 
     final pngBytes = await _renderPng(preview, overlap, resolvedTitle, aspect);
+    final paper = preview.spaceKind == SpaceKind.infinite ? preview.paper : null;
     if (cacheFile != null && metaFile != null) {
       try {
         await Directory(cacheDir!).create(recursive: true);
         final tmpMeta = File('${metaFile.path}.tmp');
         await tmpMeta.writeAsString(
-          '${preview.spaceKind.name}:${preview.pageCount}:${preview.cover.hasCover ? 1 : 0}:$aspect',
+          [
+            preview.spaceKind.name, preview.pageCount, preview.cover.hasCover ? 1 : 0, aspect,
+            if (paper != null) ...[
+              paper.pattern.name, paper.paperColor, paper.basePattern.name, paper.spacingMm, paper.lineColor,
+            ],
+          ].join(':'),
           flush: true,
         );
         await tmpMeta.rename(metaFile.path);
@@ -330,11 +341,53 @@ class PreviewCache {
     return PreviewResult(
       status: PreviewStatus.ready,
       pngBytes: pngBytes,
+      infinitePaper: paper,
       spaceKind: preview.spaceKind,
       pageCount: preview.pageCount,
       hasCover: preview.cover.hasCover,
       aspect: aspect,
     );
+  }
+
+  static PaperSpecOut _readPaper(List<String> parts) {
+    final spacing = double.parse(parts[7]);
+    if (!spacing.isFinite || spacing < PaperPalette.minSpacingMm || spacing > PaperPalette.maxSpacingMm) {
+      throw const FormatException();
+    }
+    return PaperSpecOut(
+      pattern: PaperPattern.values.byName(parts[4]),
+      paperColor: int.parse(parts[5]),
+      basePattern: PaperPattern.values.byName(parts[6]),
+      spacingMm: spacing,
+      lineColor: int.parse(parts[8]),
+      marginEnabled: false,
+      marginMm: PaperPalette.defaultPaperSpec.marginMm,
+      imageCoverFit: false,
+    );
+  }
+
+  static void paintPaper(ui.Canvas canvas, ui.Size size, PaperSpecOut paper) {
+    final (width, height) = sizeFor(infiniteAspect);
+    final scale = math.min(size.width / width, size.height / height);
+    if (scale == 0) return;
+    final viewport = size / scale;
+    canvas
+      ..save()
+      ..clipRect(ui.Offset.zero & size)
+      ..scale(scale);
+    paintInfinitePaper(
+      canvas,
+      viewport,
+      paper,
+      InfinitePatternFrame(
+        coarseSpacingPx: 24 * width / 96,
+        fineSpacingPx: 6 * width / 96,
+        fineAlpha: 0.35,
+        phaseXPx: 4 + (viewport.width - width) / 2,
+        phaseYPx: 4 + (viewport.height - height) / 2,
+      ),
+    );
+    canvas.restore();
   }
 
   Future<Uint8List> _renderPng(
@@ -377,18 +430,7 @@ class PreviewCache {
               backgroundImage: paperLease?.image,
             );
           } else {
-            paintInfinitePaper(
-              canvas,
-              rect.size,
-              preview.paper,
-              InfinitePatternFrame(
-                coarseSpacingPx: 24 * widthPx / 96,
-                fineSpacingPx: 6 * widthPx / 96,
-                fineAlpha: 0.35,
-                phaseXPx: 4,
-                phaseYPx: 4,
-              ),
-            );
+            paintPaper(canvas, rect.size, preview.paper);
           }
           void paintInk(int from, int to) {
             if (from >= to) return;

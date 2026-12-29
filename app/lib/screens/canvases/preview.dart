@@ -1,8 +1,10 @@
+import 'dart:ui' show ClipOp;
+
 import 'package:flutter/material.dart';
 
 import '../../canvas_folder.dart';
 import '../../previews.dart';
-import '../../src/rust/api.dart' show SpaceKind;
+import '../../src/rust/api.dart' show PaperSpecOut, SpaceKind;
 import '../../theme/brand.dart';
 
 enum CanvasFileState {
@@ -74,6 +76,47 @@ enum CanvasFileState {
       canOpen && (preview?.status == PreviewStatus.ready || preview?.status == PreviewStatus.blank);
 }
 
+class _InfinitePaperPainter extends CustomPainter {
+  const _InfinitePaperPainter(this.paper);
+
+  final PaperSpecOut paper;
+
+  bool get isTranslucent => paper.paperColor >> 24 != 0xFF;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (isTranslucent) {
+      final (width, height) = PreviewCache.sizeFor(PreviewCache.infiniteAspect);
+      final source = Size(width.toDouble(), height.toDouble());
+      final fitted = applyBoxFit(BoxFit.contain, source, size);
+      final image = Alignment.center.inscribe(fitted.destination, Offset.zero & size);
+      canvas
+        ..save()
+        ..clipRect(image, clipOp: ClipOp.difference, doAntiAlias: false);
+    }
+    PreviewCache.paintPaper(canvas, size, paper);
+    if (isTranslucent) canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_InfinitePaperPainter oldDelegate) => paper != oldDelegate.paper;
+}
+
+Widget previewImage(PreviewResult preview, {int? cacheWidth}) {
+  final paper = preview.infinitePaper;
+  final painter = paper == null ? null : _InfinitePaperPainter(paper);
+  return CustomPaint(
+    painter: painter,
+    child: Image.memory(
+      preview.pngBytes!,
+      fit: BoxFit.contain,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
+      cacheWidth: painter?.isTranslucent == true ? null : cacheWidth,
+    ),
+  );
+}
+
 class CanvasPreviewTile extends StatelessWidget {
   const CanvasPreviewTile({super.key, required this.kind, required this.preview});
 
@@ -91,12 +134,7 @@ class CanvasPreviewTile extends StatelessWidget {
       child = Icon(icon, size: 22, color: state.color(t));
     } else if (preview?.status == PreviewStatus.ready && preview?.pngBytes != null) {
       bg = Colors.white;
-      child = Image.memory(
-        preview!.pngBytes!,
-        fit: BoxFit.contain,
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
-      );
+      child = SizedBox.expand(child: previewImage(preview!));
     } else {
       bg = Colors.white;
       child = const SizedBox.shrink();

@@ -34,7 +34,7 @@ export function flutterTests(part, cpus = availableParallelism()) {
 export function flutterCommand(files, cpus) {
   if (files?.length === 0) throw new Error('Empty test shard would run the entire suite');
   const limit = Math.min(6, Math.max(1, Math.floor(cpus / 2)));
-  const recorder = !files || files.some((file) => path.basename(file) === 'recorder_test.dart');
+  const recorder = !files || files.some((file) => ['recorder_test.dart', 'recorder_minimize_test.dart'].includes(path.basename(file)));
   const build = `cargo build --release --lib ${manifest}`;
   const silent = `cargo rustc --release --lib --crate-type cdylib ${manifest} --features silent-audio --target-dir app/rust/target/recorder --config "build.build-dir='app/rust/target'"`;
   const tests = (files ?? []).map((file) => ` "test/${file}"`).join('');

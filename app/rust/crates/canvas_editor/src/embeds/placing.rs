@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG};
 use canvas_model::document::Space;
 use canvas_model::embed::{valid_size, Embed, EmbedPlace, FloatingState};
@@ -244,8 +246,24 @@ impl Session {
         self.bump_nav();
     }
 
+    pub(super) fn show_recorder(&mut self, id: u32) -> bool {
+        self.view.minimized_recorders.contains(&id) && Arc::make_mut(&mut self.view.minimized_recorders).remove(&id)
+    }
+
     pub fn set_floating_embed_state(&mut self, id: u32, state: FloatingState) -> bool {
-        let Some(index) = self.document.floating_embeds.iter().position(|e| e.id == id) else { return false; };
+        let Some(index) = self.document.floating_embeds.iter().position(|e| e.id == id) else {
+            if !self.embeds_idle() || self.sound(id).is_none() { return false; }
+            let changed = match state {
+                FloatingState::Minimized => {
+                    self.deselect_embed(id);
+                    Arc::make_mut(&mut self.view.minimized_recorders).insert(id)
+                }
+                FloatingState::Open => self.show_recorder(id),
+                FloatingState::Closed => false,
+            };
+            if changed { self.bump_nav(); }
+            return changed;
+        };
         let EmbedPlace::Floating { state: current, rect, window } = self.document.floating_embeds[index].place else { return false; };
         if current == state { return false; }
         if state != FloatingState::Open && matches!(self.interaction.embeds.drag, Some((drag, _)) if drag == id) {
@@ -346,6 +364,7 @@ impl Session {
         self.view.needs_initial_fit = false;
         self.view.camera = camera;
         self.view.framed_embed_view = Some(self.view.camera.clone());
+        self.show_recorder(id);
         self.select_embeds(&[id]);
         true
     }

@@ -18,6 +18,14 @@ void paintPdfHighlight(Canvas canvas, Rect rect, Color color) {
   }
 }
 
+List<Offset> pdfNotePolygon(PdfPoint at, Rect page, PdfPageSize size) {
+  final corner = Offset(page.left + at.x * page.width, page.top + at.y * page.height);
+  final side = pdfNoteSide * (page.width / size.width);
+  return [for (final (x, y) in pdfNoteShape) corner + Offset(x, y) * side];
+}
+
+Path pdfNoteBody(List<Offset> shape) => Path()..addPolygon(shape.take(pdfNoteSheetPoints).toList(), true);
+
 void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
   final color = Color(mark.color);
   final point = page.width / size.width;
@@ -58,8 +66,7 @@ void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
         ..strokeJoin = StrokeJoin.round
         ..blendMode = highlighter ? BlendMode.multiply : BlendMode.srcOver);
     case PdfNoteMark():
-      final corner = at(mark.at);
-      final shape = [for (final (x, y) in pdfNoteShape) corner + Offset(x, y) * (pdfNoteSide * point)];
+      final shape = pdfNotePolygon(mark.at, page, size);
       if (canvas is VelloCanvas) {
         canvas
           ..fillPolygon(shape.take(pdfNoteSheetPoints), color)
@@ -67,7 +74,7 @@ void paintPdfMark(Canvas canvas, PdfMark mark, Rect page, PdfPageSize size) {
         return;
       }
       canvas
-        ..drawPath(Path()..addPolygon(shape.take(pdfNoteSheetPoints).toList(), true), Paint()..color = color)
+        ..drawPath(pdfNoteBody(shape), Paint()..color = color)
         ..drawPath(Path()..addPolygon(shape.skip(pdfNoteSheetPoints).toList(), true),
             Paint()..color = color.withValues(alpha: 1, red: 1, green: 1, blue: 1));
   }

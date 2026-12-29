@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/pdf_windows.dart';
-import '../../support/pills.dart';
 
 void _linkPage() {
   final book = file();
@@ -62,11 +61,10 @@ void main() {
     final id = add(link: 'reading.pdf', pages: [(2, 7)]);
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
     await open(tester);
-    await revealControl(tester, find.text('Use'));
-    await tester.tap(find.text('Use'));
-    await wait(tester);
     final view = find.byType(PdfPagesView);
+    expect(view, findsOneWidget);
     final reading = tester.widget<PdfPagesView>(view).reading;
+    expect(reading.focus.hasFocus, isFalse);
     reading.scrollBy(0, 240);
     await wait(tester);
     final target = reading.visibleLinks.singleWhere((hit) => hit.link.page == 6);
@@ -84,6 +82,29 @@ void main() {
     final links = reading.pdf.links[2]!;
     expect(links.map((link) => link.address?.toString()), [null, 'https://example.org/path', 'mailto:test@example.org', null, 'http://example.org/']);
     expect(links.first.page, 5);
+    await close(tester);
+  });
+
+  testWidgets('PDF Hand follows a link on tap but not after dragging back to it', (tester) async {
+    _linkPage();
+    add(link: 'reading.pdf', pages: [(2, 7)]);
+    await open(tester, pdfTool: PdfTool.hand);
+    final view = find.byType(PdfPagesView);
+    final reading = tester.widget<PdfPagesView>(view).reading;
+    final at = tester.getTopLeft(view) + reading.visibleLinks.singleWhere((hit) => hit.link.page == 5).rect.center;
+    final cancelled = await tester.startGesture(at, kind: PointerDeviceKind.touch);
+    await cancelled.cancel();
+    await tester.pump();
+    expect(reading.page, 2);
+    final drag = await tester.startGesture(at, kind: PointerDeviceKind.mouse);
+    await drag.moveBy(const Offset(60, 0));
+    await drag.moveTo(at);
+    await drag.up();
+    await wait(tester);
+    expect(reading.page, 2);
+    await click(tester, at);
+    await wait(tester);
+    expect(reading.page, 5);
     await close(tester);
   });
 

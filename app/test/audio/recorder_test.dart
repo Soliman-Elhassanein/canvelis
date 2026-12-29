@@ -335,6 +335,68 @@ void main() {
         timeout: Timeout(duration + const Duration(minutes: 2)));
   }
 
+  testWidgets('minimize keeps a recorder pinned and the Embeds eye and row restore it', (tester) async {
+    await openCanvas(tester, settings: const DeviceSettings(penPopupShown: true));
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await frames(tester);
+    final name = core.listEmbeds().single.name;
+    final box = find.byKey(ValueKey('pinned-recorder-$id'));
+    final before = tester.getRect(box);
+    await pillAction(tester, id, 'Minimize to Embeds');
+    await frames(tester);
+    expect(box, findsNothing);
+    expect(core.listEmbeds().single.floating, isFalse);
+    await tester.tap(find.byTooltip('Embeds'));
+    await frames(tester);
+    final show = find.byTooltip('Show $name');
+    final hide = find.byTooltip('Hide $name');
+    expect(find.descendant(of: show, matching: find.byIcon(Icons.visibility_off_outlined)), findsOneWidget);
+    await tester.tap(show);
+    await frames(tester);
+    expect(tester.getRect(box), before);
+    expect(find.descendant(of: hide, matching: find.byIcon(Icons.visibility_outlined)), findsOneWidget);
+    await tester.tap(hide);
+    await frames(tester);
+    expect(box, findsNothing);
+    await tester.tap(find.byTooltip('Go to $name'));
+    await frames(tester);
+    expect(box, findsOneWidget);
+    expect(core.listEmbeds().single.id, id);
+    expect(core.listEmbeds().single.state, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('minimizing during permission keeps Stop reachable and saves the recording', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('recorder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    addTearDown(() => core.stopAudio().timeout(_audioTimeout));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const microphone = MethodChannel('canvelis/microphone');
+    final pending = Completer<bool>();
+    messenger.setMockMethodCallHandler(microphone, (_) => pending.future);
+    addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
+    await openCanvas(tester, settings: DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true));
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await frames(tester);
+    await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+    await settleAudio(tester, core.AudioMode.asking);
+    await pillAction(tester, id, 'Minimize to Embeds');
+    pending.complete(true);
+    final stop = find.byKey(const ValueKey('recorder-stop-away'));
+    await pumpUntilFound(tester, stop.hitTestable());
+    expect(find.byKey(ValueKey('pinned-recorder-$id')), findsNothing);
+    await pumpUntil(tester, () => core.audioState().samples > BigInt.zero);
+    await tester.tap(stop);
+    await settleAudio(tester, core.AudioMode.idle);
+    final (name, samples) = core.recorderSound(id: id)!;
+    expect(samples, greaterThan(BigInt.zero));
+    expect(await tester.runAsync(() => core.soundSamples(path: '${folder.path}/Sounds/$name').timeout(_audioTimeout)), samples);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('denial and a late grant after interruption leave the recorder ready for a fresh request', (tester) async {
     if (skipCapture()) return;
     final folder = Directory.systemTemp.createTempSync('permission-');
@@ -625,6 +687,12 @@ void main() {
     expect(box().samples, saved[24].start);
     await tester.tap(play);
     await pumpUntil(tester, () => core.audioState().mode == core.AudioMode.playing && core.audioState().samples > saved[24].start);
+    expect(core.setFloatingEmbedState(id: id, state: core.FloatingState.minimized), isTrue);
+    coreChanged(tester);
+    await frames(tester);
+    expect(find.byKey(ValueKey('pinned-recorder-$id')), findsNothing);
+    expect(core.audioState().mode, core.AudioMode.playing);
+    expect(replay, findsOneWidget);
     await pumpUntil(tester, () => core.audioState().mode == core.AudioMode.idle, waitingFor: 'playback to reach the saved end');
     expect(core.audioState().error, isNull);
     expect(core.audioState().samples, length);
@@ -882,6 +950,9 @@ void main() {
     final id = core.listEmbeds().single.id;
     await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
     await settleAudio(tester, core.AudioMode.recording);
+    await pillAction(tester, id, 'Minimize to Embeds');
+    await frames(tester);
+    expect(find.byKey(const ValueKey('recorder-stop-away')).hitTestable(), findsOneWidget);
     final pen = await tester.startGesture(const Offset(220, 220), kind: PointerDeviceKind.stylus);
     await pen.moveBy(const Offset(100, 30));
     await frames(tester);

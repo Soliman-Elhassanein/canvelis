@@ -1287,7 +1287,7 @@ class _HeavyCanvas {
       if (host == null) throw StateError('missing pinned cards for visual $id');
       return [
         for (final embed in host.embeds)
-          if (host.inUse.shown(embed.id))
+          if (host.inUse.shown(embed))
             (embed.id, ui.RRect.fromRectAndRadius(pinnedOnPixels(host.inUse.shownRect(embed), _pictures.pixelRatio), embed.card.tlRadius))
           else
             (embed.id, embed.card),

@@ -109,15 +109,6 @@ mixin EmbedMenu<T extends StatefulWidget> on State<T> {
   }
 }
 
-class PinnedUse {
-  const PinnedUse({required this.on, required this.start, required this.leave, this.grow});
-
-  final bool on;
-  final VoidCallback start;
-  final VoidCallback leave;
-  final VoidCallback? grow;
-}
-
 Widget embedMenu(BuildContext context, RawMenuOverlayInfo info, SingleChildLayoutDelegate Function(Rect) place, Widget child) =>
     CustomSingleChildLayout(delegate: place(info.anchorRect), child: child);
 

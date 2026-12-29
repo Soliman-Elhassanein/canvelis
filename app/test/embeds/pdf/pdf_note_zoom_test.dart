@@ -93,11 +93,6 @@ Future<void> _openMode(WidgetTester tester, String mode, int id) async {
     expect(core.setPdfLength(id: id, height: 4200), isTrue);
   }
   await open(tester);
-  if (mode == 'pinned') {
-    await revealControl(tester, find.text('Use'));
-    await tester.tap(find.text('Use'));
-    await wait(tester, 6);
-  }
 }
 
 Future<void> _resetPdfView(WidgetTester tester, PdfReading reading) async {
@@ -206,10 +201,6 @@ void main() {
           coreChanged(tester);
           await wait(tester, 4);
           await openPill(tester, id);
-          if (find.text('Use').evaluate().isNotEmpty) {
-            await tester.tap(find.text('Use'));
-            await wait(tester, 5);
-          }
         }
         final reading2 = _reading(tester, id);
         await _resetPdfView(tester, reading2);
@@ -227,10 +218,6 @@ void main() {
           coreChanged(tester);
           await wait(tester, 4);
           await openPill(tester, id);
-          if (find.text('Use').evaluate().isNotEmpty) {
-            await tester.tap(find.text('Use'));
-            await wait(tester, 5);
-          }
         }
         await _resetPdfView(tester, _reading(tester, id));
         final beforeComment = core.debugSessionStats().undoLen;
@@ -297,11 +284,6 @@ void main() {
       core.zoomAt(x: 600, y: 400, factor: 1 / 1.25);
       coreChanged(tester);
       await wait(tester, 4);
-      if (mode == 'pinned') {
-        await revealControl(tester, find.text('Use'));
-        await tester.tap(find.text('Use'));
-        await wait(tester, 5);
-      }
 
       await _selectHighlight(tester, id);
       core.zoomAt(x: 600, y: 400, factor: .8);
@@ -312,11 +294,6 @@ void main() {
       core.zoomAt(x: 600, y: 400, factor: 1 / .8);
       coreChanged(tester);
       await wait(tester, 4);
-      if (mode == 'pinned') {
-        await revealControl(tester, find.text('Use'));
-        await tester.tap(find.text('Use'));
-        await wait(tester, 5);
-      }
 
       final beforeSticky = core.debugSessionStats().undoLen;
       _reading(tester, id).marking.addNoteAt((index: 0, x: .4, y: .4));
@@ -334,9 +311,6 @@ void main() {
         core.fitAll();
         coreChanged(tester);
         await wait(tester, 4);
-        await revealControl(tester, find.text('Use'));
-        await tester.tap(find.text('Use'));
-        await wait(tester, 5);
       }
 
       final beforeEmpty = core.debugSessionStats().undoLen;
@@ -349,11 +323,6 @@ void main() {
       expect(_noteField, findsNothing);
       if (mode == 'pinned') expect(gripOf(id), findsNothing);
       expect(core.debugSessionStats().undoLen, beforeEmpty);
-      if (mode == 'pinned') {
-        await revealControl(tester, find.text('Use'));
-        await tester.tap(find.text('Use'));
-        await wait(tester, 5);
-      }
 
       final beforeComment = core.debugSessionStats().undoLen;
       await tester.tapAt(tester.getCenter(_pin));
@@ -375,10 +344,10 @@ void main() {
       expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
       if (trigger == 'gauge-fit-all') core.zoomAt(x: 500, y: 400, factor: 1.2);
       await open(tester);
-      await revealControl(tester, find.text('Use'));
-      await tester.tap(find.text('Use'));
-      await wait(tester, 6);
       final reading = _reading(tester, id);
+      final pdfs = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
+      expect(pdfs.focused, isNull);
+      expect(pdfs.pinnedAs(reading), id);
       final before = core.debugSessionStats().undoLen;
       reading.marking.addNoteAt((index: 0, x: .4, y: .4));
       await wait(tester, 3);

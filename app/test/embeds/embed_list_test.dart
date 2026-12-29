@@ -10,7 +10,7 @@ void main() {
   setUpAll(() => RustLib.init());
 
   testWidgets(
-    'Close keeps its place in Embeds and Open restores the chosen rect',
+    'Hide closes in place and Show restores the chosen rect in one press',
     (tester) async {
       await fixture.onLinux(() async {
         await fixture.openCanvas(tester);
@@ -24,12 +24,17 @@ void main() {
         await tester.tap(find.byTooltip('Embeds'));
         await tester.pumpAndSettle();
         final name = core.listEmbeds().first.name;
-        await tester.tap(find.byTooltip('Close $name'));
+        final secondRow = find.byKey(ValueKey('embed-list-row-$second'));
+        Finder eye(String action, IconData icon) {
+          final button = find.descendant(of: secondRow, matching: find.byTooltip('$action $name'));
+          expect(find.descendant(of: button, matching: find.byIcon(icon)), findsOneWidget);
+          return button;
+        }
+        await tester.tap(eye('Hide', Icons.visibility_outlined));
         await tester.pumpAndSettle();
         expect(find.byKey(ValueKey('floating-picture-$second')), findsNothing);
 
         final firstRow = find.byKey(ValueKey('embed-list-row-$first'));
-        final secondRow = find.byKey(ValueKey('embed-list-row-$second'));
         expect(
           tester.getTopLeft(secondRow).dy,
           lessThan(tester.getTopLeft(firstRow).dy),
@@ -41,13 +46,9 @@ void main() {
           ),
           findsOneWidget,
         );
-        await tester.tap(
-          find.descendant(
-            of: secondRow,
-            matching: find.byTooltip('Open $name'),
-          ),
-        );
+        await tester.tap(eye('Show', Icons.visibility_off_outlined));
         await tester.pump();
+        expect(eye('Hide', Icons.visibility_outlined), findsOneWidget);
         await tester.tap(find.byTooltip('Close embeds'));
         await tester.pump();
         expect(fixture.pictureRect(tester, second), shown);
