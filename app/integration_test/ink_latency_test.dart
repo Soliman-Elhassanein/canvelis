@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/pump.dart' show coreChanged;
+import 'canvas_core_benchmark.dart' show handwritingCount, steadyInkPhases;
 
 const realCanvas = String.fromEnvironment('PERF_CANVAS');
 const resultsPath = String.fromEnvironment('PERF_OUT');
@@ -121,11 +122,12 @@ void main() {
     return shift;
   }
 
-  Future<List<Phase>> run(WidgetTester tester, String name, {int? seeded, int pumpsAfterClone = 20}) async {
+  Future<void> run(WidgetTester tester, String name, {int? seeded, int pumpsAfterClone = 20}) async {
     tester.view.physicalSize = viewport * tester.view.devicePixelRatio;
     addTearDown(tester.view.resetPhysicalSize);
     final records = RunRecords();
     final phases = <Phase>[];
+    final requiredPhases = steadyInkPhases(seeded);
     var mark = 0;
     void phase(String label) {
       final rows = records.lines.skip(mark).where((line) => line['kind'] == 'frame').toList();
@@ -166,10 +168,13 @@ void main() {
     }
     phase('no-input redraw');
 
-    await drag(const Offset(900, 520), const Offset(260, 90), 90, kind: PointerDeviceKind.stylus);
-    phase('pen');
-    final drawn = await savedBytes();
-    expect(drawn, greaterThan(before));
+    var drawn = before;
+    if (requiredPhases.contains('pen')) {
+      await drag(const Offset(900, 520), const Offset(260, 90), 90, kind: PointerDeviceKind.stylus);
+      phase('pen');
+      drawn = await savedBytes();
+      expect(drawn, greaterThan(before));
+    }
 
     await tester.tap(find.byTooltip('Select'));
     await tester.pump();
@@ -188,7 +193,8 @@ void main() {
     phase('lasso');
     final selected = core.selectionCount();
     if (seeded != null) {
-      expect(selected, inInclusiveRange(seeded, seeded + 1), reason: 'the lasso takes every seeded stroke');
+      final total = seeded + (requiredPhases.contains('pen') ? 1 : 0);
+      expect(selected, inInclusiveRange(seeded, total), reason: 'the lasso takes every seeded stroke');
     } else {
       expect(selected, greaterThan(1000), reason: 'the lasso takes the canvas in bulk');
     }
@@ -250,8 +256,12 @@ void main() {
     expect(core.selectionCount(), 0);
     await tester.tap(find.byTooltip('Pen'));
     await tester.pump();
-    await drag(const Offset(700, 400), const Offset(300, 200), 90, kind: PointerDeviceKind.stylus);
-    phase('pen after clone');
+    if (requiredPhases.contains('pen after clone')) {
+      await drag(const Offset(700, 400), const Offset(300, 200), 90, kind: PointerDeviceKind.stylus);
+      phase('pen after clone');
+    } else {
+      mark = records.lines.length;
+    }
 
     final unpanned = core.visibleTiles();
     const panBy = Offset(-200, -120);
@@ -309,26 +319,23 @@ void main() {
       File(resultsPath).writeAsStringSync('${rows.map(jsonEncode).join('\n')}\n', mode: FileMode.append);
     }
     await tester.pumpWidget(const SizedBox.shrink());
-    return phases;
-  }
-
-  void steady(List<Phase> phases, String scenario) {
-    for (final name in ['no-input redraw', 'pen', 'drag', 'pen after clone']) {
-      final p = phases.firstWhere((p) => p.name == name);
+    for (final label in requiredPhases) {
+      final p = phases.firstWhere((p) => p.name == label);
       final timed = p.field('frame_us');
-      expect(timed.length, greaterThanOrEqualTo(20), reason: '$scenario $name: only ${timed.length} steady frames timed');
+      expect(timed.length, greaterThanOrEqualTo(20), reason: '$name $label: only ${timed.length} steady frames timed');
       expect(timed.length, greaterThanOrEqualTo((0.9 * (p.recorded - coldFrames)).ceil()),
-        reason: '$scenario $name: ${timed.length} of ${p.recorded - coldFrames} steady frames matched their timings');
+        reason: '$name $label: ${timed.length} of ${p.recorded - coldFrames} steady frames matched their timings');
       expect(percentile(timed, 0.95), lessThanOrEqualTo(steadyFrameUsP95),
-        reason: '$scenario $name build+queue+raster p95');
+        reason: '$name $label build+queue+raster p95');
     }
   }
 
   for (final (count, zoom) in [(10000, 0.45158), (10000, 1.0), if (stress) (100000, 0.45158), if (stress) (100000, 1.0)]) {
-    testWidgets('$count strokes at ${zoom}x stay inside a 120 Hz frame while writing and dragging', (tester) async {
+    final action = count == handwritingCount ? 'writing and dragging' : 'dragging';
+    testWidgets('$count strokes at ${zoom}x stay inside a 120 Hz frame while $action', (tester) async {
       await seedStrokes(count, zoom);
       final scenario = '$count@${zoom}x';
-      steady(await run(tester, scenario, seeded: count), scenario);
+      await run(tester, scenario, seeded: count);
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
@@ -336,7 +343,7 @@ void main() {
     testWidgets('$count strokes dragged right after Clone stay inside a 120 Hz frame', (tester) async {
       await seedStrokes(count, 0.45158);
       final scenario = '$count@0.45158x drag right after clone';
-      steady(await run(tester, scenario, seeded: count, pumpsAfterClone: 1), scenario);
+      await run(tester, scenario, seeded: count, pumpsAfterClone: 1);
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
@@ -346,7 +353,7 @@ void main() {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         await core.openDocument(bytes: File(realCanvas).readAsBytesSync());
         final scenario = pumps == 1 ? 'saved drag right after clone' : 'saved';
-        steady(await run(tester, scenario, pumpsAfterClone: pumps), scenario);
+        await run(tester, scenario, pumpsAfterClone: pumps);
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
   }

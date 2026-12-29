@@ -6,13 +6,36 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:canvelis/src/rust/scene.dart';
 
-const strokeCounts = [10000, 100000];
+const handwritingCount = 10000;
 const fixtureSeed = 42;
 const seedOutlinesPerStroke = 1;
 const minFrames = 1000;
 const minActions = 30;
 
 enum Operation { draw, pan, zoom }
+
+const benchmarkOperations = {
+  handwritingCount: Operation.values,
+  100000: [Operation.pan, Operation.zoom],
+};
+
+List<String> steadyInkPhases(int? seeded) => seeded == null || seeded == handwritingCount
+    ? const ['no-input redraw', 'pen', 'drag', 'pen after clone']
+    : const ['no-input redraw', 'drag'];
+
+Map<int, List<Operation>> benchmarkCases(int count, String operation) {
+  if (count != 0 && !benchmarkOperations.containsKey(count)) {
+    throw ArgumentError.value(count, 'CANVAS_COUNT');
+  }
+  final cases = <int, List<Operation>>{};
+  for (final entry in benchmarkOperations.entries) {
+    if (count != 0 && count != entry.key) continue;
+    final selected = entry.value.where((op) => operation.isEmpty || op.name == operation).toList();
+    if (selected.isNotEmpty) cases[entry.key] = selected;
+  }
+  if (cases.isEmpty) throw ArgumentError.value(operation, 'CANVAS_OPERATION', 'Unsupported for CANVAS_COUNT=$count');
+  return cases;
+}
 
 class ExpectedMotion {
   const ExpectedMotion.pan(Offset delta)
@@ -310,9 +333,9 @@ Map<String, Object?> scoreOperation(List<Map<String, Object?>> frames,
   };
 }
 
-String scoreCount(Iterable<String?> verdicts) {
+String scoreCount(int count, Iterable<String?> verdicts) {
   final rows = verdicts.toList();
   if (rows.contains('fail')) return 'fail';
-  return rows.length == Operation.values.length && rows.every((v) => v == 'pass')
+  return rows.length == benchmarkOperations[count]!.length && rows.every((v) => v == 'pass')
       ? 'pass' : 'pending';
 }

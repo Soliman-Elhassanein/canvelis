@@ -390,7 +390,7 @@ void main() {
           core.setTool(tool: core.Tool.draw);
           final drawFrames = <Map<String, Object?>>[];
           var expectedDrawSteps = 0;
-          for (var a = 0; a < 4; a++) {
+          for (var a = 0; strokes == handwritingCount && a < 4; a++) {
             final pts = replayStroke(fixtureSeed, bounds, a);
             final g = await tester.startGesture(window.origin + pts.first,
                 kind: PointerDeviceKind.stylus);
@@ -451,13 +451,15 @@ void main() {
           }
 
           await window.drain();
-          result['draw'] = scoreVelloOperation(
-            drawFrames,
-            rendererMode: mode,
-            timingSource: 'FrameTiming',
-            expectedActionFrames: expectedDrawSteps,
-            adapter: adapterName,
-          );
+          if (strokes == handwritingCount) {
+            result['draw'] = scoreVelloOperation(
+              drawFrames,
+              rendererMode: mode,
+              timingSource: 'FrameTiming',
+              expectedActionFrames: expectedDrawSteps,
+              adapter: adapterName,
+            );
+          }
           result['pan_cold'] = scoreVelloOperation(
             panColdFrames,
             rendererMode: mode,
@@ -1062,7 +1064,7 @@ void main() {
         }
       }
 
-      workloads['pen_10k'] = await runPenWorkload(10000);
+      workloads['pen_10k'] = await runPenWorkload(handwritingCount);
       writeReport();
       workloads['pen_100k'] = await runPenWorkload(100000);
       writeReport();

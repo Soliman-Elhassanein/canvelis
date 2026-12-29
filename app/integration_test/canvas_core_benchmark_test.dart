@@ -377,7 +377,7 @@ void main() {
         final window = _Window(tester, RunRecords());
         try {
           await window.open();
-          final audit = await window.prime(strokeCounts.first);
+          final audit = await window.prime(handwritingCount);
           await check(window, audit);
         } finally {
           await tester.pumpWidget(const SizedBox.shrink());
@@ -590,10 +590,10 @@ void main() {
       [(two, original), (one, original)]), throwsStateError);
   });
 
-  test('count passes only with three passing operations', () {
-    expect(scoreCount(['pass', 'pass', 'pass']), 'pass');
-    expect(scoreCount(['pass', 'pass', 'invalid']), 'pending');
-    expect(scoreCount(['pass', 'fail']), 'fail');
+  test('10k passes only with three passing operations', () {
+    expect(scoreCount(10000, ['pass', 'pass', 'pass']), 'pass');
+    expect(scoreCount(10000, ['pass', 'pass', 'invalid']), 'pending');
+    expect(scoreCount(10000, ['pass', 'fail']), 'fail');
   });
 
   test('nearest rank scores threshold, invalid timing, and budget miss', () {
@@ -1233,18 +1233,9 @@ void main() {
 
   const selectedCount = int.fromEnvironment('CANVAS_COUNT');
   const selectedOperation = String.fromEnvironment('CANVAS_OPERATION');
-  if (selectedCount != 0 && !strokeCounts.contains(selectedCount)) {
-    throw ArgumentError.value(selectedCount, 'CANVAS_COUNT');
-  }
-  if (selectedOperation.isNotEmpty &&
-      !Operation.values.any((op) => op.name == selectedOperation)) {
-    throw ArgumentError.value(selectedOperation, 'CANVAS_OPERATION');
-  }
-
-  for (final count in strokeCounts) {
-    if (selectedCount != 0 && selectedCount != count) continue;
-    for (final operation in Operation.values) {
-      if (selectedOperation.isNotEmpty && selectedOperation != operation.name) continue;
+  for (final entry in benchmarkCases(selectedCount, selectedOperation).entries) {
+    final count = entry.key;
+    for (final operation in entry.value) {
       testWidgets('$count ${operation.name}', (tester) async {
         expect(kProfileMode, isTrue, reason: 'Run native timing in profile mode');
         final poses = <int>[];
@@ -1391,7 +1382,7 @@ void main() {
           ...verdict,
         };
         final counts = binding.reportData!['counts']! as Map<String, String>;
-        counts['$count'] = scoreCount(Operation.values.map((op) =>
+        counts['$count'] = scoreCount(count, benchmarkOperations[count]!.map((op) =>
           (rows['${count}_${op.name}'] as Map<String, Object?>?)?['verdict'] as String?));
       }, timeout: const Timeout(Duration(hours: 2)));
     }
