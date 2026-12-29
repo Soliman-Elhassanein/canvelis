@@ -661,7 +661,8 @@ class VelloTexture implements PictureHolder {
   bool _exact = false;
   bool _whole = false;
   int _turn = 0;
-  int _lastSelectedTurn = -1;
+  BigInt? _presentationEpoch;
+  int _freshInkThrough = 0;
   int _paintedTurn = 0;
   Map<BigInt, int> _wrongSince = const {};
   InkMark? _mark;
@@ -932,7 +933,7 @@ class VelloTexture implements PictureHolder {
 
   void update(List<VisibleTile> visible, double ratio,
       {VelloFloating? floating, InkPose? rested, int? view, InkMark? mark, ChangedInk? changed, InkPages pages = noPages,
-      bool selected = false,
+      bool selected = false, BigInt? presentationEpoch,
       VelloStyle style = const VelloStyle()}) {
     if (_closed) return;
     _lastRatio = ratio;
@@ -941,7 +942,12 @@ class VelloTexture implements PictureHolder {
       null => 0,
     };
     _turn++;
-    if (selected) _lastSelectedTurn = _turn;
+    if (selected) {
+      _freshInkThrough = _turn + 1;
+    } else if (_presentationEpoch != null && presentationEpoch != null && presentationEpoch != _presentationEpoch) {
+      _freshInkThrough = _turn;
+    }
+    _presentationEpoch = presentationEpoch;
     _mark = mark;
     _pages = pages;
     _unseen = false;
@@ -1044,7 +1050,7 @@ class VelloTexture implements PictureHolder {
       final editing = _changes.isNotEmpty && floating == null && rested == null;
       final fits = motion != null && editing && _fitPatch(wanted, motion.kept);
       final outdatedEdit = editing && !fits &&
-          _changes.any((change) => !change.area.onlyAdded && change.turn <= _lastSelectedTurn + 1);
+          _changes.any((change) => !change.area.onlyAdded && change.turn <= _freshInkThrough);
       if (motion != null && !outdatedEdit) {
         if (motion.wrong.isEmpty || fits) {
           _paintedTurn = 0;
@@ -2082,7 +2088,7 @@ class DirectVelloTiles extends VelloTiles {
 
   @override
   void update(List<VisibleTile> visible, double ratio, {VelloStyle style = const VelloStyle(),
-      VisibleTile? stroke, bool darkStroke = false, bool selected = false}) {
+      VisibleTile? stroke, bool darkStroke = false, bool selected = false, BigInt? presentationEpoch}) {
     usedInLastPaint = false;
     _directDraws = 0;
     _gpuReadbackDraws = 0;
@@ -2095,7 +2101,8 @@ class DirectVelloTiles extends VelloTiles {
     final live = stroke != null;
     texture?.writing = live;
     texture?.update(visible, ratio,
-        floating: _floating, rested: _rested, view: _view, mark: _mark, changed: changed, pages: _pages, style: style, selected: selected);
+        floating: _floating, rested: _rested, view: _view, mark: _mark, changed: changed, pages: _pages, style: style,
+        selected: selected, presentationEpoch: presentationEpoch);
     changed = null;
     final same = identical(visible, _lastCommitted);
     _lastCommitted = visible;

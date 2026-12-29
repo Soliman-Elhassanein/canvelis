@@ -130,6 +130,44 @@ extension _EditsCases on _TextureCases {
         expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
       });
 
+      test('oversized undo after clean deselection waits for fresh ink without delaying other edits', () async {
+        final selection = selected(bounds: [0, 0, 80, 10], pivot: []);
+        final view = mark(1, 0, 0);
+        FrameOut frame(BigInt epoch, {int? color, bool selected = false, bool changed = false}) => infinite(
+          color == null ? [tile(1), tile(2, x: 70)] : [_ink(1, color: color), _ink(2, x: 70, color: color)],
+          presentationEpoch: epoch, mark: view, selection: selected ? selection : null,
+          changed: changed ? const ChangedInk(left: 0, top: 0, right: 80, bottom: 10, onlyAdded: false) : null,
+        );
+        presenter.update(frame(BigInt.one, color: 0xffff0000, selected: true));
+        await pumpEventQueue();
+        presenter.update(frame(BigInt.one, selected: true));
+        presenter.update(frame(BigInt.one));
+        expect(texture.exactCovering, isTrue);
+        core.answer = null;
+        final before = core.renders.length;
+        for (final shown in [frame(BigInt.two, color: 0xff0000ff, changed: true), frame(BigInt.two)]) {
+          presenter.update(shown);
+          expect(texture.covering, isFalse);
+          expect(await colors((c) => presenter.paint(c, shown, pixelRatio: 1), [(5, 5), (75, 5)]),
+              [0x0000ffff, 0x0000ffff]);
+        }
+        expect(core.renders, hasLength(before + 1));
+        core.finish(core.renders.last);
+        await pumpEventQueue();
+        presenter.update(frame(BigInt.two));
+        expect(texture.exactCovering, isTrue);
+        presenter.update(frame(BigInt.two, selected: true));
+        presenter.update(frame(BigInt.two));
+        for (final color in [0xff00ff00, 0xffff0000, 0xff0000ff]) {
+          presenter.update(frame(BigInt.two, color: color, changed: true));
+          expect((texture.covering, texture.exactCovering), (true, false));
+          core.finish(core.renders.last);
+          await pumpEventQueue();
+        }
+        presenter.update(frame(BigInt.two));
+        expect(texture.exactCovering, isTrue);
+      });
+
       for (final outlines in [2000, 2001]) {
         test('changed ink at $outlines outlines respects the patch limit', () async {
           await settle(seen([_ink(1)]));
