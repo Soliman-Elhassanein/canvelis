@@ -460,13 +460,73 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     pieces.clear();
   }
 
+  Set<core.VisibleTile>? _livePageHits(List<core.VisibleTile> tiles, ScreenInk ink, bool dark) {
+    final ratio = ink.ratio;
+    final remaining = ink.maxPixels - ink.usage.pixels;
+    if (!viewport.isFinite || !ratio.isFinite || ratio <= 0) return null;
+    final measure = (viewport.width * ratio).ceil() * (viewport.height * ratio).ceil() > remaining;
+    final view = ui.Rect.fromLTWH(0, 0, viewport.width * ratio, viewport.height * ratio);
+    int pixels(ui.Rect bounds) {
+      final box = ui.Rect.fromLTRB(bounds.left * ratio, bounds.top * ratio, bounds.right * ratio, bounds.bottom * ratio)
+          .inflate(1).intersect(view);
+      if (box.isEmpty) return 0;
+      return (box.right.ceil() - box.left.floor()) * (box.bottom.ceil() - box.top.floor());
+    }
+
+    final hits = Set<core.VisibleTile>.identity();
+    var total = 0;
+    ui.Rect? run;
+    for (final tile in tiles) {
+      final picture = _ink[tile.id];
+      if (_tileReady(tile, ratio, interim: false)) {
+        hits.add(tile);
+        if (run != null) total += pixels(run);
+        run = null;
+      } else if (picture != null) {
+        final box = _placedBox((tile.transform, picture));
+        if (!box.isFinite) return null;
+        final first = run == null;
+        run = run?.expandToInclude(box) ?? box;
+        if (first && total > 0 && total + pixels(run) > remaining) break;
+      }
+    }
+    if (total + (run == null ? 0 : pixels(run)) <= remaining) return hits;
+    ui.Rect? combined;
+    var contours = 0;
+    for (final tile in tiles) {
+      final content = _ink[tile.id]?.inkFor(overlap, dark);
+      if (content == null || content.layers.any((layer) => layer.blend != ui.BlendMode.srcOver)) return null;
+      if (!measure) continue;
+      contours += content.counts.length;
+      final transform = tile.transform;
+      if (contours > 1 << 18 || transform.scale <= 0) return null;
+      final bounds = content.layerBounds;
+      for (var i = 0; i < bounds.length; i += 4) {
+        final box = ui.Rect.fromLTRB(
+          bounds[i] * transform.scale + transform.translateX,
+          bounds[i + 1] * transform.scale + transform.translateY,
+          bounds[i + 2] * transform.scale + transform.translateX,
+          bounds[i + 3] * transform.scale + transform.translateY,
+        );
+        if (!box.isFinite) return null;
+        combined = combined?.expandToInclude(box) ?? box;
+      }
+    }
+    if (measure && (combined == null || pixels(combined) > remaining)) return null;
+    return hits..clear();
+  }
+
   void _paintTiles(ui.Canvas canvas, List<core.VisibleTile> tiles, bool dark, double ratio,
-      {ScreenInk? ink, bool rough = false, bool pack = false}) {
+      {ScreenInk? ink, bool rough = false, bool pack = false, bool livePage = false}) {
     final cache = vello;
     final interim = rough || cache?.moving == true;
+    final hits = livePage && !interim && cache != null && ink != null && tiles.length >= 3
+        ? _livePageHits(tiles, ink, dark)
+        : null;
     final pending = pack ? <(VelloInk, InkPlacement)>[] : null;
     for (final tile in tiles) {
-      if (canvas is! VelloCanvas && cache != null && (ink == null || _tileReady(tile, ratio, interim: interim))) {
+      if (canvas is! VelloCanvas && cache != null &&
+          (ink == null || (hits?.contains(tile) ?? _tileReady(tile, ratio, interim: interim)))) {
         if (pending != null) _drawCommittedBatch(canvas, ink!, pending);
         ink?.flush(canvas);
         _withTransform(canvas, tile.transform, () => cache.paint(canvas, tile, ratio, interim: interim));
@@ -530,7 +590,8 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
             frame.spaceKind == SpaceKind.infinite && live == null && cards.isEmpty &&
             selection != null && selection.hasInk && selection.pivot.isEmpty && selection.moved.isEmpty &&
             !_ink.hasFloating && vello is! DirectVelloTiles && vello?.preferGpu == false;
-        _paintTiles(canvas, tiles, dark, ratio, ink: ink, rough: rough, pack: pack);
+        _paintTiles(canvas, tiles, dark, ratio, ink: ink, rough: rough, pack: pack,
+            livePage: !isDesk && !_exporting && page != null && ink != null);
         if (raised) ink?.flush(canvas);
       });
       if (isDesk) {
