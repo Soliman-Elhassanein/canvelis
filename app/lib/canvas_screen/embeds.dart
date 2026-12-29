@@ -1388,7 +1388,7 @@ class CanvasEmbeds {
     if (actions.unfocus()) _host.focus.requestFocus();
   }
 
-  FrameOut fitPhone(FrameOut first, Size viewport) {
+  FrameOut fitPhone(FrameOut first, Size viewport, {required bool hidePen}) {
     actions.phone = viewport.width < 600;
     final open = first.floatingEmbeds.where((embed) => embed.state == FloatingState.open).toList();
     final keep = actions.keptOnPhone(open);
@@ -1396,7 +1396,7 @@ class CanvasEmbeds {
     _host.feed.ingest(first);
     return _host.feed.core(() {
       _host.controller.keepOneFloatingOpen(keep, open.map((embed) => embed.id));
-      return _host.engine.frame(viewport.width, viewport.height, 0);
+      return _host.engine.frame(viewport.width, viewport.height, 0, hidePen: hidePen);
     });
   }
 

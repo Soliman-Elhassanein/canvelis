@@ -4,7 +4,10 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/app/pdf_marks.dart' show PdfInkMark;
+import 'package:canvelis/canvas/app/values.dart' show PointerSample;
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/embeds/pdf_column_ink.dart';
+import 'package:canvelis/embeds/pinned_embeds.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:flutter/gestures.dart';
@@ -82,6 +85,60 @@ Future<void> moveCard(WidgetTester tester, int image, double x) async {
 
 void main() {
   setUpPdfWindows();
+
+  for (final end in ['preview', 'cancel', 'erase']) {
+    testWidgets('stylus clock PDF hold $end', (tester) async {
+      final id = pin();
+      await showBook(tester, mode: EraserMode.stroke);
+      await wait(tester, 5);
+      await stroke(tester, const Offset(440, 250), const Offset(440, 350));
+      if (end == 'cancel') {
+        await stroke(tester, const Offset(250, 230), const Offset(630, 370));
+        expect(strokes(), 1);
+      }
+      final seed = core.pdfMarks(id: id).single.places;
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.stylus);
+      await pointer.down(start, timeStamp: const Duration(milliseconds: 1000));
+      await pointer.moveTo(start + const Offset(4, 0), timeStamp: const Duration(milliseconds: 1016));
+      await tester.pump();
+      expect(ring, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      if (end == 'preview') {
+        expect(ring, findsNothing);
+      } else {
+        await pointer.moveTo(const Offset(510, 300), timeStamp: const Duration(milliseconds: 1500));
+        await tester.pump();
+      }
+      if (end == 'cancel') {
+        expect(strokes(), 0);
+        final pages = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
+        final sweep = PdfColumnInk(id, pages.readingOf(id)!, null);
+        expect(sweep.add(const PointerSample(pointer: 42, x: 394, y: 300, timeUs: 1016000)), isTrue);
+        expect(sweep.removed, isEmpty);
+        expect(sweep.add(const PointerSample(pointer: 42, x: 510, y: 300, timeUs: 1500000)), isTrue);
+        expect(sweep.removed, hasLength(1));
+      }
+      if (end == 'erase') {
+        await pointer.up(timeStamp: const Duration(milliseconds: 1516));
+        await tester.pump();
+        expect(core.pdfMarks(id: id), isEmpty);
+        await history(tester);
+      } else {
+        await pointer.cancel(timeStamp: const Duration(milliseconds: 1516));
+        await tester.pump();
+      }
+      expect(core.pdfMarks(id: id).single.places, seed);
+      if (end == 'cancel') {
+        expect(strokes(), 1);
+        await history(tester);
+        expect(core.pdfMarks(id: id).single.places, seed);
+      }
+      expect(strokes(), 0);
+      await history(tester);
+      expect(core.pdfMarks(id: id), isEmpty);
+      await close(tester);
+    });
+  }
 
   for (final (highlighter, plain) in [(false, true), (true, true), (true, false)]) {
     testWidgets('live and lifted PDF pixels agree, highlighter $highlighter plain $plain', (tester) async {
