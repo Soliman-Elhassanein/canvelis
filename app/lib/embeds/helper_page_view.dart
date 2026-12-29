@@ -26,7 +26,7 @@ class HelperPageView extends StatefulWidget {
   State<HelperPageView> createState() => _HelperPageViewState();
 }
 
-class _HelperPageViewState extends State<HelperPageView> {
+class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObserver {
   static const _doubleClick = Duration(milliseconds: 400);
   static const _clickSlop = 6.0;
 
@@ -43,6 +43,43 @@ class _HelperPageViewState extends State<HelperPageView> {
   Timer? _sharpen;
 
   HelperPage get _page => widget.page;
+  bool _inside = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _leave();
+  }
+
+  @override
+  void didChangeViewFocus(ui.ViewFocusEvent event) {
+    if (_inside && event.state == ui.ViewFocusState.unfocused && event.viewId == View.of(context).viewId) _leave();
+  }
+
+  void _enter() {
+    if (_inside || _page.disposed) return;
+    _page.cursor.value = SystemMouseCursors.basic;
+    _inside = true;
+  }
+
+  void _hover(PointerHoverEvent event) {
+    _enter();
+    _page.tell('move', _at(event.localPosition, 0));
+  }
+
+  void _leave([PointerExitEvent? event]) {
+    if (!_inside) return;
+    _inside = false;
+    if (!_page.disposed) {
+      _page.tell('move', {..._at(event?.localPosition ?? const Offset(-1, -1), event?.buttons ?? 0), 'left': true});
+      _page.cursor.value = SystemMouseCursors.basic;
+    }
+  }
 
   @override
   void didUpdateWidget(HelperPageView oldWidget) {
@@ -55,6 +92,8 @@ class _HelperPageViewState extends State<HelperPageView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _leave();
     _sharpen?.cancel();
     super.dispose();
   }
@@ -73,6 +112,7 @@ class _HelperPageViewState extends State<HelperPageView> {
       _touch(event, 'down');
       return;
     }
+    if (event.kind == PointerDeviceKind.mouse) _enter();
     final button = _buttonOf(event.buttons);
     final last = _lastClick;
     final again = last != null && last.button == button && event.timeStamp - last.time < _doubleClick &&
@@ -188,20 +228,30 @@ class _HelperPageViewState extends State<HelperPageView> {
       return Focus(
         focusNode: widget.focus,
         onKeyEvent: _key,
-        onFocusChange: (focused) => _page.tell('focus', {'on': focused}),
+        onFocusChange: (focused) {
+          if (!focused) _leave();
+          _page.tell('focus', {'on': focused});
+        },
         child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: _down,
           onPointerMove: _move,
           onPointerUp: (event) => _lift(event, 'up'),
           onPointerCancel: (event) => _lift(event, 'cancel'),
-          onPointerHover: (event) => _page.tell('move', _at(event.localPosition, 0)),
+          onPointerHover: _hover,
           onPointerSignal: widget.scrollable ? _signal : null,
           onPointerPanZoomStart: (_) {},
           onPointerPanZoomUpdate: widget.scrollable ? (event) => _scroll(event, event.localPanDelta) : null,
           child: ValueListenableBuilder(
             valueListenable: _page.cursor,
-            builder: (context, cursor, child) => MouseRegion(cursor: cursor, child: child),
+            builder: (context, cursor, child) => MouseRegion(
+              cursor: _inside ? cursor : SystemMouseCursors.basic,
+              onEnter: (event) {
+                if (_pressed.containsKey(event.pointer)) _enter();
+              },
+              onExit: _leave,
+              child: child,
+            ),
             child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: _PagePainter(_page.picture, scale, stretched: _scaled))),
           ),
         ),

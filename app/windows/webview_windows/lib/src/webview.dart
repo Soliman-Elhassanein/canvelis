@@ -561,9 +561,8 @@ class _WebviewState extends State<Webview> {
             child: _controller.value.isInitialized
                 ? Listener(
                     onPointerHover: (ev) {
-
-                      if (_pointerKind == PointerDeviceKind.touch) {
-
+                      if (ev.kind == PointerDeviceKind.touch ||
+                          ev.synthesized && _pointerKind == PointerDeviceKind.touch) {
                         return;
                       }
                       _controller._setCursorPos(ev.localPosition);
@@ -581,6 +580,7 @@ class _WebviewState extends State<Webview> {
                       }
                       final button = getButton(ev.buttons);
                       _downButtons[ev.pointer] = button;
+                      _controller._setCursorPos(ev.localPosition);
                       _controller._setPointerButtonState(button, true);
                     },
                     onPointerUp: (ev) {
@@ -596,6 +596,7 @@ class _WebviewState extends State<Webview> {
                       }
                       final button = _downButtons.remove(ev.pointer);
                       if (button != null) {
+                        _controller._setCursorPos(ev.localPosition);
                         _controller._setPointerButtonState(button, false);
                       }
                     },

@@ -93,6 +93,14 @@ void main() {
       expect(p.addSize(), isFalse);
     });
 
+    test('a late settings refresh preserves the saved Text once choice', () async {
+      final p = prefs();
+      await p.keep(p.settings.copyWith(textOnce: true));
+      p.adopt(const DeviceSettings());
+      expect(p.settings.textOnce, isTrue);
+      expect(DeviceSettings.fromJson(saved.single.toJson()).textOnce, isTrue);
+    });
+
     test('new settings from outside keep what the canvas changed', () {
       final p = prefs();
       p.setBrush(0xFF010203, 9);

@@ -140,6 +140,9 @@ class _WindowsWebView {
   final _messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final _channels = <MethodChannel>[];
   final loaded = <String>[];
+  final buttons = <(bool, Offset)>[];
+  final moves = <Offset>[];
+  final touches = <WebviewPointerEventKind>[];
   var _lastId = 0;
   var starts = 0;
   var failStart = false;
@@ -170,12 +173,22 @@ class _WindowsWebView {
         final page = MethodChannel('io.jns.webview.win/$id');
         final events = MethodChannel('io.jns.webview.win/$id/events');
         _channels.addAll([page, events]);
+        var position = Offset.zero;
         _messenger.setMockMethodCallHandler(page, (call) async {
           if (const {'executeScript', 'suspend', 'resume'}.contains(call.method)) {
             media.add(call.method);
             await blocked[call.method]?.future;
           }
           if (call.method == 'loadUrl') loaded.add(call.arguments as String);
+          if (call.method == 'setCursorPos') {
+            final point = (call.arguments as List).cast<double>();
+            position = Offset(point.first, point.last);
+            moves.add(position);
+          }
+          if (call.method == 'setPointerUpdate') {
+            touches.add(WebviewPointerEventKind.values[call.arguments[1] as int]);
+          }
+          if (call.method == 'setPointerButton') buttons.add((call.arguments['isDown'] as bool, position));
           return null;
         });
         _messenger.setMockMethodCallHandler(events, (_) async => null);
@@ -560,6 +573,113 @@ void main() {
     });
   });
 
+  testWidgets('a Linux website owns the cursor only during its current hover', (tester) async {
+    final helper = _Helper();
+    final tab = WebTab(address: 'https://a.example/', start: (address) => HelperPage(address, helper: helper), sites: _Sites(), onSettled: (_) {});
+    addTearDown(tab.dispose);
+    tab.open();
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: Center(child: SizedBox.square(dimension: 200, child: WebPageArea(tab: tab, accepts: (_) => true, zoom: 1))),
+    )));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    final inside = tester.getCenter(find.byType(WebPageArea));
+    const outside = Offset(10, 10);
+    await mouse.addPointer(location: outside);
+    MouseCursor? current() => tester.binding.mouseTracker.debugDeviceActiveCursor(1);
+    Future<void> cursor(String name) async {
+      helper.hear({'event': 'cursor', 'name': name});
+      await tester.pump();
+    }
+
+    await mouse.moveTo(inside);
+    await cursor('click');
+    expect(current(), SystemMouseCursors.click);
+    await cursor('text');
+    expect(current(), SystemMouseCursors.text);
+    await mouse.moveTo(outside);
+    await tester.pump();
+    expect(helper.told('move').last, containsPair('left', true));
+    expect(current(), SystemMouseCursors.grab);
+    await cursor('click');
+    await mouse.moveTo(inside);
+    await tester.pump();
+    expect(current(), SystemMouseCursors.basic);
+    tab.focus.requestFocus();
+    await tester.pump();
+    await cursor('none');
+    expect(current(), SystemMouseCursors.none);
+    tab.focus.unfocus();
+    await tester.pump();
+    await cursor('click');
+    expect(current(), SystemMouseCursors.basic);
+    await mouse.moveTo(inside + const Offset(1, 0));
+    await cursor('click');
+    expect(current(), SystemMouseCursors.click);
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await cursor('text');
+    expect(current(), SystemMouseCursors.basic);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await mouse.moveTo(inside);
+    await cursor('text');
+    expect(current(), SystemMouseCursors.text);
+    await tester.pumpWidget(const SizedBox());
+    expect(helper.told('move').last, containsPair('left', true));
+    await mouse.removePointer();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  for (final hoverFirst in [true, false]) {
+    testWidgets('a Linux website tracks drag exit and reentry with initial hover $hoverFirst', (tester) async {
+      final helper = _Helper();
+      final tab = WebTab(address: 'https://a.example/', start: (address) => HelperPage(address, helper: helper), sites: _Sites(), onSettled: (_) {});
+      addTearDown(tab.dispose);
+      tab.open();
+      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: MouseRegion(
+        cursor: SystemMouseCursors.grab,
+        child: Center(child: SizedBox.square(dimension: 200, child: WebPageArea(tab: tab, accepts: (_) => true, zoom: 1))),
+      )));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final inside = tester.getCenter(find.byType(WebPageArea));
+      const outside = Offset(10, 10);
+      MouseCursor? current() => tester.binding.mouseTracker.debugDeviceActiveCursor(1);
+      Future<void> cursor(String name) async {
+        helper.hear({'event': 'cursor', 'name': name});
+        await tester.pump();
+      }
+
+      await mouse.addPointer(location: outside);
+      if (hoverFirst) {
+        await mouse.moveTo(inside);
+        await cursor('click');
+        expect(current(), SystemMouseCursors.click);
+      }
+      await mouse.down(inside);
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await mouse.moveTo(outside);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      final leave = helper.told('move').where((move) => move['left'] == true).single;
+      expect(leave['held'], (1 << 4) | (1 << 1));
+      await cursor('none');
+      expect(current(), SystemMouseCursors.grab);
+      await mouse.moveTo(inside);
+      await tester.pump();
+      expect(current(), SystemMouseCursors.basic);
+      expect(helper.told('move').last, containsPair('held', 1 << 4));
+      await cursor('click');
+      expect(current(), SystemMouseCursors.click);
+      await mouse.up();
+      await tester.pump();
+      expect(current(), SystemMouseCursors.click);
+      await cursor('text');
+      expect(current(), SystemMouseCursors.text);
+      expect(helper.told('press').map((press) => press['up']), [false, true]);
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  }
+
   testWidgets('a focused Linux website leaves a PNG paste to the canvas and keeps text', (tester) async {
     final helper = _Helper();
     final tab = WebTab(address: 'https://a.example/', start: (address) => HelperPage(address, helper: helper), sites: _Sites(), onSettled: (_) {});
@@ -926,6 +1046,41 @@ void main() {
       expect(windows.starts, 2);
       expect(find.text('Try again'), findsNothing);
       expect(windows.loaded, ['https://a.example/']);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('clicks without hover reach WebView2 at the local press and release positions', (tester) async {
+      await show(tester);
+      await tester.tap(find.text('Open a.example'));
+      await tester.pump();
+      await tester.pump();
+      final origin = tester.getTopLeft(find.byType(Webview));
+      const down = Offset(680, 32);
+      const up = Offset(681, 32);
+      final mouse = TestPointer(7, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(mouse.down(origin + down));
+      await tester.sendEventToBinding(mouse.up().copyWith(position: origin + up));
+      expect(windows.buttons, [(true, down), (false, up)]);
+      await finish(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('the first real hover after touch reaches WebView2 without a click', (tester) async {
+      await show(tester);
+      await tester.tap(find.text('Open a.example'));
+      await tester.pump();
+      await tester.pump();
+      final origin = tester.getTopLeft(find.byType(Webview));
+      final mouse = TestPointer(7, PointerDeviceKind.mouse);
+      final stylus = TestPointer(8, PointerDeviceKind.stylus, 2);
+      for (final pointer in [mouse, stylus]) {
+        await tester.tapAt(origin + const Offset(120, 160), kind: PointerDeviceKind.touch);
+        await tester.sendEventToBinding(mouse.hover(origin + const Offset(120, 160)).copyWith(synthesized: true));
+        await tester.sendEventToBinding(pointer.hover(origin + const Offset(680, 32)));
+      }
+      const tap = [WebviewPointerEventKind.down, WebviewPointerEventKind.up];
+      expect(windows.touches, [...tap, ...tap]);
+      expect(windows.moves, const [Offset(680, 32), Offset(680, 32)]);
+      expect(windows.buttons, isEmpty);
       await finish(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   });

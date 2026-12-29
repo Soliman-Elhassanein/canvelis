@@ -85,6 +85,7 @@ fn parts(scene: &Scene, camera: &Camera, width: f64, height: f64, hidden: &[(usi
         floating_embeds: Vec::new(),
         assets: Vec::new(),
         bookmarks: Vec::new(),
+        laser: Default::default(),
     };
     let view = ViewState {
         camera: camera.clone(),

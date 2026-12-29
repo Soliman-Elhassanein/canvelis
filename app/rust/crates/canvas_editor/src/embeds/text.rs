@@ -130,6 +130,9 @@ impl Session {
 
     pub fn snapshot_to_save(&self) -> Arc<DocumentSnapshot> {
         let mut document = self.snapshot();
+        if !Arc::ptr_eq(&document.laser, &self.laser.samples) {
+            Arc::make_mut(&mut document).laser = self.laser.samples.clone();
+        }
         if let Some((id, text, images, [width, height])) = self.interaction.embeds.typed_page.clone() {
             if let Some((scene, index)) = self.find_embed(id) {
                 let saved = Arc::make_mut(&mut document);

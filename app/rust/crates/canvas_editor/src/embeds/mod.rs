@@ -146,7 +146,7 @@ impl Session {
                 if *held == key { *length = samples; }
             }
         };
-        let mut changed = false;
+        let mut changed = self.finish_laser(key, samples);
         let mut refresh = |scene: &mut Scene| {
             changed |= scene.clip_times(key, samples);
             for embed in &mut scene.embeds {
@@ -359,6 +359,53 @@ mod tests {
         session.add_page(true);
         session.jump_to_page(0, 1);
         session
+    }
+
+    #[test]
+    fn laser_resumes_after_crossing_the_page_edge_until_lift_or_cancel() {
+        let mut s = pages_session();
+        let clock = std::sync::Arc::new(crate::Recording::new(17));
+        s.recording = Some(clock.clone());
+        s.record_laser(0, W / 2., H / 2.);
+        clock.update(10);
+        s.record_laser(1, -W, H / 2.);
+        s.record_laser(1, -W, H / 2.);
+        assert!(s.laser_replay(17, 10).is_empty());
+        clock.update(20);
+        s.record_laser(1, W / 2., H / 2.);
+        s.record_laser(1, W / 2. + 10., H / 2.);
+        let replay = s.laser_replay(17, 20);
+        assert_eq!(replay.iter().map(|event| event.0).collect::<Vec<_>>(), [0, 1]);
+        assert!(replay.iter().all(|event| event.1 == 20));
+        assert!(s.laser_replay(17, 10).is_empty());
+        for end in [2, 3] {
+            s.record_laser(1, -W, H / 2.);
+            s.record_laser(end, 0., 0.);
+            s.record_laser(1, W / 2., H / 2.);
+            assert!(s.laser_replay(17, 20).is_empty());
+            s.record_laser(0, -W, H / 2.);
+            s.record_laser(1, W / 2., H / 2.);
+            assert_eq!(s.laser_replay(17, 20).len(), 1);
+        }
+    }
+
+    #[test]
+    fn laser_replay_stays_on_its_page_after_navigation() {
+        let mut s = pages_session();
+        let clock = std::sync::Arc::new(crate::Recording::new(17));
+        s.recording = Some(clock.clone());
+        s.record_laser(0, W / 2., H / 2.);
+        assert_eq!(s.laser_replay(17, 0).len(), 1);
+        assert!(s.jump_to_page(1, 1));
+        assert!(s.laser_replay(17, 0).is_empty());
+        clock.update(10);
+        s.record_laser(1, W / 2., H / 2.);
+        let replay = s.laser_replay(17, 10);
+        assert_eq!(replay.len(), 1);
+        assert_eq!((replay[0].0, replay[0].1), (0, 10));
+        assert!(s.jump_to_page(0, 1));
+        assert!(s.laser_replay(17, 10).is_empty());
+        assert_eq!(s.laser_replay(17, 0).len(), 1);
     }
 
     #[test]

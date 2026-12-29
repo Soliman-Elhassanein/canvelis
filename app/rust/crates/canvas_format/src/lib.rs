@@ -6,7 +6,7 @@ use canvas_model::asset::{
     MAX_IMAGE_ASSET_BYTES, MAX_TOTAL_ASSET_BYTES,
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
-use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, Page};
+use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, LaserSample, Page};
 use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, TypedPageEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_PAGE_IMAGES, MAX_TEXTS, MAX_TEXT_BYTES, MAX_VISUAL_BYTES, MAX_VISUAL_VERSIONS};
 use canvas_model::order::{OrderKey, MAX_ORDER_KEY_BYTES};
 use canvas_model::paper::{
@@ -36,6 +36,8 @@ pub struct DocumentStroke {
 const MAGIC: [u8; 4] = *b"CNVL";
 pub const FORMAT_VERSION: u16 = 20;
 const FORMAT_SOUND: u16 = 19;
+const TIMING_BYTES: usize = 28;
+const LASER_INDEX: u32 = u32::MAX;
 const FORMAT_WITHOUT_SOUND: u16 = 18;
 const FORMAT_WITHOUT_DASH: u16 = 17;
 const FORMAT_WITHOUT_VISUAL: u16 = 16;
@@ -70,6 +72,7 @@ pub struct DocumentPage {
 
 #[derive(Clone, Debug)]
 pub struct DocumentMeta {
+    pub laser: Arc<Vec<LaserSample>>,
     pub embeds: Vec<Embed>,
     pub floating_embeds: Vec<Embed>,
     pub space_kind: SpaceKind,
@@ -100,6 +103,7 @@ impl DocumentMeta {
 
     pub fn infinite_default() -> Self {
         Self {
+            laser: Arc::default(),
             embeds: vec![], floating_embeds: vec![],
             space_kind: SpaceKind::Infinite,
             infinite_zoom: true,
@@ -1141,6 +1145,21 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
                     writer.u64(time.end);
                 }
             }
+            if !document.laser.is_empty() {
+                let pages = pages.iter().map(|p| p.id).collect();
+                let mut clocks = HashMap::new();
+                for sample in document.laser.iter() {
+                    if !valid_laser(sample, &sounds, &pages, &mut clocks) { continue; }
+                    writer.u32(LASER_INDEX);
+                    writer.u8(sample.phase);
+                    writer.u64(sample.key);
+                    writer.u64(sample.at);
+                    writer.u64(sample.page);
+                    writer.pos(&sample.pos);
+                    let len = writer.bytes.len() - start;
+                    writer.bytes.resize(start + len.next_multiple_of(TIMING_BYTES), 0);
+                }
+            }
         }
         if writer.bytes.len() > start {
             let digest = canvas_model::asset::sha256(&writer.bytes[start..]);
@@ -1157,14 +1176,65 @@ fn sound_lengths<'a>(embeds: impl Iterator<Item = &'a Embed>) -> HashMap<u64, u6
     }).collect()
 }
 
-fn read_times(bytes: &[u8], sounds: &HashMap<u64, u64>, tiles: &mut [DocumentTile], pages: &mut [DocumentPage]) {
-    let Some((data, digest)) = bytes.split_last_chunk::<32>() else { return; };
-    if !data.len().is_multiple_of(28) || canvas_model::asset::sha256(data) != *digest { return; }
+fn valid_laser(
+    sample: &LaserSample,
+    sounds: &HashMap<u64, u64>,
+    pages: &HashSet<u64>,
+    clocks: &mut HashMap<u64, u64>,
+) -> bool {
+    let Some(&length) = sounds.get(&sample.key) else { return false; };
+    let on_canvas = if pages.is_empty() { sample.page == 0 } else { pages.contains(&sample.page) };
+    if sample.phase > 3 || sample.at > i64::MAX as u64 || (length != 0 && sample.at > length)
+        || (sample.phase < 2 && !on_canvas)
+        || !(-MAX_LEVEL..=MAX_LEVEL).contains(&sample.pos.level)
+        || !sample.pos.offset.iter().all(|x| x.is_finite())
+        || sample.pos.cell.iter().any(|c| {
+            let bits = (MAX_CELL_BYTES * 8) as u64;
+            c.bits() > bits || (c.bits() == bits && c.to_signed_bytes_le().len() > MAX_CELL_BYTES)
+        })
+    {
+        return false;
+    }
+    let last = clocks.entry(sample.key).or_default();
+    if sample.at < *last { return false; }
+    *last = sample.at;
+    true
+}
+
+fn read_laser(bytes: &[u8], sounds: &HashMap<u64, u64>, pages: &[DocumentPage]) -> Result<Vec<LaserSample>, String> {
+    let pages = pages.iter().map(|p| p.id).collect();
+    let mut reader = Reader { bytes };
+    let mut clocks = HashMap::new();
+    let mut samples = Vec::new();
+    while !reader.bytes.is_empty() {
+        if reader.u32()? != LASER_INDEX { return Err("Invalid laser record".into()); }
+        let sample = LaserSample {
+            phase: reader.u8()?,
+            key: reader.u64()?,
+            at: reader.u64()?,
+            page: reader.u64()?,
+            pos: reader.pos()?,
+        };
+        let padding = reader.bytes.len() % TIMING_BYTES;
+        if !valid_laser(&sample, sounds, &pages, &mut clocks) || reader.take(padding)?.iter().any(|&b| b != 0) {
+            return Err("Invalid laser sample".into());
+        }
+        samples.push(sample);
+    }
+    Ok(samples)
+}
+
+fn read_times(bytes: &[u8], sounds: &HashMap<u64, u64>, tiles: &mut [DocumentTile], pages: &mut [DocumentPage]) -> Vec<LaserSample> {
+    let Some((data, digest)) = bytes.split_last_chunk::<32>() else { return Vec::new(); };
+    if !data.len().is_multiple_of(TIMING_BYTES) || canvas_model::asset::sha256(data) != *digest { return Vec::new(); }
     let mut strokes = tiles.iter_mut().chain(pages.iter_mut().flat_map(|p| &mut p.tiles)).flat_map(|t| &mut t.strokes);
     let mut next = 0;
-    for chunk in data.as_chunks::<28>().0 {
+    for (block, chunk) in data.as_chunks::<TIMING_BYTES>().0.iter().enumerate() {
         let mut entry = Reader { bytes: chunk };
         let index = entry.u32().unwrap() as usize;
+        if index == LASER_INDEX as usize {
+            return read_laser(&data[block * TIMING_BYTES..], sounds, pages).unwrap_or_default();
+        }
         let key = entry.u64().unwrap();
         let start = entry.u64().unwrap();
         let end = entry.u64().unwrap();
@@ -1178,10 +1248,12 @@ fn read_times(bytes: &[u8], sounds: &HashMap<u64, u64>, tiles: &mut [DocumentTil
             }
         }
     }
+    Vec::new()
 }
 
 pub fn snapshot_of(tiles: Vec<DocumentTile>, bookmarks: Vec<DocumentBookmark>, meta: DocumentMeta) -> DocumentSnapshot {
     DocumentSnapshot {
+        laser: meta.laser,
         revision: DocumentRevision::next(),
         space_kind: meta.space_kind,
         infinite_zoom: meta.infinite_zoom,
@@ -1359,6 +1431,7 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
                 pages.push(DocumentPage { embeds: vec![], id, width_mm, height_mm, paper, tiles: page_tiles });
             }
             DocumentMeta {
+                laser: Arc::default(),
                 embeds: vec![], floating_embeds: vec![],
                 space_kind,
                 infinite_zoom,
@@ -1371,6 +1444,7 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
             }
         } else {
             DocumentMeta {
+                laser: Arc::default(),
                 embeds: vec![], floating_embeds: vec![],
                 space_kind,
                 infinite_zoom,
@@ -1406,7 +1480,7 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
     if version >= FORMAT_SOUND && !reader.bytes.is_empty() {
         let sounds = sound_lengths(meta.all_embeds());
         if !sounds.is_empty() {
-            read_times(reader.bytes, &sounds, &mut tiles, &mut meta.pages);
+            meta.laser = Arc::new(read_times(reader.bytes, &sounds, &mut tiles, &mut meta.pages));
             reader.bytes = &[];
         }
     }

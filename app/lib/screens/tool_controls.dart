@@ -177,6 +177,11 @@ class ToolControls extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setTextOnce(bool enabled) {
+    unawaited(prefs.keep(prefs.settings.copyWith(textOnce: enabled)));
+    notifyListeners();
+  }
+
   void setTextKind(TextInsertKind kind) {
     textKind = kind;
     textMenuOpen = false;
@@ -294,6 +299,8 @@ class ToolControlsPopover extends StatelessWidget {
     if (controls.eraserModeOpen) return EraserModePopover(onClose: controls.close, mode: settings.eraserMode, onChanged: controls.setEraserMode);
     if (controls.textMenuOpen) {
       return TextChoicePopover(onClose: controls.close,
+        textOnce: settings.textOnce,
+        onTextOnce: controls.setTextOnce,
         selectedKind: switch (controls.textKind) {
           TextInsertKind.box => 0,
           TextInsertKind.continuousPage => 1,

@@ -66,6 +66,7 @@ fn v4_pages_sample() -> (Camera, Vec<DocumentBookmark>, DocumentMeta) {
         ..PaperSpec::default()
     };
     let meta = DocumentMeta {
+        laser: Arc::default(),
         embeds: vec![], floating_embeds: vec![],
         space_kind: SpaceKind::Pages,
         infinite_zoom: false,
@@ -1675,4 +1676,83 @@ fn typed_page_malformed_and_missing_image_refs() {
     raw_dup.extend_from_slice(&9_u32.to_le_bytes());
     raw_dup.extend_from_slice(&bytes[ref_pos + 4..]);
     assert!(parse(&raw_dup).is_err());
+}
+
+fn laser_sample(key: u64, at: u64, phase: u8) -> LaserSample {
+    LaserSample { key, at, phase, page: 0, pos: CanvasPos::default().shifted([4.25, -3.5]) }
+}
+
+#[test]
+fn laser_follows_legacy_ink_inside_the_timing_digest() {
+    let (_, _, mut meta) = v4_pages_sample();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 0 };
+    meta.pages[1].embeds.push(sound);
+    let time = InkTime { key: 17, start: 40, end: 80 };
+    meta.pages[0].tiles[0].strokes[1].time = Some(time);
+    let legacy = encoded(&meta).unwrap();
+    assert!(parse(&legacy).unwrap().meta.laser.is_empty());
+    let mut first = laser_sample(17, 40, 0);
+    first.page = 10;
+    first.pos.cell[0] = BigInt::from(-1) << 512;
+    meta.laser = Arc::new(vec![first, LaserSample { page: 25, ..laser_sample(17, 80, 1) },
+        laser_sample(17, 80, 2), laser_sample(17, 81, 3)]);
+    let mut bytes = encoded(&meta).unwrap();
+    let start = legacy.len() - 32;
+    assert_eq!(bytes[..start], legacy[..start]);
+    assert_eq!((bytes.len() - legacy.len()) % 28, 0);
+    assert_eq!(bytes[start..start + 4], u32::MAX.to_le_bytes());
+    let opened = parse(&bytes).unwrap();
+    assert_eq!(opened.meta.laser, meta.laser);
+    assert_eq!(opened.meta.pages[0].tiles[0].strokes[1].time, Some(time));
+    bytes[start + 4] ^= 1;
+    let damaged = parse(&bytes).unwrap();
+    assert!(damaged.meta.laser.is_empty());
+    assert_eq!(damaged.meta.pages[0].tiles[0].strokes[1].time, None);
+}
+
+#[test]
+fn laser_only_saves_known_recordings_and_valid_clocks_per_key() {
+    let mut meta = DocumentMeta::infinite_default();
+    for id in [1, 2] {
+        let mut sound = typed_page_embed(id, "", vec![], None, 290., 60.);
+        sound.content = EmbedContent::Sound { key: id.into(), samples: 100 };
+        meta.embeds.push(sound);
+    }
+    let legacy = encoded(&meta).unwrap();
+    let mut invalid = laser_sample(1, 20, 0);
+    invalid.pos.offset[1] = f32::NAN;
+    meta.laser = Arc::new(vec![invalid, laser_sample(3, 0, 0), laser_sample(1, 101, 0), laser_sample(1, 40, 4)]);
+    assert_eq!(encoded(&meta).unwrap(), legacy);
+    let valid = vec![laser_sample(1, 50, 0), laser_sample(2, 10, 0), laser_sample(1, 100, 2)];
+    Arc::make_mut(&mut meta.laser).extend(valid.clone());
+    Arc::make_mut(&mut meta.laser).push(laser_sample(1, 99, 3));
+    assert_eq!(*parse(&encoded(&meta).unwrap()).unwrap().meta.laser, valid);
+}
+
+#[test]
+fn malformed_laser_with_valid_digest_does_not_damage_ink() {
+    let (mut tiles, camera) = sample();
+    let mut meta = DocumentMeta::infinite_default();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 100 };
+    meta.embeds.push(sound);
+    let time = InkTime { key: 17, start: 1, end: 2 };
+    tiles[0].strokes[0].time = Some(time);
+    let save_meta = |m: &DocumentMeta| save(&tiles, &camera, &[1; ID_BYTES], &[], m).unwrap();
+    let start = save_meta(&meta).len() - 32;
+    meta.laser = Arc::new(vec![laser_sample(17, 10, 0), laser_sample(17, 20, 1)]);
+    let bytes = save_meta(&meta);
+    for (offset, value) in [
+        (4, 17 << 8 | 4), (5, 18), (21, 1), (37, u32::MAX), (47, f32::INFINITY.to_bits()), (56 + 13, 9),
+    ] {
+        let mut bad = bytes.clone();
+        bad[start + offset..start + offset + 4].copy_from_slice(&value.to_le_bytes());
+        let end = bad.len() - 32;
+        let digest = canvas_model::asset::sha256(&bad[start - 28..end]);
+        bad[end..].copy_from_slice(&digest);
+        let opened = parse(&bad).unwrap();
+        assert!(opened.meta.laser.is_empty());
+        assert_eq!(opened.tiles[0].strokes[0].time, Some(time));
+    }
 }

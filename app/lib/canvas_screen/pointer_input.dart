@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/render/flutter_presenter.dart' show moveHandle, rotateHandle;
 import '../canvas/render/frame_owner.dart';
+import '../canvas_feed.dart' show inputDeviceOf;
 import '../embeds/page_presses.dart';
 import '../input.dart';
 import '../records.dart' show nowUs;
@@ -45,6 +46,7 @@ class CanvasPointerInput {
     required this.paste,
     required this.pressTaken,
     required this.pages,
+    this.finishPinchExit,
   });
 
   final CanvasHost _host;
@@ -55,6 +57,8 @@ class CanvasPointerInput {
   final Future<void> Function(Offset at) paste;
   final bool Function(PointerDownEvent event) pressTaken;
   final PagePresses pages;
+  final void Function(List<InputSample>)? finishPinchExit;
+  final _laserPointers = <int>{};
 
   late final _pointers = CanvasPointers(elsewhere: pages.covers);
   late final _hold = HoldToPaste(
@@ -67,7 +71,7 @@ class CanvasPointerInput {
     },
   );
 
-  bool get _hand => _host.controller.handSelected;
+  bool get _hand => _host.controller.handSelected && !_host.laserSelected;
   Tool get _tool => _host.controller.tool.bridge;
   bool get _selecting => !_hand && _tool == Tool.select;
 
@@ -138,21 +142,35 @@ class CanvasPointerInput {
   }
 
   bool dropShape() {
-    if (_hand || _tool != Tool.shape || !held) return false;
+    if (_host.laserSelected || _hand || _tool != Tool.shape || !held) return false;
     _cancelInput();
     return true;
   }
 
-  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs, {double scale = 1, PenHoldAction? holdAction}) =>
-      _host.feed.enqueue(event, kind, arrivalUs, holdAction: holdAction,
+  void _enqueue(PointerEvent event, InputKind kind, int arrivalUs, {double scale = 1, PenHoldAction? holdAction}) {
+    if (event is! PointerSignalEvent && _laserPointers.contains(event.pointer)) {
+      final sample = InputSample(
+        id: event.pointer, kind: kind, pointer: event.pointer, device: inputDeviceOf(event.kind),
+        x: event.localPosition.dx, y: event.localPosition.dy, timeUs: event.timeStamp.inMicroseconds,
+        middleButton: event.kind == PointerDeviceKind.mouse && event.buttons & kMiddleMouseButton != 0,
+      );
+      _host.input.consume(sample);
+      if (kind == InputKind.up || kind == InputKind.cancel) {
+        _laserPointers.remove(event.pointer);
+        if (sample.device == InputDevice.touch) finishPinchExit?.call([sample]);
+      }
+      return;
+    }
+    _host.feed.enqueue(event, kind, arrivalUs, holdAction: holdAction,
       refreshHz: View.of(_host.context()).display.refreshRate, prediction: _host.prefs.prediction, hand: _hand, scale: scale);
+  }
 
   double _pinched = 1;
   bool _touchpadOnPage = false;
 
   void touchpad(PointerEvent event) {
     if (event is PointerPanZoomStartEvent) _pinched = 1;
-    if (event is! PointerPanZoomEndEvent) _touchpadOnPage = pages.owns(event);
+    if (event is! PointerPanZoomEndEvent) _touchpadOnPage = !_host.laserSelected && pages.owns(event);
     if (_touchpadOnPage) return;
     switch (event) {
       case PointerPanZoomUpdateEvent():
@@ -168,9 +186,14 @@ class CanvasPointerInput {
     if (!_isPalm(event)) _stopEraseHold();
     cancelHold();
     if (_host.compact) _host.closePopovers();
-    if (pages.owns(event)) return;
-    if (pages.takeTouchFor(event) case final first?) _down(first);
-    if (pressTaken(event)) return;
+    if (_host.laserSelected) {
+      if (CanvasPointers.isSecondary(event)) return;
+      _laserPointers.add(event.pointer);
+    } else {
+      if (pages.owns(event)) return;
+      if (pages.takeTouchFor(event) case final first?) _down(first);
+      if (pressTaken(event)) return;
+    }
     final press = _pointers.down(event, hand: _hand, selectTool: _tool == Tool.select);
     if (press == CanvasPress.ignore) return;
     if (press == CanvasPress.quickSelect) {
@@ -184,7 +207,7 @@ class CanvasPointerInput {
     final mayHold = alone || _host.settings.palmRejection && _pointers.onlyTouchesHeld;
     if (_pointers.hold(event, hand: _hand)) _host.frames.changed(FrameReason.tools);
     _enqueue(event, InputKind.down, nowUs());
-    if (press == CanvasPress.quickSelect) return;
+    if (_host.laserSelected || press == CanvasPress.quickSelect) return;
     if (mayHold) _startEraseHold(event);
     if (alone) _startLongPress(event);
   }
@@ -318,7 +341,14 @@ class CanvasPointerInput {
     });
   }
 
-  Widget surface({required MouseCursor cursor, required Widget child}) => Positioned.fill(child: CanvasPointerSurface(
+  Widget surface({required MouseCursor cursor, required Widget child}) => Positioned.fill(child: _surface(cursor, child));
+
+  Widget? laserSurface(MouseCursor cursor) => !_host.laserSelected && _laserPointers.isEmpty ? null : Positioned.fill(
+    key: const ValueKey('laser-surface'),
+    child: IgnorePointer(ignoring: !_host.laserSelected, child: _surface(cursor, const SizedBox.expand())),
+  );
+
+  Widget _surface(MouseCursor cursor, Widget child) => CanvasPointerSurface(
     pointers: _pointers,
     cursor: cursor,
     onDown: _down,
@@ -329,7 +359,7 @@ class CanvasPointerInput {
     onTouchpad: touchpad,
     onTouchpadEnd: touchpad,
     child: child,
-  ));
+  );
 
   Widget handles(List<Rect> areas, {required MouseCursor cursor}) => Positioned.fill(child: ClipPath(
     clipper: _Areas(areas),

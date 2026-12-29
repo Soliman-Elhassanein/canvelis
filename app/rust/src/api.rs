@@ -686,6 +686,12 @@ pub fn silent_audio() -> bool { cfg!(feature = "silent-audio") }
 #[flutter_rust_bridge::frb(sync)]
 pub fn audio_state() -> AudioState { crate::recorder::state() }
 
+#[flutter_rust_bridge::frb(sync)]
+pub fn record_laser(phase: u8, x: f64, y: f64) { session().record_laser(phase, x, y); }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn laser_replay(key: u64, at: u64) -> Vec<(u8, u64, f64, f64)> { session().laser_replay(key, at) }
+
 pub fn press_record(id: u32) -> AudioState { crate::recorder::send(crate::recorder::Command::Press(id)) }
 
 pub fn answer_record(request: u64, allow: bool, folder: String, key: u64) -> AudioState {

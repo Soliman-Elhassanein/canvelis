@@ -718,6 +718,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       onOpenFile: _openExternalFile,
       onSettingsChanged: _updateSettings,
       onPickFolder: _pickFolder,
+      pickImagePath: widget.pickImageFile,
       onRootMissing: () {
         if (mounted) setState(() => _rootMissing = true);
       },

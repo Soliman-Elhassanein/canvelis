@@ -18,6 +18,7 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/updates/update_state.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -38,9 +39,10 @@ void main() {
 
   String log() => File('$data/failures.log').readAsStringSync();
   List<String> entries() => const LineSplitter().convert(log()).join('\n').split('\n\n').where((e) => e.isNotEmpty).toList();
+  String sourceId(String path) => 'app:${sha256.convert(utf8.encode(path)).toString().substring(0, 12)}:';
   Matcher tells(String line, {String? from}) => contains(allOf(
-      matches(RegExp('^\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z development ${Platform.operatingSystem}\n${RegExp.escape(line)}\n')),
-      contains(from == null ? '#' : 'package:canvelis/$from:')));
+      matches(RegExp('^\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z development ${Platform.operatingSystem} \\[redacted-v2\\]\n${RegExp.escape(line)}\n')),
+      contains(from == null ? '#' : sourceId(from))));
   void expectPrivate() {
     for (final word in _private) {
       expect(log(), isNot(contains(word)));
@@ -67,7 +69,7 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync('{"path": "/home/${_names.first}/app');
       UpdateStateStore('$data/updates').loadSync();
-      await failuresWritten();
+      await pendingFailureWrites;
       expect(entries(), tells('Reading the update state failed; starting fresh: FormatException',
           from: 'updates/update_state.dart'));
       expectPrivate();
@@ -87,13 +89,14 @@ void main() {
             isA<ExportCancelled>());
       }
       Process.runSync('chmod', ['700', folder.path]);
-      expect(await logged(data), [
+      await pendingFailureWrites;
+      expect(loggedNow(data), [
         for (final _ in ExportFormat.values) ...[
           'Writing the export failed: PathAccessException 13',
           'Writing the export failed: PathNotFoundException 2',
         ],
       ]);
-      expect(entries(), everyElement(contains('package:canvelis/export/save_target.dart:')));
+      expect(entries(), everyElement(contains(sourceId('export/save_target.dart'))));
       expectPrivate();
     });
 
@@ -119,19 +122,20 @@ void main() {
       expect(await writeExport(job, document, cancel: Future.value()), isA<ExportCancelled>());
       answer = null;
       expect(await writeExport(job, document), isA<ExportSaved>());
-      expect(await logged(data), ['Writing the export failed: noSpace', 'Writing the export failed: other']);
+      await pendingFailureWrites;
+      expect(loggedNow(data), ['Writing the export failed: noSpace', 'Writing the export failed: other']);
       expectPrivate();
     });
 
     test('a full log drops its oldest entries', () async {
       Directory(data).createSync(recursive: true);
-      final old = [for (var i = 0; i < 1000; i++) 'entry $i ${'x' * 980}'];
+      final old = [for (var i = 0; i < 1000; i++) 'entry $i ${'x' * 1036}'];
       File('$data/failures.log').writeAsStringSync('${old.join('\n\n')}\n\n');
-      expect(File('$data/failures.log').lengthSync(), inInclusiveRange(990000, 1000000));
+      expect(File('$data/failures.log').lengthSync(), inInclusiveRange(1047000, 1 << 20));
       for (var i = 0; i < 40; i++) {
         logFailure('Failure $i', StateError('x'), StackTrace.current);
-        await failuresWritten();
-        expect(File('$data/failures.log').lengthSync(), lessThanOrEqualTo(1000000));
+        await pendingFailureWrites;
+        expect(File('$data/failures.log').lengthSync(), lessThanOrEqualTo(1 << 20));
       }
       final kept = entries();
       expect(kept.length, inInclusiveRange(500, 600));
@@ -139,10 +143,33 @@ void main() {
       expect(kept.last, contains('Failure 39: StateError'));
     });
 
+    test('custom library names and stack labels do not disclose canvas paths', () async {
+      FlutterError.onError!(FlutterErrorDetails(
+        library: '/home/Jane/private.cnvl',
+        exception: StateError('private'),
+        stack: StackTrace.fromString('#0  /home/Jane/private.cnvl (package:canvelis/main.dart:1:2)'),
+      ));
+      await pendingFailureWrites;
+      expect(log(), contains('StateError'));
+      expectPrivate();
+    });
+
+    test('SDK patch frames keep line numbers without labels or package paths', () async {
+      logFailure('Parsing failed', const FormatException(), StackTrace.fromString(
+          '#0  Jane (dart:convert-patch/convert_patch.dart:12:3)\n'
+          '#1  open (package:canvelis/home/Jane/private.cnvl.dart:1:2)'));
+      await pendingFailureWrites;
+      final preview = await previewFailureLog();
+      expect(preview, contains('#0 (dart:12:3)'));
+      expect(preview, contains(':1:2)'));
+      expect(preview, isNot(contains('private')));
+      expectPrivate();
+    });
+
     test('a folder that cannot be written harms nothing', () async {
       File(data).createSync(recursive: true);
       logFailure('Nowhere to write', StateError('x'), StackTrace.current);
-      await failuresWritten();
+      await pendingFailureWrites;
       expect(File(data).lengthSync(), 0);
     });
   });
@@ -189,7 +216,7 @@ void main() {
           await shelf.take(pdf.path).ready;
           shelf.forget(pdf.path);
         }
-        await failuresWritten();
+        await pendingFailureWrites;
       });
       await tester.pumpWidget(const SizedBox.shrink());
       expect(entries(), tells('Parsing canvas failed; keeping file untouched: String', from: 'canvas/adapters/file_store.dart'));
@@ -231,7 +258,7 @@ void main() {
         logFailure('$i stack', StateError(name), StackTrace.fromString('#0  open ($folder/$name.dart:1:2)\n$name\n'));
       }
       await fail('site', () => Socket.connect('127.0.0.1', 1));
-      await failuresWritten();
+      await pendingFailureWrites;
       for (var i = 0; i < _names.length; i++) {
         expect(log(), contains('$i lock: FileSystemException 21\n'));
         expect(log(), contains('$i list: PathNotFoundException 2\n'));
@@ -262,7 +289,7 @@ void main() {
         } catch (error, stack) {
           expect(PlatformDispatcher.instance.onError!(error, stack), isFalse, reason: 'the engine still prints it');
         }
-        await failuresWritten();
+        await pendingFailureWrites;
       });
       FlutterError.onError = present;
       expect(reported, hasLength(1), reason: 'Flutter still hears of it');
@@ -276,7 +303,7 @@ void main() {
       for (var i = 0; i < 500; i++) {
         logFailure('Together $i', StateError('x'), StackTrace.current);
       }
-      await failuresWritten();
+      await pendingFailureWrites;
       final kept = entries();
       expect(kept, hasLength(100));
       for (final (i, entry) in kept.indexed) {
@@ -289,16 +316,16 @@ void main() {
       Process.runSync('chmod', ['500', data]);
       start();
       logFailure('Read-only folder', StateError('x'), StackTrace.current);
-      await failuresWritten();
+      await pendingFailureWrites;
       expect(Directory(data).listSync(), isEmpty);
       Process.runSync('chmod', ['700', data]);
       Directory('$data/failures.log').createSync();
       logFailure('Folder in the way', StateError('x'), StackTrace.current);
-      await failuresWritten();
+      await pendingFailureWrites;
       expect(Directory('$data/failures.log').listSync(), isEmpty);
       Directory('$data/failures.log').deleteSync();
       logFailure('Read-only folder', StateError('x'), StackTrace.current);
-      await failuresWritten();
+      await pendingFailureWrites;
       expect(entries(), hasLength(1), reason: 'the log works again once the folder does');
     });
 

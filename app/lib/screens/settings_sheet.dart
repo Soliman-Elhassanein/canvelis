@@ -24,6 +24,7 @@ import '../updates/update_source.dart' show isTestUpdateSource;
 import 'ai_settings.dart';
 import 'first_run.dart';
 import 'instant_dropdown.dart';
+import 'message_us.dart';
 import 'themes.dart';
 
 Future<void> showSettingsSheet({
@@ -32,6 +33,7 @@ Future<void> showSettingsSheet({
   required double viewportWidth,
   required Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged,
   required Future<String?> Function() onPickFolder,
+  Future<String?> Function()? pickImagePath,
   WebPage Function(String) openWebsite = openWebPage,
   AppUpdates? updates,
   SettingsSection? initialSection,
@@ -48,6 +50,7 @@ Future<void> showSettingsSheet({
     viewportWidth: viewportWidth,
     onSettingsChanged: onSettingsChanged,
     onPickFolder: onPickFolder,
+    pickImagePath: pickImagePath,
     onClose: () => Navigator.of(context).pop(),
   );
 
@@ -81,6 +84,7 @@ enum SettingsSection {
   keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
   websites('Websites', 'Sign in', Icons.language),
   ai('AI', 'Service, model and key', Icons.auto_awesome_outlined),
+  messageUs('Message us', 'Report a bug or request a feature', Icons.chat_bubble_outline),
   about('About', 'Version, updates', Icons.info_outline);
 
   const SettingsSection(this.label, this.summary, this.icon);
@@ -101,6 +105,7 @@ class SettingsSheetContent extends StatefulWidget {
     required this.viewportWidth,
     required this.onSettingsChanged,
     required this.onPickFolder,
+    this.pickImagePath,
     required this.onClose,
   });
 
@@ -113,6 +118,7 @@ class SettingsSheetContent extends StatefulWidget {
   final double viewportWidth;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
   final Future<String?> Function() onPickFolder;
+  final Future<String?> Function()? pickImagePath;
   final VoidCallback onClose;
 
   @override
@@ -233,6 +239,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
               const SizedBox(height: 12),
               AiSettings(settings: _settings, words: widget.visualWords, client: widget.aiClient, onSave: _save),
             ],
+            SettingsSection.messageUs => [MessageUs(pickImagePath: widget.pickImagePath)],
             SettingsSection.about => _about(t),
           },
         ],
@@ -582,8 +589,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
   }
 
   List<StoredKey> _storedKeys(KeyboardShortcut shortcut) =>
-    _settings.shortcutOverrides[shortcut.id]
-      ?? [for (final key in shortcut.keys) StoredKey.fromActivator(key)];
+      [for (final key in AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys) StoredKey.fromActivator(key)];
 
   static KeyboardShortcut? _shortcutById(String id) => [
     for (final (_, shortcuts) in AppShortcuts.groups) ...shortcuts,
@@ -594,6 +600,18 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
 
   static bool _sameStored(StoredKey a, StoredKey b) =>
     a.keyId == b.keyId && a.control == b.control && a.meta == b.meta && a.alt == b.alt && a.shift == b.shift;
+
+  Iterable<KeyboardShortcut> _conflicts(String id, SingleActivator key) =>
+      AppShortcuts.overlapping(id).where((other) =>
+          AppShortcuts.effective(other, _settings.shortcutOverrides).keys.any((candidate) => _sameKey(candidate, key)));
+
+  bool _canSwap(String id, List<StoredKey> slots) {
+    final slot = _listeningSlot;
+    if (slot == null || slot >= slots.length) return false;
+    final old = slots[slot].activator;
+    if (old == null || _conflicts(id, _pendingKey!).length != 1) return false;
+    return !_conflicts(_conflictId!, old).any((other) => other.id != id);
+  }
 
   void _startListening(String id, int? slot) {
     if (_listeningId == id && _listeningSlot == slot) return _stopListening();
@@ -635,15 +653,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
       shift: HardwareKeyboard.instance.isShiftPressed,
       alt: HardwareKeyboard.instance.isAltPressed,
       meta: HardwareKeyboard.instance.isMetaPressed);
-    final shortcut = _shortcutById(_listeningId!);
-    String? conflict;
-    if (shortcut != null) {
-      for (final (_, shortcuts) in AppShortcuts.groupsFor(_settings.shortcutOverrides)) {
-        for (final other in shortcuts) {
-          if (other.id != shortcut.id && other.keys.any((k) => _sameKey(k, pressed))) conflict ??= other.id;
-        }
-      }
-    }
+    final conflict = _conflicts(_listeningId!, pressed).firstOrNull?.id;
     if (conflict != null) {
       setState(() {
         _pendingKey = pressed;
@@ -662,23 +672,21 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     final pressed = _pendingKey;
     if (shortcut == null || pressed == null) return;
     final slot = _listeningSlot;
-    final mine = [..._storedKeys(shortcut)];
+    final mine = _storedKeys(shortcut);
     final next = Map<String, List<StoredKey>>.from(_settings.shortcutOverrides);
-    if (slot != null && slot < mine.length) {
+    if (slot != null) {
+      if (slot >= mine.length) return _stopListening();
       final old = mine[slot];
       mine[slot] = StoredKey.fromActivator(pressed);
       final conflictId = _conflictId;
       if (conflictId != null) {
         final other = _shortcutById(conflictId);
-        if (other != null) {
-          final theirs = [..._storedKeys(other)];
-          final at = theirs.indexWhere((stored) {
-            final activator = stored.activator;
-            return activator != null && _sameKey(activator, pressed);
-          });
-          if (at >= 0) theirs[at] = old;
-          next[other.id] = List.unmodifiable(theirs);
-        }
+        if (other == null) return _stopListening();
+        final theirs = _storedKeys(other);
+        final at = theirs.indexWhere((stored) => _sameStored(stored, mine[slot]));
+        if (at < 0) return _stopListening();
+        theirs[at] = old;
+        next[other.id] = List.unmodifiable(theirs);
       }
     } else {
       mine.add(StoredKey.fromActivator(pressed));
@@ -723,7 +731,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
       ),
     );
     Widget addButton(KeyboardShortcut shortcut) => Tooltip(
-      message: 'Add a second key for ${shortcut.label}',
+      message: shortcut.keys.isEmpty ? 'Add a key for ${shortcut.label}' : 'Add a second key for ${shortcut.label}',
       child: InkWell(
         onTap: () => _startListening(shortcut.id, null),
         borderRadius: BorderRadius.circular(6),
@@ -770,7 +778,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 if (i > 0) joiner('or'),
                 slotButton(shortcut, i, key),
               ],
-              if (!conflict && slots.length == 1) ...[joiner('or'), addButton(shortcut)],
+              if (!conflict && slots.length < 2) ...[if (slots.isNotEmpty) joiner('or'), addButton(shortcut)],
             ],
           );
       final summary = keys
@@ -804,7 +812,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 '${_shortcutById(_conflictId!)!.label}.',
                 style: TextStyle(fontSize: 13, color: t.ink))),
               const SizedBox(width: 8),
-              if (_listeningSlot != null && slots.length > _listeningSlot!)
+              if (_canSwap(shortcut.id, slots))
                 FilledButton(
                   style: FilledButton.styleFrom(minimumSize: const Size(64, 36)),
                   onPressed: _applyPending,

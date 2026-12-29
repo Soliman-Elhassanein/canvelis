@@ -30,10 +30,12 @@ Set<String> _listed(List<String> groups, [Map<String, List<StoredKey>> overrides
         for (final key in shortcut.keys) _activatorId(key),
 };
 
-Set<String> _bound(WidgetTester tester, Finder screen) => {
+List<String> _boundKeys(WidgetTester tester, Finder screen) => [
   for (final shortcuts in tester.widgetList<CallbackShortcuts>(find.descendant(of: screen, matching: find.bySubtype<CallbackShortcuts>())))
     for (final activator in shortcuts.bindings.keys) _activatorId(activator as SingleActivator),
-};
+];
+
+Set<String> _bound(WidgetTester tester, Finder screen) => _boundKeys(tester, screen).toSet();
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -51,15 +53,15 @@ void main() {
     }
   }
 
-  Future<void> openCanvas(WidgetTester tester) async {
+  Future<void> openCanvas(WidgetTester tester, {Size size = canvasSize, DeviceSettings settings = canvasSettings}) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = canvasSize;
+    tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const SizedBox.shrink());
     core.loadScene(seed: BigInt.zero, strokes: 0);
     await tester.pumpWidget(MaterialApp(home: CanvasScreen(
       inkLayer: false,
-      settings: canvasSettings,
+      settings: settings,
       onUpdateSettings: (next) async => next,
     )));
     await tester.pump();
@@ -87,13 +89,14 @@ void main() {
 
   core.Tool activeTool(WidgetTester tester) => tester.widget<CanvasDock>(find.byType(CanvasDock)).selectedTool;
 
-  Future<void> openKeyboardPage(WidgetTester tester, Future<DeviceSettings> Function(DeviceSettings) onSave) async {
+  Future<void> openKeyboardPage(WidgetTester tester, Future<DeviceSettings> Function(DeviceSettings) onSave,
+      {DeviceSettings settings = const DeviceSettings()}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1440, 900);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SettingsSheetContent(
-      initialSettings: const DeviceSettings(),
+      initialSettings: settings,
       viewportWidth: 1440,
       onSettingsChanged: onSave,
       onPickFolder: () async => null,
@@ -433,6 +436,203 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   }));
 
+  String handTooltip(WidgetTester tester) {
+    final tip = tester.widget<Tooltip>(find.ancestor(of: find.byTooltip('Hand'), matching: find.byType(Tooltip)));
+    return tip.message ?? tip.richMessage!.toPlainText(includeSemanticsLabels: false);
+  }
+
+  testWidgets('H selects Hand and the next drag pans without ink', (tester) async {
+    final desktop = defaultTargetPlatform == TargetPlatform.linux;
+    await openCanvas(tester, size: desktop ? canvasSize : const Size(820, 1180));
+    CanvasDock dock() => tester.widget<CanvasDock>(find.byType(CanvasDock));
+    expect(dock().selectedTool, core.Tool.draw);
+    expect(dock().handSelected, isFalse);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(dock().handSelected, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pump();
+    expect(dock().handSelected, isTrue);
+    expect(handTooltip(tester), 'Hand (H)');
+    final before = core.navigationRevision();
+    await draw(tester, const [Offset(400, 400), Offset(440, 420), Offset(480, 440)]);
+    expect(core.navigationRevision(), isNot(before));
+    expect(core.canUndo(), isFalse);
+    expect(committedRuns(), isEmpty);
+    expect(dock().handSelected, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.pump();
+    expect(dock().handSelected, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets('H ends an active Laser stroke before the next Hand drag', (tester) async {
+    await openCanvas(tester, size: const Size(1280, 900));
+    CanvasDock dock() => tester.widget<CanvasDock>(find.byType(CanvasDock));
+    await tester.tap(find.byTooltip('Laser'));
+    await tester.pump();
+    expect(dock().laserSelected, isTrue);
+    expect(dock().handSelected, isFalse);
+    final pen = await tester.startGesture(const Offset(400, 400), kind: PointerDeviceKind.stylus);
+    await tester.pump(const Duration(milliseconds: 600));
+    await pen.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final before = core.navigationRevision();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pump();
+    expect(dock().laserSelected, isFalse);
+    expect(dock().handSelected, isTrue);
+    await pen.moveBy(const Offset(40, 0));
+    await pen.up();
+    await tester.pump();
+    expect(core.navigationRevision(), before);
+    await draw(tester, const [Offset(400, 400), Offset(440, 420), Offset(480, 440)]);
+    expect(core.navigationRevision(), isNot(before));
+    expect(core.canUndo(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the compact Hand tooltip shows H and the shortcut updates Tools', (tester) async {
+    await openCanvas(tester, size: const Size(375, 812), settings: canvasSettings.copyWith(compact: true));
+    await tester.tap(find.byTooltip('Tools, Pen'));
+    await tester.pump();
+    expect(handTooltip(tester), 'Hand (H)');
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pump();
+    expect(find.byTooltip('Tools, Hand'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  Future<void> pressChord(WidgetTester tester, LogicalKeyboardKey modifier, LogicalKeyboardKey key) async {
+    await tester.sendKeyDownEvent(modifier);
+    await tester.sendKeyEvent(key);
+    await tester.sendKeyUpEvent(modifier);
+    await tester.pump();
+  }
+
+  Future<void> changeKey(WidgetTester tester, String label) async {
+    final change = find.byTooltip('Change the $label key').first;
+    await tester.ensureVisible(change);
+    await tester.pump();
+    await tester.tap(change);
+    await tester.pump();
+  }
+
+  for (final (name, modifier, chord) in const [
+    ('Ctrl+F', LogicalKeyboardKey.controlLeft, SingleActivator(LogicalKeyboardKey.keyF, control: true)),
+    ('Meta+F', LogicalKeyboardKey.metaLeft, SingleActivator(LogicalKeyboardKey.keyF, meta: true)),
+  ]) {
+    Future<void> swapWithSearch(WidgetTester tester, DeviceSettings initial) async {
+      late DeviceSettings saved;
+      await openKeyboardPage(tester, (next) async => saved = next, settings: initial);
+      await changeKey(tester, 'Hand');
+      await pressChord(tester, modifier, LogicalKeyboardKey.keyF);
+      final swap = find.text('Swap keys');
+      await tester.ensureVisible(swap);
+      await tester.pump();
+      await tester.tap(swap);
+      await tester.pump();
+      await openCanvas(tester, settings: saved);
+      final bound = _boundKeys(tester, find.byType(CanvasScreen));
+      for (final key in [...AppShortcuts.searchPdf.keys, const SingleActivator(LogicalKeyboardKey.keyH)]) {
+        expect(bound.where((id) => id == _activatorId(key)), hasLength(1), reason: _activatorId(key));
+      }
+      expect(saved.shortcutOverrides.keys, unorderedEquals(['hand', 'searchPdf']));
+      expect(_listed(['Desk'], saved.shortcutOverrides), _listed(['Desk']));
+      expect(_activatorId(saved.shortcutOverrides['hand']!.single.activator!), _activatorId(chord));
+      await pressChord(tester, modifier, LogicalKeyboardKey.keyF);
+      expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+
+    testWidgets('Hand swaps $name with canvas search and leaves Desk unchanged', (tester) =>
+        swapWithSearch(tester, const DeviceSettings()));
+
+    testWidgets('Hand swaps $name once with an unresolved canvas search override', (tester) async {
+      const stale = DeviceSettings(shortcutOverrides: {'searchPdf': [StoredKey.none()]});
+      final initial = DeviceSettings.fromJson(stale.toJson());
+      expect(initial.shortcutOverrides['searchPdf']!.single.activator, isNull);
+      await swapWithSearch(tester, initial);
+    });
+  }
+
+  testWidgets('editing a partially resolved Hand binding keeps its other key until reset', (tester) async {
+    late DeviceSettings saved;
+    await openKeyboardPage(tester, (next) async => saved = next, settings: DeviceSettings(shortcutOverrides: {
+      'hand': [
+        const StoredKey.none(),
+        StoredKey(keyId: LogicalKeyboardKey.keyG.keyId),
+        StoredKey(keyId: LogicalKeyboardKey.keyJ.keyId),
+      ],
+    }));
+    await changeKey(tester, 'Hand');
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+    await tester.pump();
+    expect(saved.shortcutOverrides['hand']!.map((key) => key.keyId),
+        [LogicalKeyboardKey.keyB.keyId, LogicalKeyboardKey.keyJ.keyId]);
+    final reset = find.text('Restore all defaults');
+    await tester.ensureVisible(reset);
+    await tester.pump();
+    await tester.tap(reset);
+    await tester.pump();
+    expect(saved.shortcutOverrides, isEmpty);
+    expect(find.bySemanticsLabel('Hand: H'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final (label, key) in const [
+    ('Open the command bar', LogicalKeyboardKey.keyF),
+    ('Search this canvas or PDF', LogicalKeyboardKey.keyK),
+  ]) {
+    testWidgets('$label cannot swap a shared search key into Anywhere', (tester) async {
+      await openKeyboardPage(tester, (next) async => fail('ambiguous swap saved'));
+      await changeKey(tester, label);
+      await pressChord(tester, LogicalKeyboardKey.controlLeft, key);
+      expect(find.text('Swap keys'), findsNothing);
+      expect(find.text('Pick another key'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('Hand can be assigned without reclaiming an existing H binding', (tester) async {
+    late DeviceSettings saved;
+    await openKeyboardPage(tester, (next) async => saved = next, settings: DeviceSettings(shortcutOverrides: {
+      'eraser': [StoredKey(keyId: LogicalKeyboardKey.keyH.keyId)],
+    }));
+    final add = find.byTooltip('Add a key for Hand');
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+    await tester.pump();
+    expect(saved.shortcutOverrides['hand']!.single.keyId, LogicalKeyboardKey.keyG.keyId);
+    expect(saved.shortcutOverrides['eraser']!.single.keyId, LogicalKeyboardKey.keyH.keyId);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Hand respects an existing H binding and shows its remapped key', (tester) async {
+    final overrides = {
+      'eraser': [StoredKey(keyId: LogicalKeyboardKey.keyH.keyId)],
+    };
+    await openCanvas(tester, settings: canvasSettings.copyWith(shortcutOverrides: overrides));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pump();
+    expect(activeTool(tester), core.Tool.erasePart);
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected, isFalse);
+    expect(handTooltip(tester), 'Hand');
+    await openCanvas(tester, settings: canvasSettings.copyWith(shortcutOverrides: {
+      ...overrides,
+      'hand': [StoredKey(keyId: LogicalKeyboardKey.keyG.keyId)],
+    }));
+    expect(handTooltip(tester), 'Hand (G)');
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+    await tester.pump();
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('while a text field has focus, tool keys and Ctrl+Z leave the canvas alone', (tester) => onLinux(() async {
     await openCanvas(tester);
     await draw(tester, const [Offset(600, 450), Offset(700, 450), Offset(800, 450)]);
@@ -454,11 +654,13 @@ void main() {
     expect(find.text('Drag to screenshot'), findsNothing);
     expect(find.byKey(const ValueKey('color-picker')), findsOneWidget);
 
-    for (final key in const [LogicalKeyboardKey.keyE, LogicalKeyboardKey.keyP, LogicalKeyboardKey.keyS, LogicalKeyboardKey.bracketLeft]) {
+    for (final key in const [LogicalKeyboardKey.keyE, LogicalKeyboardKey.keyP, LogicalKeyboardKey.keyS,
+        LogicalKeyboardKey.keyH, LogicalKeyboardKey.bracketLeft]) {
       expect(await tester.sendKeyEvent(key), isFalse, reason: '${key.keyLabel} must reach the text field');
     }
     await tester.pump();
     expect(activeTool(tester), core.Tool.draw, reason: 'E types into the field instead of picking the eraser');
+    expect(tester.widget<CanvasDock>(find.byType(CanvasDock)).handSelected, isFalse);
     expect(find.byKey(const ValueKey('color-picker')), findsOneWidget);
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

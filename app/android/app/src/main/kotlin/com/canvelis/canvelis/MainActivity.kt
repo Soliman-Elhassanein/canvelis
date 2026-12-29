@@ -13,6 +13,9 @@ import android.provider.Settings
 import android.system.ErrnoException
 import android.system.OsConstants
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import java.io.FileNotFoundException
 import android.graphics.Bitmap
@@ -55,6 +58,7 @@ class MainActivity : FlutterActivity() {
         val samples: List<Map<String, Any?>>,
     )
 
+    private var statusBarWasVisible: Boolean? = null
     private lateinit var channel: MethodChannel
     private var cursorChannel: MethodChannel? = null
     private var exportChannel: MethodChannel? = null
@@ -89,6 +93,28 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/status_bar")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "setFocusMode") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val bars = WindowInsetsCompat.Type.statusBars()
+                val decor = window.decorView
+                val controller = WindowCompat.getInsetsController(window, decor)
+                if (call.arguments == true) {
+                    if (statusBarWasVisible == null) {
+                        statusBarWasVisible = ViewCompat.getRootWindowInsets(decor)?.isVisible(bars) ?: true
+                    }
+                    controller.hide(bars)
+                } else {
+                    statusBarWasVisible?.let { visible ->
+                        if (visible) controller.show(bars) else controller.hide(bars)
+                    }
+                    statusBarWasVisible = null
+                }
+                result.success(null)
+            }
         speech = Speech(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "canvelis/updates")
             .setMethodCallHandler { call, result ->

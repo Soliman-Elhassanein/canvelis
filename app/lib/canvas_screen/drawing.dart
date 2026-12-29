@@ -28,7 +28,9 @@ class CanvasDrawing {
   final VoidCallback toolChanging;
 
   final toolsFocus = FocusNode(debugLabel: 'Compact tools');
-  Tool? _previous = Tool.draw;
+  ({Tool? tool, bool laser}) _previous = (tool: Tool.draw, laser: false);
+  ({Tool? tool, bool laser}) _beforeText = (tool: Tool.draw, laser: false);
+  ({Tool? tool, bool laser}) get _current => (tool: handSelected ? null : tool, laser: _host.laserSelected);
   CompactPanel? get panel => _tools.panel;
   void toggleMap() => _tools.togglePanel(CompactPanel.map);
 
@@ -155,14 +157,25 @@ class CanvasDrawing {
   }
 
   void selectHand() {
-    if (!handSelected) activate(null);
+    if (!handSelected || _host.laserSelected) activate(null);
   }
 
-  void activate(Tool? tool) {
+  void restoreAfterText() {
+    final previous = _previous;
+    activate(_beforeText.tool, laser: _beforeText.laser);
+    _previous = previous;
+  }
+
+  void activate(Tool? tool, {bool laser = false}) {
+    if (tool == Tool.text && (handSelected || this.tool != Tool.text)) {
+      _beforeText = _current;
+    }
     if (tool != null && isEraserTool(tool) && (handSelected || !isEraserTool(this.tool))) {
-      _previous = handSelected ? null : this.tool;
+      _previous = _current;
     }
     toolChanging();
+    _host.laserSelected = laser;
+    if (laser) ring = null;
     if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app, dashed: _host.settings.shapeDashed);
     _host.controller.activateTool(tool?.app);
     _tools
@@ -173,9 +186,10 @@ class CanvasDrawing {
     _syncInk();
   }
 
-  void shortcut(Tool tool) {
+  void shortcut(Tool? tool) {
     final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
     if (typing) return;
+    if (tool == null) return selectHand();
     if (tool == Tool.text) {
       _tools.select(Tool.text);
       return;
@@ -251,9 +265,13 @@ class CanvasDrawing {
       required VoidCallback onUndo, required VoidCallback onRedo}) {
     final settings = _host.settings;
     final dock = CanvasDock(
+      handKeys: AppShortcuts.effective(AppShortcuts.hand, settings.shortcutOverrides).keys
+          .map((key) => AppShortcuts.capNames(key).join(' ')).join(' / '),
       position: layout.toolPosition,
       selectedTool: erasing ? eraserTool : tool,
-      handSelected: handSelected || !layout.compact && panning,
+      handSelected: handSelected && !_host.laserSelected || !layout.compact && panning,
+      laserSelected: _host.laserSelected && (layout.compact || !panning),
+      onSelectLaser: () => activate(null, laser: true),
       onSelectHand: selectHand,
       selectMode: settings.selectMode,
       shapeKind: settings.shapeKind,
@@ -277,7 +295,9 @@ class CanvasDrawing {
       layout: layout, dock: dock, controls: _tools, focus: toolsFocus,
       panelKey: _host.compactPanelKey, drawing: _host.input.drawing,
       onFull: () { closePopovers(); onFull(); },
-      onEraser: () => activate(!handSelected && isEraserTool(tool) ? _previous : settings.eraserMode.tool),
+      onEraser: () => !handSelected && isEraserTool(tool)
+          ? activate(_previous.tool, laser: _previous.laser)
+          : activate(settings.eraserMode.tool),
       actions: [
         if (onBack != null) ('Back', Icons.arrow_back, onBack),
         (title, Icons.edit, onRename),
@@ -297,7 +317,7 @@ class CanvasDrawing {
     required bool grabbing,
     required bool quickSelecting,
   }) => canvasCursorFor(
-    overlayOpen: overlayOpen || popoverOpen,
+    overlayOpen: overlayOpen || popoverOpen || _host.laserSelected && !grabbing,
     grabbing: grabbing,
     hand: handSelected,
     selecting: quickSelecting || tool == Tool.select,

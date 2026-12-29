@@ -1120,6 +1120,7 @@ Widget canvasViewSection({
   required MinimapPosition minimapPosition,
   required ZoomGaugePosition zoomGaugePosition,
   required CanvasLayout layout,
+  ({bool hidden, ValueChanged<bool> toggle})? statusBar,
   required bool lockZoom,
   required bool lockPan,
   required bool embedsOverTools,
@@ -1209,6 +1210,8 @@ Widget canvasViewSection({
           DropdownMenuItem(value: CanvasLayout.hideHeader, child: Text('Auto-hide')),
           DropdownMenuItem(value: CanvasLayout.compact, child: Text('Compact')),
         ], onLayoutChanged),
+        if (statusBar != null)
+          _menuSwitch('Hide status bar', statusBar.hidden, statusBar.toggle, sectionTitle),
         _menuSwitch('Embeds over toolbar & zoom', embedsOverTools, onEmbedsOverToolsChanged, sectionTitle),
         Divider(height: 12, color: tokens.line),
         for (final (label, onPressed) in [
@@ -1414,7 +1417,11 @@ class EraserModePopover extends StatelessWidget {
 class TextChoicePopover extends StatefulWidget {
   final VoidCallback onClose;
 
-  const TextChoicePopover({super.key, required this.onClose, required this.selectedKind, required this.onSelect, this.onOpenMarkdown});
+  const TextChoicePopover({super.key, required this.onClose, required this.selectedKind, required this.onSelect,
+    required this.textOnce, required this.onTextOnce, this.onOpenMarkdown});
+
+  final bool textOnce;
+  final ValueChanged<bool> onTextOnce;
 
   final int selectedKind;
   final ValueChanged<int> onSelect;
@@ -1434,11 +1441,13 @@ class _TextChoicePopoverState extends State<TextChoicePopover> {
     required bool selected,
     required VoidCallback onTap,
     bool trailing = false,
+    bool checkbox = false,
   }) {
     final t = BrandTokens.of(context);
     return Semantics(
-      button: true,
-      selected: selected,
+      button: !checkbox,
+      checked: checkbox ? selected : null,
+      selected: checkbox ? null : selected,
       label: label,
       excludeSemantics: true,
       onTap: onTap,
@@ -1506,6 +1515,15 @@ class _TextChoicePopoverState extends State<TextChoicePopover> {
                   selected: false,
                   onTap: open,
                 ),
+              _row(
+                context,
+                key: const ValueKey('text-choice-once'),
+                icon: widget.textOnce ? Icons.check_box : Icons.check_box_outline_blank,
+                label: 'Use Text once',
+                selected: widget.textOnce,
+                checkbox: true,
+                onTap: () => widget.onTextOnce(!widget.textOnce),
+              ),
             ],
           ),
         ),

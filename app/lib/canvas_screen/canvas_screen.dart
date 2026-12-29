@@ -65,8 +65,10 @@ import '../theme/brand.dart';
 import '../updates/app_updates.dart';
 import 'bookmarks.dart';
 import 'canvas_host.dart';
+import 'canvas_status_bar.dart';
 import 'drawing.dart';
 import 'embeds.dart';
+import 'laser.dart';
 import 'minimap.dart';
 import 'navigation.dart';
 import 'pages.dart';
@@ -171,11 +173,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     show: () => _openInspector(InspectorSection.bookmarks),
     close: _closeInspector,
   );
+  late final _laser = LaserTrail(onSample: _recorder.recordLaser);
   late final CanvasDrawing _drawing = CanvasDrawing(
     _host,
     inkSelected: () => _selection.hasInk,
     toolChanging: () {
-      _texts.finish();
+      _texts.finish(restore: false);
       _pointers.toolChanging();
       _navigation.resetPinchExit();
     },
@@ -189,6 +192,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     viewportWidth: MediaQuery.sizeOf(context).width,
     updates: widget.updates,
     onPickFolder: widget.onPickFolder ?? () async => null,
+    pickImagePath: widget.pickImageFile,
     onSettingsChanged: (next) async {
       final write = widget.onEnqueueSettings ?? widget.onUpdateSettings;
       final saved = write == null ? next : await write(next);
@@ -253,6 +257,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
   late final CanvasTexts _texts = CanvasTexts(
     _host,
+    restoreAfterText: () => _drawing.restoreAfterText(),
     activateSelect: () => _drawing.activate(Tool.select),
     onSignal: (event) => _pointers.signal(event),
     onTouchpad: (event) => _pointers.touchpad(event),
@@ -291,6 +296,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     paste: _embeds.pasteAt,
     pressTaken: _pressTaken,
     pages: _embeds.presses,
+    finishPinchExit: _navigation.finishPinchExit,
   );
   late final CanvasSelection _selection = CanvasSelection(
     _host,
@@ -298,6 +304,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     pictureName: () => _embeds.selectedName,
     accepts: (event) => !_pointers.held && !_host.input.drawing && _embeds.accepts(event),
   );
+  final _statusBar = CanvasStatusBar();
   late final CanvasViewOptions _view = CanvasViewOptions(_host, canvasIdHex: () => widget.canvasIdHex);
 
   InspectorSection? _inspector;
@@ -428,6 +435,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _selection,
         frames: _frames,
         drawing: _drawing,
+        laser: () => _host.laserSelected ? _laser : null,
         pixelRatio: () => _feed.pixelRatio,
         onZoom: _pages.resetPull,
         onPan: _pages.pan,
@@ -587,6 +595,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       minimapPosition: _settings.minimapVisible ? _settings.minimapCorner : MinimapPosition.off,
       zoomGaugePosition: _view.gaugePosition(toolPosition),
       layout: _settings.layout,
+      statusBar: _statusBar.supported ? (
+        hidden: _statusBar.enabled,
+        toggle: (bool value) {
+          _statusBar.setEnabled(value);
+          _frames.changed(FrameReason.tools);
+        },
+      ) : null,
       lockZoom: _navigation.lockZoom,
       lockPan: _navigation.lockPan,
       embedsOverTools: _settings.embedsOverTools,
@@ -983,6 +998,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void didChangeViewFocus(ui.ViewFocusEvent event) {
     if (event.viewId == View.of(context).viewId && event.state == ui.ViewFocusState.unfocused) {
+      if (_host.laserSelected) _pointers.drain();
       _recorder.background(inactive: true);
       _embeds.actions.cancelWindowDrag();
       _cancelArea();
@@ -1003,17 +1019,18 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final away = state != AppLifecycleState.resumed;
+    if (!away) _statusBar.resume();
     if (SchedulerBinding.instance.framesEnabled && _feed.memory.hidden) {
       _feed.memory.resume();
       _frames.changed(FrameReason.window);
     }
     _feed.pause(away: away);
     if (away) {
-      _recorder.background(inactive: state == AppLifecycleState.inactive);
       _embeds.actions.cancelWindowDrag();
       _cancelArea();
       _finishPick(null);
       _pointers.drain();
+      _recorder.background(inactive: state == AppLifecycleState.inactive);
       if (state != AppLifecycleState.inactive) _texts.finish();
       _embeds.settlePdfs();
       unawaited(_embeds.savePdfs());
@@ -1072,6 +1089,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _embeds.dispose();
     _texts.dispose();
     _drawing.dispose();
+    _statusBar.dispose();
     _view.dispose();
     _prefs.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -1084,6 +1102,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       ..followPalette(null)
       ..dispose();
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointed);
+    _laser.dispose();
     LibrarySearch.endDrawing();
     unawaited(_controller.flush());
     _host.presenter.dispose();
@@ -1100,6 +1119,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     _pointers.restoreQuickSelectTool();
     final keyboardShown = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (_statusBar.supported) {
+      _statusBar.follow(landscape: MediaQuery.orientationOf(context) == Orientation.landscape, keyboard: keyboardShown);
+    }
     final screen = Actions(
       actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => _paste())},
       child: CanvasShortcuts(
@@ -1281,7 +1303,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (!_picking) ?_embeds.pinnedPrompt(keyboardShown: keyboardShown),
           ?_texts.field(viewport, layout.floatingArea),
           if (_texts.typing) ?dropRegion,
-          if (!layout.embedsOverTools) ...floating,
+          if (!layout.embedsOverTools || _host.laserSelected) ...floating,
+          ?_pointers.laserSurface(cursor.cursor),
           if (!_picking) ...[
           if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           if (!compact) _view.topBar(
@@ -1314,7 +1337,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             ),
           if (dockBehindEmbeds) compactDock,
           ],
-          if (layout.embedsOverTools) ...floating,
+          if (layout.embedsOverTools && !_host.laserSelected) ...floating,
           if (!_picking) ...[
           ..._navigation.pinchExit(context, layout, atMin: gauge.atMin),
           if (map != null)
@@ -1370,6 +1393,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               images: _prepared ? _snapshots! : const {}, child: content,
             )),
           ))),
+          if (!_picking && _copyArea == null) ?_recorder.laserLayer(frame, LaserOverlay.replay),
+          if (_host.laserSelected && !_picking && _copyArea == null)
+            Positioned.fill(child: LaserOverlay(trail: _laser)),
           if (_copyArea != null) CopyArea(key: ObjectKey(_copyArea), cancel: _cancelArea, copy: _copyPicture),
           if (_picking) CanvasPicker(boundary: _content, prepared: _prepared,
               canvasChanged: reasons.any((reason) => !reason.leavesCanvas),
@@ -1382,7 +1408,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         ]);
         return Stack(fit: StackFit.expand, children: [
           canvasView,
-          ?_recorder.indicator(layout, covered: _picking),
+          ?_recorder.indicator(layout, covered: _picking || _host.laserSelected),
         ]);
       }),
     ))));
@@ -1400,7 +1426,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
 class _CanvasInputSink implements InputSink {
   _CanvasInputSink(this._controller, this._ink, this._texts, this._embeds, this._selection,
-      {required this.frames, required this.drawing, required this.pixelRatio, this.onZoom, required this.onPan});
+      {required this.frames, required this.drawing, required this.laser, required this.pixelRatio, this.onZoom, required this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
@@ -1409,6 +1435,7 @@ class _CanvasInputSink implements InputSink {
   final CanvasSelection _selection;
   final FrameOwner frames;
   final CanvasDrawing drawing;
+  final LaserTrail? Function() laser;
   final double Function() pixelRatio;
   final VoidCallback? onZoom;
   final void Function(double dx, double dy) onPan;
@@ -1431,6 +1458,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void cancel() {
+    if (laser() case final trail?) return trail.clear();
     LibrarySearch.drawing = false;
     _touched();
     _embeds.cancelInk();
@@ -1443,6 +1471,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void down(InputSample sample) {
+    if (laser() case final trail?) return trail.start(Offset(sample.x, sample.y));
     LibrarySearch.drawing = true;
     if (sample.device == InputDevice.pen) _lastPen = sample;
     if (_embeds.beginInk(_point(sample))) return;
@@ -1454,6 +1483,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void move(InputSample sample) {
+    if (laser() case final trail?) return trail.move(Offset(sample.x, sample.y));
     if (_lastPen case final rest? when sample.holdAction == PenHoldAction.erase) {
       _embeds.cancelInk();
       _controller.cancelStroke();
@@ -1474,9 +1504,13 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void up(InputSample sample) {
+    if (laser() case final trail?) {
+      if (sample.kind == InputKind.cancel) return trail.clear();
+      return trail.release();
+    }
     LibrarySearch.drawing = false;
     _touched();
-    if (_texts.chosen) return _texts.up();
+    if (_texts.chosen) return _texts.up(cancelled: sample.kind == InputKind.cancel);
     if (sample.kind == InputKind.cancel &&
         (_controller.tool == CanvasTool.select || _controller.tool == CanvasTool.shape || _embeds.startedOnPage)) {
       return cancel();
@@ -1487,9 +1521,10 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void finish() {
+    if (laser() case final trail?) return trail.clear();
     LibrarySearch.drawing = false;
     _touched();
-    _texts.up();
+    _texts.up(cancelled: true);
     if (_selection.pulling) {
       _selection.finishPull(nowUs());
     } else if (!_embeds.finishInk()) {
@@ -1504,12 +1539,14 @@ class _CanvasInputSink implements InputSink {
     final (x, y) = _steps.take(dx, dy, pixelRatio(), camera: _controller.navigationRevision);
     if (x != 0 || y != 0) onPan(x, y);
     _steps.moved(_controller.navigationRevision);
+    if (laser() != null) _controller.edited();
   }
 
   @override
   void zoom(double x, double y, double factor) {
     frames.changed(FrameReason.view);
     _controller.zoomAt(x, y, factor);
+    if (laser() != null) _controller.edited();
     onZoom?.call();
   }
 

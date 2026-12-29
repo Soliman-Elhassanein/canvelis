@@ -86,8 +86,7 @@ Future<Uint8List?> _encodeScaledPng(
   }
 }
 
-Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
-  required int maxDimensionPx,
+Future<({Uint8List? bytes, String? fileName, String? error})> pickImageBytes({
   Future<String?> Function()? pickImagePath,
 }) async {
   final String? path;
@@ -103,7 +102,7 @@ Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
     path = picked?.path;
   }
   if (path == null || path.isEmpty) {
-    return (asset: null, error: null);
+    return (bytes: null, fileName: null, error: null);
   }
 
   final Uint8List rawBytes;
@@ -111,19 +110,27 @@ Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
     final file = File(path);
     final length = await file.length();
     if (length > _maxRawFileBytes) {
-      return (asset: null, error: 'That image is too large. Choose a smaller PNG or JPEG.');
+      return (bytes: null, fileName: null, error: 'That image is too large. Choose a smaller PNG or JPEG.');
     }
     rawBytes = await file.readAsBytes();
   } catch (_) {
-    return (asset: null, error: 'Could not read that image file.');
+    return (bytes: null, fileName: null, error: 'Could not read that image file.');
   }
 
-  final isPng = _isPng(rawBytes);
+  if (!_isPng(rawBytes) && !_isJpeg(rawBytes)) {
+    return (bytes: null, fileName: null, error: 'Choose a PNG or JPEG image.');
+  }
+  return (bytes: rawBytes, fileName: path.split(Platform.pathSeparator).last, error: null);
+}
+
+Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
+  required int maxDimensionPx,
+  Future<String?> Function()? pickImagePath,
+}) async {
+  final picked = await pickImageBytes(pickImagePath: pickImagePath);
+  final rawBytes = picked.bytes;
+  if (rawBytes == null) return (asset: null, error: picked.error);
   final isJpeg = _isJpeg(rawBytes);
-  if (!isPng && !isJpeg) {
-    return (asset: null, error: 'Choose a PNG or JPEG image.');
-  }
-
   final probed = await decodeUiImage(rawBytes);
   if (probed == null) {
     return (asset: null, error: 'Choose a valid PNG or JPEG image.');
@@ -137,7 +144,7 @@ Future<({ImportedImageAsset? asset, String? error})> pickAndPrepareImage({
   }
 
   final longest = math.max(widthPx, heightPx);
-  final fileName = path.split(Platform.pathSeparator).last;
+  final fileName = picked.fileName;
   if (longest <= maxDimensionPx && rawBytes.length <= maxStoredAssetBytes) {
     return (
       asset: ImportedImageAsset(

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const LIMIT: usize = 1_000_000;
+const LIMIT: usize = 1 << 20;
 const KEPT_WHEN_FULL: usize = LIMIT / 2;
 const REPEAT_AFTER: Duration = Duration::from_secs(60);
 const MOST_FRAMES: usize = 100;
@@ -42,15 +42,18 @@ fn append(path: &Path, entry: &str) -> io::Result<()> {
         fs::create_dir_all(folder)?;
     }
     let size = fs::metadata(path).map_or(0, |found| found.len() as usize);
-    if size + entry.len() > LIMIT {
-        drop_oldest(path)?;
+    if entry.len() > LIMIT {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if size > LIMIT - entry.len() {
+        drop_oldest(path, KEPT_WHEN_FULL.min(LIMIT - entry.len()))?;
     }
     OpenOptions::new().create(true).append(true).open(path)?.write_all(entry.as_bytes())
 }
 
-fn drop_oldest(path: &Path) -> io::Result<()> {
+fn drop_oldest(path: &Path, keep: usize) -> io::Result<()> {
     let log = fs::read(path)?;
-    let from = log.len().saturating_sub(KEPT_WHEN_FULL);
+    let from = log.len().saturating_sub(keep);
     let start = log[from..].windows(2).position(|pair| pair == b"\n\n").map_or(log.len(), |at| from + at + 2);
     let spare = path.with_extension(format!("{}.tmp", std::process::id()));
     let replaced = fs::write(&spare, &log[start..]).and_then(|()| fs::rename(&spare, path));
@@ -125,7 +128,7 @@ mod tests {
         let filler = "x".repeat(990);
         for entry in 0..2_500 {
             append(&path, &format!("entry {entry}\n{filler}\n\n")).unwrap();
-            assert!(fs::metadata(&path).unwrap().len() <= 1_000_000, "over the limit after entry {entry}");
+            assert!(fs::metadata(&path).unwrap().len() <= 1 << 20, "over the limit after entry {entry}");
         }
         let log = fs::read_to_string(&path).unwrap();
         let entries: Vec<&str> = log.split_terminator("\n\n").collect();
@@ -136,6 +139,18 @@ mod tests {
         }
         assert_eq!(first + entries.len(), 2_500);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "no spare file stays behind");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_large_entry_cannot_push_the_rotated_log_past_one_mib() {
+        let folder = folder("large");
+        let path = folder.join("failures.log");
+        append(&path, &"old\n\n".repeat(190_000)).unwrap();
+        append(&path, &"x".repeat(800_000)).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() <= 1 << 20);
+        assert!(fs::read_to_string(&path).unwrap().ends_with(&"x".repeat(800_000)));
+        assert!(append(&path, &"x".repeat((1 << 20) + 1)).is_err());
         fs::remove_dir_all(folder).unwrap();
     }
 

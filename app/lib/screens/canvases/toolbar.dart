@@ -113,6 +113,7 @@ extension _Toolbar on _CanvasesScreenState {
       viewportWidth: width,
       onSettingsChanged: widget.onSettingsChanged,
       onPickFolder: widget.onPickFolder,
+      pickImagePath: widget.pickImagePath,
       updates: widget.updates,
     );
     if (mounted) _showUpdateNotice();

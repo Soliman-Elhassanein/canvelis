@@ -89,6 +89,19 @@ class CanvasRecorder {
 
   void _refresh() => host.frames.changed(FrameReason.tools);
 
+  void recordLaser(int phase, Offset at) {
+    if (recording && _active != null && _stopping == null && !_closed) {
+      host.engine.recordLaser(phase, at.dx, at.dy);
+    }
+  }
+
+  Widget? laserLayer(FrameOut frame, Widget? Function(List<(int, BigInt, double, double)>, BigInt) paint) {
+    final replay = host.engine.replay;
+    final at = _cue?.$3 ?? _state?.samples;
+    if (frame.replay == null || replay == null || at == null || _stopping != null) return null;
+    return paint(host.engine.laserReplay(replay.$2, at), at);
+  }
+
   void prepare() {
     final state = _state;
     final key = _active;
@@ -348,6 +361,7 @@ class CanvasRecorder {
   Future<void> stop() {
     _epoch++;
     _seekTarget = null;
+    if (_cue != null && _alive) _refresh();
     _cue = null;
     if (_stopping case final stopping?) return stopping;
     final state = _state;
@@ -366,7 +380,8 @@ class CanvasRecorder {
     final epoch = _epoch;
     final same = _state?.id == embed.id && key == _active;
     final pause = same && _state?.mode == AudioMode.playing ? _state!.request : null;
-    final at = same ? (_seekTarget ?? _state!.samples) : _cue?.$1 == embed.id ? _cue!.$3 : BigInt.zero;
+    final at = same ? (_seekTarget ?? _state!.samples)
+        : _cue?.$1 == embed.id && _cue?.$2 == key ? _cue!.$3 : BigInt.zero;
     _cue = null;
     _busy = true;
     try {
@@ -417,7 +432,7 @@ class CanvasRecorder {
       if (_alive) _refresh();
       return;
     }
-    if (_state?.id == embed.id && !recording && _active != null) {
+    if (_state?.id == embed.id && !recording && _active != null && _active == embed.sound!.$1) {
       final epoch = _epoch;
       if (_busy || _stopping != null) return;
       final owner = _state!.request;
@@ -430,7 +445,7 @@ class CanvasRecorder {
           final next = await host.engine.seekAudio(target, owner: owner);
           if (!_alive || epoch != _epoch || _state?.request != owner || _seekTarget == null) return;
           if (next.request != owner || next.mode == AudioMode.idle) return _finish(owner, next);
-          if (next.id != embed.id) return;
+          if (next.id != embed.id || _active != embed.sound!.$1) return;
           if (target != _seekTarget) continue;
           if (_state?.mode == AudioMode.paused || next.mode == AudioMode.paused) {
             _poll();
