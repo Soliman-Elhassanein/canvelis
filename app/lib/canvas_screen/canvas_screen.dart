@@ -65,6 +65,7 @@ import '../theme/brand.dart';
 import '../updates/app_updates.dart';
 import 'bookmarks.dart';
 import 'canvas_host.dart';
+import 'canvas_status_bar.dart';
 import 'drawing.dart';
 import 'embeds.dart';
 import 'laser.dart';
@@ -177,7 +178,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _host,
     inkSelected: () => _selection.hasInk,
     toolChanging: () {
-      _texts.finish();
+      _texts.finish(restore: false);
       _pointers.toolChanging();
       _navigation.resetPinchExit();
     },
@@ -255,6 +256,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
   late final CanvasTexts _texts = CanvasTexts(
     _host,
+    restoreAfterText: () => _drawing.restoreAfterText(),
     activateSelect: () => _drawing.activate(Tool.select),
     onSignal: (event) => _pointers.signal(event),
     onTouchpad: (event) => _pointers.touchpad(event),
@@ -301,6 +303,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     pictureName: () => _embeds.selectedName,
     accepts: (event) => !_pointers.held && !_host.input.drawing && _embeds.accepts(event),
   );
+  final _statusBar = CanvasStatusBar();
   late final CanvasViewOptions _view = CanvasViewOptions(_host, canvasIdHex: () => widget.canvasIdHex);
 
   InspectorSection? _inspector;
@@ -591,6 +594,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       minimapPosition: _settings.minimapVisible ? _settings.minimapCorner : MinimapPosition.off,
       zoomGaugePosition: _view.gaugePosition(toolPosition),
       layout: _settings.layout,
+      statusBar: _statusBar.supported ? (
+        hidden: _statusBar.enabled,
+        toggle: (bool value) {
+          _statusBar.setEnabled(value);
+          _frames.changed(FrameReason.tools);
+        },
+      ) : null,
       lockZoom: _navigation.lockZoom,
       lockPan: _navigation.lockPan,
       embedsOverTools: _settings.embedsOverTools,
@@ -1008,6 +1018,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final away = state != AppLifecycleState.resumed;
+    if (!away) _statusBar.resume();
     if (SchedulerBinding.instance.framesEnabled && _feed.memory.hidden) {
       _feed.memory.resume();
       _frames.changed(FrameReason.window);
@@ -1077,6 +1088,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _embeds.dispose();
     _texts.dispose();
     _drawing.dispose();
+    _statusBar.dispose();
     _view.dispose();
     _prefs.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -1106,6 +1118,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     _pointers.restoreQuickSelectTool();
     final keyboardShown = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (_statusBar.supported) {
+      _statusBar.follow(landscape: MediaQuery.orientationOf(context) == Orientation.landscape, keyboard: keyboardShown);
+    }
     final screen = Actions(
       actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => _paste())},
       child: CanvasShortcuts(
@@ -1494,7 +1509,7 @@ class _CanvasInputSink implements InputSink {
     }
     LibrarySearch.drawing = false;
     _touched();
-    if (_texts.chosen) return _texts.up();
+    if (_texts.chosen) return _texts.up(cancelled: sample.kind == InputKind.cancel);
     if (sample.kind == InputKind.cancel &&
         (_controller.tool == CanvasTool.select || _controller.tool == CanvasTool.shape || _embeds.startedOnPage)) {
       return cancel();
@@ -1508,7 +1523,7 @@ class _CanvasInputSink implements InputSink {
     if (laser() case final trail?) return trail.clear();
     LibrarySearch.drawing = false;
     _touched();
-    _texts.up();
+    _texts.up(cancelled: true);
     if (_selection.pulling) {
       _selection.finishPull(nowUs());
     } else if (!_embeds.finishInk()) {

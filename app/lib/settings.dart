@@ -644,6 +644,7 @@ class DeviceSettings {
     this.palmRejection = true,
     this.fingerToPan = false,
     this.holdToStraighten = true,
+    this.textOnce = false,
     this.holdToErase = true,
     this.penPopupShown = false,
     this.perCanvasPositions = const {},
@@ -710,6 +711,7 @@ class DeviceSettings {
   final bool palmRejection;
   final bool fingerToPan;
   final bool holdToStraighten;
+  final bool textOnce;
   final bool holdToErase;
   final bool penPopupShown;
   final Map<String, ToolPosition> perCanvasPositions;
@@ -824,6 +826,7 @@ class DeviceSettings {
     bool? palmRejection,
     bool? fingerToPan,
     bool? holdToStraighten,
+    bool? textOnce,
     bool? holdToErase,
     bool? penPopupShown,
     Map<String, ToolPosition>? perCanvasPositions,
@@ -886,6 +889,7 @@ class DeviceSettings {
     palmRejection: palmRejection ?? this.palmRejection,
     fingerToPan: fingerToPan ?? this.fingerToPan,
     holdToStraighten: holdToStraighten ?? this.holdToStraighten,
+    textOnce: textOnce ?? this.textOnce,
     holdToErase: holdToErase ?? this.holdToErase,
     penPopupShown: penPopupShown ?? this.penPopupShown,
     perCanvasPositions: perCanvasPositions ?? this.perCanvasPositions,
@@ -950,6 +954,7 @@ class DeviceSettings {
     'fingerToPan': fingerToPan,
     'oneFingerChoice': true,
     'holdToStraighten': holdToStraighten,
+    'textOnce': textOnce,
     'holdToErase': holdToErase,
     'penPopupShown': penPopupShown,
     'perCanvasPositions': {
@@ -1065,6 +1070,7 @@ class DeviceSettings {
       palmRejection: json['palmRejection'] is bool ? json['palmRejection'] as bool : true,
       fingerToPan: json['fingerToPan'] == true && (json['oneFingerChoice'] == true || json['penPopupShown'] == true),
       holdToStraighten: json['holdToStraighten'] is bool ? json['holdToStraighten'] as bool : true,
+      textOnce: json['textOnce'] == true,
       holdToErase: json['holdToErase'] is bool ? json['holdToErase'] as bool : true,
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),

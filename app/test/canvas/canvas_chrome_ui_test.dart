@@ -170,6 +170,12 @@ void main() {
       await tap(tools);
       await tap(find.byTooltip(tool).last);
       expect(find.byTooltip('Tools, $tool'), findsOneWidget);
+      if (tool == 'Laser' || tool == 'Hand') {
+        await tap(find.byTooltip('Eraser'));
+        expect(find.byTooltip('Tools, Eraser'), findsOneWidget);
+        await tap(find.byTooltip('Eraser'));
+        expect(find.byTooltip('Tools, $tool'), findsOneWidget);
+      }
     }
     await tap(find.byTooltip('Eraser'));
     expect(find.byTooltip('Tools, Eraser'), findsOneWidget);

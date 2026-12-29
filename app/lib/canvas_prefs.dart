@@ -60,6 +60,7 @@ class CanvasPrefs {
       dashedColor: settings.dashedColor,
       dashedWidth: settings.dashedWidth,
       shapeDashed: settings.shapeDashed,
+      textOnce: settings.textOnce,
       highlighterColor: settings.highlighterColor,
       highlighterWidth: settings.highlighterWidth,
       highlighterOverlap: settings.highlighterOverlap,

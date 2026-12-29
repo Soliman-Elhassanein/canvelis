@@ -28,7 +28,9 @@ class CanvasDrawing {
   final VoidCallback toolChanging;
 
   final toolsFocus = FocusNode(debugLabel: 'Compact tools');
-  Tool? _previous = Tool.draw;
+  ({Tool? tool, bool laser}) _previous = (tool: Tool.draw, laser: false);
+  ({Tool? tool, bool laser}) _beforeText = (tool: Tool.draw, laser: false);
+  ({Tool? tool, bool laser}) get _current => (tool: handSelected ? null : tool, laser: _host.laserSelected);
   CompactPanel? get panel => _tools.panel;
   void toggleMap() => _tools.togglePanel(CompactPanel.map);
 
@@ -158,9 +160,18 @@ class CanvasDrawing {
     if (!handSelected || _host.laserSelected) activate(null);
   }
 
+  void restoreAfterText() {
+    final previous = _previous;
+    activate(_beforeText.tool, laser: _beforeText.laser);
+    _previous = previous;
+  }
+
   void activate(Tool? tool, {bool laser = false}) {
+    if (tool == Tool.text && (handSelected || this.tool != Tool.text)) {
+      _beforeText = _current;
+    }
     if (tool != null && isEraserTool(tool) && (handSelected || !isEraserTool(this.tool))) {
-      _previous = handSelected ? null : this.tool;
+      _previous = _current;
     }
     toolChanging();
     _host.laserSelected = laser;
@@ -284,7 +295,9 @@ class CanvasDrawing {
       layout: layout, dock: dock, controls: _tools, focus: toolsFocus,
       panelKey: _host.compactPanelKey, drawing: _host.input.drawing,
       onFull: () { closePopovers(); onFull(); },
-      onEraser: () => activate(!handSelected && isEraserTool(tool) ? _previous : settings.eraserMode.tool),
+      onEraser: () => !handSelected && isEraserTool(tool)
+          ? activate(_previous.tool, laser: _previous.laser)
+          : activate(settings.eraserMode.tool),
       actions: [
         if (onBack != null) ('Back', Icons.arrow_back, onBack),
         (title, Icons.edit, onRename),
