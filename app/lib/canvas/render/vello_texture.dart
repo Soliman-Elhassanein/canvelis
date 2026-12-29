@@ -1048,11 +1048,14 @@ class VelloTexture implements PictureHolder {
       final motion = _tooLate ? _reject('picture_too_late', true) : _motionPlacement(shown?.key, wanted);
       _wrongSince = {for (final id in motion?.wrong ?? const <BigInt>{}) id: _wrongSince[id] ?? _turn};
       final editing = _changes.isNotEmpty && floating == null && rested == null;
-      final fits = motion != null && editing && _fitPatch(wanted, motion.kept);
+      final clipFallback = selected && main.busy && !writing && _added.isEmpty && pages.rects.isEmpty &&
+          motion != null && motion.wrong.isNotEmpty && shown != null && shown.key.mark == mark && shown.key.sameSize(wanted) &&
+          _changes.every((change) => !change.area.onlyAdded);
+      final fits = motion != null && editing && _fitPatch(wanted, motion.kept, clipFallback: clipFallback);
       final outdatedEdit = editing && !fits &&
           _changes.any((change) => !change.area.onlyAdded && change.turn <= _freshInkThrough);
-      if (motion != null && !outdatedEdit) {
-        if (motion.wrong.isEmpty || fits) {
+      if (motion != null && (!outdatedEdit || _patch != null)) {
+        if (motion.wrong.isEmpty || fits || _patch != null) {
           _paintedTurn = 0;
           _stopWaiting();
         } else {
@@ -1103,7 +1106,7 @@ class VelloTexture implements PictureHolder {
     _rememberScreen(floating, view);
   }
 
-  bool _fitPatch(_Key wanted, ui.Rect? kept) {
+  bool _fitPatch(_Key wanted, ui.Rect? kept, {required bool clipFallback}) {
     final ratio = wanted.ratio;
     ui.Rect? bounds;
     for (final (:area, :mark, turn: _) in _changes) {
@@ -1124,15 +1127,21 @@ class VelloTexture implements PictureHolder {
     final part = ui.Rect.fromLTRB(bounds.left.floorToDouble() - 2, bounds.top.floorToDouble() - 2,
         bounds.right.ceilToDouble() + 2, bounds.bottom.ceilToDouble() + 2).intersect(window);
     if (part.isEmpty) return true;
+    final fits = _withinPatchBudget(wanted, part, window);
+    if (!fits && (!clipFallback || part == window)) return false;
+    final patch = ui.Rect.fromLTRB(part.left / ratio, part.top / ratio, part.right / ratio, part.bottom / ratio)
+        .intersect(kept ?? ui.Offset.zero & viewport);
+    if (!patch.isEmpty) _patch = patch;
+    return fits;
+  }
+
+  bool _withinPatchBudget(_Key wanted, ui.Rect part, ui.Rect window) {
     if (part.width * part.height * 8 > window.width * window.height) return false;
     var remaining = 2000;
     for (final (i, (_, _, scale, _, dx, dy)) in wanted.placed.indexed) {
       remaining -= wanted.inks[i].outlinesIn(part, scale, dx, dy, remaining + 1);
       if (remaining < 0) return false;
     }
-    final patch = ui.Rect.fromLTRB(part.left / ratio, part.top / ratio, part.right / ratio, part.bottom / ratio)
-        .intersect(kept ?? ui.Offset.zero & viewport);
-    if (!patch.isEmpty) _patch = patch;
     return true;
   }
 
@@ -1662,6 +1671,8 @@ class VelloTexture implements PictureHolder {
     final wanted = lane.wanted;
     if (wanted == null) return false;
     if (key.same(wanted)) return true;
+    if (_patch != null && _changes.any((change) =>
+        change.turn > key.turn && change.turn <= _freshInkThrough && !change.area.onlyAdded)) return false;
     final motion = _motionPlacement(key, wanted, record: false);
     return motion != null && !motion.wrong.any((id) => key.turn + 1 < (_wrongSince[id] ?? _turn + 1) && !_showsSame(id, key));
   }

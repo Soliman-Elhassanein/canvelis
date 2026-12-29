@@ -101,6 +101,103 @@ extension _EditsCases on _TextureCases {
         expect(await above(still, at), [false, false, false]);
       });
 
+      test('busy recolor matches full ink across the clip and undo rejects a pending recolor', () async {
+        const blue = 0xff0000ff, red = 0xffff0000, green = 0xff00ff00;
+        final view = mark(1, 0, 0);
+        final selection = selected(bounds: [65, 10, 75, 20], pivot: [], angle: math.pi / 2);
+        final all = [for (var y = 0; y < 50; y++) for (var x = 0; x < 100; x++) (x, y)];
+        final reference = FlutterPresenter()..viewport = presenter.viewport;
+        addTearDown(reference.dispose);
+        Future<List<int>> full(int color) {
+          final frame = infinite([_ink(11, x: 65, y: 10, color: color), _ink(12, x: 74, y: 15, color: green)], mark: view);
+          reference.update(frame);
+          return colors((c) => reference.paintExportScreen(c, frame, pixelRatio: 1), all);
+        }
+
+        await settle(infinite([_ink(1, x: 10, y: 10, color: blue), _ink(2, x: 74, y: 15, color: green)], mark: view));
+        final accepted = transport.presented.length;
+        presenter.update(infinite([_ink(1, x: 65, y: 10, color: blue), tile(2, x: 74, y: 15)],
+            mark: view, selection: selection,
+            rested: const RestedInk(x: 70, y: 15, xx: 0, xy: -1, yx: 1, yy: 0),
+            changed: const ChangedInk(left: 10, top: 10, right: 75, bottom: 20, onlyAdded: false)));
+        final rotation = core.renders.last;
+        const area = ChangedInk(left: 65, top: 10, right: 75, bottom: 20, onlyAdded: false);
+        final recolor = infinite([_ink(1, x: 65, y: 10, color: red), tile(2, x: 74, y: 15)],
+            mark: view, selection: selection, changed: area, presentationEpoch: BigInt.one);
+        presenter.update(recolor);
+        expect(texture.patch, const ui.Rect.fromLTRB(8, 8, 77, 22));
+        final clip = ((texture.layer! as IgnorePointer).child! as ClipPath).clipper!.getClip(presenter.viewport);
+        final under = await colors((c) => presenter.paint(c, recolor, pixelRatio: 1), all);
+        expect([for (final (i, (x, y)) in all.indexed)
+          if (clip.contains(ui.Offset(x + 0.5, y + 0.5))) under[i]], everyElement(paper));
+        final preview = await colors((c) {
+          presenter.paint(c, recolor, pixelRatio: 1);
+          c.save();
+          c.clipPath(clip, doAntiAlias: false);
+          c.drawRect(const ui.Rect.fromLTWH(10, 10, 10, 10), ui.Paint()..color = const ui.Color(blue));
+          c.drawRect(const ui.Rect.fromLTWH(74, 15, 10, 10), ui.Paint()..color = const ui.Color(green));
+          c.restore();
+        }, all);
+        expect(preview, await full(red));
+        core.finish(rotation);
+        await pumpEventQueue();
+        final pending = core.renders.last;
+        expect(pending.generation, rotation.generation + 1);
+        final undo = infinite([_ink(1, x: 65, y: 10, color: blue), tile(2, x: 74, y: 15)],
+            mark: view, changed: area, presentationEpoch: BigInt.two);
+        presenter.update(undo);
+        expect(texture.covering, isFalse);
+        expect(await colors((c) => presenter.paint(c, undo, pixelRatio: 1), all), await full(blue));
+        core.finish(pending);
+        await pumpEventQueue();
+        expect(core.discarded.map((reply) => reply.$2), [rotation.generation, pending.generation]);
+        expect(transport.presented, hasLength(accepted));
+        core.finish(core.renders.last);
+        await pumpEventQueue();
+        presenter.update(infinite([tile(1, x: 65, y: 10), tile(2, x: 74, y: 15)],
+            mark: view, presentationEpoch: BigInt.two));
+        expect(texture.exactCovering, isTrue);
+        expect(transport.presented, hasLength(accepted + 1));
+      });
+
+      test('busy recolor repairs both positions and rejects the rotation reply', () async {
+        final view = mark(1, 0, 0);
+        final selection = selected(bounds: [65, 10, 75, 20], pivot: [], angle: math.pi / 2);
+        await settle(infinite([_ink(1, x: 10, y: 10), _ink(2, x: 85, y: 10)], mark: view));
+        final before = core.renders.length;
+        presenter.update(infinite([_ink(1, x: 65, y: 10), tile(2, x: 85, y: 10)],
+            mark: view, selection: selection,
+            rested: const RestedInk(x: 70, y: 15, xx: 0, xy: -1, yx: 1, yy: 0),
+            changed: const ChangedInk(left: 10, top: 10, right: 75, bottom: 20, onlyAdded: false)));
+        expect(core.renders, hasLength(before + 1));
+        final rotation = core.renders.last;
+        final recolor = infinite([_ink(1, x: 65, y: 10, color: 0xffff0000), tile(2, x: 85, y: 10)],
+            mark: view, selection: selection,
+            changed: const ChangedInk(left: 65, top: 10, right: 75, bottom: 20, onlyAdded: false));
+        presenter.update(recolor);
+        expect((texture.covering, texture.exactCovering), (true, false));
+        expect(texture.patch, const ui.Rect.fromLTRB(8, 8, 77, 22));
+        final clip = ((texture.layer! as IgnorePointer).child! as ClipPath).clipper!.getClip(presenter.viewport);
+        const points = [(15, 15), (70, 15), (90, 15)];
+        expect([for (final (x, y) in points) clip.contains(ui.Offset(x.toDouble(), y.toDouble()))],
+            [false, false, true]);
+        expect(await colors((c) => presenter.paint(c, recolor, pixelRatio: 1), points), [paper, 0xff0000ff, paper]);
+        expect(core.renders.last, same(rotation));
+        core.finish(rotation);
+        await pumpEventQueue();
+        expect(core.discarded.single.$2, rotation.generation);
+        expect(core.renders, hasLength(before + 2));
+        final still = infinite([tile(1, x: 65, y: 10), tile(2, x: 85, y: 10)], mark: view, selection: selection);
+        presenter.update(still);
+        expect(texture.patch, const ui.Rect.fromLTRB(8, 8, 77, 22));
+        core.finish(core.renders.last);
+        await pumpEventQueue();
+        presenter.update(still);
+        expect(texture.exactCovering, isTrue);
+        expect(texture.patch, isNull);
+        expect(transport.presented.last.generation, core.renders.last.generation);
+      });
+
       test('undo after selection clears redraws oversized damage until the delayed texture arrives', () async {
         final selection = selected(bounds: [0, 0, 80, 10], pivot: []);
         presenter.update(infinite([_ink(1, color: 0xffff0000), _ink(2, x: 70, color: 0xffff0000)], selection: selection));
