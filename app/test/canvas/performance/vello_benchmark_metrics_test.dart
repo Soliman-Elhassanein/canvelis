@@ -46,6 +46,16 @@ VisibleTile _squareTile(int id) => VisibleTile(
     );
 
 void main() {
+  test('soak contacts preserve six moves and leave four milliseconds after lift', () {
+    final times = [for (var stroke = 100001; stroke <= 100003; stroke++)
+      for (var sample = 0; sample <= 7; sample++) soakTimestampUs(stroke, sample)];
+    expect(times, hasLength(24));
+    expect(times[7] - times.first, 28000);
+    for (var i = 1; i < times.length; i++) {
+      expect(times[i] - times[i - 1], 4000);
+    }
+  });
+
   test('isSoftwareAdapter flags software renderers and accepts real GPUs', () {
     expect(isSoftwareAdapter('llvmpipe (LLVM 19.1.0, 256 bits)'), isTrue);
     expect(isSoftwareAdapter('SwiftShader Device (Subzero)'), isTrue);

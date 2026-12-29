@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/records.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -9,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'stroke_replay.dart';
 import 'vello_benchmark_metrics.dart';
 import 'vello_mixed_scene.dart';
 
@@ -31,12 +30,58 @@ abstract interface class MixedBenchHost {
     Future<void> Function() action, {
     required List<Map<String, Object?>> collected,
     bool realDelay = true,
+    bool handwriting = false,
   });
   Future<void> drain();
   Future<void> teardown();
 }
 
+Future<List<ReplayFrame>> measureHandwriting(WidgetTester tester, MixedBenchHost window,
+    Rect bounds, int seed, {int contacts = replayActions}) async {
+  final frames = <ReplayFrame>[];
+  core.setTool(tool: core.Tool.draw);
+  for (var stroke = 0; stroke < contacts; stroke++) {
+    final points = replayStroke(seed, bounds, stroke);
+    final before = core.debugSessionStats().strokeCount;
+    final pacer = ReplayPacer();
+    late final TestGesture gesture;
+    for (var i = 0; i <= points.length; i++) {
+      await pacer.beforeSample(i);
+      final start = frames.length;
+      await window.measureStep(() async {
+        if (i == 0) {
+          gesture = await tester.startGesture(points.first, kind: PointerDeviceKind.stylus);
+        } else if (i == points.length) {
+          await gesture.up(timeStamp: replayTime(i));
+        } else {
+          await gesture.moveTo(points[i], timeStamp: replayTime(i));
+        }
+      }, collected: frames, handwriting: true);
+      final committed = i != points.length || core.debugSessionStats().strokeCount == before + BigInt.one;
+      for (final row in frames.skip(start)) {
+        row['stroke_valid'] = committed;
+        row['stroke_index'] = stroke;
+        row['sample_index'] = i;
+        row['duration'] = replayDuration(stroke);
+      }
+    }
+  }
+  return frames;
+}
+
+Map<String, Object?> scoreHandwriting(List<ReplayFrame> frames, int seed, String mode,
+    String? adapter, {required bool requireDirectDraws, int contacts = replayActions}) =>
+    scoreReplay(frames, seed, (rows, strokes, expected) => scoreVelloOperation(
+      rows,
+      rendererMode: mode,
+      timingSource: 'FrameTiming',
+      expectedActionFrames: expected,
+      requireDirectDraws: requireDirectDraws,
+      adapter: adapter,
+    ), contacts: contacts);
+
 Future<void> runMixedBenchmarkSuite({
+  required bool check,
   required WidgetTester tester,
   required IntegrationTestWidgetsFlutterBinding binding,
   required String mode,
@@ -86,18 +131,9 @@ Future<void> runMixedBenchmarkSuite({
         await tester.pump(window.cadence);
         await window.settleVello();
 
-        final writeFrames = <Map<String, Object?>>[];
-        core.setTool(tool: core.Tool.draw);
-        final pen = await tester.startGesture(c.translate(-80, -30), kind: PointerDeviceKind.stylus);
-        await window.measureStep(() async {}, collected: writeFrames);
-        for (var i = 1; i <= 16; i++) {
-          final dy = 6.0 * math.sin(i * 0.7);
-          await window.measureStep(
-            () => pen.moveBy(Offset(10.0, dy), timeStamp: window.cadence * i),
-            collected: writeFrames,
-          );
-        }
-        await window.measureStep(() => pen.up(timeStamp: window.cadence * 17), collected: writeFrames);
+        final contacts = mixedReplayContacts(z, check: check);
+        final writeFrames = await measureHandwriting(tester, window,
+          Rect.fromCenter(center: c, width: 160, height: 60), seed, contacts: contacts);
 
         core.setTool(tool: core.Tool.select);
         core.setSelectMode(mode: z == 0 ? core.SelectMode.lasso : core.SelectMode.rectangle);
@@ -162,14 +198,8 @@ Future<void> runMixedBenchmarkSuite({
           'selected_strokes': selectedCount,
           'actual_ink_path': window.actualInkPath,
           'composition_path': window.actualCompositionPath,
-          'write': scoreVelloOperation(
-            writeFrames,
-            rendererMode: mode,
-            timingSource: 'FrameTiming',
-            expectedActionFrames: 18,
-            requireDirectDraws: false,
-            adapter: adapterName,
-          ),
+          'write': scoreHandwriting(writeFrames, seed, mode, adapterName,
+            requireDirectDraws: false, contacts: contacts),
           'drag': scoreVelloOperation(
             dragFrames,
             rendererMode: mode,

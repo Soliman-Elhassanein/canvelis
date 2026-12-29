@@ -6,11 +6,13 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/stroke.dart';
 import 'package:canvelis/src/rust/scene.dart';
 
+import 'stroke_replay.dart';
+
 const handwritingCount = 10000;
 const fixtureSeed = 42;
 const seedOutlinesPerStroke = 1;
 const minFrames = 1000;
-const minActions = 30;
+const minActions = replayActions;
 
 enum Operation { draw, pan, zoom }
 
@@ -298,8 +300,31 @@ class FixtureAudit {
     bounds.bottom * scale + y <= clip.bottom;
 }
 
-Map<String, Object?> scoreOperation(List<Map<String, Object?>> frames,
-    {required int actions, String? coverageError}) {
+void recordPenEvidence(ReplayFrame row, Iterable<ReplayFrame> lines, core.FrameOut frame) {
+  final input = lines.where((line) => line['kind'] == 'input' && line['frame_id'] == row['frame_id']).singleOrNull;
+  if (input == null || input['input_type'] != 'pen' || input['gesture'] != 'draw') return;
+  row['pen_phase'] = input['phase'];
+  row['pen_arrival_us'] = input['arrival_us'];
+  if (frame.activeTransform != null && (frame.activeMesh.outlinePoints.isNotEmpty || frame.activeMesh.indices.isNotEmpty)) {
+    row['ink_state'] = 'active';
+  } else if (frame.activeTransform == null && frame.activeLast == null &&
+      frame.activeMesh.outlinePoints.isEmpty && frame.activeMesh.indices.isEmpty) {
+    row['ink_state'] = 'released';
+  }
+}
+
+Map<String, Object?> scoreOperation(List<ReplayFrame> frames,
+    {required int actions, String? coverageError, bool handwriting = false}) {
+  if (!handwriting) return _score(frames, actions, minFrames, minActions, coverageError);
+  final error = coverageError ?? (actions == replayActions ? null : 'Incomplete handwriting replay');
+  final result = scoreReplay(frames, fixtureSeed, (rows, strokes, expected) =>
+    _score(rows, strokes, expected, strokes, error));
+  result['actions'] = actions;
+  return result;
+}
+
+Map<String, Object?> _score(List<ReplayFrame> frames, int actions, int requiredFrames,
+    int requiredActions, String? coverageError) {
   final durations = <int>[];
   var ambiguous = 0;
   var unmatched = 0;
@@ -315,7 +340,7 @@ Map<String, Object?> scoreOperation(List<Map<String, Object?>> frames,
   }
   durations.sort();
   final valid = coverageError == null && unmatched == 0 && ambiguous == 0 &&
-    durations.length >= minFrames && actions >= minActions;
+    durations.length >= requiredFrames && actions >= requiredActions;
   int percentile(int percent) => durations[(durations.length * percent + 99) ~/ 100 - 1];
   final p95 = valid ? percentile(95) : null;
   final p99 = valid ? percentile(99) : null;

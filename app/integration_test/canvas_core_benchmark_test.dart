@@ -79,6 +79,9 @@ class _Window with WidgetsBindingObserver {
   Size get size => _geometry.size;
   late final double refresh;
   late final Duration cadence;
+  int drawAction = 0;
+  int drawSample = 0;
+  int drawStart = 0;
   late VoidCallback _rebuildCanvas;
   AppLifecycleState? _interruption;
   RasterRegions? raster;
@@ -281,6 +284,7 @@ class _Window with WidgetsBindingObserver {
     for (var action = 0; action < actions; action++) {
       switch (operation) {
         case Operation.draw:
+          drawAction = action;
           final committedBefore = audit.committedPoints;
           final points = replayStroke(fixtureSeed, bounds, action);
           final start = origin + points.first;
@@ -289,25 +293,32 @@ class _Window with WidgetsBindingObserver {
             throw StateError('Draw action $action starts at $start on '
               '${hits.isEmpty ? 'nothing' : hits.first.runtimeType}, not on the canvas');
           }
-          final gesture = await tester.startGesture(start,
-            kind: PointerDeviceKind.stylus);
+          final pacer = ReplayPacer();
+          Future<void> drawStep(int sample, Future<void> Function() dispatch) async {
+            await pacer.beforeSample(sample);
+            drawSample = sample;
+            drawStart = records.lines.length;
+            await dispatch();
+            await step(true, null);
+          }
+          TestGesture? pen;
           late final int activePoints;
           try {
-            await step(true, null);
+            await drawStep(0, () async {
+              pen = await tester.startGesture(start, kind: PointerDeviceKind.stylus);
+            });
             if (frame.activeMesh.outlinePoints.isEmpty) {
               throw StateError('Draw action did not start a visible stroke');
             }
             for (var i = 1; i < points.length; i++) {
-              await gesture.moveTo(origin + points[i], timeStamp: cadence * i);
-              await step(true, null);
+              await drawStep(i, () => pen!.moveTo(origin + points[i], timeStamp: replayTime(i)));
             }
             activePoints = frame.activeMesh.outlinePoints.length;
           } catch (_) {
-            await gesture.cancel();
+            await pen?.cancel();
             rethrow;
           }
-          await gesture.up(timeStamp: cadence * points.length);
-          await step(true, null);
+          await drawStep(points.length, () => pen!.up(timeStamp: replayTime(points.length)));
           final committed = audit.committedPoints - committedBefore;
           if (frame.activeLast != null || frame.activeMesh.indices.isNotEmpty || frame.activeMesh.outlinePoints.isNotEmpty ||
               activePoints == 0 || committed != activePoints) {
@@ -793,7 +804,7 @@ void main() {
         var bounds = Rect.fromCenter(center: box.center, width: 0, height: 0);
         for (var stroke = 0; stroke < 20; stroke++) {
           final id = BigInt.from(1000 + stroke);
-          final points = replayStroke(fixtureSeed, box, stroke);
+          final points = replayStroke(fixtureSeed, box, stroke, rasterEdit: true);
           for (final (i, point) in points.indexed) {
             final tUs = BigInt.from(stroke * 1000000 + i * 1000);
             if (i == 0) {
@@ -1255,10 +1266,11 @@ void main() {
           window = _Window(tester, validation ? RunRecords() : records);
           try {
             await window.open();
+            final interval = operation == Operation.draw ? null : window.cadence;
             final auditBeforeWarmup = await window.prime(count);
             final warmActions = operation == Operation.draw ? 3 : 2;
             await window.run(operation, warmActions, auditBeforeWarmup, (_, _) async {
-              await tester.pump(window.cadence);
+              await tester.pump(interval);
               auditBeforeWarmup.frame(window.frame, verifyGeometry: false);
             });
             final audit = await window.prime(count);
@@ -1269,12 +1281,12 @@ void main() {
             fixtureBounds ??= audit.paintedBounds;
             if (signature != audit.signature) throw StateError('Fixture replay changed');
             await window.run(operation, minActions, audit, (score, motion) async {
-              if (!validation) {
-                await tester.runAsync(() => Future<void>.delayed(window.cadence));
+              if (!validation && interval != null) {
+                await tester.runAsync(() => Future<void>.delayed(interval));
               }
               final before = motion == null ? null : window.frame;
-              final start = window.records.lines.length;
-              await tester.pump(window.cadence);
+              final start = operation == Operation.draw ? window.drawStart : window.records.lines.length;
+              await tester.pump(interval);
               Map<String, Object?>? scoredRow;
               if (score) {
                 final stepFrames = window.records.lines.skip(start)
@@ -1282,6 +1294,12 @@ void main() {
                 if (!validation) {
                   for (final row in stepFrames) {
                     row['scored_operation'] = operation.name;
+                    if (operation == Operation.draw) {
+                      recordPenEvidence(row, window.records.lines.skip(start), window.frame);
+                      row['stroke_index'] = window.drawAction;
+                      row['sample_index'] = window.drawSample;
+                      row['duration'] = replayDuration(window.drawAction);
+                    }
                     scored.add(row);
                   }
                 }
@@ -1348,7 +1366,7 @@ void main() {
           if (coverageError != null) break;
         }
         final verdict = scoreOperation(scored, actions: completedActions,
-          coverageError: coverageError);
+          coverageError: coverageError, handwriting: operation == Operation.draw);
         rows[key] = {
           ...records.metadata(refreshHz: window.refresh, prediction: false),
           'operation': operation.name,
@@ -1367,7 +1385,7 @@ void main() {
           'width': window.size.width,
           'height': window.size.height,
           'device_pixel_ratio': tester.view.devicePixelRatio,
-          'cadence_us': window.cadence.inMicroseconds,
+          'cadence_us': (operation == Operation.draw ? replayInterval : window.cadence).inMicroseconds,
           'warmup_actions': operation == Operation.draw ? 3 : 2,
           'renderer_mode': rasterMode ? 'raster_regions' : RendererPolicy.fromEnvironment().modeName,
           if (rasterMode) ...{
