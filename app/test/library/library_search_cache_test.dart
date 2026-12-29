@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -149,6 +150,86 @@ void main() {
       final sizes = probe.directory!.listSync().whereType<File>().map((file) => file.lengthSync()).toSet();
       return (shards: shards, size: sizes.single);
     }
+
+    test('warm searches drop inaccessible child hits and recover after chmod', () async {
+      final visible = await find(search);
+      expect(visible, hasLength(6));
+      final child = Directory('${root.path}/Private')..createSync();
+      await save('Private/Archive', 'tArGeT');
+      final document = File('${child.path}/Archive.cnvl');
+      final warm = await find(search);
+      expect(warm.first.$1, document.path);
+      expect(warm.first.$3, 'tArGeT');
+      expect(warm.skip(1), visible);
+
+      Future<void> chmod(String mode) async {
+        final result = await Process.run('chmod', [mode, child.path]);
+        expect(result.exitCode, 0, reason: result.stderr.toString());
+      }
+
+      try {
+        await chmod('000');
+        await expectLater(
+          document.readAsBytes(),
+          throwsA(isA<FileSystemException>().having((e) => e.osError?.errorCode, 'errno', 13)),
+        );
+        for (final hits in await Future.wait([find(search), find(search)])) {
+          expect(hits, visible);
+        }
+      } finally {
+        await chmod('700');
+      }
+      expect(await document.readAsBytes(), isNotEmpty);
+      expect(await find(search), warm);
+    });
+
+    test('a queued shard is not published if cancelled before the write starts', () async {
+      var checks = 0;
+      var cancelled = false;
+      bool wanted() {
+        if (checks == 2 && !cancelled) scheduleMicrotask(() => cancelled = true);
+        return !cancelled;
+      }
+
+      final hits = await IOOverrides.runZoned(
+        () => search.query('target', wanted: wanted).toList(),
+        stat: (path) async {
+          if (path.endsWith('Doc 0.cnvl')) checks++;
+          return FileStat.statSync(path);
+        },
+      );
+      expect(cancelled, isTrue);
+      expect(hits, isEmpty);
+      expect(files(), isEmpty);
+      expect(await find(search), hasLength(6));
+      expect(files(), hasLength(6));
+    });
+
+    test('cancelling a staged shard preserves the original and allows retry', () async {
+      await search.query('target').first;
+      final shard = files().single;
+      final original = shard.readAsBytesSync();
+      await save('Doc 0', 'Edited target');
+      List<int>? staged;
+      bool wanted() {
+        staged ??= files()
+            .where((file) => file.path.startsWith('${shard.path}.') && file.path.endsWith('.part'))
+            .firstOrNull
+            ?.readAsBytesSync();
+        return staged == null;
+      }
+
+      final hits = await search.query('target', wanted: wanted).toList();
+      expect(staged, isNotNull);
+      expect(staged, isNot(original));
+      expect(hits, isEmpty);
+      expect(files().single.path, shard.path);
+      expect(shard.readAsBytesSync(), original);
+
+      expect((await find(search)).first.$3, 'Edited target');
+      expect(shard.readAsBytesSync(), staged);
+      expect(files().where((file) => file.path.endsWith('.part')), isEmpty);
+    });
 
     test('simultaneous name queries share a walk and the next query sees a rename', () async {
       final walks = _DirectoryOpens(root);
@@ -352,6 +433,46 @@ void main() {
         expect(bytes(), _cap);
       });
     }
+
+    test('warm hits recheck edits, deletion and access after the first batch', () async {
+      await find(search);
+      final sources = <String>[];
+      await IOOverrides.runZoned(() async {
+        await for (final batch in search.query('target')) {
+          final hit = batch.single;
+          sources.add('${hit.entry.name}: ${hit.source}');
+          if (sources.length == 1) {
+            await save('Doc 1', 'Edited target');
+            File('${root.path}/Doc 2.cnvl').deleteSync();
+          }
+        }
+      }, stat: (path) async {
+        if (path.endsWith('Doc 3.cnvl')) throw FileSystemException('Access denied', path);
+        return FileStat.statSync(path);
+      });
+      expect(sources, ['Doc 0: Target', 'Doc 1: Edited target', 'Doc 4: Target', 'Doc 5: Target']);
+      expect((await find(search)).map((hit) => hit.$1), [
+        for (final i in [0, 1, 3, 4, 5]) '${root.path}/Doc $i.cnvl',
+      ]);
+    });
+
+    test('cancelling during revision verification leaves the old shard intact', () async {
+      await find(search);
+      final before = {for (final file in files()) file.path: file.readAsBytesSync()};
+      await save('Doc 0', 'Edited target');
+      var checks = 0;
+      final hits = await IOOverrides.runZoned(
+        () => search.query('target', wanted: () => checks < 2).toList(),
+        stat: (path) {
+          if (path.endsWith('Doc 0.cnvl')) checks++;
+          return Future.value(FileStat.statSync(path));
+        },
+      );
+      expect(checks, 2);
+      expect(hits, isEmpty);
+      expect({for (final file in files()) file.path: file.readAsBytesSync()}, before);
+      expect((await find(search)).first.$3, 'Edited target');
+    });
 
     test('a cancelled update leaves later updates to size the cache again', () async {
       final (:shards, :size) = await measureShards();

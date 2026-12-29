@@ -196,18 +196,30 @@ class _Shard {
 
   static Future<void> _pending = Future.value();
 
-  Future<void> write(File file, String revision) {
-    return _pending = _pending.then((_) async {
+  Future<void> write(File file, String revision, bool Function() wanted) async {
+    final previous = _pending;
+    final done = Completer<void>();
+    _pending = done.future;
+    try {
+      await previous;
+      if (!wanted()) throw const _Cancelled();
+      final stage = File('${file.path}.${CanvasFolder.randomToken()}.part');
+      if (!await _stage(file, stage, revision)) return;
       try {
-        final stage = File('${file.path}.${CanvasFolder.randomToken()}.part');
-        await Isolate.run(() => _replace(file, stage, revision));
-      } on FileSystemException {
-        return;
+        if (!wanted()) throw const _Cancelled();
+        stage.renameSync(file.path);
+      } catch (_) {
+        stage.deleteSync();
+        rethrow;
       }
-    });
+    } on FileSystemException {
+      if (!wanted()) throw const _Cancelled();
+    } finally {
+      done.complete();
+    }
   }
 
-  void _replace(File file, File stage, String revision) {
+  Future<bool> _stage(File file, File stage, String revision) => Isolate.run(() {
     final body = jsonEncode([revision, canvasId, sources]);
     final bytes = utf8.encode('${_digest(body)}$body');
     file.parent.createSync(recursive: true);
@@ -215,16 +227,16 @@ class _Shard {
     for (final other in file.parent.listSync(followLinks: false).whereType<File>()) {
       if (other.path != file.path) remaining -= other.lengthSync();
     }
-    if (remaining < bytes.length) return;
+    if (remaining < bytes.length) return false;
     stage.createSync(exclusive: true);
     try {
       stage.writeAsBytesSync(bytes);
-      stage.renameSync(file.path);
+      return true;
     } on FileSystemException {
       stage.deleteSync();
       rethrow;
     }
-  }
+  });
 
   List<LibraryHit> find(SearchMatch entry, String needle, String revision, Set<SearchKind> kinds) {
     if (needle.isEmpty) return const [];
@@ -321,7 +333,8 @@ class LibrarySearch {
       ]);
     }
     if (await _revision(path, local) != revision) throw FileSystemException('File changed', path);
-    if (file != null) await shard.write(file, revision);
+    if (!wanted()) throw const _Cancelled();
+    if (file != null) await shard.write(file, revision, wanted);
     return shard;
   }
 
