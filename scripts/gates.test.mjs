@@ -60,10 +60,10 @@ test('steps that share a queue never overlap', async () => {
   assert.deepEqual(rows.map(({ result }) => result), ['PASS', 'PASS']);
 });
 
-test('only the shard with recorder tests builds and selects silent audio', () => {
+test('only shards with recorder tests build and select silent audio', () => {
   const commands = [undefined, '1/1', '1/5', '2/5', '3/5', '4/5', '5/5'];
   for (const part of commands) {
-    const recorder = !part || appTests(part).some((file) => path.basename(file) === 'recorder_test.dart');
+    const recorder = !part || appTests(part).some((file) => /^recorder(_minimize)?_test\.dart$/.test(path.basename(file)));
     const cmd = flutterTests(part);
     assert.equal(cmd.includes('--features silent-audio'), recorder);
     assert.equal(cmd.includes('--target-dir app/rust/target/recorder'), recorder);
@@ -92,4 +92,7 @@ test('moving tests into feature folders preserves setup and keeps helpers out of
   assert.doesNotMatch(gates.flutterTests('1/3', 4), /silent-audio|RECORDER_TEST/);
   assert.match(gates.flutterTests('1/3', 4), /--dart-define=CANVELIS_VELLO_GPU=false --concurrency=2 "test\/tools\/new_name_test\.dart"$/);
   assert.throws(() => gates.flutterTests('4/5', 4), /empty/i);
+  writeFileSync(path.join(root, 'app/test/audio/recorder_minimize_test.dart'), '');
+  assert.deepEqual(gates.appTests('2/4'), ['audio/recorder_minimize_test.dart']);
+  assert.match(gates.flutterTests('2/4', 4), /--features silent-audio.*--dart-define=RECORDER_TEST=true "test\/audio\/recorder_minimize_test\.dart"$/);
 });

@@ -1154,7 +1154,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _recorder.follow(frame, viewport);
         final tokens = BrandTokens.of(context);
         _host.images.theme = tokens;
-        final dark = Theme.of(context).brightness == Brightness.dark;
+        final theme = Theme.of(context);
+        final dark = theme.brightness == Brightness.dark;
         final pagePaper = dark ? tokens.desk : Colors.white;
         final pageSheet = dark ? tokens.surface : tokens.sheetPlain;
         _feed
@@ -1163,14 +1164,15 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               pageLine: tokens.line, pageSubtleInk: tokens.graphite)
           ..record(frame, taken, reasons: reasons, refreshHz: refreshRate, prediction: _prefs.prediction);
 
-        final minimized = CanvasEmbeds.minimizedIn(frame);
         final toolPosition = _view.toolPosition;
         final compact = _host.compact = _settings.compact;
+        final showHeader = !compact && !_settings.keepHeaderHidden;
         final showMap = compact ? _drawing.panel == CompactPanel.map : _settings.minimapVisible;
         final gaugePosition = _view.gaugePosition(toolPosition);
         final layout = CanvasChromeLayout(
           pages: _host.space.pages,
-          windowControls: !compact && !_settings.keepHeaderHidden &&
+          flushHeader: showHeader && (theme.platform == TargetPlatform.android || theme.platform == TargetPlatform.iOS),
+          windowControls: showHeader &&
               viewport.width - padding.horizontal >= 360 && DesktopWindow.present(context),
           compact: compact,
           cell: 44 / AppScale.of(context).clamp(minUiScale, 1.0),
@@ -1185,7 +1187,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           rtl: Directionality.of(context) == TextDirection.rtl,
           minimapVisible: showMap,
           minimapPosition: _settings.minimapCorner,
-          hasMinimized: minimized.isNotEmpty,
           inspectorOpen: _inspector == InspectorSection.help,
           embedsOverTools: _settings.embedsOverTools,
         );
@@ -1306,7 +1307,6 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (!layout.embedsOverTools || _host.laserSelected) ...floating,
           ?_pointers.laserSurface(cursor.cursor),
           if (!_picking) ...[
-          if (layout.showMinimized) _embeds.minimizedButton(layout, minimized),
           if (!compact) _view.topBar(
             layout,
             title: widget.title,
@@ -1362,6 +1362,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           ?(_embeds.inkHint(layout) ?? (compact ? null : _drawing.menuHint(layout))),
           if (_inspector case final section?)
             Positioned(
+              key: const ValueKey('inspector-slot'),
               top: compact && toolPosition == ToolPosition.top ? layout.clearTop : layout.wide && !compact ? layout.titleBottom + 14 : 0,
               bottom: compact && toolPosition == ToolPosition.bottom ? layout.clearBottom : 0,
               right: layout.rtl && layout.wide ? null : compact && toolPosition == ToolPosition.right ? layout.clearRight : 0,

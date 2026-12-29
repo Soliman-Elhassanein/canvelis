@@ -481,7 +481,7 @@ void main() {
     expect(pillButton(id, 'More').hitTestable(), findsOneWidget);
   });
 
-  testWidgets('narrow PDF toolbar keeps the pin, contents and Use available', (tester) async {
+  testWidgets('narrow PDF toolbar keeps the pin, contents and tool available', (tester) async {
     core.frame(width: 375, height: 812, frameIntervalUs: BigInt.zero);
     final id = pdf.add();
     expect(core.pinEmbed(id: id, shown: [10, 110, 350, 360]), isTrue);
@@ -490,8 +490,9 @@ void main() {
     expect(tester.getSize(find.byType(EmbedTitle)).width, greaterThanOrEqualTo(88));
     expect(find.byTooltip('Float on screen'), findsOneWidget);
     expect(find.byTooltip('Contents and marks'), findsOneWidget);
-    await press(tester, find.text('Use'));
-    await pdf.wait(tester, 3);
+    expect(find.text('Use'), findsNothing);
+    expect(find.text('Done'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp(r'^(Use |Done using )')), findsNothing);
     expect(find.byKey(const ValueKey('pdf-tool')), findsOneWidget);
     await pdf.close(tester);
   });

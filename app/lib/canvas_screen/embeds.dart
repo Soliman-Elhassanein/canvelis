@@ -37,7 +37,6 @@ import '../embeds/floating_layer.dart';
 import '../embeds/image_actions.dart';
 import '../embeds/image_intake.dart';
 import '../embeds/live_pages.dart';
-import '../embeds/minimized_button.dart';
 import '../embeds/page_presses.dart';
 import '../embeds/open_pdf.dart';
 import '../embeds/pdf_column_ink.dart';
@@ -120,6 +119,15 @@ class CanvasEmbeds {
     _windows.search = _openSearch;
     _windows.jumpColumn = _jumpColumn;
     _windows.eraseShields = _eraseShields;
+    _windows.sheetClip = (id, reading) {
+      final sheet = presses.sheetOf(id);
+      if (sheet == null) return null;
+      final stack = _host.stackKey.currentContext?.findRenderObject();
+      final view = reading.viewKey.currentContext?.findRenderObject() as RenderBox?;
+      if (stack == null || view == null || !view.attached) return Rect.zero;
+      return Rect.fromPoints(view.globalToLocal(sheet.topLeft, ancestor: stack),
+          view.globalToLocal(sheet.bottomRight, ancestor: stack));
+    };
   }
 
   final CanvasHost _host;
@@ -229,7 +237,7 @@ class CanvasEmbeds {
       (external || _host.controller.canPaste) &&
       (event.kind != PointerDeviceKind.touch || accepts(event)) &&
       !_pinned.any((embed) => embed.kind.windowed &&
-          embed.card.contains(event.localPosition));
+          embed.card.contains(event.localPosition) && presses.onSheet(embed.id, event.localPosition));
 
   Future<void> paste(Offset? at) =>
       pasteAt(at != null && actions.area.contains(at)
@@ -458,7 +466,7 @@ class CanvasEmbeds {
       if (actions.shownFit(e.id)!.rect.contains(at)) return e.pdf ? e.id : null;
     }
     for (final e in _pinned.reversed) {
-      if (e.card.contains(at)) return e.pdf ? e.id : null;
+      if (e.card.contains(at) && presses.onSheet(e.id, at)) return e.pdf ? e.id : null;
     }
     return null;
   }
@@ -645,8 +653,9 @@ class CanvasEmbeds {
           ? math.max(_layout.titleBottom + 8, _layout.floatingArea.top + 52)
           : _layout.titleBottom + 8;
       final end = math.max(start, viewport.height - _layout.bottomSafe - height);
-      final y = embed.fullLength ? (page.top + gap).clamp(start, end) : top;
-      Rect place(double at) => Rect.fromLTWH(x.toDouble(), at.clamp(top, bottom), width, height);
+      final minimum = !embed.fullLength && actions.actionsFor == embed.id ? start.clamp(top, bottom) : top;
+      final y = embed.fullLength ? (page.top + gap).clamp(start, end) : minimum;
+      Rect place(double at) => Rect.fromLTWH(x.toDouble(), at.clamp(minimum, bottom), width, height);
       final rect = place(y);
       if (avoid == null || !rect.overlaps(avoid)) return rect;
       return place(avoid.bottom + gap <= bottom ? avoid.bottom + gap : avoid.top - gap - height);
@@ -797,7 +806,8 @@ class CanvasEmbeds {
     if (id == null) return false;
     final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
     final card = _pinned.where((embed) => embed.id == id).firstOrNull?.card;
-    return card == null || !card.contains(canvas.globalToLocal(press.position));
+    final at = canvas.globalToLocal(press.position);
+    return card == null || !card.contains(at) || !presses.onSheet(id, at);
   }
 
   Iterable<Widget> pdfPopups(CanvasChromeLayout layout) => [
@@ -887,7 +897,8 @@ class CanvasEmbeds {
   }
 
   EmbedFrame? _pictureAt(Offset at) {
-    return _pinned.where((embed) => RRect.fromRectAndRadius(_inUse.shownRect(embed), pillRadius).contains(at)).lastOrNull;
+    return _pinned.where((embed) =>
+        RRect.fromRectAndRadius(_inUse.shownRect(embed), pillRadius).contains(at) && presses.onSheet(embed.id, at)).lastOrNull;
   }
 
   PdfColumnInk? _ink;
@@ -968,16 +979,25 @@ class CanvasEmbeds {
 
   List<RRect> _eraseShields(int id, PdfReading reading) {
     final index = _pinned.indexWhere((e) => e.id == id);
-    if (index < 0 || index == _pinned.length - 1) return const [];
+    final sheet = presses.sheetOf(id);
+    if (index < 0 || index == _pinned.length - 1 && sheet == null) return const [];
     final view = reading.columnView ?? _host.rectInStack(reading.viewKey.currentContext);
     if (view == null || view.isEmpty) return const [];
     final scale = reading.width / view.width;
+    RRect local(Rect rect, Radius radius) => RRect.fromRectAndRadius(
+      Rect.fromPoints((rect.topLeft - view.topLeft) * scale, (rect.bottomRight - view.topLeft) * scale),
+      radius * scale,
+    );
     return [
-      for (final card in _above(index))
-        if (card.outerRect.overlaps(view)) RRect.fromRectAndRadius(
-          Rect.fromPoints((card.outerRect.topLeft - view.topLeft) * scale, (card.outerRect.bottomRight - view.topLeft) * scale),
-          card.tlRadius * scale,
-        ),
+      if (sheet != null) ...[
+        if (view.top < sheet.top) local(Rect.fromLTRB(view.left, view.top, view.right, sheet.top), Radius.zero),
+        if (view.bottom > sheet.bottom) local(Rect.fromLTRB(view.left, sheet.bottom, view.right, view.bottom), Radius.zero),
+        if (view.left < sheet.left) local(Rect.fromLTRB(view.left, view.top, sheet.left, view.bottom), Radius.zero),
+        if (view.right > sheet.right) local(Rect.fromLTRB(sheet.right, view.top, view.right, view.bottom), Radius.zero),
+      ],
+      for (final embed in _pinned.skip(index + 1))
+        if (presses.sheetOf(embed.id) case final clip when clip == null || clip == sheet)
+          if (embed.pictureRect.overlaps(view)) local(embed.pictureRect, embed.card.tlRadius),
     ];
   }
 
@@ -1032,7 +1052,7 @@ class CanvasEmbeds {
     final inks = !tool.handSelected && event.kind == PointerDeviceKind.mouse &&
         const {CanvasTool.draw, CanvasTool.highlight, CanvasTool.shape}.contains(tool.tool);
     if (!alone || !(inks || tool.handSelected || tool.tool == CanvasTool.select) || event.buttons != kPrimaryButton) return false;
-    final embed = _pinned.where((embed) => embed.pictureRect.contains(at)).lastOrNull;
+    final embed = _pinned.where((embed) => embed.pictureRect.contains(at) && presses.onSheet(embed.id, at)).lastOrNull;
     if (embed != null && embed.pdf) _windows.lastTouched = embed.id;
     final again = last != null && event.kind == last.event.kind && event.timeStamp - last.event.timeStamp < embedDoublePressTime &&
         (event.position - last.event.position).distance < embedDoublePressSlop;
@@ -1053,9 +1073,7 @@ class CanvasEmbeds {
       }
       return true;
     }
-    if (inks || !embed.pdf || embed.fullLength) return false;
-    _inUse.use(embed);
-    return true;
+    return false;
   }
 
   EmbedTitle _title(int id, String name) => EmbedTitle(
@@ -1138,7 +1156,7 @@ class CanvasEmbeds {
     }
     final changed = (width - embed.pageWidth).abs() > 1e-6 ||
         (rect.height / rect.width - embed.pictureRect.height / embed.pictureRect.width).abs() > 1e-6;
-    if (commit && changed && (embed.pdf || embed.kind == EmbedKind.web) && !_inUse.live(embed.id)) _inUse.use(embed);
+    if (commit && changed && embed.kind == EmbedKind.web && !_inUse.live(embed.id)) _inUse.use(embed);
     _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, rect.height], width: width, commit: commit);
     if (commit && changed) {
       if (embed.pdf) _windows.redrawLater(embed.id);
@@ -1210,7 +1228,7 @@ class CanvasEmbeds {
 
   void layer(FrameOut frame) {
     final pinned = frame.pinned;
-    _layers?.livePages = {for (final embed in pinned) if (_inUse.shown(embed.id)) embed.id};
+    _layers?.livePages = {for (final embed in pinned) if (_inUse.shown(embed)) embed.id};
   }
 
   Widget livePages(Size viewport) => Positioned.fill(child: LivePages(
@@ -1276,7 +1294,7 @@ class CanvasEmbeds {
         tools: tools,
         kind: embed.kind,
         fullLength: embed.fullLength,
-        minimize: embed.kind == EmbedKind.sound ? null : () => actions.setFloating(embed.id, FloatingImageState.minimized),
+        minimize: () => actions.setFloating(embed.id, FloatingImageState.minimized),
         deleteLabel: 'Delete 1 ${embed.kind.noun}',
         pin: embed.kind == EmbedKind.sound ? null : (pinned: true, press: () => actions.float(embed.id)),
         actions: (anchor) => [
@@ -1410,9 +1428,6 @@ class CanvasEmbeds {
       frame.pinnedEmbeds.any((e) => e.fullLength && _windows.readingOf(e.id)?.panelOpen == true) ||
       frame.floatingEmbeds.any((embed) => embed.kind.windowed && embed.state == FloatingState.open));
 
-  static List<FloatingEmbedOut> minimizedIn(FrameOut frame) =>
-      frame.floatingEmbeds.where((embed) => embed.state == FloatingState.minimized).toList();
-
   Iterable<WebTab> get visibleTabs => _websites.visibleTabs;
 
   List<int> _imagesForPage(int id, int stamp) {
@@ -1452,7 +1467,6 @@ class CanvasEmbeds {
   void follow(FrameOut frame, CanvasChromeLayout layout, {required double zoomLog10, required EmbedFrame? selected, required bool listOpen}) {
     _layout = layout;
     _pdfTools.forgetCollapsed();
-    _windows.follow(frame.floatingEmbeds, columns: {for (final e in frame.pinnedEmbeds) if (e.fullLength) e.id});
     final sizes = picturesIn([...frame.pinned, ...?_host.feed.visibleFrame?.pinned], frame.floatingEmbeds, _host.feed.pixelRatio);
     final pinnedPages = <int, ({int stamp, Size asked})>{};
     for (final embed in [...frame.pinned, ...?_host.feed.visibleFrame?.pinned]) {
@@ -1488,7 +1502,7 @@ class CanvasEmbeds {
     _host.images.follow(
         sizes, listed: {
       for (final embed in frame.floatingEmbeds)
-        if (embed.kind.windowed || embed.state == FloatingState.minimized && (embed.kind == EmbedKind.image || embed.kind == EmbedKind.visual)) embed.picture,
+        if (embed.kind.windowed) embed.picture,
       if (listOpen)
         for (final item in _host.engine.listEmbeds()) if (item.kind != EmbedKind.text && item.kind != EmbedKind.page && item.kind != EmbedKind.sound) item.picture,
     });
@@ -1499,8 +1513,10 @@ class CanvasEmbeds {
       if (!exists) _wideId = null;
     }
     _openedAt.removeWhere((id, _) => floating.contains(id));
+    final visibleFrame = _host.feed.visibleFrame ?? frame;
+    presses.followSheets(visibleFrame);
     _pinned = [
-      for (final embed in (_host.feed.visibleFrame ?? frame).pinned)
+      for (final embed in visibleFrame.pinned)
         if (!floating.contains(embed.id) && switch (embed.kind) {
           EmbedKind.image || EmbedKind.visual || EmbedKind.text || EmbedKind.page || EmbedKind.sound => true,
           EmbedKind.pdf => _host.engine.pdfEmbed(embed.id) != null,
@@ -1508,6 +1524,9 @@ class CanvasEmbeds {
         })
           embed,
     ];
+    _windows.follow(frame.floatingEmbeds,
+        columns: {for (final e in frame.pinnedEmbeds) if (e.fullLength) e.id},
+        pinned: {for (final e in _pinned) if (e.pdf && !e.fullLength) e.id});
     for (final embed in _pinned) {
       if (!embed.fullLength) continue;
       final rect = embed.pictureRect;
@@ -1515,7 +1534,7 @@ class CanvasEmbeds {
       final reading = _windows.readingOf(embed.id);
       if (!visible.isEmpty) reading?.showColumn(rect, visible, _host.feed.pixelRatio);
     }
-    _trackWindows(_host.feed.visibleFrame ?? frame);
+    _trackWindows(visibleFrame);
     final zoomed = _zoomLog10 != null && (zoomLog10 - _zoomLog10!).abs() > 1e-9;
     _zoomLog10 = zoomLog10;
     if (zoomed) {
@@ -1660,17 +1679,6 @@ class CanvasEmbeds {
       paletteBounds: paletteBounds(),
       onLayer: actions.toggleLayerMenu,
       composer: _host.pictures?.composer,
-    )),
-  );
-
-  Widget minimizedButton(CanvasChromeLayout layout, List<FloatingEmbedOut> minimized) => Positioned(
-    right: layout.viewport.width - layout.floatingArea.right,
-    bottom: layout.viewport.height - layout.minimizedBottom,
-    child: _host.quiet(MinimizedButton(
-      items: minimized,
-      images: _host.images,
-      onRestore: (id) => actions.setFloating(id, FloatingImageState.open),
-      onAllEmbeds: openList,
     )),
   );
 

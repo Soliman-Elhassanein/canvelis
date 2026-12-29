@@ -45,6 +45,13 @@ class PdfMarking {
   int? get notePointer => _press?.pointer;
   bool get dragging => _destination != null;
 
+  PdfAt? get noteDestination {
+    final at = _destination;
+    if (at == null || !_press!.note.inCanvas) return at;
+    final places = typed.Float32List.fromList([at.x, at.y]);
+    return (index: at.index, x: places.first, y: places.last);
+  }
+
   PdfNote? get note => _note;
 
   bool get stay => _store.marksStay;

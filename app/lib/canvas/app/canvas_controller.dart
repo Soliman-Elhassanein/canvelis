@@ -227,6 +227,9 @@ class CanvasController {
   bool goToImage(int id, double width, double height, double dx, double dy) =>
       _editedIf(_engine.goToEmbed(id, width, height, dx, dy));
 
+  bool setRecorderVisible(int id, bool visible) =>
+      _engine.setFloatingEmbedState(id, visible ? FloatingImageState.open : FloatingImageState.minimized);
+
   bool setFloatingState(int id, FloatingImageState state, {Iterable<int> othersOpen = const []}) {
     if (!_engine.setFloatingEmbedState(id, state)) return false;
     if (state == FloatingImageState.open) _minimizeAllBut(id, othersOpen);

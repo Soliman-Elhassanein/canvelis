@@ -694,11 +694,6 @@ void main() {
       ]);
       if (exit == 'PDF close') expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
       await open(tester);
-      if (exit == 'PDF close') {
-        await revealControl(tester, find.text('Use'));
-        await tester.tap(find.text('Use'));
-        await wait(tester);
-      }
       final windows = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
       await tester.tapAt(tester.getCenter(find.byTooltip('Read note')));
       await wait(tester, 3);
@@ -708,7 +703,7 @@ void main() {
         case 'page tap':
           await tester.tapAt(tester.getBottomRight(find.byType(PdfPagesView)) - const Offset(30, 30));
         case 'PDF close':
-          windows.leave(id);
+          windows.leaveAll();
         case 'Escape':
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         case 'canvas close':
@@ -802,11 +797,6 @@ void main() {
         if (mode != 'frame') expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
         if (mode == 'column') expect(core.setPdfLength(id: id, height: 540), isTrue);
         await open(tester, uiScale: scale);
-        if (mode == 'pinned') {
-          await revealControl(tester, find.text('Use'));
-          await tester.tap(find.text('Use'));
-          await wait(tester);
-        }
         final pdfs = tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
         final reading = pdfs.readingOf(id)!;
         final icons = find.byKey(const ValueKey('pdf-comment-icon'));

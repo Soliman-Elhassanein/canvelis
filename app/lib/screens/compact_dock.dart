@@ -110,7 +110,10 @@ class CompactDock extends StatelessWidget {
                 : dock.turns,
             child: CustomPaint(
               size: kind.upright ? const Size.square(24) : const Size(20, 32),
-              painter: DockToolPainter(kind: kind, tokens: tokens),
+              painter: DockToolPainter(
+                kind: kind,
+                tokens: selected && kind == DockToolKind.highlighter ? tokens.copyWith(ink: swatchInk(color)) : tokens,
+              ),
             ),
           ),
         ),

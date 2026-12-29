@@ -8,9 +8,10 @@ import '../theme/brand.dart';
 import 'embed_bar.dart' show EmbedMenu, embedMenu, pinnedEmbedGroup;
 
 class PdfRowMenu extends StatefulWidget {
-  const PdfRowMenu({super.key, this.beside, this.owner, required this.button, required this.choices});
+  const PdfRowMenu({super.key, this.beside, this.owner, this.compact = true, required this.button, required this.choices});
 
   final Object? owner;
+  final bool compact;
   final Rect Function(RenderBox overlay)? beside;
   final Widget Function(VoidCallback toggle, {required bool open}) button;
   final List<Widget> Function(VoidCallback close) choices;
@@ -71,7 +72,10 @@ class _PdfRowMenuState extends State<PdfRowMenu> with EmbedMenu {
                   padding: const EdgeInsets.all(4),
                   child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, runSpacing: 4, children: [
                     for (final choice in widget.choices(menu.close))
-                      ConstrainedBox(constraints: const BoxConstraints(maxWidth: 32, maxHeight: 32), child: choice),
+                      if (widget.compact)
+                        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 32, maxHeight: 32), child: choice)
+                      else
+                        choice,
                   ]),
                 ),
               )),

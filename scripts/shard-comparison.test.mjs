@@ -39,7 +39,7 @@ test('both plans cover every real suite once and build the recorder backend exac
     for (const { command, files } of plan) {
       assert.deepEqual([...command.matchAll(/"test\/(.*?)"/g)].map(match => match[1]), files);
       for (const flag of ['--features silent-audio', '--target-dir app/rust/target/recorder', '--dart-define=RECORDER_TEST=true']) {
-        assert.equal(command.includes(flag), files.includes(recorder));
+        assert.equal(command.includes(flag), files.includes(recorder) || files.some(file => path.basename(file) === 'recorder_minimize_test.dart'));
       }
     }
   }

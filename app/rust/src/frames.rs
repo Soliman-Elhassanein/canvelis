@@ -22,6 +22,7 @@ use crate::stroke::Mesh;
 
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct FrameRead {
+    minimized_recorders: Arc<HashSet<u32>>,
     pub(crate) replay: Option<u64>,
     events: Vec<SceneEvent>,
     presentation_history_epoch: u64,
@@ -35,6 +36,7 @@ impl FrameRead {
         #[cfg(test)]
         assert_published(session);
         Self {
+            minimized_recorders: Arc::clone(&session.view.minimized_recorders),
             replay: None,
             events: session.take_scene_events(),
             presentation_history_epoch: crate::api::presentation_history_epoch(),
@@ -213,7 +215,7 @@ impl PatchCache {
     }
 }
 
-type EmbedMarks<'a> = (u64, &'a [u32], Option<([f64; 2], f64, [f64; 2])>);
+type EmbedMarks<'a> = (u64, &'a [u32], Option<([f64; 2], f64, [f64; 2])>, &'a HashSet<u32>);
 
 fn pinned_frames(
     scene: &Scene,
@@ -224,9 +226,9 @@ fn pinned_frames(
     tiles: &[VisibleTile],
     patched: &HashSet<u32>,
 ) -> Vec<EmbedFrame> {
-    let (marked, ids, drag) = marks;
+    let (marked, ids, drag, minimized) = marks;
     let mut tile_pos = 0_usize;
-    scene.visible_embeds(camera, viewport).into_iter().map(|(embed, mut rect)| {
+    scene.visible_embeds(camera, viewport).into_iter().filter(|(embed, _)| !minimized.contains(&embed.id)).map(|(embed, mut rect)| {
         let selected = marked == pid && ids.contains(&embed.id);
         if let (true, Some((p, k, d))) = (selected, drag) {
             rect = [p[0] + k * (rect[0] - p[0]) + d[0], p[1] + k * (rect[1] - p[1]) + d[1], rect[2] * k, rect[3] * k];
@@ -571,7 +573,7 @@ impl Frames {
         let FrameRead { document, view, interaction, .. } = &read;
         let [width, height] = view.viewport;
         let drag = interaction.drag.as_ref().map(|drag| (drag.pivot, drag.scale, drag.moved));
-        let marks: EmbedMarks = (interaction.selection_page, &interaction.selected_embeds, drag);
+        let marks: EmbedMarks = (interaction.selection_page, &interaction.selected_embeds, drag, &read.minimized_recorders);
         let live = interaction.live.as_ref();
         if live.is_none_or(|active| active.stroke.style.dash.is_none()) {
             self.dashes = None;

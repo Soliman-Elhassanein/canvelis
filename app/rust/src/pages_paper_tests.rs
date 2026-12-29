@@ -1395,6 +1395,52 @@ fn floating_state(core: &mut Canvas, id: u32) -> Option<FloatingState> {
 }
 
 #[test]
+fn minimized_recorders_stay_pinned_through_restore_delete_and_undo() {
+    for pages in [false, true] {
+        let mut core = if pages { a4_pages_core(true) } else { Canvas::default() };
+        core.frame(W, H, 0);
+        let id = core.add_recorder().unwrap();
+        assert!(core.set_sound(id, 11, 960));
+        let rect = pinned_rect(&mut core, id).unwrap();
+        let item = core.list_embeds()[0].clone();
+        let steps = core.history.undo.len();
+        core.select_embeds(&[id]);
+        assert!(core.set_floating_embed_state(id, FloatingState::Minimized));
+        assert_eq!(core.selection_count(), 0);
+        assert_eq!(pinned_rect(&mut core, id), None);
+        assert_eq!(floating_rect(&mut core, id), None);
+        let hidden = &core.list_embeds()[0];
+        assert!(!hidden.floating);
+        assert_eq!(hidden.state, Some(FloatingState::Minimized));
+        assert_eq!(hidden.page_index, item.page_index);
+        assert_eq!(core.sound(id), Some((11, 960)));
+        core.select_embeds(&[id]);
+        assert_eq!(core.selection_count(), 0);
+        assert!(core.set_floating_embed_state(id, FloatingState::Open));
+        assert_eq!(pinned_rect(&mut core, id), Some(rect));
+        assert_eq!(core.list_embeds(), [item]);
+        assert_eq!(core.history.undo.len(), steps);
+        assert!(core.set_floating_embed_state(id, FloatingState::Minimized));
+        assert!(core.delete_embed(id));
+        assert!(core.list_embeds().is_empty());
+        core.finish_sound(11, 1920);
+        core.undo();
+        assert_eq!(pinned_rect(&mut core, id), Some(rect));
+        assert_eq!(core.sound(id), Some((11, 1920)));
+        assert!(core.set_floating_embed_state(id, FloatingState::Minimized));
+        assert!(core.go_to_embed(id, W, H, [0.0; 2]));
+        assert!(pinned_rect(&mut core, id).is_some());
+        assert_eq!(core.interaction.select.embeds(), [id]);
+        assert!(core.set_floating_embed_state(id, FloatingState::Minimized));
+        let saved = core.save_document(&[9; 16]).unwrap();
+        core.open_document(&saved).unwrap();
+        assert_eq!(core.list_embeds()[0].state, None);
+        assert_eq!(core.sound(id), Some((11, 1920)));
+        assert!(pinned_rect(&mut core, id).is_some());
+    }
+}
+
+#[test]
 fn go_to_embed_frames_selects_and_keeps_the_previous_view() {
     for pages in [false, true] {
         let (mut core, id) = zoomed_canvas(pages, 1.0);

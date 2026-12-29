@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show SelectMode, ShapeKind, Tool;
 import '../theme/brand.dart';
+import '../theme/highlighter_icon.dart';
 
 class CanvasDock extends StatelessWidget {
   const CanvasDock({
@@ -320,7 +321,7 @@ class _DockStripState extends State<_DockStrip> {
 enum DockToolKind {
   pen, ballpoint, dashed, highlighter, laser, erasePart, eraseStroke, lasso, rectangle, line, arrow, box, ellipse, text, hand;
 
-  bool get upright => this == text || this == hand || this == laser;
+  bool get upright => this == text || this == hand || this == laser || this == highlighter;
 }
 
 class _DockTip extends StatelessWidget {
@@ -484,8 +485,8 @@ class _ToolIcon extends CustomPainter {
         if (kind == DockToolKind.pen) path..moveTo(5, 15)..lineTo(9, 19);
         if (kind == DockToolKind.dashed) path..moveTo(12, 21)..lineTo(15, 21)..moveTo(19, 21)..lineTo(22, 21);
       case DockToolKind.highlighter:
-        path..moveTo(3, 20)..lineTo(7, 16)..moveTo(5, 14)..lineTo(10, 19)..lineTo(22, 7)
-          ..lineTo(17, 2)..close()..moveTo(2, 22)..lineTo(12, 22);
+        HighlighterIcon.draw(canvas, color);
+        return;
       case DockToolKind.laser:
         canvas.drawCircle(const Offset(16, 8), 2.5, Paint()..color = color);
         path..moveTo(3, 21)..lineTo(12, 12)
@@ -575,19 +576,7 @@ class DockToolPainter extends CustomPainter {
         canvas.drawLine(const Offset(15, 9), const Offset(15, 22), edge);
         canvas.drawCircle(const Offset(15, 22), 1.8, Paint()..color = tokens.ink);
       case DockToolKind.highlighter:
-        shape(Path()..addRRect(RRect.fromLTRBR(4, 28, 26, 62, const Radius.circular(4))));
-        shape(Path()
-          ..moveTo(7, 28)
-          ..lineTo(9, 17)
-          ..lineTo(21, 17)
-          ..lineTo(23, 28)
-          ..close());
-        shape(Path()
-          ..moveTo(10, 17)
-          ..lineTo(11, 9)
-          ..lineTo(20, 12)
-          ..lineTo(20, 17)
-          ..close());
+        HighlighterIcon.draw(canvas, tokens.ink);
       case DockToolKind.erasePart:
         shape(Path()
           ..moveTo(5, 62)

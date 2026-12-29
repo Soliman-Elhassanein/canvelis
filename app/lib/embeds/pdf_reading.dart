@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data' as typed;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -239,6 +240,8 @@ class PdfReading extends ChangeNotifier {
     if (link?.address case final address?) unawaited(openUpdateTarget(address.toString()));
   }
 
+  Rect? Function()? sheetClip;
+
   Rect? get noteRect {
     final note = marking.note;
     final spot = note == null ? null : spotOf(note.at.index);
@@ -282,10 +285,8 @@ class PdfReading extends ChangeNotifier {
     final contents = pdf.contents;
     if (_scroll != null || contents == null || _size.isEmpty) return;
     _scroll = PdfScroll(pdfLayoutOf(parts, contents.sizes), _place, width: _size.width, height: _size.height);
-    if (column) {
-      pdf.rasters!.addListener(redraw);
-      _placeColumn();
-    }
+    if (column || overflow) pdf.rasters!.addListener(redraw);
+    if (column) _placeColumn();
     for (final move in _early) {
       _unsaved = move(_scroll!) || _unsaved;
     }
@@ -304,6 +305,19 @@ class PdfReading extends ChangeNotifier {
   Offset _inset = Offset.zero;
   bool get column => _column != null;
   Rect? get columnView => column && !_size.isEmpty ? (_column!.topLeft + _inset) & _size : null;
+
+  bool _overflow = false;
+  bool get overflow => _overflow;
+  set overflow(bool value) {
+    if (_overflow == value) return;
+    _overflow = value;
+    if (column || _scroll == null) return;
+    if (value) {
+      pdf.rasters!.addListener(redraw);
+    } else {
+      pdf.rasters?.removeListener(redraw);
+    }
+  }
 
   void Function(Rect page, Rect? line)? jumpColumn;
 
@@ -327,6 +341,7 @@ class PdfReading extends ChangeNotifier {
   }
 
   void showColumn(Rect rect, Rect visible, double ratio) {
+    overflow = false;
     final inset = visible.topLeft - rect.topLeft;
     if (rect == _column && _size == visible.size && _inset == inset && _pixelRatio == ratio) return;
     if (!column && _scroll != null) {
@@ -449,7 +464,20 @@ class PdfReading extends ChangeNotifier {
     _settled();
   }
 
+  bool _parked = false;
+
+  void setParked(bool parked) {
+    if (_parked == parked) return;
+    _parked = parked;
+    if (parked) {
+      pdf.rasters?.release(this);
+    } else {
+      _want();
+    }
+  }
+
   void _want() {
+    if (_parked) return;
     final scroll = _scroll;
     final rasters = pdf.rasters;
     if (scroll == null || rasters == null || _drawnScale <= 0 || _size.isEmpty) return;
@@ -474,6 +502,7 @@ class PdfReading extends ChangeNotifier {
 
   @override
   void dispose() {
+    overflow = false;
     if (column) {
       _settle?.cancel();
       pdf.rasters?.removeListener(redraw);

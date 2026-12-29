@@ -3,9 +3,23 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/embed_access.dart' show command;
 import '../support/floating_embeds.dart' as fixture;
-
 import '../support/pills.dart';
+import '../support/pump.dart';
+
+Future<void> showFromEmbeds(WidgetTester tester, int id) async {
+  final name = core.listEmbeds().singleWhere((item) => item.id == id).name;
+  await command(tester, 'Embeds');
+  final row = find.byKey(ValueKey('embed-list-row-$id'));
+  final show = find.descendant(of: row, matching: find.byTooltip('Show $name'));
+  expect(find.descendant(of: show, matching: find.byIcon(Icons.visibility_off_outlined)), findsOneWidget);
+  await tester.tap(show);
+  await tester.pumpAndSettle();
+  expect(find.descendant(of: row, matching: find.byTooltip('Hide $name')), findsOneWidget);
+  await tester.tap(find.byTooltip('Close embeds'));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -25,13 +39,13 @@ void main() {
     final item = core.listEmbeds().single;
     expect(item.id, id);
     expect(item.state, core.FloatingState.minimized);
-    await tester.tap(find.byTooltip('Restore ${item.name}'));
-    await settlePill(tester);
+    expect(find.byTooltip('Restore ${item.name}'), findsNothing);
+    await showFromEmbeds(tester, id);
     expect(find.byKey(ValueKey('floating-picture-$id')), findsOneWidget);
   }));
 
   testWidgets(
-    'one minimized image restores directly and several open the list',
+    'Embeds restores only the chosen minimized picture without a tray',
     (tester) async {
       await fixture.onLinux(() async {
         await fixture.openCanvas(tester);
@@ -44,10 +58,7 @@ void main() {
         await pillAction(tester, first, 'Minimize to Embeds');
         await tester.pump();
         expect(find.byKey(ValueKey('floating-picture-$first')), findsNothing);
-        await tester.tap(
-          find.byTooltip('Restore ${core.listEmbeds().single.name}'),
-        );
-        await tester.pump();
+        await showFromEmbeds(tester, first);
         expect(fixture.pictureRect(tester, first), chosen);
 
         final second = await fixture.floatAt(tester, 520, 360);
@@ -57,16 +68,12 @@ void main() {
             state: core.FloatingState.minimized,
           );
         }
+        coreChanged(tester);
         await tester.pump();
-        await tester.tap(find.byTooltip('2 minimized pictures'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(find.text('Minimized pictures'), findsOneWidget);
-        expect(find.text('All embeds'), findsOneWidget);
-        await tester.tap(find.text('All embeds'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(find.text('Embeds'), findsOneWidget);
+        expect(find.byTooltip('2 minimized pictures'), findsNothing);
+        await showFromEmbeds(tester, first);
+        expect(fixture.pictureRect(tester, first), chosen);
+        expect(core.listEmbeds().singleWhere((item) => item.id == second).state, core.FloatingState.minimized);
       });
     },
   );
@@ -89,12 +96,7 @@ void main() {
           at: const Offset(240, 500),
         );
         expect(find.byKey(ValueKey('floating-picture-$first')), findsNothing);
-        final name = core
-            .listEmbeds()
-            .firstWhere((item) => item.id == first)
-            .name;
-        await tester.tap(find.byTooltip('Restore $name'));
-        await tester.pump();
+        await showFromEmbeds(tester, first);
         expect(find.byKey(ValueKey('floating-picture-$second')), findsNothing);
         final restored = fixture.pictureRect(tester, first);
         expect(restored, chosen);

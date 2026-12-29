@@ -224,6 +224,14 @@ class CanvasImageActions extends ChangeNotifier {
         ? floating.where((embed) => embed.state == FloatingState.open).map((embed) => embed.id)
         : const <int>[];
     if (image == null) return;
+    if (image.kind == EmbedKind.sound) {
+      final visible = state == FloatingImageState.open;
+      if (!controller.setRecorderVisible(id, visible)) return;
+      _clearMenus();
+      _changed();
+      announce('${image.name} ${visible ? 'shown' : 'hidden'}.');
+      return;
+    }
     if (!image.floating && state == FloatingImageState.minimized && !controller.floatImage(id)) return;
     if (!controller.setFloatingState(id, state, othersOpen: othersOpen)) return;
     final opening = state == FloatingImageState.open;

@@ -25,9 +25,8 @@ class PinnedInUse {
 
   bool takesPresses(EmbedFrame embed) => switch (embed.kind) {
     EmbedKind.image || EmbedKind.text || EmbedKind.page || EmbedKind.sound => false,
-    EmbedKind.visual => true,
-    EmbedKind.pdf => pdfs.inUse(embed.id),
-    EmbedKind.web => true,
+    EmbedKind.visual || EmbedKind.web => true,
+    EmbedKind.pdf => !embed.fullLength,
   };
 
   bool scrolls(EmbedFrame embed) => switch (embed.kind) {
@@ -43,7 +42,7 @@ class PinnedInUse {
 
   bool live(int id) => visuals?.pinned == id || websites.live(id) || pdfs.inUse(id);
 
-  bool shown(int id) => visuals?.pinned == id || websites.loaded(id) || pdfs.shown(id);
+  bool shown(EmbedFrame embed) => embed.pdf && !embed.fullLength || visuals?.pinned == embed.id || websites.loaded(embed.id);
 
   void use(EmbedFrame embed, [String? address]) {
     if (embed.kind == EmbedKind.visual) {

@@ -4,23 +4,32 @@ import '../src/rust/api.dart' show EmbedKind, EmbedListItem, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
 
-String embedCount(Iterable<EmbedKind> kinds) {
-  String? count(EmbedKind kind, String noun) => switch (kinds.where((each) => each == kind).length) {
-    0 => null,
-    1 => '1 $noun',
-    final many => '$many $noun${noun.endsWith('x') ? 'es' : 's'}',
-  };
-  final counts = [
-    ?count(EmbedKind.image, 'picture'),
-    ?count(EmbedKind.pdf, 'PDF'),
-    ?count(EmbedKind.web, 'website'),
-    ?count(EmbedKind.visual, 'visual'),
-    ?count(EmbedKind.text, 'text box'),
-    ?count(EmbedKind.page, 'page'),
-    ?count(EmbedKind.sound, 'audio recorder'),
-  ];
-  if (counts.length < 2) return counts.join();
-  return '${counts.take(counts.length - 1).join(', ')} and ${counts.last}';
+enum _EmbedSort {
+  front('Front to back'),
+  back('Back to front'),
+  name('Name A–Z'),
+  type('Type');
+
+  const _EmbedSort(this.label);
+  final String label;
+
+  Iterable<EmbedListItem> ordered(List<EmbedListItem> items) {
+    if (this == front) return items;
+    if (this == back) return items.reversed;
+    final rows = [
+      for (final (index, item) in items.indexed)
+        (
+          key: (this == name ? item.name : item.kind.title).toLowerCase(),
+          index: index,
+          item: item,
+        ),
+    ];
+    rows.sort((a, b) {
+      final order = a.key.compareTo(b.key);
+      return order == 0 ? a.index.compareTo(b.index) : order;
+    });
+    return rows.map((row) => row.item);
+  }
 }
 
 class EmbedThumbnail extends StatelessWidget {
@@ -66,7 +75,7 @@ class EmbedThumbnail extends StatelessWidget {
   }
 }
 
-class EmbedsList extends StatelessWidget {
+class EmbedsList extends StatefulWidget {
   const EmbedsList({
     super.key,
     required this.items,
@@ -86,6 +95,9 @@ class EmbedsList extends StatelessWidget {
   final void Function(int id, BuildContext anchor) onLayer;
   final ValueChanged<int> onDelete;
 
+  @override
+  State<EmbedsList> createState() => _EmbedsListState();
+
   Widget _row(BuildContext context, EmbedListItem item) {
     final t = BrandTokens.of(context);
     final mode = item.floating ? 'Floating' : 'Pinned';
@@ -94,7 +106,8 @@ class EmbedsList extends StatelessWidget {
         (item.pageIndex == null
             ? 'on the canvas'
             : 'page ${item.pageIndex! + 1}');
-    final closed = item.state == FloatingState.closed;
+    final visible = item.state == FloatingState.open;
+    final minimized = item.state == FloatingState.minimized;
     Widget action(
       IconData icon,
       String label,
@@ -165,15 +178,21 @@ class EmbedsList extends StatelessWidget {
               ),
             ),
           ),
-          if (item.floating)
+          if (item.kind == EmbedKind.sound)
             action(
-              closed
+              minimized ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+              '${minimized ? 'Show' : 'Hide'} ${item.name}',
+              () => onState(item.id, minimized ? FloatingState.open : FloatingState.minimized),
+            )
+          else if (item.floating)
+            action(
+              visible
                   ? Icons.visibility_outlined
                   : Icons.visibility_off_outlined,
-              '${closed ? 'Open' : 'Close'} ${item.name}',
+              '${visible ? 'Hide' : 'Show'} ${item.name}',
               () => onState(
                 item.id,
-                closed ? FloatingState.open : FloatingState.closed,
+                visible ? FloatingState.closed : FloatingState.open,
               ),
             ),
           if (item.kind != EmbedKind.sound)
@@ -199,6 +218,58 @@ class EmbedsList extends StatelessWidget {
       ),
     );
   }
+}
+
+class _EmbedsListState extends State<EmbedsList> {
+  _EmbedSort _sort = _EmbedSort.front;
+
+  Widget _sortButton(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return PopupMenuButton<_EmbedSort>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      tooltip: 'Sort embeds: ${_sort.label}',
+      position: PopupMenuPosition.under,
+      color: t.surface,
+      borderRadius: BorderRadius.circular(12),
+      onSelected: (choice) => setState(() => _sort = choice),
+      itemBuilder: (_) => [
+        for (final choice in _EmbedSort.values)
+          PopupMenuItem(
+            value: choice,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: MenuChoice(
+              selected: choice == _sort,
+              child: Row(
+                children: [
+                  Expanded(child: Text(choice.label)),
+                  if (choice == _sort)
+                    Icon(Icons.check, size: 18, color: t.accent),
+                ],
+              ),
+            ),
+          ),
+      ],
+      child: Semantics(
+        button: true,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            border: Border.all(color: t.line),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.sort, size: 18, color: t.accent),
+              const SizedBox(width: 6),
+              Text('Sort', style: TextStyle(color: t.ink, fontSize: 13)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => FocusTraversalGroup(
@@ -208,13 +279,17 @@ class EmbedsList extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-          child: Text(
-            items.isEmpty
-                ? 'No pictures yet. Add one with More options → Add image.'
-                : '${embedCount(items.map((item) => item.kind))}, front to back. Tap one to go to it.',
-          ),
+          child: widget.items.isEmpty
+              ? const Text('No pictures yet. Add one with More options → Add image.')
+              : Row(
+                  children: [
+                    const Expanded(child: Text('Tap one to go to it.')),
+                    const SizedBox(width: 8),
+                    _sortButton(context),
+                  ],
+                ),
         ),
-        for (final item in items) _row(context, item),
+        for (final item in _sort.ordered(widget.items)) widget._row(context, item),
       ],
     ),
   );

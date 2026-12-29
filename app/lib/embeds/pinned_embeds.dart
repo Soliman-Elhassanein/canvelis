@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -15,7 +14,6 @@ import 'embed_title.dart';
 import 'floating_layer.dart' show embedWindowMin, floatingMinSide;
 import 'page_presses.dart';
 import 'pdf_column.dart';
-import 'pdf_comments.dart';
 import 'pdf_window.dart';
 import 'pinned_in_use.dart';
 import 'visual_box.dart';
@@ -194,8 +192,12 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     )),
   );
 
-  bool _overUsed(Offset at) => _used != null && (_shape(_used!).outerRect.contains(at) ||
-      Rect.fromCenter(center: _used!.pictureRect.topCenter.translate(0, -24), width: 64, height: 48).contains(at));
+  bool _overUsed(Offset at) {
+    final used = _used;
+    if (used == null) return false;
+    if (_shape(used).outerRect.contains(at)) return widget.presses.onSheet(used.id, at);
+    return Rect.fromCenter(center: used.pictureRect.topCenter.translate(0, -24), width: 64, height: 48).contains(at);
+  }
 
   void _signal(PointerSignalEvent event) {
     if (!widget.presses.takesSignal(event, _overUsed(event.localPosition) ? (_) {} : null)) widget.onSignal(event);
@@ -219,41 +221,12 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     if (embed.kind == EmbedKind.visual) return VisualBar(windows: _inUse.visuals!, id: embed.id, title: title);
     if (embed.page) return widget.pageBar!(embed, title);
     if (embed.text) return widget.textButton!(embed);
-    return embed.pdf
-        ? _inUse.pdfs.bar(embed.id, title, PinnedUse(
-            on: _inUse.pdfs.inUse(embed.id),
-            grow: widget.onLength == null ? null : () => widget.onLength!(embed),
-            start: () => _inUse.use(embed),
-            leave: () => unawaited(_inUse.pdfs.leave(embed.id)),
-          ))
-        : WebBar(tab: _inUse.websites.tab(embed.id), title: title, done: _inUse.websites.used == embed.id ? _inUse.release : null, start: ([address]) => _inUse.use(embed, address));
-  }
-
-  Widget _previewNotes(EmbedFrame embed, List<RRect> covering) {
-    final pdfs = _inUse.pdfs;
-    final rect = embed.pictureRect;
-    return Positioned.fromRect(
-      rect: rect,
-      child: ClipPath(
-        clipper: _Uncovered(_shape(embed), covering, rect.topLeft),
-        child: FittedBox(child: SizedBox.fromSize(
-          size: rect.size / embed.pageZoom,
-          child: PdfCommentPins(
-            comments: pdfs.previewComments(embed.id),
-            zoom: embed.pageZoom,
-            open: (entry) async {
-              _inUse.use(embed);
-              await pdfs.frames.drawn;
-              final reading = pdfs.readingOf(embed.id);
-              await reading?.pdf.ready;
-              if (reading != null && reading == pdfs.readingOf(embed.id)) {
-                reading.marking.openComment(entry.spot.index, entry.mark, inCanvas: entry.inCanvas);
-              }
-            },
-          ),
-        )),
-      ),
-    );
+    if (embed.pdf) {
+      final pdfs = _inUse.pdfs;
+      return PdfBar(reading: pdfs.pinnedReading(embed.id), tool: pdfs.toolOf(embed.id),
+          grow: widget.onLength == null ? null : () => widget.onLength!(embed));
+    }
+    return WebBar(tab: _inUse.websites.tab(embed.id), title: title, done: _inUse.websites.used == embed.id ? _inUse.release : null, start: ([address]) => _inUse.use(embed, address));
   }
 
   Widget _pill(EmbedFrame embed, {Rect? first, double? top}) {
@@ -261,8 +234,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     final open = embed.id == widget.openPill;
     final pdfs = _inUse.pdfs;
     final tools = !open || embed.kind == EmbedKind.image || embed.kind == EmbedKind.sound ? null : embed.fullLength
-        ? PdfBar(reading: pdfs.columnReading(embed.id), tool: pdfs.toolOf(embed.id),
-            title: embed.name, collapse: () => widget.onLength!(embed))
+        ? PdfBar(reading: pdfs.pinnedReading(embed.id), tool: pdfs.toolOf(embed.id), collapse: () => widget.onLength!(embed))
         : _barOf(embed);
     Widget drag(Widget child) => Listener(
       behavior: HitTestBehavior.opaque,
@@ -292,12 +264,12 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
       rect: embed.pictureRect,
       viewport: widget.viewport,
       pillTop: embed.id == widget.openPill ? widget.pillTop : null,
-      reading: _inUse.pdfs.columnReading(embed.id),
+      reading: _inUse.pdfs.pinnedReading(embed.id),
       controls: (first, top) => _pill(embed, first: first, top: top),
     ),
   );
 
-  Widget _recorder(EmbedFrame embed, List<RRect> covering) {
+  Widget _recorder(EmbedFrame embed, Iterable<EmbedFrame> above) {
     void draw(PointerEvent event) {
       if (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus) widget.draw?.call(event);
     }
@@ -306,7 +278,10 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
       key: ValueKey('pinned-recorder-${embed.id}'),
       rect: rect,
       child: ClipPath(
-        clipper: _Uncovered(embed.card, covering, rect.topLeft),
+        clipper: _Uncovered(embed.card, [
+          for (final other in above)
+            if (other.pictureRect.overlaps(rect)) (_shape(other), widget.presses.sheetOf(other.id)),
+        ], rect.topLeft),
         child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: draw, onPointerMove: draw, onPointerUp: draw, onPointerCancel: draw,
@@ -329,9 +304,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
           else if (embed.fullLength) _column(embed)
           else ...[
             if (embed.kind == EmbedKind.sound && widget.recorder != null)
-              _forwardScroll(_recorder(embed, widget.embeds.skip(index + 1).map(_shape).toList())),
-            if (embed.pdf && !_inUse.pdfs.shown(embed.id) && _inUse.pdfs.previewComments(embed.id).isNotEmpty)
-              _previewNotes(embed, widget.embeds.skip(index + 1).map(_shape).toList()),
+              _forwardScroll(_recorder(embed, widget.embeds.skip(index + 1))),
             KeyedSubtree(key: ValueKey(embed.id), child: _pill(embed)),
           ],
         ...widget.chrome.map(_forwardScroll),
@@ -344,16 +317,17 @@ class _Uncovered extends CustomClipper<Path> {
   _Uncovered(this.card, this.covering, this.origin);
 
   final RRect card;
-  final List<RRect> covering;
+  final List<(RRect, Rect?)> covering;
   final Offset origin;
 
   @override
   Path getClip(Size size) {
     var path = Path()..addRRect(card);
-    for (final other in covering) {
-      if (other.outerRect.overlaps(origin & size)) {
-        path = Path.combine(PathOperation.difference, path, Path()..addRRect(other));
-      }
+    for (final (other, sheet) in covering) {
+      if (sheet != null && !sheet.overlaps(origin & size)) continue;
+      var mask = Path()..addRRect(other);
+      if (sheet != null) mask = Path.combine(PathOperation.intersect, mask, Path()..addRect(sheet));
+      path = Path.combine(PathOperation.difference, path, mask);
     }
     return path.shift(-origin);
   }

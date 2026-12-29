@@ -176,6 +176,50 @@ void main() {
     });
   }
 
+  for (final (scenario, pressure, shared, returned) in [
+    ('drops a released page after pressure', true, false, false),
+    ('keeps a page requested again after pressure', true, false, true),
+    ('keeps a page another reader still shows during pressure', true, true, false),
+    ('keeps a released page for reuse without pressure', false, false, false),
+  ]) {
+    test('a late PDF raster $scenario', () async {
+      final memory = PictureMemory();
+      final pixels = Completer<Uint8List>();
+      const bytes = 32 * 32 * 4;
+      var renders = 0;
+      final pages = PdfRasters((area, {wanted}) {
+        if (area.page == 1) return Future.value(Uint8List(bytes));
+        renders++;
+        return pixels.future;
+      }, const [(width: 1, height: 1), (width: 1, height: 1)], Frames().work, memory: memory);
+      addTearDown(pages.dispose);
+      final key = pages.wholeKey(0, 32);
+      pages.want(1, [key]);
+      expect(renders, 1);
+      if (shared) pages.want(2, [key]);
+      pages.release(1);
+      if (pressure) memory.relieve(hidden: false);
+      if (returned) pages.want(1, [key]);
+
+      final next = pages.wholeKey(1, 32);
+      final prefetched = Completer<void>();
+      pages.addListener(() {
+        if (pages.tile(next) != null) prefetched.complete();
+      });
+      pages.want(3, const [], near: [next]);
+      pixels.complete(Uint8List(bytes));
+      await prefetched.future.timeout(const Duration(seconds: 3));
+      expect(renders, 1);
+      final retained = shared || returned || !pressure;
+      expect(pages.tile(key)?.width, retained ? 32 : null);
+      expect(pages.shownBytes, shared || returned ? bytes : 0);
+      pages.letGo(Kept.near, bytes);
+      expect(pages.tile(next), isNull);
+      expect(pages.bytes, retained ? bytes : 0);
+      expect(memory.used, retained ? bytes : 0);
+    });
+  }
+
   test('shared pictures release paper as soon as its page leaves', () async {
     final photo = await _photo(64, 64);
     final ready = Completer<void>();

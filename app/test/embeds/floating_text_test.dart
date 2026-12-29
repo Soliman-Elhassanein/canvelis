@@ -55,7 +55,8 @@ void main() {
     await pillAction(tester, id, 'Minimize to Embeds');
     await frames(tester);
     expect(body, findsNothing);
-    await tester.tap(find.byTooltip('Restore ${listedText!.name}'));
+    await command(tester, 'Embeds');
+    await tester.tap(find.byTooltip('Show ${listedText!.name}'));
     await frames(tester);
     await key(tester, LogicalKeyboardKey.keyD, control: true);
     final copy = core.listEmbeds().first.id;
