@@ -30,6 +30,8 @@ bool selectionDark(FrameOut frame) {
 }
 
 extension SelectionPlacement on SelectionOut {
+  bool get hasFloatingInk => pivot.isNotEmpty && hasInk;
+  bool get hasPlacement => pivot.length == 2 && moved.length == 2;
   double get originX => pivot[0] + moved[0];
   double get originY => pivot[1] + moved[1];
   InkPose get geometryPose => geometryAt(originX, originY, angle, scale);
@@ -309,7 +311,7 @@ class RetainedInk {
     lastChangedMeshTiles = 0;
     final selection = frame.selection;
     lastSelectionDropped = selection == null || selection.pivot.isEmpty;
-    if (selection == null || selection.pivot.isEmpty || !selection.hasInk) {
+    if (selection == null || !selection.hasFloatingInk) {
       _restoreRetainedLifted(frame);
       _dropFloating();
     } else if (selection.mesh case final mesh?) {
@@ -349,7 +351,7 @@ class RetainedInk {
     if (vello case final vello?) {
       final pieces = _pieces;
       if (selection != null && selection.hasInk && selection.bounds.length == 4) vello.prepareFloating();
-      vello.floating = pieces == null || selection == null || selection.pivot.length != 2 || selection.moved.length != 2
+      vello.floating = pieces == null || selection == null || !selection.hasPlacement
           ? null
           : _floatingOf(selection, pieces);
       _updateVello(vello, frame, same, pixelRatio);
@@ -394,10 +396,13 @@ class RetainedInk {
     _ => _loose[mesh] = TileInk(mesh, styles),
   };
 
+  TileInk activeInk(Mesh mesh, core.StyleRun? style) => looseInk(mesh, style == null ? null : [style]);
+
   LiveInk? liveOf(FrameOut frame) {
-    LiveInk? live(ui.Rect? page, bool dark, Mesh mesh, core.StyleRun? style, core.Transform? transform) {
-      if (transform == null || (mesh.indices.isEmpty && mesh.outlineCounts.isEmpty)) return null;
-      final ink = looseInk(mesh, style == null ? null : [style]);
+    LiveInk? live(ui.Rect? page, bool dark, Mesh mesh, core.StyleRun? style, core.Transform? at) {
+      final transform = activeInkTransform(mesh, at);
+      if (transform == null) return null;
+      final ink = activeInk(mesh, style);
       final tile = core.VisibleTile(id: VelloTiles.liveId, transform: transform, bounds: _noBounds,
           changedMesh: mesh, changedStyles: ink.styles);
       return (page: page, dark: dark, tile: tile, ink: ink);

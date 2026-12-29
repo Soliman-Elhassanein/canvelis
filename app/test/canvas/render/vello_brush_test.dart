@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/canvas/render/vello_texture.dart' show DirectVelloTiles;
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/settings.dart' show HighlighterOverlap;
 import 'package:canvelis/src/rust/api.dart';
@@ -14,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/frames.dart';
 import '../../../integration_test/vello_parity.dart';
-import '../../support/render_frames.dart' show infinite, page, paged, white;
+import '../../support/render_frames.dart' show infinite, page, paged, selected, square, tile, white;
 
 class _Ink {
   final _points = <double>[];
@@ -185,6 +186,79 @@ void main() {
     expect(filtered.counts, [3, 3]);
     expect(filtered.points, [0, 0, 10, 0, 10, 10, 100, 100, 110, 100, 110, 110]);
   });
+
+  for (final fallback in [false, true]) {
+    for (final pages in [false, true]) {
+      final path = fallback ? 'direct fallback' : 'CPU';
+      final sheet = pages ? 'page' : 'infinite paper';
+      test('$path and export keep first and settled ink colors on $sheet', () async {
+        final cache = VelloTiles(Frames(), preferGpu: false);
+        final presenter = FlutterPresenter(vello: fallback ? DirectVelloTiles(Frames(), fallback: cache) : cache)
+          ..viewport = const ui.Size(96, 64);
+        addTearDown(presenter.dispose);
+        FrameOut scene(bool moved) {
+          final tiles = [tile(1, mesh: square(0, 0, 8, 8), x: moved ? 8 : 32, y: 8, scale: 2)];
+          final live = moved ? square(32, 8, 48, 24) : square(8, 8, 24, 24);
+          final selection = selected(
+            mesh: square(0, 0, 12, 6),
+            bounds: [32, 32, 44, 38],
+            pivot: [32, 32],
+            dx: moved ? 44 : 0,
+            angle: math.pi / 2,
+            scale: 2,
+          );
+          return pages
+              ? paged([page(1, [0, 0, 96, 64], tiles, live: live, paper: _darkPaper)], selection: selection)
+              : infinite(tiles, live: live, selection: selection, paper: _darkPaper);
+        }
+
+        final prior = scene(false);
+        presenter.update(prior);
+        await shot(presenter, prior, 1, vello: true);
+        await _until(() => cache.debugPending == 0 && cache.ready > 0 && !cache.moving);
+        await presenter.screenUpload.whenIdle;
+        final previous = ByteData.sublistView(await shot(presenter, prior, 1, vello: true));
+        expect(previous.getUint32((50 * 96 + 30) * 4), 0xad1457ff);
+        expect(previous.getUint32((50 * 96 + 74) * 4), 0x1e1e24ff);
+        expect(previous.getUint32((16 * 96 + 20) * 4), 0x00897bff);
+        expect(previous.getUint32((16 * 96 + 40) * 4), 0xc62828ff);
+        final frame = scene(true);
+
+        Future<void> check(String step, {required bool screen}) async {
+          final ratio = screen ? 1.0 : 2.0;
+          final pixels = ByteData.sublistView(await shot(presenter, frame, ratio, vello: screen));
+          for (final (x, y, rgba) in [
+            (20, 20, 0xc62828ff),
+            (40, 16, 0x00897bff),
+            (70, 50, 0xad1457ff),
+            (30, 50, 0x1e1e24ff),
+            (74, 50, 0xad1457ff),
+            (78, 50, 0x1e1e24ff),
+            (38, 35, 0x1e1e24ff),
+            (84, 38, 0x1e1e24ff),
+          ]) {
+            final offset = ((y * ratio).round() * (96 * ratio).round() + (x * ratio).round()) * 4;
+            expect(pixels.getUint32(offset), rgba, reason: '$step at ($x, $y)');
+          }
+        }
+
+        presenter.update(frame);
+        await check('first screen', screen: true);
+        await check('first export', screen: false);
+        presenter.update(frame);
+        await _until(() => cache.debugPending == 0 && cache.ready > 0 && !cache.moving);
+        await presenter.screenUpload.whenIdle;
+        final before = cache.debugDraws;
+        await check('settled screen', screen: true);
+        if (pages) {
+          expect(presenter.lastCompositionPath, CompositionPresentationPath.velloComposed);
+        } else {
+          expect(cache.debugDraws, greaterThan(before));
+        }
+        await check('settled export', screen: false);
+      });
+    }
+  }
 
   for (final gpu in [false, true]) {
     final backend = gpu ? 'GPU' : 'CPU';

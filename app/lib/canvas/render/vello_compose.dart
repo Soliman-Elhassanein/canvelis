@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/painting.dart' show BoxShadow;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb show PlatformInt64Util;
 
@@ -12,10 +11,8 @@ import 'frame_owner.dart';
 import 'picture_memory.dart';
 import 'vello_tiles.dart' show VelloInk;
 
-typedef _InkSpan = ({Object revision, int point, int contour, int endPoint, int endContour});
-
 class VelloScene {
-  VelloScene._(this.width, this.height, this.words, this.values, this.points, this.counts, this.images, this._ink);
+  VelloScene._(this.width, this.height, this.words, this.values, this.points, this.counts, this.images);
 
   final int width;
   final int height;
@@ -24,34 +21,55 @@ class VelloScene {
   final Float64List values;
   final Float32List points;
   final Uint32List counts;
-
   final Map<int, ui.Image> images;
-  final List<_InkSpan> _ink;
+
+  final _revision = Object();
+  Object? _compared;
+  bool _matched = false;
 
   bool same(VelloScene? other) {
     if (identical(this, other)) return true;
-    if (other == null || width != other.width || height != other.height ||
-        counts.length != other.counts.length || points.length != other.points.length ||
-        !listEquals(words, other.words) || !listEquals(values, other.values)) {
-      return false;
-    }
-    var point = 0, contour = 0;
-    if (listEquals(_ink, other._ink)) {
-      for (final span in _ink) {
-        if (!_equal(counts, other.counts, contour, span.contour) || !_equal(points, other.points, point, span.point)) return false;
-        contour = span.endContour;
-        point = span.endPoint;
-      }
-    }
-    return _equal(counts, other.counts, contour, counts.length) && _equal(points, other.points, point, points.length);
+    if (other == null) return false;
+    if (other is! _RecordedScene) return _matches(other);
+    if (identical(_compared, other._revision)) return _matched;
+    if (identical(other._compared, _revision)) return other._matched;
+    _matched = _matches(other);
+    _compared = other._revision;
+    return _matched;
   }
 
-  static bool _equal(List<num> a, List<num> b, int start, int end) {
-    for (var i = start; i < end; i++) {
-      if (a[i] != b[i]) return false;
+  bool _matches(VelloScene other) {
+    if (width != other.width || height != other.height || words.length != other.words.length ||
+        values.length != other.values.length || counts.length != other.counts.length ||
+        points.length != other.points.length || images.length != other.images.length) {
+      return false;
+    }
+    for (final entry in images.entries) {
+      if (!identical(entry.value, other.images[entry.key])) return false;
+    }
+    final transformEnd = math.min(6, values.length);
+    for (var i = 0; i < transformEnd; i++) {
+      if (values[i] != other.values[i]) return false;
+    }
+    for (var i = words.length - 1; i >= 0; i--) {
+      if (words[i] != other.words[i]) return false;
+    }
+    for (var i = transformEnd; i < values.length; i++) {
+      if (values[i] != other.values[i]) return false;
+    }
+    for (var i = 0; i < counts.length; i++) {
+      if (counts[i] != other.counts[i]) return false;
+    }
+    for (var i = 0; i < points.length; i++) {
+      if (points[i] != other.points[i]) return false;
     }
     return true;
   }
+}
+
+final class _RecordedScene extends VelloScene {
+  _RecordedScene(super.width, super.height, super.words, super.values, super.points, super.counts, super.images)
+      : super._();
 }
 
 const _fill = 0, _image = 1, _clip = 2, _opacity = 3, _darken = 4, _multiply = 5, _pop = 6, _roundClip = 8, _shadow = 9;
@@ -75,7 +93,6 @@ class VelloCanvas implements ui.Canvas {
   final _points = <double>[];
   final _counts = <int>[];
   final _images = <int, ui.Image>{};
-  final _ink = <_InkSpan>[];
 
   String? refused;
 
@@ -83,8 +100,15 @@ class VelloCanvas implements ui.Canvas {
 
   VelloScene? finish() {
     if (refused != null || _saves.isNotEmpty) return null;
-    return VelloScene._(width, height, Uint32List.fromList(_words), Float64List.fromList(_values),
-        Float32List.fromList(_points), Uint32List.fromList(_counts), Map.unmodifiable(_images), List.unmodifiable(_ink));
+    return _RecordedScene(
+      width,
+      height,
+      Uint32List.fromList(_words).asUnmodifiableView(),
+      Float64List.fromList(_values).asUnmodifiableView(),
+      Float32List.fromList(_points).asUnmodifiableView(),
+      Uint32List.fromList(_counts).asUnmodifiableView(),
+      Map.unmodifiable(_images),
+    );
   }
 
   bool get _axisAligned => _matrix[1] == 0 && _matrix[2] == 0;
@@ -160,8 +184,6 @@ class VelloCanvas implements ui.Canvas {
 
   void drawInk(VelloInk ink) {
     if (refused != null) return;
-    _ink.add((revision: ink.revision, point: _points.length, contour: _counts.length,
-        endPoint: _points.length + ink.points.length, endContour: _counts.length + ink.counts.length));
     var contour = 0;
     for (final layer in ink.layers) {
       final group = switch (layer.blend) {

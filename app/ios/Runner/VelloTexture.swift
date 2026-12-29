@@ -1,8 +1,13 @@
 import CoreVideo
-import Flutter
 import Foundation
 import IOSurface
 import Metal
+
+#if os(iOS)
+import Flutter
+#else
+import FlutterMacOS
+#endif
 
 private typealias AcquireFn = @convention(c) (Int64, UInt32, Int64, UInt64, UnsafeMutableRawPointer) -> Int32
 private typealias ReleaseFn = @convention(c) (Int64, UInt32, Int64) -> Int32
@@ -208,7 +213,13 @@ private final class VelloMetalTexture: NSObject, FlutterTexture {
   }
 }
 
-final class VelloTexturePlugin: NSObject, FlutterPlugin {
+#if os(iOS)
+extension VelloTexturePlugin: FlutterPlugin {}
+#else
+typealias VelloTextureChannel = VelloTexturePlugin
+#endif
+
+final class VelloTexturePlugin: NSObject {
   private static let maxSlots = 8
   private static let uuidSize = 16
 
@@ -217,6 +228,7 @@ final class VelloTexturePlugin: NSObject, FlutterPlugin {
   private var targets: [Int64: VelloTarget] = [:]
   private var textures: [Int64: [VelloMetalTexture]] = [:]
 
+  #if os(iOS)
   private init(registry: FlutterTextureRegistry, channel: FlutterMethodChannel) {
     self.registry = registry
     self.channel = channel
@@ -230,6 +242,30 @@ final class VelloTexturePlugin: NSObject, FlutterPlugin {
     let instance = VelloTexturePlugin(registry: registrar.textures(), channel: channel)
     registrar.addMethodCallDelegate(instance, channel: channel)
   }
+  #else
+  init(engine: FlutterEngine) {
+    self.registry = engine.registrar(forPlugin: "VelloTextureChannel").textures
+    self.channel = FlutterMethodChannel(
+      name: "canvelis/vello_texture",
+      binaryMessenger: engine.binaryMessenger
+    )
+    super.init()
+    self.channel.setMethodCallHandler { [weak self] call, result in
+      self?.handle(call, result: result)
+    }
+  }
+
+  deinit {
+    dispose()
+  }
+
+  func dispose() {
+    channel.setMethodCallHandler(nil)
+    for id in Array(targets.keys) {
+      closeTarget(id)
+    }
+  }
+  #endif
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard let args = call.arguments as? [String: Any] else {
@@ -266,17 +302,31 @@ final class VelloTexturePlugin: NSObject, FlutterPlugin {
       result(FlutterError(code: "invalid", message: "bad open arguments", details: nil))
       return
     }
+    let expectedRegistryId = deviceData.withUnsafeBytes { raw -> UInt64 in
+      raw.load(as: UInt64.self).littleEndian
+    }
+    #if os(iOS)
     guard let device = MTLCreateSystemDefaultDevice() else {
       result(FlutterError(code: "unsupported", message: "Metal is unavailable", details: nil))
       return
-    }
-    let expectedRegistryId = deviceData.withUnsafeBytes { raw -> UInt64 in
-      raw.load(as: UInt64.self).littleEndian
     }
     if expectedRegistryId != 0 && device.registryID != expectedRegistryId {
       result(FlutterError(code: "unsupported", message: "Metal runs on a different GPU than Vello", details: nil))
       return
     }
+    #else
+    let devices = MTLCopyAllDevices()
+    guard let device = (expectedRegistryId != 0
+      ? devices.first(where: { $0.registryID == expectedRegistryId })
+      : MTLCreateSystemDefaultDevice()) else {
+      result(FlutterError(code: "unsupported", message: "Metal GPU matching Vello is unavailable", details: nil))
+      return
+    }
+    if device.isHeadless && MTLCreateSystemDefaultDevice()?.registryID != device.registryID {
+      result(FlutterError(code: "unsupported", message: "Vello Metal device is headless", details: nil))
+      return
+    }
+    #endif
     let target = VelloTarget(id: id, entry: entry, slots: slots)
     var slotTextures: [VelloMetalTexture] = []
     var ids: [Int64] = []

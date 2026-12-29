@@ -799,7 +799,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     final selection = frame.selection;
     if (selection != null) {
       if (selectionChrome) _paintSceneOutline(sceneCanvas, selection.outline, boundedRatio);
-      if (selection.pivot.length == 2 && selection.moved.length == 2) {
+      if (selection.hasPlacement) {
         sceneCanvas.save();
         sceneCanvas.translate(selection.originX, selection.originY);
         sceneCanvas.rotate(selection.angle);
@@ -1136,7 +1136,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   void _paintSyncFloating(ui.Canvas canvas, FrameOut frame, SelectionOut selection, ScreenInk ink, {required bool rough}) {
-    if (selection.pivot.length != 2 || selection.moved.length != 2 || !_ink.hasFloating) {
+    if (!selection.hasPlacement || !_ink.hasFloating) {
       throw const ScreenInkBudgetExceeded();
     }
     final dark = selectionDark(frame);
@@ -1390,7 +1390,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
             for (final tile in tiles)
               if (_ink[tile.id] case final picture?) (tile.transform, picture),
             if (page.activeTransform case final transform?)
-              (transform, _ink.looseInk(page.activeMesh, page.activeStyle == null ? null : [page.activeStyle!])),
+              (transform, _ink.activeInk(page.activeMesh, page.activeStyle)),
           ], dark, ratio);
         });
         canvas.restore();
@@ -1420,7 +1420,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       }
     }
     final selection = frame.selection;
-    if (!texture.showsFloating || selection == null || selection.pivot.length != 2 || selection.moved.length != 2) {
+    if (!texture.showsFloating || selection == null || !selection.hasPlacement) {
       return (floating: const [], pose: _still, stretch: (1, 1));
     }
     return (
@@ -1671,8 +1671,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     );
   }
 
-  static bool _hasFloatingInk(FrameOut frame) =>
-      (frame.selection?.pivot.isNotEmpty ?? false) && (frame.selection?.hasInk ?? false);
+  static bool _hasFloatingInk(FrameOut frame) => frame.selection?.hasFloatingInk ?? false;
 
   void _recordInkPath({required bool hasInk, VelloPresentationPath? composedPath}) {
     if (!hasInk) {
@@ -1739,7 +1738,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       ];
       final live = onInk != null &&
           page.activeTransform != null &&
-          !_within(_placedBox((page.activeTransform!, _ink.looseInk(page.activeMesh, page.activeStyle == null ? null : [page.activeStyle!]))), rect);
+          !_within(_placedBox((page.activeTransform!, _ink.activeInk(page.activeMesh, page.activeStyle))), rect);
       if (embeds.isEmpty && raisedPast.isEmpty && tiles.isEmpty && !live) continue;
       final dark = isDarkPaper(page.paper.paperColor);
       _paintFaint(canvas, (canvas) {
@@ -1831,8 +1830,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     if (!RaisedCards.hasRaised(frame)) return;
     _raisedDeferred = true;
     if (frame.spaceKind == SpaceKind.infinite) {
-      final paper = frame.infinitePaper;
-      final dark = paper != null && isDarkPaper(paper.paperColor);
+      final dark = selectionDark(frame);
       _between.add((canvas) => _paintRaisedSheet(canvas, 0, frame.pinnedEmbeds, frame.tiles, dark, shadows: true, countGroups: true, paintPaper: _infinitePaperOf(frame)));
       return;
     }

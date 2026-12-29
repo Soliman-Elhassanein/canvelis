@@ -15,7 +15,6 @@ import '../../settings.dart' show HighlighterOverlap;
 import '../../src/rust/api.dart';
 import '../../src/rust/scene.dart' as core show Transform;
 import '../../src/rust/scene.dart' show VisibleTile;
-import '../../src/rust/stroke.dart' show Mesh;
 import 'frame_owner.dart';
 import 'picture_memory.dart';
 import 'vello_tiles.dart';
@@ -954,10 +953,8 @@ class VelloTexture implements PictureHolder {
   int get debugSentCount => _main.sent.length;
 
   static bool keepsOrder(FrameOut frame, {bool liveAbove = false}) {
-    bool drawn(Mesh mesh, core.Transform? at) =>
-        at != null && (mesh.indices.isNotEmpty || mesh.outlineCounts.isNotEmpty);
-    final live = drawn(frame.activeMesh, frame.activeTransform) ||
-        frame.pages.any((page) => drawn(page.activeMesh, page.activeTransform));
+    final live = activeInkTransform(frame.activeMesh, frame.activeTransform) != null ||
+        frame.pages.any((page) => activeInkTransform(page.activeMesh, page.activeTransform) != null);
     if (frame.selection case final selection?) {
       if (!liveAbove || (live && selection.pivot.isNotEmpty)) return false;
     }

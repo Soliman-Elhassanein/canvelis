@@ -164,12 +164,21 @@ void main() {
     skip: _skip,
   );
 
-  testWidgets(
-    'committed ink stays on the texture under a moving, predicted live stroke and through release',
-    (tester) async {
-      for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
+  Future<void> Function(WidgetTester) predictedStroke({required bool ballpoint}) => (tester) async {
+      for (final size in [
+        const Size(375, 700),
+        const Size(800, 700),
+        const Size(820, 700),
+        const Size(1200, 700),
+        const Size(1280, 700),
+      ]) {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
+        if (ballpoint) {
+          core.setTool(tool: core.Tool.draw);
+          core.setPenKind(ballpoint: true, dashed: false);
+          core.setPenStyle(color: 0xff1565c0, widthPx: 4);
+        }
         _lines(128, left: 40, right: 200, top: 380);
         await tester.pumpWidget(appAt(size));
         await tester.pump();
@@ -195,6 +204,7 @@ void main() {
         const liveRgba = live << 8 & 0xffffff00 | 0xff;
         core.setPrediction(on_: true);
         core.setTool(tool: core.Tool.draw);
+        if (ballpoint) core.setPenKind(ballpoint: true, dashed: false);
         core.setPenStyle(color: live, widthPx: 6);
         final pen = BigInt.from(1000);
         var t = 2000000;
@@ -210,6 +220,10 @@ void main() {
           expect(find.byType(Texture), findsOneWidget);
           expect(find.byWidgetPredicate((w) => w is CustomPaint && w.painter is RecordingPainter), findsOneWidget,
               reason: 'live ink is in the layer above the texture at $size');
+          if (ballpoint && step == 1) {
+            final first = await screenPixels(ratio);
+            expect(at(first, 121, 364), liveRgba, reason: 'first live stroke over the direct texture at $size');
+          }
           if (step % 4 == 0) {
             final shown = await matchesVectors('moving pen, step $step');
             expect(channelGap(at(shown, 127, 390), liveRgba), lessThan(64),
@@ -234,7 +248,8 @@ void main() {
           expect(fallback.debugDraws, greaterThan(heldDraws), reason: 'the held stroke is a Vello raster at $size');
         }
         expect(direct.usedInLastPaint, isTrue, reason: 'and committed ink stays on the texture under it');
-        await matchesVectors('held pen');
+        final heldPen = await matchesVectors('held pen');
+        if (ballpoint) expect(at(heldPen, 121, 364), liveRgba, reason: 'settled live stroke at $size');
         final rendered = texture.rendered;
         core.pointerUp(id: pen, tUs: BigInt.from(t + 4000));
         coreChanged(tester);
@@ -243,6 +258,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 8));
           expect(painter().frame.activeTransform, isNull);
           final shown = await screenPixels(tester.view.devicePixelRatio);
+          if (ballpoint) expect(at(shown, 121, 364), liveRgba, reason: 'released stroke on frame $frame at $size');
           expect(channelGap(at(shown, 127, 390), liveRgba), lessThan(64),
               reason: 'the released stroke shows on frame $frame at $size');
           if (texture.exactCovering && texture.rendered > rendered) {
@@ -261,7 +277,11 @@ void main() {
         await texture.dispose();
         await tester.pumpWidget(const SizedBox.shrink());
       }
-    },
+    };
+
+  testWidgets(
+    'committed ink stays on the texture under a moving, predicted live stroke and through release',
+    predictedStroke(ballpoint: false),
     skip: _skip,
   );
 
@@ -335,10 +355,17 @@ void main() {
   testWidgets(
     'a cloned selection moves, turns, resizes and drops on the texture without a stale or doubled frame',
     (tester) async {
-      for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
+      for (final size in [
+        const Size(375, 700),
+        const Size(800, 700),
+        const Size(820, 700),
+        const Size(1200, 700),
+        const Size(1280, 700),
+      ]) {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.from(8333));
         core.setTool(tool: core.Tool.draw);
+        core.setPenStyle(color: 0xff2e7d32, widthPx: 6);
         _lines(96, left: 40, right: 120, top: 360);
         await tester.pumpWidget(appAt(size));
         await tester.pump();
@@ -359,8 +386,11 @@ void main() {
         await covered('committed ink is on the texture', fresh: false);
         final ratio = tester.view.devicePixelRatio;
         final width = (size.width * ratio).round();
-        Future<void> matchesVectors(String step) async =>
-            expectInkMatch(await matchInk(tester, size, selection: true), '$step at $size', oneIn: 50);
+        Future<ByteData> matchesVectors(String step) async {
+          final match = await matchInk(tester, size, selection: true);
+          expectInkMatch(match, '$step at $size', oneIn: 50);
+          return match.shown;
+        }
 
         core.setTool(tool: core.Tool.select);
         final lasso = [(30.0, 350.0), (140.0, 350.0), (140.0, 415.0), (30.0, 415.0), (30.0, 351.0)];
@@ -406,6 +436,20 @@ void main() {
           final b = painter().frame.selection!.bounds;
           final inkPoint = Offset(b[0] + (b[2] - b[0]) * 0.15, b[1] + (b[3] - b[1]) * 0.5);
           final paper = at(await painted(), Offset.zero);
+          const oldEdge = Offset(132, 390);
+          const newEdge = Offset(104, 438);
+          const background = 0xffffffff;
+          if (what == 'a move') {
+            final before = await screenPixels(ratio);
+            expect(at(before, newEdge), background, reason: 'leading edge before move at $size');
+            expect(at(before, oldEdge), 0x2e7d32ff, reason: 'original clone edge before move at $size');
+            expect(channelGap(at(before, newEdge), 0x2e7d32ff), greaterThan(64));
+          }
+          void checkMoveEdges(ByteData pixels, String phase) {
+            expect(at(pixels, oldEdge), background, reason: 'vacated edge $phase at $size');
+            expect(at(pixels, newEdge), 0x2e7d32ff, reason: 'leading edge $phase at $size');
+          }
+
           var floating = 0, gpuFloating = 0, still = 0;
           (double, double, double, double)? lastPose;
           pull
@@ -430,7 +474,9 @@ void main() {
             lastPose = pose;
             if (direct.usedInLastPaint) committed++;
             if (direct.usedInLastPaint) still++;
-            await matchesVectors('$what, step $step');
+            final first = await matchesVectors('$what, step $step');
+            if (what == 'a move' && step == 8) checkMoveEdges(first, 'first');
+            expect(at(first, posed(inkPoint)), 0x2e7d32ff, reason: 'first frame of $what step $step at $size');
             if (texture.coversFloating) {
               floating++;
               expect(find.byType(Texture), findsNWidgets(2), reason: '$what step $step shows the floating texture');
@@ -448,12 +494,15 @@ void main() {
               }
               expect(texture.floatingExact, isTrue, reason: '$what held still shows an image of that pose at $size');
               held++;
-              await matchesVectors('$what held, step $step');
+              final settled = await matchesVectors('$what held, step $step');
+              if (what == 'a move' && step == 8) checkMoveEdges(settled, 'settled');
+              expect(at(settled, posed(inkPoint)), 0x2e7d32ff, reason: 'settled $what step $step at $size');
             }
           }
           expect(gpuFloating, greaterThanOrEqualTo(6),
               reason: 'Vello drew the moving selection on most of the 8 poses of $what at $size');
           counts.add('$what: moving selection on Vello in $gpuFloating of 8 poses, committed ink in $still');
+          final dropPoint = posed(inkPoint);
           final rendered = texture.rendered;
           core.pointerUp(id: pointer, tUs: BigInt.from(t += 8333));
           coreChanged(tester);
@@ -461,7 +510,9 @@ void main() {
             await tester.pump(const Duration(milliseconds: 8));
             expect(painter().frame.selection?.pivot ?? const [], isEmpty);
             expect(direct.usedInLastPaint, isTrue, reason: '$what drops on the texture at $size');
-            await matchesVectors('$what dropped, frame $frame');
+            final dropped = await matchesVectors('$what dropped, frame $frame');
+            if (what == 'a move') checkMoveEdges(dropped, 'release $frame');
+            expect(at(dropped, dropPoint), 0x2e7d32ff, reason: '$what dropped on frame $frame at $size');
             if (texture.exactCovering && texture.rendered > rendered) break;
           }
           expect(texture.exactCovering && texture.rendered > rendered, isTrue,
@@ -1110,4 +1161,10 @@ void main() {
     }
     expect(faults, isEmpty);
   }, skip: _skip);
+
+  testWidgets(
+    'predicted ballpoint ink keeps its first and settled colors through release',
+    predictedStroke(ballpoint: true),
+    skip: _skip,
+  );
 }
