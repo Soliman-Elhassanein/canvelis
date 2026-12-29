@@ -420,6 +420,7 @@ impl Gpu {
         testing::WRITES.fetch_add(1, Ordering::Relaxed);
         #[cfg(feature = "upload-probes")]
         eprintln!("write_texture id={} serial={} bytes={}", used.id, used.serial, used.pixmap.data_as_u8_slice().len());
+        used.uploads.fetch_add(1, Ordering::Relaxed);
         texture
     }
 }

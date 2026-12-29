@@ -12,6 +12,7 @@ use canvas_model::interaction::{InteractionSnapshot, LiveStroke, Rest};
 use canvas_model::order::OrderKey;
 use canvas_model::paper::{infinite_pattern, page_camera_for, page_rects, PaperPattern, SpaceKind, PX_PER_MM};
 use canvas_model::scene::{embeds_touch, large_enough, tile_touches_embed, Scene};
+use canvas_model::shape::GrowingMesh;
 use canvas_model::view::ViewState;
 use canvas_render::{Floating, FrameInput, RenderPlan, ScenePlan, Scheduler};
 
@@ -323,9 +324,9 @@ pub(crate) struct Frames {
     list: Option<u64>,
     sheets: Vec<(u64, Vec<VisibleTile>)>,
     patches: PatchCache,
-    active_mesh: Mesh,
     dashes: Option<canvas_model::dash::LiveDashes>,
     outlines_only: bool,
+    growing: GrowingMesh,
     presentation_scene_epoch: u64,
     shown_view: Option<(Camera, [f64; 2])>,
     view_revision: u32,
@@ -414,19 +415,21 @@ impl Frames {
     }
 
     fn live_ink(&mut self, live: &LiveStroke, frame_interval_us: u64) -> (Mesh, Option<StyleRun>) {
-        let mesh = &mut self.active_mesh;
         let needs_bounds = live.stroke.style.kind == canvas_model::stroke::BrushKind::Highlight;
         let prediction = live.prediction.then_some(frame_interval_us);
         if self.outlines_only && !needs_bounds && live.stroke.style.dash.is_some() {
             let outlines = self.dashes.get_or_insert_default().draw(&live.stroke, prediction);
             return (outlines.clone(), live_style(outlines, live));
         }
-        live.stroke.mesh_ink(mesh, prediction, self.outlines_only && !needs_bounds);
+        let mesh = live.stroke.live_mesh(&mut self.growing, prediction);
         let mut style = live_style(mesh, live);
-        if let Some(run) = style.as_mut().filter(|run| self.outlines_only && needs_bounds && run.outline_count > 0) {
-            mesh.vertices.clear();
-            mesh.indices.clear();
+        if let Some(run) = style.as_mut().filter(|run| self.outlines_only && run.outline_count > 0) {
             run.index_count = 0;
+            return (Mesh {
+                outline_counts: mesh.outline_counts.clone(),
+                outline_points: mesh.outline_points.clone(),
+                ..Mesh::default()
+            }, style);
         }
         (mesh.clone(), style)
     }
@@ -572,6 +575,9 @@ impl Frames {
         let live = interaction.live.as_ref();
         if live.is_none_or(|active| active.stroke.style.dash.is_none()) {
             self.dashes = None;
+        }
+        if live.is_none() {
+            self.growing = GrowingMesh::default();
         }
 
         if document.space_kind == SpaceKind::Infinite {
@@ -1116,6 +1122,65 @@ mod tests {
         canvas.frames.clear_replay();
         assert!(canvas.frames.replay.paths(0, None).is_empty());
         assert_eq!(contours(&initial), contours(&next(&mut canvas, None)));
+    }
+
+    fn next_like_a_fresh_painter(canvas: &mut Canvas, replay: Option<u64>, at: &str) -> bool {
+        let mut read = FrameRead::for_frame(&mut canvas.session, W, H);
+        read.replay = replay;
+        let fresh = Frames::default().frame(read.clone(), 16_667, None);
+        let kept = canvas.frames.frame(read, 16_667, None);
+        let live = |frame: &FrameOut| std::iter::once((frame.active_mesh.clone(), frame.active_style.clone(), frame.active_transform))
+            .chain(frame.pages.iter().map(|page| (page.active_mesh.clone(), page.active_style.clone(), page.active_transform)))
+            .collect::<Vec<_>>();
+        assert!(live(&kept) == live(&fresh), "live ink differs from a fresh painter: {at}");
+        live(&kept).iter().any(|(mesh, ..)| !mesh.indices.is_empty())
+    }
+
+    fn scribble(canvas: &mut Canvas, id: u64, at: &str) {
+        for i in 0..240_u64 {
+            let t = i as f64;
+            let turn = if i % 13 < 6 { 40.0 } else { -40.0 };
+            let place = [480.0 + 90.0 * (t * 0.05).cos() + turn, 380.0 + 90.0 * (t * 0.07).sin()];
+            let pressure = Some((0.55 + 0.45 * (t * 0.2).sin()) as f32);
+            if i == 0 {
+                canvas.pointer_down(id, place[0], place[1], pressure, 0);
+            } else {
+                canvas.pointer_move(id, place[0], place[1], pressure, i * 8_333);
+            }
+            if i == 120 { canvas.pan(15.0, -10.0); }
+            assert!(next_like_a_fresh_painter(canvas, None, &format!("{at}, sample {i}")), "{at}: sample {i} shows no ink");
+        }
+    }
+
+    #[test]
+    fn live_ink_matches_a_fresh_painter_through_lift_cancel_undo_replay_and_replacement() {
+        for (space, mut canvas) in [("endless", endless()), ("pages", pages())] {
+            for prediction in [false, true] {
+                canvas.set_tool(Tool::Draw);
+                canvas.set_prediction(prediction);
+                let at = |step: &str| format!("{space}, prediction {prediction}, {step}");
+                scribble(&mut canvas, 1, &at("first"));
+                canvas.pointer_up(1, 3_000_000);
+                assert!(!next_like_a_fresh_painter(&mut canvas, None, &at("lifted")));
+                scribble(&mut canvas, 2, &at("same path again"));
+                canvas.cancel_stroke();
+                assert!(!next_like_a_fresh_painter(&mut canvas, None, &at("cancelled")));
+                canvas.undo();
+                assert!(!next_like_a_fresh_painter(&mut canvas, None, &at("undone")));
+                scribble(&mut canvas, 3, &at("after undo"));
+                next_like_a_fresh_painter(&mut canvas, Some(17), &at("replaying"));
+                canvas.pointer_up(3, 3_000_000);
+                canvas.pointer_down(4, 400.0, 300.0, None, 0);
+                for i in 1..60_u64 {
+                    canvas.pointer_move(4, 400.0 + 4.0 * i as f64, 300.0 + (i % 2) as f64, None, i * 8_333);
+                }
+                assert!(next_like_a_fresh_painter(&mut canvas, None, &at("rough line")));
+                assert!(canvas.straighten_stroke(), "{}", at("the line did not straighten"));
+                assert!(next_like_a_fresh_painter(&mut canvas, None, &at("straightened")));
+                canvas.pointer_up(4, 3_000_000);
+                assert!(!next_like_a_fresh_painter(&mut canvas, None, &at("straight line lifted")));
+            }
+        }
     }
 
     #[test]

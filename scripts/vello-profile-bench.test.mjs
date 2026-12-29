@@ -6,53 +6,63 @@ import test from 'node:test';
 
 import { completeHandwriting, handwritingCadenceMatches, heavyRows, heavyTable, parseArgs, screenIsUsable, validateHeavyRun, validateMixedHandwriting, validateSoakRun } from './vello-profile-bench.mjs';
 
-function handwriting(seed, single = false) {
+function handwriting(seed = 42, single = false) {
   const row = (samples, releases) => ({
     verdict: 'pass', cadence_verdict: 'pass', expected_samples: samples, expected_releases: releases,
     synthetic_contact_us: Math.round(samples * 1000000 / 60), observed_contact_us: Math.round(samples * 1000000 / 60),
     expected_action_frames: samples + releases, frames_total: samples + releases, valid_samples: samples + releases,
   });
-  const groups = single ? { normal: row(50, 1) } :
-    { normal: row(1350, 27), long: row(240, 1), very_long: row(600, 1), extreme: row(1200, 1) };
+  const groups = single ? { normal: row(50, 1) }
+    : { normal: row(1350, 27), long: row(240, 1), very_long: row(600, 1), extreme: row(1200, 1) };
   return { ...(single ? row(50, 1) : row(3390, 30)), replay_hz: 60, replay_seed: seed,
     replay_clock: 'synthetic', replay_contacts: single ? 1 : 30, by_duration: groups };
 }
 
-test('mixed check and stress use separate identities and require both seeds and every zoom', () => {
+test('mixed_check accepts only its own two seeds and reduced extreme zooms', () => {
   for (const suite of ['mixed', 'mixed_check']) {
     const opts = parseArgs(['--out', 'x', '--suite', suite]);
     assert.equal(opts.suite, suite);
     assert.deepEqual(opts.modes, ['vello_direct', 'vello_cpu']);
-    const report = { suite, workloads: {} };
+    const data = { suite, workloads: {} };
     for (const seed of [101, 202]) {
       const scales = {};
       for (const z of [-2, 0, 3]) {
-        scales[`log10_${z}`] = { write: handwriting(seed, suite === 'mixed_check' && z !== 0) };
+        scales['log10_' + z] = { write: handwriting(seed, suite === 'mixed_check' && z !== 0) };
       }
-      report.workloads[`mixed_scene_seed_${seed}`] = { scales };
+      data.workloads['mixed_scene_seed_' + seed] = { scales };
     }
-    assert.deepEqual(validateMixedHandwriting(report, suite), []);
+    assert.deepEqual(validateMixedHandwriting(data, suite), []);
     const other = suite === 'mixed' ? 'mixed_check' : 'mixed';
-    assert.ok(validateMixedHandwriting(report, other).includes('mixed_suite_mismatch'));
-    assert.ok(validateMixedHandwriting({ ...report, suite: other }, other).length);
-    const scales = report.workloads.mixed_scene_seed_202.scales;
+    assert.deepEqual(validateMixedHandwriting(data, other), ['mixed_suite_mismatch']);
+    assert.ok(validateMixedHandwriting({ ...data, suite: other }, other).length);
+    const scales = data.workloads.mixed_scene_seed_202.scales;
+    const incomplete = ['incomplete_mixed_scene_seed_202_log10_3_write'];
     scales.log10_3.write.replay_contacts = 2;
-    assert.ok(validateMixedHandwriting(report, suite).includes('incomplete_mixed_scene_seed_202_log10_3_write'));
+    assert.deepEqual(validateMixedHandwriting(data, suite), incomplete);
     scales.log10_3.write = handwriting(202, suite === 'mixed_check');
     scales.log10_3.write.valid_samples--;
-    assert.ok(validateMixedHandwriting(report, suite).includes('incomplete_mixed_scene_seed_202_log10_3_write'));
+    assert.deepEqual(validateMixedHandwriting(data, suite), incomplete);
+    scales.log10_3.write.valid_samples++;
+    scales.log10_3.write.by_duration.normal.valid_samples--;
+    assert.deepEqual(validateMixedHandwriting(data, suite), incomplete);
+    scales.log10_3.write = handwriting(202, suite === 'mixed');
+    assert.ok(validateMixedHandwriting(data, suite).length);
+    scales.log10_3.write = handwriting(202, suite === 'mixed_check');
+    scales.log10_0.write = handwriting(202, true);
+    assert.ok(validateMixedHandwriting(data, suite).length);
     delete scales.log10_0;
-    assert.ok(validateMixedHandwriting(report, suite).includes('incomplete_mixed_scene_seed_202_log10_0_write'));
-    delete report.workloads.mixed_scene_seed_101;
-    assert.ok(validateMixedHandwriting(report, suite).includes('incomplete_mixed_scene_seed_101_log10_0_write'));
+    assert.deepEqual(validateMixedHandwriting(data, suite), ['incomplete_mixed_scene_seed_202_log10_0_write']);
+    delete data.workloads.mixed_scene_seed_101;
+    assert.ok(validateMixedHandwriting(data, suite).includes('incomplete_mixed_scene_seed_101_log10_0_write'));
   }
 });
 
 test('handwriting reports require matched samples and releases in every duration', () => {
-  const draw = handwriting(42);
+  const draw = handwriting();
   const groups = draw.by_duration;
   assert.equal(completeHandwriting(draw, 42), true);
   assert.equal(handwritingCadenceMatches(draw), true);
+  assert.equal(completeHandwriting({ ...draw, replay_contacts: undefined }, 42), true);
   groups.long.observed_contact_us = 8000000;
   assert.equal(completeHandwriting(draw, 42), true);
   assert.equal(handwritingCadenceMatches(draw), false);
@@ -204,6 +214,9 @@ function heavyData(p95, score = {}) {
 
 test('the heavy suites run the app as released and any suite can be repeated', () => {
   const heavy = parseArgs(['--out', 'x', '--suite', 'heavy', '--repeat', '3', '--device', 'tablet']);
+  assert.equal(heavy.timeoutSec, 7200);
+  assert.equal(parseArgs(['--out', 'x', '--suite', 'heavy_check']).timeoutSec, 5400);
+  assert.equal(parseArgs(['--out', 'x', '--suite', 'heavy', '--timeout-sec', '9000']).timeoutSec, 9000);
   assert.deepEqual([heavy.modes, heavy.repeat, heavy.device], [['native_default'], 3, 'tablet']);
   assert.deepEqual(parseArgs(['--out', 'x']).modes, ['vello_direct', 'vello_cpu']);
   assert.throws(() => parseArgs(['--out', 'x', '--suite', 'mixed', '--device', 'tablet']), /--device/);
@@ -233,6 +246,19 @@ test('heavyTable shows times, paths and reasons, and marks what was not measured
   assert.match(moving, /tile_version_mismatch 50%, live_stroke 50%/);
   const [, , resting] = heavyTable(heavyRows([still])).split('\n');
   assert.match(resting, /\| 0 \| – \| – \| – \| – \|/);
+});
+
+test('heavy reports retain each matched save and mark absent video evidence', () => {
+  const data = heavyData(8000);
+  const scene = data.workloads.heavy.spaces.endless.all;
+  scene.actions.write = scene.actions.pan_slow;
+  scene.video = [{ save_gap: { p95_us: 42000 }, control_gap: { p95_us: 40000 } }];
+  const rows = heavyRows([data, data]);
+  assert.deepEqual(rows[1].video, [...scene.video, ...scene.video]);
+  assert.match(heavyTable(rows), /42\.0 \/ 40\.0, 42\.0 \/ 40\.0/);
+  assert.doesNotMatch(heavyTable(heavyRows([heavyData(8000)])), /Video/);
+  scene.video = [];
+  assert.match(heavyTable(heavyRows([data])), /missing/);
 });
 
 test('validateHeavyRun reports a run that stopped early and each problem once', () => {

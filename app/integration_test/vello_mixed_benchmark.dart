@@ -56,7 +56,7 @@ Future<List<ReplayFrame>> measureHandwriting(WidgetTester tester, MixedBenchHost
         } else {
           await gesture.moveTo(points[i], timeStamp: replayTime(i));
         }
-      }, collected: frames, handwriting: true);
+      }, collected: frames, realDelay: false, handwriting: true);
       final committed = i != points.length || core.debugSessionStats().strokeCount == before + BigInt.one;
       for (final row in frames.skip(start)) {
         row['stroke_valid'] = committed;
@@ -199,7 +199,7 @@ Future<void> runMixedBenchmarkSuite({
           'actual_ink_path': window.actualInkPath,
           'composition_path': window.actualCompositionPath,
           'write': scoreHandwriting(writeFrames, seed, mode, adapterName,
-            requireDirectDraws: false, contacts: contacts),
+              requireDirectDraws: false, contacts: contacts),
           'drag': scoreVelloOperation(
             dragFrames,
             rendererMode: mode,

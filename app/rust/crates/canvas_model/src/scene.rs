@@ -807,7 +807,21 @@ impl Scene {
             }
         }
         for batch in changes.chunk_by(|a, b| a.tile_index().0 == b.tile_index().0) {
-            self.refresh(batch[0].tile_index().0);
+            let tile = batch[0].tile_index().0;
+            let refresh = batch.iter().any(|change| {
+                let Change::Splice { removed, inserted, .. } = change else { unreachable!() };
+                removed.len() != inserted.len() || removed.iter().zip(inserted).any(|(stroke, next)| {
+                    stroke.style.kind != next.style.kind
+                        || stroke.points.1 != next.points.1
+                        || stroke.bounds.map(f32::to_bits) != next.bounds.map(f32::to_bits)
+                        || stroke.drawn_zoom.to_bits() != next.drawn_zoom.to_bits()
+                })
+            });
+            if refresh {
+                self.refresh(tile);
+            } else {
+                Self::invalidate_content(Arc::make_mut(&mut self.tiles[tile]));
+            }
         }
         changes
     }
@@ -1233,6 +1247,10 @@ impl Scene {
             }
         }
         tile.zoom_range = extend_zoom_range(tile.zoom_range, tile.origin.level, strokes);
+        Self::invalidate_content(tile);
+    }
+
+    fn invalidate_content(tile: &mut TileData) {
         let rev = TileRevision::next();
         tile.revision = rev;
         tile.geometry_revision = rev;
@@ -2249,6 +2267,37 @@ mod tests {
         assert_eq!(state(&scene), before);
         scene.apply_all(&changes[..4], true);
         assert_eq!(state(&scene), after);
+    }
+
+    #[test]
+    fn recolor_batches_contiguous_runs_and_invalidates_without_rescanning() {
+        let mut scene = Scene::default();
+        let anchor = CanvasPos::default();
+        for group in 0..8 {
+            let stroke = line(anchor.clone(), 20.0 + group as f32, 2.0);
+            scene.insert(&anchor, stroke.style, group, 1.0, stroke.into_points());
+        }
+        let before = scene.tiles[0].clone();
+        let scanned = scene.refreshed_strokes;
+        let selection = [(0, 7), (0, 2), (0, 5), (0, 1), (0, 3), (0, 6)];
+        let changes = scene.edit(&Camera::default(), [800.0, 600.0], &selection, [0.0; 2], |s, _, _| {
+            StrokeEdit::Replace(s.restyled(StrokeStyle { color: 0xFFD93025, ..s.style }))
+        });
+        assert_eq!(changes.len(), 2);
+        assert_eq!(scene.refreshed_strokes, scanned);
+        let after = scene.tiles[0].clone();
+        assert_ne!(after.geometry_revision, before.geometry_revision);
+        assert_ne!(after.revision, before.revision);
+        assert_eq!(after.bounds, before.bounds);
+        assert_eq!(after.zoom_range, before.zoom_range);
+        for (i, s) in after.strokes.iter().enumerate() {
+            assert_eq!(s.group, i as u32);
+            assert_eq!(s.style.color == 0xFFD93025, selection.contains(&(0, i)));
+        }
+        scene.apply_all(&changes, false);
+        assert_eq!(scene.tiles[0].fingerprint(8), before.fingerprint(8));
+        scene.apply_all(&changes, true);
+        assert_eq!(scene.tiles[0].fingerprint(8), after.fingerprint(8));
     }
 
     #[test]

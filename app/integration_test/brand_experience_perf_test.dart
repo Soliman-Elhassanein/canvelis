@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/main.dart';
@@ -6,8 +7,10 @@ import 'package:canvelis/previews.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:canvelis/theme/zoom_route.dart';
 import 'package:canvelis/trash_store.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderStack;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -55,9 +58,77 @@ void main() {
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   setUpAll(() async => RustLib.init());
 
+  const viewport = Size(1440, 900);
+
+  void checkViewport(WidgetTester tester) {
+    final native = ui.PlatformDispatcher.instance.view(id: tester.view.viewId)!;
+    expect(tester.view.physicalSize, native.physicalSize);
+    expect(tester.view.devicePixelRatio, native.devicePixelRatio);
+    debugPrint('PERF native=${native.physicalSize.width}x${native.physicalSize.height} dpr=${native.devicePixelRatio} '
+        'logical=${viewport.width}x${viewport.height}');
+    expect(tester.getRect(find.byType(CanvelisApp)), Offset.zero & viewport);
+  }
+
+  Future<Map<String, dynamic>> watchFrames(WidgetTester tester, String key,
+      Future<void> Function(void Function(int, String) mark) run) async {
+    final switcher = tester.element(find.byType(ZoomSwitcher));
+    final frames = <int, ({int cycle, String action, String screen})>{};
+    final timings = <ui.FrameTiming>[];
+    var phase = (0, 'before');
+    var watching = true;
+    void sample(Duration _) {
+      if (!watching) return;
+      final number = tester.platformDispatcher.frameData.frameNumber;
+      if (number >= 0 && switcher.mounted) {
+        final zoom = switcher.widget as ZoomSwitcher;
+        final stack = switcher.findRenderObject();
+        final screen = stack is RenderStack && stack.childCount > 1
+            ? 'overlay'
+            : zoom.zooms(zoom.child) ? 'canvas' : 'desk';
+        frames[number] = (cycle: phase.$1, action: phase.$2, screen: screen);
+      }
+      binding.addPostFrameCallback(sample);
+    }
+
+    binding.addPostFrameCallback(sample);
+    binding.addTimingsCallback(timings.addAll);
+    try {
+      await binding.watchPerformance(() async {
+        await run((cycle, action) => phase = (cycle, action));
+        phase = (0, 'after');
+      }, reportKey: key);
+    } finally {
+      watching = false;
+      binding.removeTimingsCallback(timings.addAll);
+    }
+    final summary = binding.reportData![key] as Map<String, dynamic>;
+    final measured = timings.sublist(timings.length - (summary['frame_count'] as int));
+    int build(ui.FrameTiming t) => t.buildDuration.inMicroseconds;
+    int raster(ui.FrameTiming t) => t.rasterDuration.inMicroseconds;
+    int total(ui.FrameTiming t) => build(t) + raster(t);
+    expect(measured.map(build), orderedEquals(summary['frame_build_times'] as List<int>));
+    expect(measured.map(raster), orderedEquals(summary['frame_rasterizer_times'] as List<int>));
+    final groups = <String, List<ui.FrameTiming>>{'all': measured};
+    for (final t in measured) {
+      final f = frames[t.frameNumber];
+      final group = f == null ? 'unmatched' : '${f.action}/${f.cycle == 1 ? 'first' : 'later'}/${f.screen}';
+      (groups[group] ??= []).add(t);
+    }
+    for (final MapEntry(key: label, value: group) in groups.entries) {
+      ui.FrameTiming peak(int Function(ui.FrameTiming) cost) => group.reduce((a, b) => cost(a) >= cost(b) ? a : b);
+      String describe(ui.FrameTiming t) {
+        final f = frames[t.frameNumber];
+        return 'frame=${t.frameNumber} cycle=${f?.cycle} action=${f?.action} screen=${f?.screen} '
+            'buildUs=${build(t)} rasterUs=${raster(t)} sumUs=${total(t)}';
+      }
+      final b = peak(build), r = peak(raster), both = peak(total);
+      debugPrint('PERF $key group=$label count=${group.length} sameFrame=${total(both) == build(b) + raster(r)} '
+          'peakBuild(${describe(b)}) peakRaster(${describe(r)}) peakSum(${describe(both)})');
+    }
+    return summary;
+  }
+
   Future<void> desk(WidgetTester tester, int canvases, {Stopwatch? watch}) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1440, 900);
     final root = await Directory.systemTemp.createTemp('canvelis-perf-');
     final previews = _DeskPreviews(cacheDirectory: '${root.path}/cache');
     addTearDown(() async {
@@ -75,13 +146,23 @@ void main() {
     final store = SettingsStore(directory: '${root.path}/settings');
     await store.save(settings);
     watch?.start();
-    await tester.pumpWidget(CanvelisApp(
-      initialSettings: settings,
-      settingsStore: store,
-      previewCache: previews,
-      trashStore: TrashStore(),
-      journalDirectory: '${root.path}/journal',
-      inkLayer: false,
+    await tester.pumpWidget(OverflowBox(
+      alignment: Alignment.topLeft,
+      minWidth: viewport.width,
+      maxWidth: viewport.width,
+      minHeight: viewport.height,
+      maxHeight: viewport.height,
+      child: Builder(builder: (context) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(size: viewport),
+        child: CanvelisApp(
+          initialSettings: settings,
+          settingsStore: store,
+          previewCache: previews,
+          trashStore: TrashStore(),
+          journalDirectory: '${root.path}/journal',
+          inkLayer: false,
+        ),
+      )),
     ));
   }
 
@@ -89,15 +170,17 @@ void main() {
     await desk(tester, 1);
     await _until(tester, find.text('Canvas 0000'));
     await _frames(tester, 30);
-    await binding.watchPerformance(() async {
+    checkViewport(tester);
+    final summary = await watchFrames(tester, 'zoom_switch', (mark) async {
       for (var i = 0; i < 20; i++) {
+        mark(i + 1, 'open');
         await tester.tap(find.text('Canvas 0000').last);
         await _frames(tester, 24);
+        mark(i + 1, 'close');
         await tester.tap(find.byTooltip('Back'));
         await _frames(tester, 24);
       }
-    }, reportKey: 'zoom_switch');
-    final summary = binding.reportData!['zoom_switch'] as Map<String, dynamic>;
+    });
     final worst = (summary['worst_frame_build_time_millis'] as num) + (summary['worst_frame_rasterizer_time_millis'] as num);
     final average = (summary['average_frame_build_time_millis'] as num) + (summary['average_frame_rasterizer_time_millis'] as num);
     binding.reportData!['zoom_switch_checks'] = {'worst_build_plus_raster_ms': worst, 'average_build_plus_raster_ms': average};
@@ -113,17 +196,18 @@ void main() {
     await _until(tester, find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
         (w.key! as ValueKey<String>).value.startsWith('desk-sheet-')));
     watch.stop();
+    checkViewport(tester);
     binding.reportData ??= {};
     binding.reportData!['desk_1000_open_ms'] = watch.elapsedMilliseconds;
     debugPrint('PERF desk_1000_open_ms=${watch.elapsedMilliseconds}');
     expect(watch.elapsedMilliseconds, lessThan(1000), reason: 'Desk with 1,000 canvases opens in < 1 s');
-    await binding.watchPerformance(() async {
+    final summary = await watchFrames(tester, 'desk_scroll', (mark) async {
       for (var i = 0; i < 6; i++) {
+        mark(i + 1, 'scroll');
         await tester.fling(find.byKey(const ValueKey('desk')), const Offset(0, -900), 2500);
         await _frames(tester, 40);
       }
-    }, reportKey: 'desk_scroll');
-    final summary = binding.reportData!['desk_scroll'] as Map<String, dynamic>;
+    });
     final average = (summary['average_frame_build_time_millis'] as num) + (summary['average_frame_rasterizer_time_millis'] as num);
     debugPrint('PERF desk_scroll average=$average worst=${(summary['worst_frame_build_time_millis'] as num) + (summary['worst_frame_rasterizer_time_millis'] as num)}');
     expect(average, lessThanOrEqualTo(16.7), reason: 'Desk scrolls at 60 fps on average');

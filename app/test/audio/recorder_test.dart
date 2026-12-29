@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:canvelis/canvas/render/flutter_presenter.dart' show CanvasPainter;
 import 'package:canvelis/canvas/render/ink_replay.dart' show InkReplay, replayCount;
 import 'package:canvelis/embeds/recorder_box.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
@@ -94,6 +95,198 @@ Future<void> checkSeekPixels(WidgetTester tester, int id, BigInt key, core.Repla
   }
 }
 
+void _expectTakeClosed(String path) {
+  expect(core.audioState().mode, core.AudioMode.idle);
+  expect(core.audioState().error, isNull);
+  final target = File(path).resolveSymbolicLinksSync();
+  for (final entry in Directory('/proc/self/fd').listSync(followLinks: false).whereType<Link>()) {
+    try {
+      expect(entry.targetSync(), isNot(target));
+    } on PathNotFoundException {
+      continue;
+    }
+  }
+  debugPrint('Recorder idle, take closed, rssBytes=${ProcessInfo.currentRss}');
+}
+
+class _RecorderDrift {
+  _RecorderDrift(this.initial);
+
+  static const rate = 48000;
+  final BigInt initial;
+  double peakMs = 0;
+  Duration peakAt = Duration.zero;
+
+  double checkpoint(Duration elapsed, BigInt samples) {
+    final recorded = (samples - initial).toInt() * Duration.microsecondsPerSecond;
+    final expected = elapsed.inMicroseconds * rate;
+    final errorMs = (recorded - expected).abs() / (rate * Duration.microsecondsPerMillisecond);
+    if (errorMs > peakMs) {
+      peakMs = errorMs;
+      peakAt = elapsed;
+    }
+    return errorMs;
+  }
+
+  bool accepts(Duration target) => target < const Duration(hours: 1) || peakMs <= 50;
+}
+
+Future<void> _recorderSoak(WidgetTester tester, Duration duration, int count) async {
+  expect(Platform.isLinux, isTrue);
+  expect(const bool.fromEnvironment('RECORDER_TEST'), isTrue);
+  expect(core.silentAudio(), isTrue);
+  final folder = Directory.systemTemp.createTempSync('recorder-soak-');
+  addTearDown(() => folder.deleteSync(recursive: true));
+  addTearDown(() => core.stopAudio().timeout(_audioTimeout));
+  const microphone = MethodChannel('canvelis/microphone');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(microphone, (call) async => call.method == 'request');
+  addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
+  final settings = DeviceSettings(canvasFolder: folder.path, microphoneAllowed: true, penPopupShown: true);
+  await openCanvas(tester, settings: settings);
+  final id = core.addRecorder()!;
+  coreChanged(tester);
+  await frames(tester);
+  final canvasId = List.filled(16, 7);
+  final saves = <(int, List<int>)>[];
+  final windows = <(BigInt, BigInt)>[];
+  const color = 0xff234500;
+  const rate = _RecorderDrift.rate;
+  Future<void> snapshot() async {
+    final timer = Stopwatch()..start();
+    final bytes = await tester.runAsync(() => core.saveDocument(canvasId: canvasId).timeout(_audioTimeout));
+    saves.add((windows.length, bytes!));
+    debugPrint('Recorder strokes=${windows.length} saveUs=${timer.elapsedMicroseconds} rssBytes=${ProcessInfo.currentRss}');
+  }
+
+  final clock = Stopwatch();
+  var maxReadUs = 0;
+  (BigInt, Duration) readClock() {
+    final start = clock.elapsedMicroseconds;
+    final state = core.audioState();
+    final readUs = clock.elapsedMicroseconds - start;
+    if (readUs > maxReadUs) maxReadUs = readUs;
+    expect(state.error, isNull);
+    expect(state.mode, core.AudioMode.recording);
+    expect(state.id, id);
+    return (state.samples, Duration(microseconds: start + readUs ~/ 2));
+  }
+
+  debugPrint('Recorder targetSeconds=${duration.inSeconds} rssBytes=${ProcessInfo.currentRss}');
+  await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
+  await pumpUntilFound(tester, find.byKey(ValueKey('recorder-stop-$id')));
+  clock.start();
+  final (initial, baseline) = readClock();
+  final drift = _RecorderDrift(initial);
+  BigInt recordingSamples() {
+    final (samples, at) = readClock();
+    drift.checkpoint(at - baseline, samples);
+    return samples;
+  }
+
+  Future<void> waitUntil(Duration deadline) async {
+    final remaining = baseline + deadline - clock.elapsed;
+    if (remaining > Duration.zero) {
+      await tester.runAsync(() => Future<void>.delayed(Duration(milliseconds: remaining.inMilliseconds + 1)));
+    }
+  }
+
+  for (var i = 0; i < count; i++) {
+    await waitUntil(duration * i ~/ count);
+    final pointer = BigInt.from(i + 1);
+    final y = 150.0 + i * .5;
+    core.setPenStyle(color: color + i, widthPx: 2);
+    final before = recordingSamples();
+    if (i > 0) expect(before, greaterThan(windows.last.$2));
+    core.pointerDown(id: pointer, x: 200, y: y, tUs: BigInt.from(clock.elapsedMicroseconds));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    final during = recordingSamples();
+    expect(during, greaterThan(before));
+    core.pointerMove(id: pointer, x: 300, y: y + 10, tUs: BigInt.from(clock.elapsedMicroseconds));
+    core.pointerUp(id: pointer, tUs: BigInt.from(clock.elapsedMicroseconds));
+    windows.add((before, during));
+    if ((i + 1) % (count ~/ 4) == 0) await snapshot();
+  }
+  await waitUntil(duration);
+  final (last, end) = readClock();
+  clock.stop();
+  final elapsed = end - baseline;
+  final errorMs = drift.checkpoint(elapsed, last);
+  final observed = (last - initial).toInt() / rate;
+  debugPrint('Silent recorder expectedSeconds=${elapsed.inMicroseconds / Duration.microsecondsPerSecond} '
+      'observedSeconds=$observed samples=$initial..$last absoluteErrorMs=$errorMs '
+      'peakErrorMs=${drift.peakMs} peakAtUs=${drift.peakAt.inMicroseconds} '
+      'maxReadUs=$maxReadUs backendSampleAge=unknown');
+  await interruptRecorder(tester);
+  final (name, length) = core.recorderSound(id: id)!;
+  final path = '${folder.path}/Sounds/$name';
+  _expectTakeClosed(path);
+  expect(elapsed, greaterThanOrEqualTo(duration));
+  expect(drift.accepts(duration), isTrue, reason: 'Silent recorder peak ${drift.peakMs} ms exceeds 50 ms at ${drift.peakAt}');
+  expect(length, greaterThanOrEqualTo(last));
+  expect(await tester.runAsync(() => core.soundSamples(path: path).timeout(_audioTimeout)), length);
+  await tester.pumpWidget(const SizedBox.shrink());
+  await snapshot();
+  final key = BigInt.parse(name.split(' ').last.split('.').first, radix: 16);
+  final timings = <(BigInt, BigInt)>[];
+  for (final (size, bytes) in saves) {
+    core.newCanvas();
+    expect(await tester.runAsync(() => core.openDocument(bytes: bytes).timeout(_audioTimeout)), canvasId);
+    expect(core.recorderSound(id: id)!.$1, name);
+    expect(core.debugSessionStats().strokeCount, BigInt.from(size));
+    final frame = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
+    final strokes = [for (final group in frame.replay!) ...core.replayStrokes(group: group.index)];
+    expect(strokes, hasLength(size));
+    for (final (i, stroke) in strokes.indexed) {
+      expect(stroke.color, color + i);
+      expect(stroke.points, isNotEmpty);
+      expect(stroke.start, greaterThanOrEqualTo(windows[i].$1));
+      expect(stroke.start, lessThanOrEqualTo(windows[i].$2));
+      expect(stroke.end, greaterThanOrEqualTo(windows[i].$2));
+      expect(stroke.end, greaterThan(stroke.start));
+      expect(stroke.end, lessThanOrEqualTo(i + 1 < count ? windows[i + 1].$1 : last));
+      if (i == timings.length) timings.add((stroke.start, stroke.end));
+      expect((stroke.start, stroke.end), timings[i]);
+    }
+  }
+  expect(core.recorderSound(id: id), (name, length));
+  core.clearReplay();
+  await openCanvas(tester, blank: false, settings: settings);
+  final play = find.byKey(ValueKey('recorder-play-$id'));
+  final pause = find.byKey(ValueKey('recorder-pause-$id'));
+  RecorderBox box() => tester.widget<RecorderBox>(find.byKey(ValueKey('recorder-$id')));
+  final middle = length ~/ BigInt.two;
+  final tail = length - BigInt.from(rate);
+  for (final at in [BigInt.zero, middle, tail]) {
+    if (core.audioState().mode == core.AudioMode.idle) {
+      await tester.tap(play);
+      await pumpUntilFound(tester, pause);
+      await pumpUntil(tester, () => core.audioState().samples > BigInt.zero);
+    }
+    await tester.tap(pause);
+    await pumpUntil(tester, () => box().mode == core.AudioMode.paused);
+    box().onSeek(at);
+    await pumpUntil(tester, () => box().samples == at && core.audioState().samples == at);
+    expect(core.audioState().mode, core.AudioMode.paused);
+    await tester.tap(play);
+    await pumpUntil(tester, () => core.audioState().mode == core.AudioMode.playing && core.audioState().samples > at);
+    expect(core.audioState().samples, lessThan(at + BigInt.from(rate)));
+    expect(core.audioState().error, isNull);
+    await pumpUntilFound(tester, pause);
+    if (at == middle) {
+      await interruptRecorder(tester);
+      await pumpUntilGone(tester, find.byKey(const ValueKey('ink-replay')));
+      _expectTakeClosed(path);
+    }
+  }
+  await pumpUntil(tester, () => core.audioState().mode == core.AudioMode.idle);
+  expect(core.audioState().samples, length);
+  expect(core.recorderSound(id: id), (name, length));
+  await tester.pumpWidget(const SizedBox.shrink());
+  core.newCanvas();
+  _expectTakeClosed(path);
+}
+
 void main() {
   setUpAll(() async {
     const recorderTest = bool.fromEnvironment('RECORDER_TEST');
@@ -103,6 +296,44 @@ void main() {
     await loadTextFonts();
     await (FontLoader('InstrumentSerif')..addFont(rootBundle.load('assets/fonts/InstrumentSerif-Regular.ttf'))).load();
   });
+
+  test('silent recorder drift accepts exactly 50 ms in either direction and rejects one more sample', () {
+    const hour = Duration(hours: 1);
+    final initial = BigInt.from(12345);
+    final expected = initial + BigInt.from(172800000);
+    for (final sign in [-1, 1]) {
+      final drift = _RecorderDrift(initial);
+      expect(drift.checkpoint(hour, expected), 0);
+      expect(drift.checkpoint(hour, expected + BigInt.from(sign * 2399)), lessThan(50));
+      expect(drift.checkpoint(hour, expected + BigInt.from(sign * 2400)), 50);
+      expect(drift.accepts(hour), isTrue);
+      expect(drift.checkpoint(hour, expected + BigInt.from(sign * 2401)), greaterThan(50));
+      expect(drift.accepts(hour), isFalse);
+    }
+  });
+
+  test('silent recorder drift uses active elapsed time and retains a peak after recovery', () {
+    final drift = _RecorderDrift(BigInt.zero);
+    const early = Duration(seconds: 12, microseconds: 1);
+    expect(drift.checkpoint(early, BigInt.from(573600)), 50.001);
+    expect(drift.accepts(const Duration(seconds: 12)), isTrue);
+    const end = Duration(hours: 1, milliseconds: 125);
+    expect(drift.checkpoint(end, BigInt.from(172806000)), 0);
+    expect(drift.peakMs, 50.001);
+    expect(drift.peakAt, early);
+    expect(drift.accepts(const Duration(hours: 1)), isFalse);
+  });
+
+  const soak = String.fromEnvironment('RECORDER_SOAK');
+  if (soak.isNotEmpty) {
+    final (duration, count) = switch (soak) {
+      'quick' => (const Duration(seconds: 12), 12),
+      'hour' => (const Duration(hours: 1), 360),
+      _ => throw ArgumentError.value(soak, 'RECORDER_SOAK'),
+    };
+    testWidgets('silent recorder soak', (tester) => _recorderSoak(tester, duration, count),
+        timeout: Timeout(duration + const Duration(minutes: 2)));
+  }
 
   testWidgets('denial and a late grant after interruption leave the recorder ready for a fresh request', (tester) async {
     if (skipCapture()) return;
@@ -166,6 +397,20 @@ void main() {
     await frames(tester);
     await tester.tap(find.byKey(ValueKey('recorder-record-$id')));
     await pumpUntilFound(tester, find.byKey(ValueKey('recorder-stop-$id')));
+    final owner = core.audioState().request;
+    var previous = BigInt.zero;
+    BigInt capture(String phase) {
+      final state = core.audioState();
+      final detail = '$phase, owner=$owner, request=${state.request}, id=${state.id}, '
+          'samples=${state.samples}, previous=$previous, error=${state.error}';
+      expect(state.mode, core.AudioMode.recording, reason: detail);
+      expect(state.id, id, reason: detail);
+      expect(state.request, owner, reason: detail);
+      expect(state.error, isNull, reason: detail);
+      expect(state.samples, greaterThanOrEqualTo(previous), reason: detail);
+      return previous = state.samples;
+    }
+
     final canvasId = List.filled(16, 7);
     Future<List<int>> snapshot() async =>
         (await tester.runAsync(() => core.saveDocument(canvasId: canvasId).timeout(_audioTimeout)))!;
@@ -178,15 +423,11 @@ void main() {
       final y = 150.0 + i * 3;
       final time = BigInt.from(i * 40000);
       core.setPenStyle(color: color + i, widthPx: 2);
-      final before = core.audioState().samples;
+      final before = capture('before stroke $i');
       core.pointerDown(id: pointer, x: 200, y: y, tUs: time);
-      final target = core.audioState().samples + BigInt.from(960);
-      await pumpUntil(tester, () {
-        final state = core.audioState();
-        expect(state.mode, core.AudioMode.recording);
-        expect(state.id, id);
-        return state.samples >= target;
-      }, waitingFor: 'capture during stroke $i');
+      final target = capture('down $i') + BigInt.from(960);
+      await pumpUntil(tester, () => capture('stroke $i, target=$target') >= target,
+          waitingFor: 'capture during stroke $i');
       if (i == 0) {
         for (var j = 1; j < 20; j++) {
           core.pointerMove(id: pointer, x: 200.0 + j * 5, y: y + (j % 4) * 4, tUs: time + BigInt.from(j * 1000));
@@ -202,7 +443,7 @@ void main() {
         coreChanged(tester);
         await frames(tester);
         saves.add((i + 1, await snapshot()));
-        expect(core.audioState().mode, core.AudioMode.recording);
+        capture('saved after stroke $i');
       }
     }
     await tester.tap(find.byKey(ValueKey('recorder-stop-$id')));
@@ -533,7 +774,17 @@ void main() {
     final pen = await tester.startGesture(const Offset(220, 220), kind: PointerDeviceKind.stylus);
     await pen.moveBy(const Offset(100, 30));
     await frames(tester);
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 90)));
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter).whereType<CanvasPainter>().single;
+    expect(painter.presentedFrame!.activeTransform, isNotNull);
+    final held = core.audioState().samples;
+    await pumpUntil(tester, () {
+      final state = core.audioState();
+      expect(state.mode, core.AudioMode.recording);
+      expect(state.id, id);
+      return state.samples > held;
+    }, waitingFor: 'capture progress with the pen held before close');
+    final beforeClose = core.audioState().samples;
     final screen = tester.state(find.byType(CanvasScreen)) as WidgetsBindingObserver;
     await tester.runAsync(screen.didRequestAppExit);
     await settleAudio(tester, core.AudioMode.idle);
@@ -547,6 +798,8 @@ void main() {
     });
     final frame = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
     final stroke = core.replayStrokes(group: frame.replay!.single.index).single;
+    expect(stroke.start, lessThanOrEqualTo(held));
+    expect(stroke.end, greaterThanOrEqualTo(beforeClose));
     expect(stroke.end, greaterThan(stroke.start));
     expect(stroke.end, lessThanOrEqualTo(length));
   });

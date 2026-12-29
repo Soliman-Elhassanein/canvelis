@@ -26,6 +26,10 @@ impl Fountain {
         }
     }
 
+    pub(super) fn unchanging(&self) -> usize {
+        self.tail.min(self.previous_tail).checked_sub(1).map_or(0, |i| self.samples[i].end)
+    }
+
     fn speed(&mut self, time: u64, x: f64, y: f64) -> f64 {
         let start = time.saturating_sub(50_000);
         while self.motion.back().is_some_and(|m| m.0 >= time) {

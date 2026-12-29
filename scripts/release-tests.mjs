@@ -9,7 +9,7 @@ const files = readdirSync(path.join(app, 'integration_test'), { recursive: true 
 const timing = /_(benchmark|perf)_test\.dart$|^(ink_latency|local_files|manual_run|runs)_test\.dart$/;
 const profilePixels = new Set(['selection_repair_test.dart', 'vello_mixed_pixel_test.dart']);
 const names = process.argv.slice(2);
-const profileTests = new Set(['active_geometry_test.dart', 'canvas_core_benchmark_test.dart', 'vello_profile_benchmark_test.dart']);
+const profileTests = new Set(['active_geometry_test.dart', 'canvas_core_benchmark_test.dart', 'live_stroke_breakdown_test.dart', 'vello_profile_benchmark_test.dart']);
 const selected = names.length ? names : files.filter((file) => {
   const name = path.basename(file);
   return !profileTests.has(name) && !timing.test(name);

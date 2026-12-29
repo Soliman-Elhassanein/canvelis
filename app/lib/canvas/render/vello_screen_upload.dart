@@ -9,6 +9,8 @@ import 'picture_memory.dart';
 import 'vello_compose.dart';
 import 'vello_frame_queue.dart';
 
+typedef ScreenBackdrop = ({ui.Picture picture, int bytes});
+
 class ScreenUpload implements PictureHolder {
   ScreenUpload(this.compositor, {this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
     this.memory.join(this, onResume: _resume);
@@ -26,7 +28,7 @@ class ScreenUpload implements PictureHolder {
   int _pageBytes = 0;
 
   @override
-  int get bytes => _keptBytes + _making + _pageBytes + imageBytes;
+  int get bytes => _keptBytes + _making + _pageBytes + imageBytes + (_backdrop?.bytes ?? 0);
 
   @override
   void letGo(Kept rank, int bytes) {
@@ -147,6 +149,9 @@ class ScreenUpload implements PictureHolder {
   ScreenUploadRequest? _failed;
   int _failedAttempts = 0;
   ({FrameOut frame, ui.Picture picture, ui.Picture? over, InkPresentationPath ink, CompositionPresentationPath composition})? held;
+  ScreenBackdrop? _backdrop;
+
+  bool holdsBackdrop(ui.Picture picture) => identical(_backdrop?.picture, picture);
 
   bool show(ui.Canvas canvas) {
     if (held case final cached?) {
@@ -281,6 +286,7 @@ class ScreenUpload implements PictureHolder {
     FrameOut frame,
     ui.Picture picture, {
     ui.Picture? over,
+    ScreenBackdrop? backdrop,
     required InkPresentationPath ink,
     required CompositionPresentationPath composition,
     bool retire = true,
@@ -290,12 +296,14 @@ class ScreenUpload implements PictureHolder {
     } else {
       releaseHeld();
     }
+    _backdrop = backdrop;
     held = (frame: frame, picture: picture, over: over, ink: ink, composition: composition);
   }
 
   void releaseHeld() {
     held?.picture.dispose();
     held?.over?.dispose();
+    _backdrop = null;
     held = null;
   }
 

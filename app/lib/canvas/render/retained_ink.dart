@@ -270,13 +270,36 @@ class RetainedInk {
     if (vello is DirectVelloTiles) {
       vello.changed = frame.changed;
       vello.update(_committed, pixelRatio, style: _style!, stroke: stroke, darkStroke: darkStroke,
-          selected: frame.selection != null, presentationEpoch: frame.presentationEpoch);
+          selected: frame.selection != null, presentationEpoch: frame.presentationEpoch,
+          transformedGrab: _transformedGrab(frame));
       return;
     }
     final style = darkStroke
         ? VelloStyle(overlap: overlap, darkPaper: {..._style!.darkPaper, VelloTiles.liveId})
         : _style!;
     vello.update(stroke == null ? _committed : [..._committed, stroke], pixelRatio, style: style);
+  }
+
+  bool _transformedGrab(FrameOut frame) {
+    final selection = frame.selection;
+    if (selection == null || selection.mesh == null && selection.lifted == null || selection.moved.length != 2) {
+      return false;
+    }
+    final [dx, dy] = selection.moved;
+    final stretch = selection.stretch;
+    if (dx == 0 && dy == 0 && selection.angle == 0 && selection.scale == 1 &&
+        (stretch == null || stretch.x == 1 && stretch.y == 1)) {
+      return false;
+    }
+    if (selection.bounds case [final l, final t, final r, final b] when frame.pages.isNotEmpty) {
+      final source = ui.Rect.fromLTRB(l - dx, t - dy, r - dx, b - dy);
+      for (final page in frame.pages) {
+        if (!page.hasOverflow) continue;
+        final rect = pageRect(page);
+        if (rect.overlaps(source) && rect.intersect(source) != source) return false;
+      }
+    }
+    return true;
   }
 
   void update(FrameOut frame, double pixelRatio) {

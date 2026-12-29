@@ -20,6 +20,8 @@ typedef FrameInput = ({List<InputSample> samples, Map<int, String> gestures, Map
     int intervalUs, int inputUs});
 
 class CanvasFeed {
+  static void Function(int updateUs, int paintUs)? onReleaseRecording;
+
   CanvasFeed({
     required this.frames,
     required this.controller,
@@ -334,11 +336,16 @@ class CanvasFeed {
       return;
     }
     presenter.viewport = size;
+    final report = const bool.fromEnvironment('CPU_SELECTION_RELEASE') ? onReleaseRecording : null;
+    final start = report == null ? 0 : _drawWatch.elapsedMicroseconds;
     presenter.update(frame);
+    final updated = report == null ? 0 : _drawWatch.elapsedMicroseconds;
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     if (presenter case final ScreenFramePresenter screen) {
+      final paintStart = report == null ? 0 : _drawWatch.elapsedMicroseconds;
       screen.paintScreen(canvas, frame, pixelRatio: pixelRatio, deviceAligned: _onDevicePixel, selectionChrome: false);
+      report?.call(updated - start, _drawWatch.elapsedMicroseconds - paintStart);
       final shown = screen.screenFrame;
       if (shown == null && visibleFrame != null) {
         recorder.endRecording().dispose();

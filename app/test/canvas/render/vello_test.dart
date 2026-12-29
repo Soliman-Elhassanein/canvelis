@@ -59,7 +59,17 @@ class _Fake implements VelloRasterizer {
 
   void finish(int call) => calls[call].$2.complete(_result(calls[call].$1));
 
-  VelloResult _result(VelloRequest r) {
+  int get pendingBytes {
+    var bytes = 0;
+    for (final (request, done) in calls) {
+      if (done.isCompleted) continue;
+      final (_, _, width, height) = _bounds(request);
+      bytes += width * height * 4;
+    }
+    return bytes;
+  }
+
+  (double, double, int, int) _bounds(VelloRequest r) {
     var (l, t, right, bottom) = (double.infinity, double.infinity, -double.infinity, -double.infinity);
     for (var i = 0; i < r.points.length; i += 2) {
       final (x, y) = (r.points[i] * r.scale, r.points[i + 1] * r.scale);
@@ -68,7 +78,12 @@ class _Fake implements VelloRasterizer {
       right = right > x.ceilToDouble() + 1 ? right : x.ceilToDouble() + 1;
       bottom = bottom > y.ceilToDouble() + 1 ? bottom : y.ceilToDouble() + 1;
     }
-    final surface = _Surface((right - l).toInt(), (bottom - t).toInt(), r.color);
+    return (l, t, (right - l).toInt(), (bottom - t).toInt());
+  }
+
+  VelloResult _result(VelloRequest r) {
+    final (l, t, width, height) = _bounds(r);
+    final surface = _Surface(width, height, r.color);
     surfaces.add(surface);
     return VelloResult(surface, l, t);
   }
@@ -234,6 +249,223 @@ const _white = 0xffffffff;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
+  for (final zoom in [0.45158, 1.0]) {
+    test('CPU committed ink preserves shared pen batches and changed coverage at ${zoom}x', () async {
+      final cold = _Fake(hold: true);
+      final fresh = _Fake(hold: true);
+      FlutterPresenter make(_Fake raster, bool reuse) => FlutterPresenter(
+        vello: VelloTiles(Frames(), preferGpu: false, rasterizer: raster, maxActive: 16),
+        reuseCpuInk: reuse,
+        onRetainedAcks: (_) {},
+      )..viewport = const ui.Size.square(96);
+      final actual = make(cold, true);
+      final reference = make(fresh, false);
+      final pair = [actual, reference];
+      addTearDown(() {
+        for (final presenter in pair) {
+          presenter.dispose();
+        }
+      });
+      Future<Uint8List> pixels(FlutterPresenter presenter, FrameOut frame) async {
+        presenter.update(frame);
+        final recorder = ui.PictureRecorder();
+        final ratio = presenter.pixelRatio;
+        presenter.paint(ui.Canvas(recorder)..scale(ratio), frame, pixelRatio: ratio);
+        final picture = recorder.endRecording();
+        try {
+          expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+          final image = await picture.toImage((96 * ratio).ceil(), (96 * ratio).ceil());
+          try {
+            return Uint8List.sublistView((await image.toByteData())!);
+          } finally {
+            image.dispose();
+          }
+        } finally {
+          picture.dispose();
+        }
+      }
+
+      Uint8List? previous;
+      Future<void> check(FrameOut frame, {bool hit = false, bool changed = false}) async {
+        final before = actual.cpuInkStats.replays;
+        final shown = await pixels(actual, frame);
+        expect(shown, await pixels(reference, frame));
+        if (changed) expect(shown, isNot(equals(previous)));
+        previous = shown;
+        expect(actual.cpuInkStats.replays - before, hit ? 1 : 0);
+        expect(reference.cpuInkStats.replays, 0);
+        expect(reference.cpuInkStats.recordings, 0);
+      }
+
+      final source = tile(5, mesh: square(6.125, 3, 52.25, 24), scale: zoom);
+      FrameOut scene({bool first = false, double? pen, double shift = 0.25, bool edit = false, bool release = false}) => infinite([
+        tile(1, mesh: first || edit ? square(4, 5, edit ? 18 : 42, 55 / zoom) : null, scale: zoom),
+        VisibleTile(id: source.id, contentGeneration: BigInt.one, bounds: source.bounds, transform: source.transform,
+            changedMesh: first ? source.changedMesh : null, changedStyles: first ? source.changedStyles : null),
+        VisibleTile(id: BigInt.from(6), contentGeneration: BigInt.two, bounds: source.bounds,
+            clonedFrom: first ? source.id : null, transform: Transform(scale: zoom, translateX: shift, translateY: 0.25)),
+        tile(2, mesh: first ? square(9, 8, 40, 40) : null, scale: zoom),
+        tile(3, mesh: first ? square(10, 12, 43, 43) : null, scale: zoom),
+        tile(4, mesh: release ? square(7.25, 8.5, 37.5, 26.75) : first ? square(18.5, 5, 23, 25) : null),
+      ], view: 1, live: pen == null ? null : square(7.25, 8.5, pen, 26.75));
+
+      await check(scene(first: true));
+      expect(actual.debugClonedReused, 1);
+      expect(actual.cpuInkStats.recordings, 1);
+      await check(scene(), hit: true);
+      final accepted = actual.cpuInkStats;
+      expect(accepted.recordAttempts, 1);
+      expect(accepted.replayAttempts, 1);
+      expect(accepted.recordAttemptUs, accepted.recordUs);
+      expect(accepted.submitAttemptUs, accepted.submitUs);
+      await check(scene(pen: 24.5), changed: true);
+      expect(actual.cpuInkStats.recordings, 1);
+      Future<void> finish(int color) async {
+        for (final raster in [cold, fresh]) {
+          final i = raster.calls.indexWhere((call) => call.$1.color == color && !call.$2.isCompleted);
+          expect(i, greaterThanOrEqualTo(0));
+          raster.finish(i);
+        }
+        await pumpEventQueue();
+      }
+
+      await finish(0xff2e7d32);
+      await check(scene(pen: 28.25));
+      await check(scene(pen: 31.5), hit: true);
+      for (final presenter in pair) {
+        final tiles = presenter.vello!;
+        expect(tiles.ready, 1);
+        expect(tiles.debugCpuDraws, greaterThan(0));
+        tiles.letGo(Kept.shown, tiles.bytes);
+      }
+      await finish(0xff6a1b9a);
+      await check(scene(pen: 32.25));
+      expect(actual.vello!.ready, 1);
+      await check(scene(pen: 34.25), hit: true);
+      final editX = (30 * zoom).floor();
+      int editPixel() => ByteData.sublistView(previous!).getUint32((49 * 96 + editX) * 4);
+      expect(editPixel(), _red, reason: 'visible ink before edit at ($editX, 49) at ${zoom}x');
+      await check(scene(edit: true, pen: 34.25), changed: true);
+      expect(editPixel(), _white, reason: 'exposed paper after edit at ($editX, 49) at ${zoom}x');
+      await finish(0xffc62828);
+      expect(actual.vello!.debugStale, greaterThan(0));
+      await check(scene(pen: 37.5), hit: true);
+      await check(scene(release: true), hit: true, changed: true);
+      await check(scene(), hit: true);
+      await check(scene(shift: 1.75), changed: true);
+      await check(scene(shift: 0.75), changed: true);
+      await check(scene(shift: 0.75), hit: true);
+      actual.embeds.memory.relieve(hidden: false);
+      await check(scene(shift: 0.75));
+      actual.invalidateScreen();
+      await check(scene(shift: 0.75));
+      for (final presenter in pair) {
+        presenter.viewport = const ui.Size(80, 92);
+      }
+      await check(scene(shift: 0.75));
+      await check(scene(shift: 0.75), hit: true);
+      actual.screenUpload.releaseHeld();
+      expect(actual.embeds.memory.used, greaterThan(actual.vello!.bytes));
+      void expectOnlyPending(FlutterPresenter presenter, _Fake raster) {
+        final pending = raster.pendingBytes;
+        expect(pending, greaterThan(0));
+        expect(presenter.embeds.memory.used, pending);
+      }
+
+      final presenters = [(actual, cold), (reference, fresh)];
+      for (final (presenter, raster) in presenters) {
+        presenter.embeds.memory.relieve(hidden: true);
+        expectOnlyPending(presenter, raster);
+        presenter.embeds.memory.resume();
+      }
+      for (final ratio in [1.25, 1.5, 2.75]) {
+        for (final presenter in pair) {
+          presenter.pixelRatio = ratio;
+        }
+        await check(scene(shift: 0));
+        for (final fraction in [0.25, 0.5, 0.75]) {
+          await check(scene(shift: fraction / ratio));
+          await check(scene(shift: fraction / ratio), hit: true);
+        }
+      }
+      for (final presenter in pair) {
+        presenter.dispose();
+      }
+      pair.clear();
+      for (final (presenter, raster) in presenters) {
+        expectOnlyPending(presenter, raster);
+        for (final (i, call) in raster.calls.indexed) {
+          if (!call.$2.isCompleted) raster.finish(i);
+        }
+        await pumpEventQueue();
+        expect(presenter.embeds.memory.used, 0);
+        expect(raster.surfaces.every((surface) => surface.disposed), isTrue);
+      }
+    });
+  }
+  test('CPU committed ink discards prefix credit when the live suffix exceeds the budget', () async {
+    final raster = _Fake(hold: true);
+    final cache = VelloTiles(Frames(), rasterizer: raster, preferGpu: false);
+    final presenter = FlutterPresenter(vello: cache, reuseCpuInk: true)..viewport = wide;
+    addTearDown(presenter.dispose);
+    final warm = infinite([
+      tile(1, mesh: square(4, 4, 20, 20)),
+      tile(2, mesh: square(24, 4, 40, 20)),
+    ]);
+    presenter.update(warm);
+    await _until(() => raster.calls.length == 2);
+    raster.finish(raster.calls.indexWhere((call) => call.$1.color == 0xff2e7d32));
+    await _until(() => cache.ready == 1);
+    expect(cache.canPaint(warm.tiles.first, 1), isFalse);
+    expect(cache.canPaint(warm.tiles.last, 1), isTrue);
+    _paint(presenter, warm);
+    expect(presenter.cpuInkStats.recordings, 1);
+    final large = infinite([
+      tile(1),
+      tile(2),
+      tile(3, mesh: square(0, 0, 1920, 1200)),
+    ], live: square(80, 80, 120, 120));
+    presenter.update(large);
+    expect(cache.ready, 1);
+    final draws = cache.debugCpuDraws;
+    expect(await _pixel(presenter, large, 100, 100), 0x00897bff);
+    expect(cache.debugCpuDraws - draws, 2, reason: 'the sharp and rough passes both drew the separator');
+    expect(presenter.screenFrame, same(large));
+    final discarded = presenter.cpuInkStats;
+    expect(discarded.replays, 0);
+    expect(discarded.replayAttempts, 1);
+    expect(discarded.submitUs, 0);
+    expect(discarded.recordings, 1);
+    _paint(presenter, large);
+    final retry = presenter.cpuInkStats;
+    expect(retry.recordAttempts, 2);
+    expect(retry.replayAttempts, 1);
+    expect(retry.recordings, 1);
+    expect(retry.recordUs, discarded.recordUs);
+    expect(retry.replays, 0);
+  });
+
+  test('CPU committed ink excludes empty and unadmitted recordings', () async {
+    final cache = VelloTiles(Frames(), preferGpu: false, memory: PictureMemory(limit: 0));
+    final presenter = FlutterPresenter(vello: cache, reuseCpuInk: true)..viewport = const ui.Size.square(64);
+    addTearDown(presenter.dispose);
+    final empty = infinite([tile(1, mesh: emptyMesh())]);
+    presenter.update(empty);
+    expect(await _pixel(presenter, empty, 10, 10), _white);
+    expect(presenter.cpuInkStats.recordAttempts, 1);
+    expect(presenter.cpuInkStats.recordings, 0);
+    final visible = infinite([tile(1, mesh: square(2, 2, 20, 20))]);
+    presenter.update(visible);
+    expect(await _pixel(presenter, visible, 10, 10), _red);
+    _paint(presenter, visible);
+    final stats = presenter.cpuInkStats;
+    expect(stats.recordAttempts, 3);
+    expect(stats.recordings, 0);
+    expect(stats.recordUs, 0);
+    expect(stats.replayAttempts, 0);
+    expect(stats.replays, 0);
+  });
+
   test('rough ink with a cache hit between two misses', () async {
     final cache = VelloTiles(Frames(), rasterizer: _CommittedOnlyRasterizer());
     final presenter = FlutterPresenter(vello: cache)..viewport = wide;
@@ -1156,6 +1388,26 @@ void main() {
     expect(await _pixel(presenter, dropped, 42, 15), _red);
     expect(cache.debugDraws, draws + 1);
     expect(fake.calls, hasLength(1), reason: 'the dropped ink is unchanged');
+  });
+
+  test('a pan keeps the same sampling grid for running, adjacent and cached cells', () async {
+    final fake = _Fake(hold: true);
+    final cache = VelloTiles(Frames(), rasterizer: fake)..viewport = const ui.Size(64, 64);
+    addTearDown(cache.dispose);
+    cache.update([tile(1, mesh: square(0, 10, 1400, 20), x: -200, y: 0.25)], 1);
+    await pumpEventQueue();
+    expect(fake.calls, hasLength(1));
+    cache.update([tile(1, x: -480, y: 0.4375)], 1);
+    await pumpEventQueue();
+    expect(fake.calls, hasLength(2));
+    for (var i = 0; i < 2; i++) {
+      expect(fake.calls[i].$1.points, contains(10.25));
+      fake.finish(i);
+    }
+    await pumpEventQueue();
+    cache.update([tile(1, x: -480, y: 0.75)], 1);
+    expect(cache.ready, 1);
+    expect(cache.debugJobs, 2);
   });
 
   test('a cell request holds only its clipped ink and margin', () async {

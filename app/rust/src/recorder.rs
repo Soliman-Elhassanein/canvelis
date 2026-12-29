@@ -12,7 +12,10 @@ pub enum Command {
     Answer(u64, bool, String, Arc<Recording>),
     Play(u32, String, u64),
     Pause,
+    PauseRequest(u64),
     Seek(u64),
+    SeekRequest(u64, u64),
+    StopRequest(u64),
     Stop,
 }
 
@@ -49,6 +52,7 @@ fn run(receiver: mpsc::Receiver<Message>) {
         } else {
             receiver.recv().ok()
         };
+        let was_asking = worker.status.mode == AudioMode::Asking;
         let mut reply = None;
         if let Some((command, result)) = next {
             if matches!(worker.status.mode, AudioMode::Recording | AudioMode::Asking)
@@ -57,11 +61,15 @@ fn run(receiver: mpsc::Receiver<Message>) {
                 let _ = result.send(AudioState { error: Some("Another recording is running".into()), ..worker.status.clone() });
                 continue;
             }
-            worker.status.error = None;
             worker.command(command);
             reply = Some(result);
         }
         worker.tick();
+        if was_asking {
+            if let Some((_, _, clock)) = &worker.writer {
+                crate::api::start_recording_clock(clock.clone());
+            }
+        }
         *STATE.lock().unwrap() = worker.status.clone();
         if let Some(result) = reply { let _ = result.send(worker.status.clone()); }
     }
@@ -86,6 +94,16 @@ fn save_error(error: io::Error) -> String {
 
 impl Worker {
     fn command(&mut self, command: Command) {
+        if let Command::Answer(request, ..) = &command {
+            if self.status.mode != AudioMode::Asking || self.status.request != *request { return; }
+        }
+        if let Command::PauseRequest(request) | Command::SeekRequest(request, _) = &command {
+            if self.status.request != *request || self.player.is_none() { return; }
+        }
+        if let Command::StopRequest(request) = &command {
+            if self.status.request != *request || self.status.mode == AudioMode::Idle { return; }
+        }
+        self.status.error = None;
         match command {
             Command::Press(id) => {
                 self.stop();
@@ -95,7 +113,6 @@ impl Worker {
                 }
             }
             Command::Answer(request, allow, folder, clock) => {
-                if self.status.mode != AudioMode::Asking || self.status.request != request { return; }
                 self.status.mode = AudioMode::Idle;
                 match self.mic.answer(request, allow) {
                     Ok(false) => self.status.error = Some("Microphone access declined".into()),
@@ -117,7 +134,7 @@ impl Worker {
             }
             Command::Play(id, path, at) => {
                 self.stop();
-                self.status = AudioState { id, ..AudioState::default() };
+                self.status = AudioState { id, request: canvas_audio::next_audio_request(), ..AudioState::default() };
                 match Reader::open(Path::new(&path)) {
                     Ok(mut reader) if reader.len_samples() > 0 => {
                         let _ = reader.seek(at);
@@ -128,14 +145,14 @@ impl Worker {
                     _ => self.status.error = Some("Couldn’t read this recording".into()),
                 }
             }
-            Command::Pause => {
+            Command::Pause | Command::PauseRequest(_) => {
                 if let Some(player) = &mut self.player {
                     player.pause();
                     self.status.samples = player.samples();
                     self.status.mode = AudioMode::Paused;
                 }
             }
-            Command::Seek(at) => {
+            Command::Seek(at) | Command::SeekRequest(_, at) => {
                 if let Some(player) = &mut self.player {
                     if player.seek(at.min(player.len_samples())).is_err() {
                         self.stop();
@@ -145,7 +162,7 @@ impl Worker {
                     }
                 }
             }
-            Command::Stop => self.stop(),
+            Command::Stop | Command::StopRequest(_) => self.stop(),
         }
     }
 
@@ -200,6 +217,75 @@ mod tests {
     static DEVICE: Mutex<()> = Mutex::new(());
 
     #[test]
+    fn late_playback_commands_cannot_change_a_reopened_take() {
+        let (_, name) = new_sound_name();
+        let path = std::env::temp_dir().join(name);
+        let mut writer = Writer::create(&path).unwrap();
+        writer.push(&[500; 4800]).unwrap();
+        writer.finish().unwrap();
+        let mut worker = Worker::default();
+        let play = || Command::Play(1, path.to_string_lossy().into_owned(), 0);
+        worker.command(play());
+        let first = worker.status.request;
+        worker.command(play());
+        let second = worker.status.request;
+        assert_ne!(first, second);
+        worker.command(Command::PauseRequest(first));
+        worker.command(Command::SeekRequest(first, 2400));
+        assert_eq!(worker.status.mode, AudioMode::Playing);
+        assert_eq!(worker.player.as_ref().unwrap().samples(), 0);
+        worker.command(Command::PauseRequest(second));
+        assert_eq!(worker.status.mode, AudioMode::Paused);
+        worker.command(Command::SeekRequest(second, 1200));
+        assert_eq!(worker.status.samples, 1200);
+        worker.command(Command::StopRequest(second));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn stale_stop_preserves_denial_and_the_next_request() {
+        let mut worker = Worker::default();
+        worker.command(Command::Press(1));
+        let first = worker.status.request;
+        worker.command(Command::Answer(first, false, String::new(), Arc::new(Recording::new(1))));
+        worker.command(Command::StopRequest(first));
+        assert_eq!(worker.status.error.as_deref(), Some("Microphone access declined"));
+        worker.command(Command::Press(1));
+        let second = worker.status.request;
+        assert_ne!(first, second);
+        worker.command(Command::StopRequest(first));
+        assert_eq!(worker.status.mode, AudioMode::Asking);
+        assert_eq!(worker.status.request, second);
+        worker.command(Command::StopRequest(second));
+        assert_eq!(worker.status.mode, AudioMode::Idle);
+    }
+
+    #[test]
+    #[cfg(feature = "silent-audio")]
+    fn a_late_grant_preserves_the_newer_denial() {
+        let _guard = DEVICE.lock().unwrap();
+        let cancelled = press_record(1);
+        stop_audio();
+        let current = press_record(2);
+        assert_ne!(current.request, cancelled.request);
+        let (key, name) = new_sound_name();
+        let folder = std::env::temp_dir();
+        let answer = |request, allow| answer_record(request, allow, folder.to_string_lossy().into_owned(), key);
+        let denied = answer(current.request, false);
+        assert_eq!(denied.error.as_deref(), Some("Microphone access declined"));
+        let late = answer(cancelled.request, true);
+        let state = audio_state();
+        stop_audio();
+        assert!(!folder.join(name).exists());
+        for snapshot in [late, state] {
+            assert_eq!(snapshot.mode, AudioMode::Idle);
+            assert_eq!(snapshot.id, 2);
+            assert_eq!(snapshot.request, current.request);
+            assert_eq!(snapshot.error, denied.error);
+        }
+    }
+
+    #[test]
     #[cfg_attr(not(feature = "silent-audio"), ignore = "requires silent-audio")]
     fn stalled_input_finishes_the_take_with_the_queued_samples() {
         let _guard = DEVICE.lock().unwrap();
@@ -251,6 +337,7 @@ mod tests {
         let id = add_recorder().unwrap();
         let ask = press_record(id);
         assert_eq!(answer(ask.request, true).mode, AudioMode::Recording);
+        assert_eq!(stop_audio_request(cancelled.request).mode, AudioMode::Recording);
         assert!(press_record(2).error.is_some());
         let wait = |n| {
             let until = Instant::now() + Duration::from_secs(3);
@@ -261,6 +348,7 @@ mod tests {
         };
         assert!(set_recorder_sound(id, key, 0));
         wait(4800);
+        assert_eq!(answer(ask.request, true).mode, AudioMode::Recording);
         let down = audio_state().samples;
         pointer_down(1, 20., 20., None, 1);
         wait(down + 4800);
@@ -269,7 +357,7 @@ mod tests {
         let up = audio_state().samples;
         pointer_down(2, 40., 40., None, 4);
         wait(up + 4800);
-        let end = stop_audio();
+        let end = stop_audio_request(ask.request);
         pointer_up(2, 5);
         assert!(finish_sound(key, end.samples));
         let saved = save_document(vec![1; 16]).unwrap();
@@ -286,6 +374,9 @@ mod tests {
         let rest = export();
         assert!(!rest.pages[0].strokes.is_empty());
         assert_eq!(play_audio(1, path.to_string_lossy().into_owned(), 0).mode, AudioMode::Playing);
+        let playback = audio_state().request;
+        assert_ne!(playback, ask.request);
+        assert_eq!(stop_audio_request(ask.request).mode, AudioMode::Playing);
         wait(960);
         let replayed = frame(800., 600., 16667, None, Some((id, key)));
         assert!(replayed.tiles.is_empty());

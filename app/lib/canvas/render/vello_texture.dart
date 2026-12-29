@@ -188,12 +188,16 @@ class RustDirectCore implements DirectCore {
   @override
   Future<VelloDirectFrame> render(
           int target, int generation, List<VelloInkTile> changed, List<BigInt> keep, VelloPicture picture) =>
-      Future(() => velloDirectRender(
+      Future(() => _submit(target, generation, changed, keep, picture));
+
+  Future<VelloDirectFrame> _submit(
+          int target, int generation, List<VelloInkTile> changed, List<BigInt> keep, VelloPicture picture) =>
+      velloDirectRender(
           target: frb.PlatformInt64Util.from(target),
           generation: frb.PlatformInt64Util.from(generation),
           changed: changed,
           keep: uint64ListFromBigInts(keep),
-          picture: picture));
+          picture: picture);
 
   @override
   VelloDirectStatus discard(int target, int slot, int generation) => velloDirectDiscard(
@@ -326,6 +330,39 @@ class _Key {
 
   bool samePicture(_Key? other) =>
       sameContent(other) || stretching != null && stretching == other?.stretching && sameSize(other!);
+
+  bool matchesStretch(_Key target, InkPose? rested) {
+    if (rested == null || stretching == null || stretching != target.stretching || !sameSize(target) || !target.fits) {
+      return false;
+    }
+    final from = pose!, to = target.pose!;
+    if (from.$4 != 0 || from.$5 != 0 || to.$4 != 0 || to.$5 != 0 ||
+        from.$3 == 0 || from.$6 == 0 || to.$3 == 0 || to.$6 == 0 ||
+        (to.$3, to.$4, to.$5, to.$6) != (rested.$3, rested.$4, rested.$5, rested.$6)) {
+      return false;
+    }
+    if (from.$3 == to.$3 && from.$6 == to.$6 && sameContent(target)) return true;
+    if (inks.length != target.inks.length) return false;
+    for (final (i, ink) in inks.indexed) {
+      final p = placed[i], q = target.placed[i];
+      if ((p.$3, p.$4, p.$5, p.$6) != (ratio, 0.0, from.$1 * ratio, from.$2 * ratio) ||
+          (q.$3, q.$4, q.$5, q.$6) != (ratio, 0.0, to.$1 * ratio, to.$2 * ratio)) {
+        return false;
+      }
+      final a = ink.tile!, b = target.inks[i].tile!;
+      if (a.id != b.id || !listEquals(a.counts, b.counts) || !listEquals(a.runs, b.runs) ||
+          a.points.length != b.points.length) {
+        return false;
+      }
+      for (var j = 0; j < a.points.length; j += 2) {
+        if (a.points[j] / from.$3 != b.points[j] / to.$3 ||
+            a.points[j + 1] / from.$6 != b.points[j + 1] / to.$6) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
 }
 
 class _Shown {
@@ -661,6 +698,7 @@ class VelloTexture implements PictureHolder {
   bool _exact = false;
   bool _whole = false;
   int _turn = 0;
+  int _lastExactTurn = 0;
   BigInt? _presentationEpoch;
   int _freshInkThrough = 0;
   int _paintedTurn = 0;
@@ -669,7 +707,12 @@ class VelloTexture implements PictureHolder {
   InkPages _pages = noPages;
   final _added = <_Piece>[];
   final _changes = <({int turn, InkMark mark, ChangedInk area})>[];
+  bool repairDropEdits = const bool.fromEnvironment('VELLO_REPAIR_DROP_EDITS', defaultValue: true);
+  ({int view, InkMark mark, int turn})? _drop;
+  bool _repairingDrop = false;
   ui.Rect? _patch;
+  ui.Path? orderedInkClip;
+  bool get exactMain => _exact && _main.covering != null;
   List<ui.RRect> openings = const [];
   ui.Rect? get patch => _patch;
   _Key? _lastMotionWanted;
@@ -781,6 +824,7 @@ class VelloTexture implements PictureHolder {
   void _closeFloating() {
     _floatIdle?.cancel();
     _floatIdle = null;
+    _reshapeHome = null;
     final failed = _float.failure;
     if (failed == null && _float.shown != null) _recovery.floatFailures = 0;
     _float.release(this);
@@ -799,6 +843,8 @@ class VelloTexture implements PictureHolder {
   bool _closed = false;
 
   bool orderAllows = false;
+  _Key? _reshapeHome;
+  _ReshapePainter? _reshape;
 
   ui.Size viewport = ui.Size.zero;
 
@@ -811,6 +857,17 @@ class VelloTexture implements PictureHolder {
   int get lateFrames => _main.lateFrames;
 
   int get floatingRendered => _float.rendered;
+
+  @visibleForTesting
+  ({int? target, int generation, int? bound, bool? used, int busy, bool regrabbed}) get debugFloating => (
+    target: _float.target,
+    generation: _float.generation,
+    bound: _float._bound?.generation,
+    used: _float._bound?.used,
+    busy: _float.busyReplies,
+    regrabbed: _regrabbed,
+  );
+
   int floatingFrames = 0;
   int floatingPoses = 0;
   InkPose? _lastFloatingPose;
@@ -828,7 +885,24 @@ class VelloTexture implements PictureHolder {
 
   ui.Rect? get kept => _main.covering == null ? null : _mainKept;
 
-  bool get outdated => _held || _wrongSince.isNotEmpty;
+  static const _traceSelection = bool.fromEnvironment('SELECTION_RECOLOR_BREAKDOWN');
+  int? _motionWrong;
+
+  @visibleForTesting
+  Map<String, int?> get debugSelectionMotion => {
+    'turn': _turn,
+    'painted_turn': _paintedTurn,
+    'shown_turn': _main.shown?.key.turn,
+    'wanted_turn': _main.wanted?.turn,
+    'rendering_turn': _main.rendering?.turn,
+    'shown_resting': _main.shown?.key.resting.length,
+    'wanted_resting': _main.wanted?.resting.length,
+    'pending_changes': _changes.length,
+    'motion_wrong': _motionWrong,
+    'tracked_wrong': _wrongSince.length,
+  };
+
+  bool get outdated => _held || _wrongSince.isNotEmpty || _repairingDrop && _patch != null;
 
   bool get exactCovering => _main.covering != null && _exact && !coversFloating;
 
@@ -856,12 +930,12 @@ class VelloTexture implements PictureHolder {
               ),
         ];
 
-  bool get coversFloating => _float.covering != null || (_grabHeld && _main.covering != null);
+  bool get coversFloating => showsFloating || (_grabHeld && _main.covering != null);
 
   @visibleForTesting
   bool get holdsScreen => _held;
 
-  bool get showsFloating => _float.covering != null;
+  bool get showsFloating => _float.covering != null || (_regrabbed && _reshape != null);
 
   InkPose? get draggedPose => _draggedPose;
 
@@ -933,7 +1007,7 @@ class VelloTexture implements PictureHolder {
 
   void update(List<VisibleTile> visible, double ratio,
       {VelloFloating? floating, InkPose? rested, int? view, InkMark? mark, ChangedInk? changed, InkPages pages = noPages,
-      bool selected = false, BigInt? presentationEpoch,
+      bool transformedGrab = false, bool selected = false, BigInt? presentationEpoch,
       VelloStyle style = const VelloStyle()}) {
     if (_closed) return;
     _lastRatio = ratio;
@@ -948,11 +1022,13 @@ class VelloTexture implements PictureHolder {
       _freshInkThrough = _turn;
     }
     _presentationEpoch = presentationEpoch;
+    if (_traceSelection) _motionWrong = null;
     _mark = mark;
     _pages = pages;
     _unseen = false;
     final oldest = _main.shown?.key ?? _main.rendering;
     _patch = null;
+    orderedInkClip = null;
     _changes.removeWhere((change) => oldest == null || change.turn <= oldest.turn || change.mark.id != mark?.id);
     if (mark != null && changed != null && oldest != null) {
       _changes.add((turn: _turn, mark: mark, area: changed));
@@ -1025,7 +1101,22 @@ class VelloTexture implements PictureHolder {
     if (main.wanted == null) main.busyReplies = 0;
     _float.covering = null;
     _draggedPose = null;
-    _held = _holdScreen(visible, ratio, floating, rested, view);
+    if (repairDropEdits && floating == null && view != null && mark != null && !writing) {
+      if (rested != null) {
+        _repairingDrop = false;
+        if (changed != null || _drop?.view != view || _drop?.mark != mark) {
+          _drop = (view: view, mark: mark, turn: _turn);
+        }
+      } else if (_drop != null) {
+        _repairingDrop = _repairingDrop || changed != null;
+        if (!_repairingDrop) _drop = null;
+      }
+    } else {
+      _drop = null;
+      _repairingDrop = false;
+    }
+    _held = _holdScreen(visible, ratio, floating, rested, view, transformedGrab);
+    if (floating?.stretch?.drag != _reshapeHome?.stretching) _reshapeHome = null;
     if (_held) return;
     final shown = main.shown;
     if (shown != null && (stillExact || shown.key.same(main.wanted))) {
@@ -1040,7 +1131,24 @@ class VelloTexture implements PictureHolder {
       _paintedTurn = 0;
       main.covering = shown..used = true;
       _exact = _whole = true;
+      _lastExactTurn = _turn;
+      if (_repairingDrop) {
+        _repairingDrop = false;
+        _drop = null;
+      }
       shownFrames++;
+    } else if (_repairingDrop) {
+      _mainSettle?.cancel();
+      _mainSettle = null;
+      _lastMotionWanted = null;
+      _stopWaiting();
+      _wrongSince = const {};
+      if (shown != null && main.wanted != null && _repairDrop(shown.key, main.wanted!, view)) {
+        main.covering = shown..used = true;
+        shownFrames++;
+      }
+      _paintedTurn = _turn;
+      _pump(main);
     } else if (main.wanted case final wanted?) {
       _followReturned(wanted);
       _added.removeWhere((piece) =>
@@ -1077,11 +1185,7 @@ class VelloTexture implements PictureHolder {
           _mainSettle = null;
           _pump(main);
         } else if ((editing ? changed != null : moved) || (_mainSettle == null && !main.busy)) {
-          _mainSettle?.cancel();
-          _mainSettle = Timer(editing ? const Duration(milliseconds: 250) : motionSettleDelay, () {
-            _mainSettle = null;
-            if (!_closed) _pump(_main);
-          });
+          _settleMain(editing ? const Duration(milliseconds: 250) : motionSettleDelay);
         }
       } else {
         _mainSettle?.cancel();
@@ -1104,6 +1208,25 @@ class VelloTexture implements PictureHolder {
     _updateFloating(floating != null && pieces.isNotEmpty && drawable ? floating : null, ratio,
         committedShown: main.covering != null || visible.isEmpty);
     _rememberScreen(floating, view);
+  }
+
+  bool _repairDrop(_Key from, _Key wanted, int? view) {
+    final drop = _drop!;
+    if (drop.view != view || drop.mark != wanted.mark || from.mark != wanted.mark ||
+        !from.sameSize(wanted) || from.pages.rects.isNotEmpty || wanted.pages.rects.isNotEmpty ||
+        _added.isNotEmpty || _changes.isEmpty || _changes.last.turn <= drop.turn) {
+      return false;
+    }
+    if (from.turn < drop.turn && !_changes.any((change) => change.turn == drop.turn)) return false;
+    if (_changes.any((change) => change.mark != drop.mark || change.area.onlyAdded ||
+        change.area.left >= change.area.right || change.area.top >= change.area.bottom)) {
+      return false;
+    }
+    if (from.bases.contains(null) || wanted.bases.contains(null)) return false;
+    bool unsafe(_Ink ink) => ink.glow != null || ink.refused != null;
+    if (from.inks.any(unsafe) || wanted.inks.any(unsafe)) return false;
+    _fitPatch(wanted, null, clipFallback: true);
+    return _patch != null;
   }
 
   bool _fitPatch(_Key wanted, ui.Rect? kept, {required bool clipFallback}) {
@@ -1145,12 +1268,15 @@ class VelloTexture implements PictureHolder {
     return true;
   }
 
-  bool _holdScreen(List<VisibleTile> visible, double ratio, VelloFloating? floating, InkPose? rested, int? view) {
+  bool _holdScreen(List<VisibleTile> visible, double ratio, VelloFloating? floating, InkPose? rested, int? view,
+      bool transformedGrab) {
     _grabHeld = false;
     _grabWaits = false;
     _dropHeld = false;
     final regrabbed = _regrabbed;
     _regrabbed = false;
+    final reshape = _reshape;
+    _reshape = null;
     final merging = _merging;
     _merging = null;
     var screen = _screen;
@@ -1158,18 +1284,100 @@ class VelloTexture implements PictureHolder {
     if (floating != null && merging != null && merging.same(_main.shown?.key)) {
       screen = (main: _main.shown, transform: null, filter: ui.FilterQuality.none, float: null, view: screen.view);
       _screen = screen;
+      if (reshape != null) return _holdGrab(screen, visible, ratio, floating, transformedGrab);
     }
     if (screen.main != null && !identical(screen.main, _main.shown)) return false;
+    if (reshape != null) {
+      final wanted = _main.wanted;
+      if (merging == null || wanted == null || rested == null || !_floatOpened ||
+          !merging.sameSize(wanted) || merging.mark != wanted.mark || wanted.pages.rects.isNotEmpty) {
+        return false;
+      }
+      if (floating == null) {
+        if (regrabbed || rested != reshape.pose || !merging.same(wanted)) return false;
+        _reshape = reshape;
+      } else {
+        if (floating.stretch != null || floating.scale != 1 || floating.pieces.isEmpty ||
+            wanted.inks.any((ink) => ink.glow != null) ||
+            floating.pieces.any((piece) => _ink[piece.id]?.glow != null)) {
+          return false;
+        }
+        final key = _floatingKey(floating, ratio);
+        if (key == null || !key.fits || regrabbed && !key.sameContent(_float.wanted)) return false;
+        if (_floatingPlacement(_float.shown, key, floating.pose) != null) {
+          return _holdRegrab(screen, visible, ratio, floating, rested);
+        }
+        final carried = reshape.carried(rested, floating.angle);
+        if (carried == null) return false;
+        _updateFloating(floating, ratio, committedShown: true);
+        if (_float.wanted == null) return false;
+        _reshape = carried;
+        _grabWaits = _regrabbed = true;
+      }
+      _merging = merging;
+      _showMain(screen);
+      _pump(_main);
+      return true;
+    }
     if (floating == null) return !regrabbed && _holdDrop(screen, ratio, rested);
-    if (screen.float == null) return _holdGrab(screen, visible, ratio, floating);
+    if (screen.float == null) return _holdGrab(screen, visible, ratio, floating, transformedGrab);
     final held = _holdRegrab(screen, visible, ratio, floating, rested);
     if (_regrabbed) _merging = merging;
     return held;
   }
 
+  bool _rotationCrossesInk(_Key? background, _Key wanted, InkPose? rested) {
+    if (background == null || rested == null || rested.$4 == 0 && rested.$5 == 0 ||
+        _changes.isEmpty || _changes.last.mark != wanted.mark || background.mark != wanted.mark) {
+      return false;
+    }
+    final area = _changes.last.area;
+    final ratio = wanted.ratio;
+    final box = ui.Rect.fromLTRB(area.left * ratio, area.top * ratio, area.right * ratio, area.bottom * ratio);
+    final first = wanted.inks.first.tile!.runs.first;
+    if (!wanted.inks.any((ink) => ink.tile!.runs.any((run) => run.color != first.color || run.tint != first.tint))) {
+      return false;
+    }
+    for (final (i, (_, _, scale, _, dx, dy)) in background.placed.indexed) {
+      if (background.inks[i].reaches(box, scale, dx, dy)) return true;
+    }
+    return false;
+  }
+
   bool _holdDrop(_Screen screen, double ratio, InkPose? rested) {
     final wanted = _main.wanted;
-    if (wanted == null || wanted.same(_main.shown?.key) || !_showDragged(screen, wanted, ratio, rested)) return false;
+    final image = _float.shown;
+    if (wanted == null || wanted.same(_main.shown?.key)) return false;
+    final stretch = _float.wanted;
+    if (image != null && stretch != null && stretch.stretching != null) {
+      final matches = image.key.matchesStretch(stretch, rested);
+      if (matches && !image.used && image.key.samePicture(screen.float?.key)) {
+        screen = (main: screen.main, transform: screen.transform, filter: screen.filter, float: image, view: screen.view);
+      }
+      if (!matches || !_showDragged(screen, wanted, ratio, rested)) {
+        final background = screen.main;
+        if (!_floatOpened || background == null || screen.transform != null ||
+            !wanted.sameSize(background.key) || !wanted.sameSize(image.key) || !wanted.sameSize(stretch) ||
+            background.key.mark != wanted.mark || wanted.pages.rects.isNotEmpty ||
+            background.key.inks.any((ink) => ink.glow != null) || wanted.inks.any((ink) => ink.glow != null) ||
+            image.key.stretching != stretch.stretching || screen.float?.key.stretching != stretch.stretching ||
+            rested == null) {
+          return false;
+        }
+        final home = _reshapeHome;
+        final cancelled = (rested.$3, rested.$4, rested.$5, rested.$6) == (1.0, 0.0, 0.0, 1.0);
+        final source = cancelled && home != null && home.stretching == stretch.stretching && home.sameSize(stretch)
+            ? home
+            : stretch;
+        _reshape = _ReshapePainter.from(source, rested);
+        if (_reshape == null) return false;
+      }
+    } else if (_rotationCrossesInk(screen.main?.key, wanted, rested)) {
+      if (!_fitPatch(wanted, null, clipFallback: false) || _patch == null) return false;
+    } else if (!_showDragged(screen, wanted, ratio, rested)) {
+      return false;
+    }
+    _screen = screen;
     _showMain(screen);
     _merging = wanted;
     _dropHeld = true;
@@ -1214,10 +1422,11 @@ class VelloTexture implements PictureHolder {
     return true;
   }
 
-  bool _holdGrab(_Screen screen, List<VisibleTile> visible, double ratio, VelloFloating floating) {
+  bool _holdGrab(_Screen screen, List<VisibleTile> visible, double ratio, VelloFloating floating, bool transformedGrab) {
     if (screen.float != null || screen.main == null || floating.pieces.isEmpty) return false;
     final key = _floatingKey(floating, ratio);
     if (key == null || !screen.main!.key.sameSize(key) || !_floatFits((key.width, key.height))) return false;
+    if (transformedGrab) return false;
     if (visible.isNotEmpty && _main.wanted == null) return false;
     final ready = _floatingPlacement(_float.shown, key, floating.pose) != null;
     if (ready && visible.isEmpty) return false;
@@ -1228,6 +1437,14 @@ class VelloTexture implements PictureHolder {
     _grabWaits = !ready;
     _pump(_main);
     return true;
+  }
+
+  void _settleMain(Duration delay) {
+    _mainSettle?.cancel();
+    _mainSettle = Timer(delay, () {
+      _mainSettle = null;
+      if (!_closed) _pump(_main);
+    });
   }
 
   void _showMain(_Screen screen) {
@@ -1319,6 +1536,7 @@ class VelloTexture implements PictureHolder {
       if (turn > from.turn && wanted.baseOf(tile.id) != base) wrong.add(tile.id);
     }
     if (cut && kept.isEmpty) return _reject('nothing_kept', record);
+    if (_traceSelection && record) _motionWrong = wrong.length;
     if (wrong.isNotEmpty && from.turn < _paintedTurn) return _reject('older_than_screen', record);
 
     final exposed = cut || s > _farZoom || s < 1 / _farZoom;
@@ -1365,6 +1583,7 @@ class VelloTexture implements PictureHolder {
       lane.busyReplies = 0;
       return;
     }
+    if (floating.stretch?.x == 1 && floating.stretch?.y == 1) _reshapeHome = key;
     final shown = lane.shown;
     final placement = committedShown ? _floatingPlacement(shown, key, floating.pose) : null;
     final reachesPastScreen = key.pose != floating.pose;
@@ -1411,6 +1630,9 @@ class VelloTexture implements PictureHolder {
     final transform = _mainTransform, key = shown.key;
     final resized = _main.wanted?.sameSize(key) == false;
     Widget clipped(Widget child) {
+      if (orderedInkClip case final clip?) {
+        child = ClipPath(clipper: _InkClipper(clip), clipBehavior: Clip.hardEdge, child: child);
+      }
       if (_patch case final patch?) {
         child = ClipPath(clipper: _OpeningClipper(ui.RRect.fromRectAndRadius(patch, ui.Radius.zero)), clipBehavior: Clip.hardEdge, child: child);
       }
@@ -1443,6 +1665,9 @@ class VelloTexture implements PictureHolder {
   }
 
   Widget? get floatingLayer {
+    if (_reshape case final painter?) {
+      return IgnorePointer(child: ClipRect(child: CustomPaint(painter: painter)));
+    }
     final shown = _float.covering;
     if (shown == null) return null;
     final texture = Texture(textureId: _float.textures[shown.slot], filterQuality: _floatFilter);
@@ -1553,6 +1778,7 @@ class VelloTexture implements PictureHolder {
       if (!_place(placed, piece, floating.scale * t.scale * ratio, angle, dx, dy)) return null;
     }
     return _Key(size.$1, size.$2, placed,
+        inks: floating.stretch == null ? const [] : [for (final piece in floating.pieces) _ink[piece.id]!],
         pose: floating.poseAt(at),
         stretching: floating.stretch?.drag,
         content: [
@@ -1675,6 +1901,7 @@ class VelloTexture implements PictureHolder {
         change.turn > key.turn && change.turn <= _freshInkThrough && !change.area.onlyAdded)) {
       return false;
     }
+    if (_repairingDrop) return false;
     final motion = _motionPlacement(key, wanted, record: false);
     return motion != null && !motion.wrong.any((id) => key.turn + 1 < (_wrongSince[id] ?? _turn + 1) && !_showsSame(id, key));
   }
@@ -1755,7 +1982,10 @@ class VelloTexture implements PictureHolder {
         memory.room(_laneBytes(key.width, key.height) - _heldBy(lane), Kept.shown);
         lane.size = size;
       }
-      final frame = await _core.render(
+      final submit = !lane.floating && _repairingDrop && _patch != null && _core is RustDirectCore
+          ? _core._submit
+          : _core.render;
+      final frame = await submit(
           target,
           generation,
           changed,
@@ -1781,10 +2011,17 @@ class VelloTexture implements PictureHolder {
             _core.discard(target, frame.slot, generation);
             return;
           }
+          final presentingTurn = _turn;
           await lane.present(transport, frame.slot, key);
           if (lane.target != target || !_working(lane)) return;
           lane.presented(frame.slot, key);
           if (!lane.floating) {
+            if (_lastExactTurn > presentingTurn && !key.same(lane.wanted)) {
+              lane.lateFrames++;
+              await lane.dropUnused(transport);
+              if (!_closed && lane.target == target) _frames.changed(FrameReason.texture);
+              return;
+            }
             _stopWaiting();
             _unseen = true;
             _recovery.presented();
@@ -1834,6 +2071,14 @@ class VelloTexture implements PictureHolder {
   }
 
   void _shut() {
+    _reshapeHome = null;
+    if (_reshape != null) {
+      _reshape = null;
+      _grabWaits = _regrabbed = false;
+      _held = false;
+      _screen = null;
+      _merging = null;
+    }
     _floatIdle?.cancel();
     _floatIdle = null;
     _mainSettle?.cancel();
@@ -1893,6 +2138,90 @@ class VelloTexture implements PictureHolder {
     _shut();
     await flushCloses();
   }
+}
+
+class _ReshapePainter extends CustomPainter {
+  _ReshapePainter(this.pose, this.tiles, {this.angle = 0, this.at});
+
+  final double angle;
+  final ui.Offset? at;
+
+  _ReshapePainter? carried(InkPose rested, double angle) {
+    final (x, y, xx, xy, yx, yy) = rested;
+    final cos = math.cos(angle), sin = math.sin(angle);
+    final sx = pose.$3, sy = pose.$6;
+    if (!x.isFinite || !y.isFinite ||
+        !((xx / sx - cos).abs() < 1e-6 && (yx / sx - sin).abs() < 1e-6 &&
+            (xy / sy + sin).abs() < 1e-6 && (yy / sy - cos).abs() < 1e-6)) {
+      return null;
+    }
+    return _ReshapePainter(pose, tiles, angle: angle, at: ui.Offset(x, y));
+  }
+
+  final InkPose pose;
+  final List<VelloInkTile> tiles;
+
+  static _ReshapePainter? from(_Key target, InkPose pose) {
+    final (originX, originY, sx, xy, yx, sy) = target.pose!;
+    final (x, y, xx, b, c, yy) = pose;
+    if (!target.fits || !x.isFinite || !y.isFinite || !sx.isFinite || !sy.isFinite ||
+        sx == 0 || sy == 0 || xy != 0 || yx != 0 || (sx, xy, yx, sy) != (xx, b, c, yy)) {
+      return null;
+    }
+    final tiles = <VelloInkTile>[];
+    for (final (i, ink) in target.inks.indexed) {
+      final (_, _, scale, angle, dx, dy) = target.placed[i];
+      final tile = ink.tile;
+      if (scale != target.ratio || angle != 0 || dx != originX * target.ratio ||
+          dy != originY * target.ratio || tile == null || ink.glow != null ||
+          tile.runs.any((run) => run.tint != null)) {
+        return null;
+      }
+      tiles.add(tile);
+    }
+    return tiles.isEmpty ? null : _ReshapePainter(pose, tiles);
+  }
+
+  @override
+  void paint(ui.Canvas canvas, ui.Size size) {
+    canvas.save();
+    canvas.translate(at?.dx ?? pose.$1, at?.dy ?? pose.$2);
+    if (angle != 0) canvas.rotate(angle);
+    final paint = ui.Paint();
+    for (final tile in tiles) {
+      for (final run in tile.runs) {
+        final path = ui.Path();
+        var point = run.outlinePointStart;
+        for (var i = run.outlineStart; i < run.outlineStart + run.outlineCount; i++) {
+          final end = point + 2 * tile.counts[i];
+          if (point < end) {
+            path.moveTo(tile.points[point], tile.points[point + 1]);
+            for (point += 2; point < end; point += 2) {
+              path.lineTo(tile.points[point], tile.points[point + 1]);
+            }
+            path.close();
+          }
+        }
+        canvas.drawPath(path, paint..color = ui.Color(run.color));
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_ReshapePainter oldDelegate) => oldDelegate != this;
+}
+
+class _InkClipper extends CustomClipper<ui.Path> {
+  const _InkClipper(this.clip);
+
+  final ui.Path clip;
+
+  @override
+  ui.Path getClip(ui.Size size) => clip;
+
+  @override
+  bool shouldReclip(_InkClipper old) => old.clip != clip;
 }
 
 class _OpeningClipper extends CustomClipper<ui.Path> {
@@ -2101,7 +2430,7 @@ class DirectVelloTiles extends VelloTiles {
 
   @override
   void update(List<VisibleTile> visible, double ratio, {VelloStyle style = const VelloStyle(),
-      VisibleTile? stroke, bool darkStroke = false, bool selected = false, BigInt? presentationEpoch}) {
+      VisibleTile? stroke, bool darkStroke = false, bool transformedGrab = false, bool selected = false, BigInt? presentationEpoch}) {
     usedInLastPaint = false;
     _directDraws = 0;
     _gpuReadbackDraws = 0;
@@ -2115,7 +2444,8 @@ class DirectVelloTiles extends VelloTiles {
     texture?.writing = live;
     texture?.update(visible, ratio,
         floating: _floating, rested: _rested, view: _view, mark: _mark, changed: changed, pages: _pages, style: style,
-        selected: selected, presentationEpoch: presentationEpoch);
+        selected: selected, presentationEpoch: presentationEpoch,
+        transformedGrab: transformedGrab);
     changed = null;
     final same = identical(visible, _lastCommitted);
     _lastCommitted = visible;

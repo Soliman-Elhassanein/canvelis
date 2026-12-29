@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/render/picture_memory.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/canvas/render/text_boxes.dart';
-import 'package:canvelis/src/rust/api.dart' show EmbedFrame, EmbedKind, TextEmbed;
+import 'package:canvelis/src/rust/api.dart' show EmbedFrame, EmbedKind, TextEmbed, TypedPageOut;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -46,6 +46,24 @@ int _inkIn(Uint8List pixels, Rect area) {
 
 void main() {
   setUpAll(loadTextFonts);
+
+  test('a far preview with a missing first image ignores later images on the sheet', () {
+    final texts = TextBoxes(
+      readPage: (_) => TypedPageOut(text: '![Missing](asset:1)\n\n![Other](asset:2)',
+          images: Uint32List.fromList([1, 2]), paperWidthMm: 210, paperHeightMm: 297, stamp: 1),
+      readImageInfo: (id) => id == 2 ? (8, 8) : null,
+    );
+    addTearDown(texts.dispose);
+    final frame = EmbedFrame(id: 1, name: 'Page', assetId: 0, textStamp: 1, kind: EmbedKind.page, pageWidth: 600,
+        damaged: false, selected: false, fullLength: false, seeThrough: false, rect: Float64List.fromList([0, 0, 100, 140]));
+    const ink = Color(0xff000000), paper = Color(0xffffffff);
+    final layout = texts.pageOf(frame, ink: ink, paper: paper)!;
+    expect(layout.images.map((image) => (image.sheet, image.missing)), [(0, true), (0, false)]);
+    final recorder = ui.PictureRecorder();
+    texts.paintPage(Canvas(recorder), frame, _view, ink: ink, paper: paper, farPreview: true,
+        imageOf: (id, _) => fail('Unexpected preview lookup for $id'));
+    recorder.endRecording().dispose();
+  });
 
   Future<Uint8List> fresh(List<EmbedFrame> frames) async {
     final texts = TextBoxes(read: _read);

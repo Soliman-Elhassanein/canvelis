@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/pump.dart';
+import 'vello_ink_diagnostics.dart';
 import 'vello_parity.dart';
 
 final _policy = RendererPolicy.fromEnvironment();
@@ -98,9 +99,10 @@ void main() {
     skip: _policy.directMode != DirectMode.off,
   );
 
-  testWidgets(
-    'pen colors, highlighters, live ink and erasure match vectors from Vello',
-    (tester) async {
+  void mixedInk(String name, {required bool ballpoint}) {
+    testWidgets(name, (tester) async {
+      final failures = <String>[];
+      final pen = ballpoint ? 'ballpoint' : 'app default';
       for (final size in [const Size(375, 700), const Size(800, 700), const Size(1200, 700)]) {
         core.loadScene(seed: BigInt.zero, strokes: 0);
         await tester.pumpWidget(appAt(size));
@@ -121,6 +123,7 @@ void main() {
         }
 
         core.setTool(tool: core.Tool.draw);
+        if (ballpoint) core.setPenKind(ballpoint: true, dashed: false);
         for (var n = 0; n < 192; n++) {
           core.setPenStyle(color: n.isEven ? 0xff1565c0 : 0xffc62828, widthPx: 2);
           stroke(110, 300 + n * 0.375, 230, 300 + n * 0.375);
@@ -145,11 +148,13 @@ void main() {
         }
 
         Future<({int inside, double edges, int draws})> compare(String step) async {
-          final result = await comparePaint(pictures, painter().frame, pictures.pixelRatio);
+          final result = await inspectInk(pictures, painter().frame,
+              '$pen $step ${size.width}x${size.height} gpuTiles=${cache.gpuTiles} pending=${cache.debugPending}');
           expect(result.draws, greaterThan(0), reason: '$step at $size draws Vello rasters');
-          expect(result.inside, 0, reason: '$step at $size differs from vectors away from edges');
-          expect(result.edges, lessThan(0.15),
-              reason: '$step at $size: the camera sits off the device grid, so snapped cells move edges');
+          if (result.inside != 0 || !(result.edges < 0.15)) {
+            failures.add('$pen $step at ${size.width}: expected 0 interior and <0.15 edges, '
+                'observed ${result.inside} interior and ${result.edges} edges');
+          }
           return result;
         }
 
@@ -189,6 +194,89 @@ void main() {
         await compare('deep zoom');
         await tester.pumpWidget(const SizedBox.shrink());
       }
+      expect(failures, isEmpty);
+    }, skip: _policy.directMode != DirectMode.off);
+  }
+
+  mixedInk('pen colors, highlighters, live ink and erasure match vectors from Vello', ballpoint: false);
+  mixedInk('explicit ballpoint, highlighters, live ink and erasure match vectors from Vello', ballpoint: true);
+
+  testWidgets(
+    'fountain and ballpoint retain their colours across a highlighter',
+    (tester) async {
+      const size = Size(375, 700);
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.pumpWidget(appAt(size));
+      await tester.pump();
+      final pictures = canvasPainter(tester).presenter as FlutterPresenter;
+      var next = 0;
+      void line(Offset from, Offset to) {
+        final id = BigInt.from(++next);
+        final start = next * 2000000;
+        core.pointerDown(id: id, x: from.dx, y: from.dy, tUs: BigInt.from(start));
+        for (var i = 1; i <= 20; i++) {
+          final point = Offset.lerp(from, to, i / 20)!;
+          core.pointerMove(id: id, x: point.dx, y: point.dy, tUs: BigInt.from(start + i * 50000));
+        }
+        core.pointerUp(id: id, tUs: BigInt.from(start + 1050000));
+      }
+
+      core.setTool(tool: core.Tool.draw);
+      core.setPenKind(ballpoint: false, dashed: false);
+      core.setPenStyle(color: 0xff1565c0, widthPx: 20);
+      line(const Offset(90, 320), const Offset(250, 320));
+      core.setTool(tool: core.Tool.highlight);
+      core.setHighlighterStyle(color: 0xfff5c518, widthPx: 32);
+      line(const Offset(170, 270), const Offset(170, 430));
+      core.setTool(tool: core.Tool.draw);
+      core.setPenKind(ballpoint: true, dashed: false);
+      core.setPenStyle(color: 0xff2020ee, widthPx: 20);
+      line(const Offset(90, 380), const Offset(250, 380));
+      final failures = <String>[];
+      Future<void> checkColours(String step, {bool erased = false}) async {
+        coreChanged(tester);
+        await tester.pump();
+        final cache = pictures.vello!;
+        for (var i = 0; i < 150 && (cache.ready == 0 || cache.moving || cache.debugPending > 0); i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(cache.ready, greaterThan(0), reason: step);
+        if (forceCpu) expect(cache.gpuTiles, 0, reason: step);
+        if (const bool.fromEnvironment('REQUIRE_GPU')) expect(cache.gpuTiles, greaterThan(0), reason: step);
+        final ratio = pictures.pixelRatio;
+        final width = (size.width * ratio).round();
+        for (final vello in [false, true]) {
+          final before = cache.debugDraws;
+          final bytes = await shot(pictures, canvasPainter(tester).frame, ratio, vello: vello);
+          if (vello) expect(cache.debugDraws, greaterThan(before), reason: step);
+          final rgba = bytes.buffer.asByteData(bytes.offsetInBytes);
+          for (final (x, y, expected, label) in [
+            (130, 320, erased ? 0xffffffff : 0x1565c0ff, 'fountain'),
+            (170, 320, 0x15659eff, 'highlight over fountain'),
+            (170, 350, 0xfbe79eff, 'highlight on white'),
+            (130, 380, erased ? 0xffffffff : 0x2020eeff, 'ballpoint'),
+            (170, 380, 0x2020eeff, 'ballpoint over highlight'),
+            (210, 350, 0xffffffff, 'outside ink'),
+          ]) {
+            final i = ((y * ratio).floor() * width + (x * ratio).floor()) * 4;
+            final actual = rgba.getUint32(i);
+            final gap = channelGap(actual, expected);
+            if (gap > 3 || (actual & 255) != 255) {
+              failures.add('$step ${vello ? "Vello" : "vector"} $label ($x,$y) expected RGBA '
+                  '${expected.toRadixString(16)} observed ${actual.toRadixString(16)} RGB gap=$gap');
+            }
+          }
+        }
+      }
+
+      await checkColours('layered');
+      core.setTool(tool: core.Tool.erasePart);
+      line(const Offset(130, 290), const Offset(130, 410));
+      await checkColours('erased', erased: true);
+      core.undo();
+      await checkColours('restored');
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(failures, isEmpty);
     },
     skip: _policy.directMode != DirectMode.off,
   );

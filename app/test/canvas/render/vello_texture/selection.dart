@@ -205,8 +205,18 @@ extension _SelectionCases on _TextureCases {
           await pumpEventQueue();
           presenter.update(infinite([tile(1), tile(2, x: 40, y: 10)], view: 1));
           for (final lifted in [[tile(2, x: 40, y: 10)], null, null]) {
-            presenter.update(drag(lifted: lifted, dx: dx, scale: scale, angle: angle, view: 1));
-            expect(texture.coversFloating, isTrue, reason: 'the last image or the new one holds the ink at $dx');
+            final frame = drag(lifted: lifted, dx: dx, scale: scale, angle: angle, view: 1);
+            presenter.update(frame);
+            if (!texture.showsFloating) {
+              expect(texture.holdsScreen, isFalse);
+              final pixels = await colors((c) {
+                presenter.paint(c, frame, pixelRatio: 1, selectionChrome: false);
+                presenter.paintAbove(c);
+              }, [(45, 15), (dx > 0 ? 98 : 1, 15)]);
+              expect(pixels.map((color) => color != paper), [false, true], reason: 'drawn at $dx');
+            } else {
+              expect(texture.coversFloating, isTrue, reason: 'the new image holds the ink at $dx');
+            }
             await pumpEventQueue();
           }
           presenter.update(drag(dx: dx, scale: scale, angle: angle, view: 1));
@@ -606,6 +616,328 @@ extension _SelectionCases on _TextureCases {
           });
         }
 
+        test('first drag to the viewport edge cannot retain the unmoved selection', () async {
+          core.answer = null;
+          final first = part(dx: 50, mesh: square(-5, -5, 5, 5));
+          presenter.update(first);
+          expect(texture.holdsScreen, isFalse);
+          final pixels = await colors((c) => presenter.paint(c, first, pixelRatio: 1, selectionChrome: false),
+              [(45, 15), (95, 15)]);
+          expect(pixels.map((color) => color != paper), [false, true]);
+        });
+
+        group('exact reshape release', () {
+          final background = [tile(1)];
+          FrameOut pull(double sx, double sy, {int drag = 8, bool send = true}) => infinite(background, view: 1,
+              selection: selected(
+                mesh: send ? square(-5, -4, 5, 4) : null,
+                bounds: [40, 11, 50, 19], pivot: [45, 15], dx: 0.5,
+                stretch: Stretch(drag: drag, x: sx, y: sy),
+              ));
+
+          FrameOut drop({double sy = 1.2}) => still(
+              tiles: [...background, tile(2, mesh: square(-5, -4, 5, 4), x: 45.5, y: 15)],
+              rested: RestedInk(x: 45.5, y: 15, xx: 1.1, xy: 0, yx: 0, yy: sy));
+
+          setUp(() async {
+            presenter.update(pull(1, 1));
+            await settle(pull(1, 1, send: false));
+            expect(texture.floatingExact, isTrue);
+            core.answer = null;
+          });
+
+          test('late reshape cannot bypass ordered highlighter blending', () async {
+            core.answer = (_) => VelloDirectStatus.ready;
+            background.add(_ink(3, highlighter: true));
+            addTearDown(background.removeLast);
+            presenter.update(pull(1, 1));
+            await settle(pull(1, 1, send: false));
+            core.answer = null;
+            presenter.update(pull(1.1, 1.2));
+            presenter.update(drop());
+            expect(texture.holdsScreen, isFalse);
+          });
+
+          test('late texture keeps final stroke width and fractional AA until undo', () async {
+            presenter.update(pull(1.1, 1.2));
+            expect(texture.floatingExact, isFalse);
+            final released = drop();
+            presenter.update(released);
+            expect(texture.holdsScreen, isTrue);
+            expect(await painted(released), [false, false, false]);
+            expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+            final layer = texture.floatingLayer! as IgnorePointer;
+            final painter = ((layer.child! as ClipRect).child! as CustomPaint).painter!;
+            const samples = [(39, 15), (40, 15), (41, 15), (49, 15), (50, 15), (51, 15)];
+            final row = await colors((canvas) => painter.paint(canvas, const ui.Size(100, 50)), samples);
+            final reference = await colors((canvas) {
+              final path = ui.Path()..addRect(const ui.Rect.fromLTRB(40.5, 11, 50.5, 19));
+              canvas.drawPath(path, ui.Paint()..color = ui.Color(pull(1.1, 1.2).selection!.styles!.single.color));
+            }, samples);
+            expect(row, reference);
+            expect(row[1] & 255, inExclusiveRange(0, 255));
+            presenter.update(still(tiles: [tile(1), _ink(2, x: 40, y: 10)]));
+            expect(texture.holdsScreen, isFalse);
+            expect(texture.floatingLayer, isNull);
+          });
+
+          test('discard a late floating reply and retire the overlay on merge', () async {
+            presenter.update(pull(1.1, 1.2));
+            final pending = core.of(1).last;
+            presenter.update(drop());
+            final merged = core.of(0).last;
+            expect(texture.holdsScreen, isTrue);
+            core.finish(pending);
+            await pumpEventQueue();
+            final stillDropped = still(rested: drop().rested, tiles: [tile(1), tile(2, x: 45.5, y: 15)]);
+            presenter.update(stillDropped);
+            expect(texture.holdsScreen, isTrue);
+            expect(texture.floatingLayer, isNotNull);
+            core.finish(merged);
+            await pumpEventQueue();
+            presenter.update(stillDropped);
+            expect(texture.exactCovering, isTrue);
+            expect(texture.floatingLayer, isNull);
+          });
+
+          Future<List<bool>> overlayAt(List<(int, int)> points) async {
+            final layer = texture.floatingLayer! as IgnorePointer;
+            final painter = ((layer.child! as ClipRect).child! as CustomPaint).painter!;
+            final pixels = await colors((canvas) => painter.paint(canvas, const ui.Size(100, 50)), points);
+            return [for (final pixel in pixels) pixel != clear];
+          }
+
+          test('cancel restores the original outlines at home while the merge waits', () async {
+            presenter.update(infinite(background, view: 1, selection: selected(
+              mesh: square(-8, -4, 8, 4), bounds: [37, 11, 53, 19], pivot: [45, 15],
+              stretch: Stretch(drag: 8, x: 1.2, y: 1),
+            )));
+            final cancel = still(rested: home, tiles: [tile(1), tile(2, mesh: square(-5, -4, 5, 4), x: 45, y: 15)]);
+            presenter.update(cancel);
+            expect(texture.holdsScreen, isTrue);
+            expect(await painted(cancel), [false, false, false]);
+            expect(await overlayAt([(39, 15), (40, 15), (49, 15), (50, 15)]), [false, true, true, false]);
+          });
+
+          test('immediate rotation follows the new pivot until the floating texture arrives', () async {
+            presenter.update(pull(1.1, 1.2));
+            final pending = core.of(1).last;
+            presenter.update(drop());
+            FrameOut turn(double angle, RestedInk? rested, {bool lift = false}) =>
+                infinite(background, view: 1, rested: rested, selection: selected(
+                  lifted: lift ? [tile(2, x: 45.5, y: 15)] : null, bounds: [40, 11, 51, 19],
+                  pivot: [45.5, 15], angle: angle,
+                ));
+            presenter.update(turn(0, drop().rested, lift: true));
+            expect(texture.coversFloating, isTrue);
+            expect(await overlayAt([(50, 15), (45, 19)]), [true, false]);
+            core.finish(pending);
+            await pumpEventQueue();
+            final rotated = turn(math.pi / 2, const RestedInk(x: 45.5, y: 15, xx: 0, xy: -1.2, yx: 1.1, yy: 0));
+            presenter.update(rotated);
+            expect(await painted(rotated), [false, false, false]);
+            expect(await overlayAt([(50, 15), (45, 19)]), [false, true]);
+            core.finish(core.of(1).last);
+            await pumpEventQueue();
+            presenter.update(rotated);
+            expect(texture.showsFloating, isTrue);
+            expect(texture.floatingLayer, isNotNull);
+            expect(texture.holdsScreen, isFalse);
+          });
+
+          test('a completed merge never gets a second copy of the shape on top', () async {
+            presenter.update(pull(1.1, 1.2));
+            presenter.update(drop());
+            core.finish(core.of(0).last);
+            await pumpEventQueue();
+            presenter.update(infinite(background, view: 1, rested: drop().rested, selection: selected(
+              lifted: [tile(2, x: 45.5, y: 15)], bounds: [40, 11, 51, 19], pivot: [45.5, 15],
+            )));
+            expect(texture.floatingLayer, isNull);
+          });
+
+          test('a regrab without a carried pose discards the overlay', () {
+            presenter.update(pull(1.1, 1.2));
+            presenter.update(drop());
+            presenter.update(drag(lifted: [tile(2, x: 45.5, y: 15)], view: 1));
+            expect(texture.holdsScreen, isFalse);
+            expect(texture.floatingLayer, isNull);
+          });
+
+          test('rejects a different release stretch', () {
+            presenter.update(pull(1.1, 1.2));
+            presenter.update(drop(sy: 1.21));
+            expect(texture.holdsScreen, isFalse);
+            expect(texture.floatingLayer, isNull);
+          });
+
+          test('never borrows an earlier drag', () {
+            presenter.update(pull(1.1, 1.2, drag: 9));
+            presenter.update(drop());
+            expect(texture.holdsScreen, isFalse);
+            expect(texture.floatingLayer, isNull);
+          });
+
+          test('pressure releases the held shape with the background', () {
+            presenter.update(pull(1.1, 1.2));
+            presenter.update(drop());
+            expect(texture.holdsScreen, isTrue);
+            texture.memory.relieve(hidden: true);
+            expect(texture.floatingLayer, isNull);
+            expect(texture.covering, isFalse);
+          });
+        });
+
+        test('a late reshape keeps two unequal length lines 20 pixels wide on release and regrab', () async {
+          Mesh lines(double sx) => _both(
+            square(-15 * sx - 10, -14, -15 * sx + 10, 14),
+            square(25 * sx - 10, -8, 25 * sx + 10, 22),
+          );
+          FrameOut pull(double sx, {bool send = true}) => infinite([tile(1)], view: 1, selection: selected(
+            mesh: send ? lines(sx) : null, bounds: [34 - 15 * sx, 6, 54 + 25 * sx, 42],
+            pivot: [44, 20], stretch: Stretch(drag: 8, x: sx, y: 1),
+          ));
+
+          presenter.update(pull(1.2));
+          await settle(pull(1.2, send: false));
+          expect(texture.floatingExact, isTrue);
+          core.answer = null;
+          presenter.update(pull(1));
+          final delayed = core.of(1).last;
+          final last = pull(1.2);
+          presenter.update(last);
+          await painted(last);
+          core.finish(delayed);
+          await pumpEventQueue();
+          expect((texture.debugFloating.bound, texture.debugFloating.used), (delayed.generation, false));
+
+          Future<void> check(FrameOut frame, int dx) async {
+            presenter.update(frame);
+            final edges = [16 + dx, 36 + dx, 64 + dx, 84 + dx];
+            final overlay = switch (texture.floatingLayer) {
+              IgnorePointer(child: ClipRect(child: CustomPaint(:final painter))) => painter,
+              _ => null,
+            };
+            if (texture.floatingLayer case final layer? when overlay == null) {
+              final placement = delayed.placements.single;
+              final points = delayed.changed.single.points;
+              final xs = <double>{
+                for (var i = 0; i < points.length; i += 2)
+                  shownAt(layer, ui.Offset(placement.dx + points[i], placement.dy + points[i + 1])).dx,
+              };
+              expect(xs.toList()..sort(), edges);
+            }
+            final row = await colors((canvas) {
+              presenter.paint(canvas, frame, pixelRatio: 1, selectionChrome: false);
+              overlay?.paint(canvas, const ui.Size(100, 50));
+              presenter.paintAbove(canvas);
+            }, [for (var x = 10; x < 95; x++) (x, 20)]);
+            final visible = [for (final (i, pixel) in row.indexed) if (pixel != paper) i + 10];
+            expect(visible, [
+              if (texture.floatingLayer == null || overlay != null)
+                for (final start in [16 + dx, 64 + dx])
+                  for (var x = start; x < start + 20; x++) x,
+            ]);
+          }
+
+          await check(infinite([tile(1), tile(2, mesh: lines(1.2), x: 44, y: 20)], view: 1,
+              rested: const RestedInk(x: 44, y: 20, xx: 1.2, xy: 0, yx: 0, yy: 1),
+              selection: selected(bounds: [16, 6, 84, 42], pivot: [])), 0);
+          await check(infinite([tile(1)], view: 1,
+              rested: const RestedInk(x: 48, y: 20, xx: 1.2, xy: 0, yx: 0, yy: 1),
+              selection: selected(lifted: [tile(2, x: 44, y: 20)], bounds: [16, 6, 84, 42],
+                  pivot: [44, 20], dx: 4)), 4);
+        });
+
+        for (final sign in [1.0, -1.0]) {
+          test('a late stretch follows release and the next rotation with direction $sign', () async {
+            final merged = tile(2, x: 45, y: 15, mesh: square(-6, -3, 6, 3), highlighter: true);
+            FrameOut pull(double x, {bool send = true}) {
+              final half = 5 * x.abs();
+              final mesh = square(-half, -3, half, 3);
+              return infinite([tile(1)], view: 1, selection: SelectionOut(
+                hasEmbed: false, hasInk: true, outline: Float32List(0),
+                bounds: Float32List.fromList([45 - half, 12, 45 + half, 18]),
+                mesh: send ? mesh : null,
+                styles: send ? [styled(mesh, merged.changedStyles!.single.color, highlighter: true)] : null,
+                pivot: Float32List.fromList([45, 15]), scale: 1, angle: 0, moved: Float32List(2),
+                stretch: Stretch(drag: 7, x: x, y: 1),
+              ));
+            }
+
+            presenter.update(pull(1));
+            await settle(pull(1, send: false));
+            core.answer = null;
+            presenter.update(pull(1.1 * sign));
+            final pending = core.of(1).last;
+            final last = pull(1.2 * sign);
+            presenter.update(last);
+            expect(shownAt(texture.floatingLayer!, const ui.Offset(50, 18)).dx, closeTo(45 + 6 * sign, 1e-6));
+            await painted(last);
+            core.finish(pending);
+            await pumpEventQueue();
+            expect((texture.debugFloating.bound, texture.debugFloating.used), (pending.generation, false));
+
+            final corner = ui.Offset(45 + 5.5 * sign, 18);
+            Future<void> check(FrameOut frame, ui.Offset expected, bool turned) async {
+              presenter.update(frame);
+              expect((texture.holdsScreen, texture.showsFloating), (true, true));
+              expect((shownAt(texture.floatingLayer!, corner) - expected).distance, lessThan(1e-6));
+              expect(await painted(frame), [false, false, false]);
+              expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+              expect(presenter.leftAbove, isFalse);
+              final glow = await colors(presenter.paintBetween, [(50, 15), (45, 10)]);
+              expect(glow.map((pixel) => pixel != clear), [!turned, turned]);
+            }
+
+            final sx = 1.2 * sign;
+            final drop = infinite([tile(1), merged], view: 1,
+                rested: RestedInk(x: 45, y: 15, xx: sx, xy: 0, yx: 0, yy: 1),
+                selection: selected(bounds: [39, 12, 51, 18], pivot: []));
+            await check(drop, ui.Offset(45 + 6 * sign, 18), false);
+            final turn = infinite([tile(1)], view: 1,
+                rested: RestedInk(x: 45, y: 15, xx: 0, xy: -1, yx: sx, yy: 0),
+                selection: selected(lifted: [tile(2, x: 45, y: 15)], bounds: [39, 12, 51, 18],
+                    pivot: [45, 15], angle: math.pi / 2));
+            await check(turn, ui.Offset(42, 15 + 6 * sign), true);
+            presenter.update(infinite([tile(1)], view: 1,
+                rested: RestedInk(x: 45, y: 15, xx: 0, xy: -2, yx: 2 * sx, yy: 0),
+                selection: selected(bounds: [39, 12, 51, 18], pivot: [45, 15], angle: math.pi / 2, scale: 2)));
+            expect(texture.floatingLayer, isNull, reason: 'the carried image cannot cover a twofold resize');
+          });
+        }
+
+        for (final lifted in [false, true]) {
+          test('a grab already moved on the first frame paints only at its new position (lifted: $lifted)', () async {
+            final first = drag(view: 1, dx: 22, lifted: lifted ? [tile(2, x: 40, y: 10)] : null,
+                mesh: lifted ? null : square(-5, -5, 5, 5));
+            presenter.update(first);
+            expect((texture.holdsScreen, texture.layer, texture.floatingLayer), (false, null, null));
+            expect(await painted(first), [true, false, true]);
+            await settle(part(dx: 22));
+            expect((texture.covering, texture.floatingExact), (true, true));
+            expect(await painted(part(dx: 22)), [false, false, false]);
+          });
+        }
+
+        for (final (name, angle, scale, stretch, inside, outside) in [
+          ('rotation', math.pi / 2, 1.0, null, (45, 19), (49, 15)),
+          ('resize', 0.0, 2.0, null, (53, 15), (45, 20)),
+          ('stretch', 0.0, 1.0, const Stretch(drag: 1, x: 2, y: 1), (53, 15), (45, 18)),
+        ]) {
+          test('a grab starting with $name paints the transformed ink immediately', () async {
+            final half = 5.0 * (stretch?.x ?? 1.0);
+            final first = infinite([tile(1)], view: 1, selection: selected(
+                mesh: square(-half, -2, half, 2), bounds: [45 - half, 13, 45 + half, 17],
+                pivot: [45, 15], angle: angle, scale: scale, stretch: stretch));
+            presenter.update(first);
+            expect((texture.holdsScreen, texture.layer, texture.floatingLayer), (false, null, null));
+            final pixels = await colors((c) => presenter.paint(c, first, pixelRatio: 1, selectionChrome: false),
+                [(5, 5), inside, outside]);
+            expect(pixels.map((color) => color != paper), [true, true, false]);
+          });
+        }
+
         test('a grab keeps the screen on its last image until both new images are up', () async {
           core.answer = null;
           final grab = part(mesh: square(-5, -5, 5, 5));
@@ -810,6 +1142,228 @@ extension _SelectionCases on _TextureCases {
             presenter.update(frame);
             expect((texture.covering, texture.floatingLayer), (false, null));
             expect(await painted(frame), [true, true, false]);
+          });
+        }
+
+        test('rotation drop repair is enabled unless explicitly disabled', () {
+          const setting = String.fromEnvironment('VELLO_REPAIR_DROP_EDITS');
+          expect(texture.repairDropEdits, setting != 'false');
+        });
+
+        group('rotation-only drop', () {
+          const area = ChangedInk(left: 40, top: 10, right: 50, bottom: 20, onlyAdded: false);
+          const probes = [(5, 5), (41, 15), (45, 11), (45, 15)];
+          const background = 0xc62828ff, green = 0x2e7d32ff;
+          final turned = _rested(45, 15, math.pi / 2, 1);
+          late _Render rotation;
+
+          FrameOut horizontal({ChangedInk? changed}) => infinite([
+            tile(1), tile(2, x: 40, y: 13, mesh: square(0, 0, 10, 4)),
+          ], view: 1, changed: changed, selection: still().selection);
+
+          setUp(() async {
+            texture.repairDropEdits = true;
+            presenter.update(horizontal());
+            await settle(still(tiles: [tile(1), tile(2, x: 40, y: 13)]));
+            presenter.update(part(mesh: square(-5, -2, 5, 2)));
+            await settle(part());
+            core.answer = null;
+            final before = core.of(0).length;
+            final drop = infinite([
+              tile(1), tile(2, x: 43, y: 10, mesh: square(0, 0, 4, 10)),
+            ], view: 1, rested: turned, changed: area, selection: still().selection);
+            presenter.update(drop);
+            expect((texture.covering, texture.coversFloating, texture.patch), (true, true, null));
+            final tip = shownAt(texture.floatingLayer!, const ui.Offset(41, 15));
+            expect((tip - const ui.Offset(45, 11)).distance, lessThan(1e-6));
+            expect(core.of(0), hasLength(before + 1));
+            rotation = core.of(0).last;
+          });
+
+          test('settles without a recolor or duplicate ink', () async {
+            final next = still(rested: turned, tiles: [tile(1), tile(2, x: 43, y: 10)]);
+            presenter.update(next);
+            expect(texture.coversFloating, isTrue);
+            expect(await painted(next), [false, false, false]);
+            core.finish(rotation);
+            await pumpEventQueue();
+            presenter.update(next);
+            expect((texture.exactCovering, texture.floatingLayer, texture.patch), (true, null, null));
+            expect(await painted(next), [false, false, false]);
+            expect(await colors((c) => presenter.paint(c, next, selectionChrome: false), probes),
+                [background, paper, green, green]);
+          });
+
+          test('an immediate pen stroke stays above the pending rotation', () async {
+            final writing = infinite([tile(1), tile(2, x: 43, y: 10)], view: 1, live: square(40, 13, 50, 17));
+            for (final merged in [false, true]) {
+              if (merged) {
+                core.finish(rotation);
+                await pumpEventQueue();
+              }
+              presenter.update(writing);
+              expect(await colors((c) {
+                presenter.paint(c, writing, pixelRatio: 1);
+                presenter.paintAbove(c);
+              }, [(41, 15), (45, 15)]), [0x00897bff, 0x00897bff]);
+            }
+          });
+
+          for (final valid in [true, false]) {
+            test('undo rejects a late rotation with ${valid ? "valid" : "empty"} damage', () async {
+              final undo = horizontal(changed: valid ? area :
+                  const ChangedInk(left: 40, top: 10, right: 40, bottom: 20, onlyAdded: false));
+              Future<void> check(FrameOut frame) async {
+                presenter.update(frame);
+                expect((texture.covering, texture.coversFloating), (valid, false));
+                expect(texture.patch, valid ? const ui.Rect.fromLTRB(38, 8, 52, 22) : null);
+                expect(await colors((c) => presenter.paint(c, frame, pixelRatio: 1, selectionChrome: false), probes),
+                    [valid ? paper : background, green, paper, green]);
+              }
+
+              await check(undo);
+              core.finish(rotation);
+              await pumpEventQueue();
+              expect(core.discarded.map((reply) => reply.$2), contains(rotation.generation));
+              final next = still(tiles: [tile(1), tile(2, x: 40, y: 13)]);
+              await check(next);
+              core.finish(core.of(0).last);
+              await pumpEventQueue();
+              presenter.update(next);
+              expect((texture.exactCovering, texture.floatingLayer, texture.patch), (true, null, null));
+              expect(await colors((c) => presenter.paint(c, next, selectionChrome: false), probes),
+                  [background, green, paper, green]);
+            });
+          }
+        });
+
+        Future<void> undoDuringPresentation({required bool pan}) async {
+          texture.repairDropEdits = true;
+          await dragging();
+          core.answer = null;
+          const area = ChangedInk(left: 50, top: 5, right: 85, bottom: 30, onlyAdded: false);
+          final rotated = _rested(67, 15, math.pi / 2, 1);
+          VisibleTile ink(int generation, int color) {
+            final source = _ink(2, x: 62, y: 10, color: color);
+            return VisibleTile(id: source.id, transform: source.transform, bounds: source.bounds,
+                changedMesh: source.changedMesh, changedStyles: source.changedStyles,
+                contentGeneration: BigInt.from(generation), base: BigInt.from(generation));
+          }
+
+          final blue = ink(1, 0xff0000ff);
+          FrameOut frame({VisibleTile? stroke, bool drop = false, bool rested = false, double dx = 0}) => infinite([
+            tile(1, x: dx), stroke ?? tile(2, x: 62 + dx, y: 10, base: 1),
+            drop ? _ink(3, x: 68, y: 10, color: 0xff00ff00) : tile(3, x: 68 + dx, y: 10),
+          ], view: dx == 0 ? 1 : 2, changed: stroke == null ? null : area,
+              rested: rested ? rotated : null, selection: still().selection);
+          const points = [(65, 15), (70, 15)];
+          final drop = frame(stroke: blue, drop: true, rested: true);
+          presenter.update(drop);
+          final merge = core.of(0).last;
+          expect(merge.placements.map((p) => p.tile.toInt()), [1, 2, 3]);
+          expect(await colors((c) => presenter.paint(c, drop, selectionChrome: false), points),
+              [0x0000ffff, 0x00ff00ff]);
+          core.finish(merge);
+          await pumpEventQueue();
+          presenter.update(frame(rested: true));
+          expect(texture.exactCovering, isTrue);
+          final red = frame(stroke: ink(2, 0xffff0000));
+          presenter.update(red);
+          expect(await colors((c) => presenter.paint(c, red, pixelRatio: 1, selectionChrome: false), points),
+              [0xff0000ff, 0x00ff00ff]);
+          final gate = transport.presentGate = Completer<void>();
+          final recolor = core.of(0).last;
+          core.finish(recolor);
+          await pumpEventQueue();
+          final obsolete = transport.presented.last;
+          expect(obsolete.generation, recolor.generation);
+          expect(obsolete.retire.single.$2, merge.generation);
+          presenter.update(frame(stroke: blue));
+          expect(texture.exactCovering, isTrue);
+          final undo = frame(dx: pan ? 1 : 0);
+          if (pan) {
+            presenter.update(undo);
+            expect((texture.covering, texture.exactCovering), (true, false));
+          }
+          transport.presentGate = null;
+          gate.complete();
+          await pumpEventQueue();
+          presenter.update(undo);
+          expect(texture.covering, isFalse);
+          expect(await colors((c) => presenter.paint(c, undo, pixelRatio: 1, selectionChrome: false), points),
+              [0x0000ffff, 0x00ff00ff]);
+          final correction = core.of(0).last;
+          expect(correction.changed.singleWhere((tile) => tile.id == BigInt.two).runs.single.color, 0xff0000ff);
+          core.finish(correction);
+          await pumpEventQueue();
+          presenter.update(undo);
+          expect(texture.exactCovering, isTrue);
+          expect([...transport.dropped, ...transport.presented.last.drop], [(obsolete.slot, obsolete.generation)]);
+        }
+
+        test('undo during recolor presentation never exposes the obsolete slot', () => undoDuringPresentation(pan: false));
+        test('undo then pan during recolor presentation rejects the obsolete slot', () => undoDuringPresentation(pan: true));
+
+        for (final merge in ['queued', 'rendering', 'merged']) {
+          test('recolor repairs the dropped area in document order (rotation $merge)', () async {
+            texture.repairDropEdits = true;
+            await dragging();
+            core.answer = null;
+            const area = ChangedInk(left: 50, top: 5, right: 85, bottom: 30, onlyAdded: false);
+            final rotated = _rested(67, 15, math.pi / 2, 1);
+            FrameOut edit(List<VisibleTile> tiles, {RestedInk? rested, ChangedInk? changed}) =>
+                infinite(tiles, view: 1, rested: rested, changed: changed, selection: still().selection);
+            if (merge == 'queued') {
+              presenter.update(edit([tile(1), _ink(2, x: 62, y: 10)], rested: away, changed: area));
+            }
+            final before = core.of(0).length;
+            presenter.update(edit([tile(1), _ink(2, x: 62, y: 10), _ink(3, x: 68, y: 10, color: 0xff0000ff)],
+                rested: rotated, changed: area));
+            expect(texture.coversFloating, isTrue);
+            expect(core.of(0), hasLength(merge == 'queued' ? before : before + 1));
+            final pending = core.of(0).last;
+            if (merge == 'merged') {
+              core.finish(pending);
+              await pumpEventQueue();
+            }
+            final stillTiles = [tile(1), tile(2, x: 62, y: 10), tile(3, x: 68, y: 10)];
+            presenter.update(edit(stillTiles, rested: rotated));
+            final red = edit([tile(1), _ink(2, x: 62, y: 10, color: 0xffff0000), tile(3, x: 68, y: 10)], changed: area);
+            presenter.update(red);
+            if (merge == 'queued') expect(core.of(0), hasLength(before));
+            expect((texture.covering, texture.exactCovering, texture.coversFloating), (true, false, false));
+            expect(texture.outdated, isTrue);
+            expect(texture.patch, const ui.Rect.fromLTRB(48, 3, 87, 32));
+            expect(await colors((c) => presenter.paint(c, red, pixelRatio: 1, selectionChrome: false),
+                [(5, 5), (65, 15), (70, 15)]), [paper, 0xff0000ff, 0x0000ffff]);
+            expect(presenter.lastInkPath, InkPresentationPath.mixed);
+            if (merge != 'merged') {
+              core.finish(pending);
+              await pumpEventQueue();
+              expect(core.discarded.map((reply) => reply.$2), contains(pending.generation));
+            }
+            expect(core.of(0), hasLength(merge == 'queued' ? before + 1 : before + 2));
+            expect(core.of(0).last.changed.singleWhere((tile) => tile.id == BigInt.two).runs.single.color, 0xffff0000);
+            final next = edit([tile(1), tile(2, x: 62, y: 10), tile(3, x: 68, y: 10)]);
+            presenter.update(next);
+            expect(texture.patch, isNotNull);
+            core.finish(core.of(0).last);
+            await pumpEventQueue();
+            presenter.update(next);
+            expect((texture.exactCovering, texture.patch), (true, null));
+          });
+        }
+
+        for (final highlighter in [false, true]) {
+          test('drop repair declines ${highlighter ? "highlighter" : "translucent pen"} ink', () async {
+            texture.repairDropEdits = true;
+            await dragging();
+            core.answer = null;
+            const area = ChangedInk(left: 50, top: 5, right: 85, bottom: 30, onlyAdded: false);
+            presenter.update(infinite([tile(1), _ink(2, x: 62, y: 10)], view: 1, rested: away, changed: area));
+            presenter.update(infinite([tile(1), _ink(2, x: 62, y: 10, highlighter: highlighter,
+                color: highlighter ? 0xffff0000 : 0x80ff0000)], view: 1, changed: area));
+            expect((texture.covering, texture.patch, texture.coversFloating), (false, null, false));
           });
         }
 

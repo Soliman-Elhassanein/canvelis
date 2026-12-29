@@ -52,7 +52,7 @@ class DragBackdrop implements PictureHolder {
         }
         final run = before.removeAt(at);
         _kept.add(run);
-        ink.charge(run.cost);
+        ink.chargeReplay(run.cost);
         canvas.drawPicture(run.picture);
       }
     } finally {
@@ -61,7 +61,7 @@ class DragBackdrop implements PictureHolder {
   }
 
   void _record(ui.Canvas canvas, ScreenInk ink, List<Object?> content, void Function(ui.Canvas) draw) {
-    final before = ink.cost;
+    final before = ink.usage;
     final recorder = ui.PictureRecorder();
     try {
       draw(ui.Canvas(recorder));
@@ -71,7 +71,7 @@ class DragBackdrop implements PictureHolder {
     }
     final picture = recorder.endRecording();
     canvas.drawPicture(picture);
-    final cost = (pixels: ink.cost.pixels - before.pixels, runs: ink.cost.runs - before.runs);
+    final cost = (pixels: ink.usage.pixels - before.pixels, runs: ink.usage.runs - before.runs);
     final size = picture.approximateBytesUsed + cost.runs * _runBytes;
     if (cost.runs == 0 || !memory.room(size, Kept.spare)) {
       picture.dispose();

@@ -18,9 +18,11 @@ import 'canvas_host.dart';
 
 class CanvasRecorder {
   CanvasRecorder(this.host, this.canvasPath) {
+    _interruptOwner = this;
     _interrupt.setMethodCallHandler((_) => stop());
   }
 
+  static CanvasRecorder? _interruptOwner;
   static const _interrupt = MethodChannel('canvelis/recorder');
   static const _microphone = OptionalMethodChannel('canvelis/microphone');
   bool _hasFocus = false;
@@ -66,6 +68,7 @@ class CanvasRecorder {
   final _ink = InkReplay();
   (int, BigInt, BigInt)? _cue;
   AudioState? _state;
+  BigInt? _seekTarget;
   Timer? _capture;
   BigInt? _active;
   String? _file;
@@ -194,10 +197,14 @@ class CanvasRecorder {
     _busy = true;
     try {
       final ask = await host.engine.pressRecord(embed.id);
-      if (!_alive || epoch != _epoch) return;
+      if (!_alive || epoch != _epoch) {
+        if (ask.error == null && ask.mode == AudioMode.asking) await host.engine.stopAudioRequest(ask.request);
+        return;
+      }
       _cue = null;
       _release();
-      _state = ask;
+      _seekTarget = null;
+      _state = ask.error == null ? ask : null;
       _active = null;
       _refresh();
       if (ask.error case final message?) {
@@ -223,8 +230,10 @@ class CanvasRecorder {
       }
       final (key, name) = host.engine.newSoundName();
       final start = await host.engine.answerRecord(ask.request, granted, folder, key);
-      if (!_alive || epoch != _epoch) {
-        if (start.mode == AudioMode.recording) await host.engine.stopAudio();
+      if (!_alive || epoch != _epoch) return;
+      if (start.request != ask.request) {
+        _state = null;
+        _release();
         return;
       }
       _state = start;
@@ -303,27 +312,32 @@ class CanvasRecorder {
   }
 
   void _poll() {
+    final owner = _state?.request;
+    if (owner == null) return;
     final next = host.engine.audioState();
-    if (next.mode == AudioMode.idle) {
-      unawaited(_finish(next));
+    if (next.request != owner || next.mode == AudioMode.idle) {
+      unawaited(_finish(owner, next));
     } else {
       _state = next;
       _refresh();
     }
   }
 
-  Future<void> _finish(AudioState last) async {
+  Future<void> _finish(BigInt owner, AudioState last) async {
+    if (_state?.request != owner) return;
     _release();
     _capture?.cancel();
     _capture = null;
     final key = _active;
     final save = recording && key != null;
+    _seekTarget = null;
     _state = null;
     _active = null;
     _file = null;
     if (!_alive) return;
-    if (last.error case final message?) host.toasts.show(message);
     _refresh();
+    if (last.request != owner) return;
+    if (last.error case final message?) host.toasts.show(message);
     if (save && host.engine.finishSound(key, last.samples)) {
       host.controller.edited();
       host.frames.changed(FrameReason.image);
@@ -333,9 +347,13 @@ class CanvasRecorder {
 
   Future<void> stop() {
     _epoch++;
+    _seekTarget = null;
     _cue = null;
-    if (!_busy && _state == null && _stopping == null) return Future.value();
-    return _stopping ??= host.engine.stopAudio().then(_finish).whenComplete(() => _stopping = null);
+    if (_stopping case final stopping?) return stopping;
+    final state = _state;
+    if (state == null) return Future.value();
+    return _stopping = host.engine.stopAudioRequest(state.request)
+        .then((last) => _finish(state.request, last)).whenComplete(() => _stopping = null);
   }
 
   Future<void> _main(EmbedFrame embed) async {
@@ -347,12 +365,12 @@ class CanvasRecorder {
     if (path == null || name == null) return;
     final epoch = _epoch;
     final same = _state?.id == embed.id && key == _active;
-    final pause = same && _state?.mode == AudioMode.playing;
-    final at = same ? _state!.samples : _cue?.$1 == embed.id ? _cue!.$3 : BigInt.zero;
+    final pause = same && _state?.mode == AudioMode.playing ? _state!.request : null;
+    final at = same ? (_seekTarget ?? _state!.samples) : _cue?.$1 == embed.id ? _cue!.$3 : BigInt.zero;
     _cue = null;
     _busy = true;
     try {
-      if (!pause && !await _focus()) {
+      if (pause == null && !await _focus()) {
         if (_alive) host.toasts.show('Couldn’t play this recording');
         return;
       }
@@ -360,15 +378,31 @@ class CanvasRecorder {
         _release();
         return;
       }
-      final result = pause ? await host.engine.pauseAudio() :
+      if (pause == null) _seekTarget = null;
+      final result = pause != null ? await host.engine.pauseAudio(pause) :
           await host.engine.playAudio(embed.id, LibraryPaths.context.join(path, name), at);
-      if (!_alive || epoch != _epoch) return;
+      if (!_alive || epoch != _epoch) {
+        if (pause == null && result.error == null && result.mode == AudioMode.playing) {
+          await host.engine.stopAudioRequest(result.request);
+        }
+        _release();
+        return;
+      }
+      if (pause != null) {
+        if (_state?.request != pause) return;
+        if (result.request != pause) return _finish(pause, result);
+        if (result.mode == AudioMode.paused) {
+          _release();
+          _poll();
+          return;
+        }
+      }
       if (result.mode != AudioMode.playing) _release();
       if (result.error case final message?) {
         host.toasts.show(message);
         if (message == 'Sound file missing') _missing.add(key);
       }
-      _state = result.mode == AudioMode.idle ? null : result;
+      _state = result.mode == AudioMode.playing || result.mode == AudioMode.paused ? result : null;
       _active = _state == null ? null : key;
       _file = name;
       _refresh();
@@ -385,10 +419,29 @@ class CanvasRecorder {
     }
     if (_state?.id == embed.id && !recording && _active != null) {
       final epoch = _epoch;
-      final next = await host.engine.seekAudio(at);
-      if (!_alive || epoch != _epoch || next.id != embed.id) return;
-      if (next.mode == AudioMode.idle) return _finish(next);
-      _state = next;
+      if (_busy || _stopping != null) return;
+      final owner = _state!.request;
+      final pending = _seekTarget != null;
+      _seekTarget = at;
+      if (pending) return;
+      try {
+        while (true) {
+          final target = _seekTarget!;
+          final next = await host.engine.seekAudio(target, owner: owner);
+          if (!_alive || epoch != _epoch || _state?.request != owner || _seekTarget == null) return;
+          if (next.request != owner || next.mode == AudioMode.idle) return _finish(owner, next);
+          if (next.id != embed.id) return;
+          if (target != _seekTarget) continue;
+          if (_state?.mode == AudioMode.paused || next.mode == AudioMode.paused) {
+            _poll();
+            return;
+          }
+          _state = next;
+          break;
+        }
+      } finally {
+        if (epoch == _epoch && _state?.request == owner) _seekTarget = null;
+      }
     } else {
       if (recording || _busy) return;
       if (_active != null) await stop();
@@ -433,7 +486,10 @@ class CanvasRecorder {
     host.engine.clearReplay();
     _ink.dispose();
     _capture?.cancel();
-    _interrupt.setMethodCallHandler(null);
+    if (identical(_interruptOwner, this)) {
+      _interruptOwner = null;
+      _interrupt.setMethodCallHandler(null);
+    }
     unawaited(stop());
   }
 }

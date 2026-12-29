@@ -75,6 +75,7 @@ void main() {
     await refresh();
     final selected = core.selectionCount();
     expect(selected, inInclusiveRange(8000, 12000));
+    expect(selected, 10419);
     _rotate(frame());
     await refresh();
     expect(frame().selection!.angle.abs(), greaterThan(0.5));
@@ -95,11 +96,13 @@ void main() {
     final committedUs = immediate ? previewUs : watch.elapsedMicroseconds;
     final path = pictures.lastInkPathName;
     final edited = await (immediate ? preview : screenPixels(ratio));
+    expect(core.selectionCount(), selected);
     final beforeUndo = pictures.screenFrame;
     core.undo();
     await refresh();
     await waitForCommit(beforeUndo);
     final undone = await screenPixels(ratio);
+    expect(core.selectionCount(), 0);
     final undoPath = pictures.lastInkPathName;
     await tester.pumpWidget(const SizedBox.shrink());
 

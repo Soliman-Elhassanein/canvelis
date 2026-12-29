@@ -50,10 +50,8 @@ fn differing(old: &[Ink], new: &[Ink]) -> [Option<[f32; 4]>; 2] {
     let (old, new) = (&old[..old.len() - trailing], &new[..new.len() - trailing]);
     let identities = |ink: &[Ink]| ink.iter().map(|ink| ink.identity).collect::<HashSet<_>>();
     let (before, after) = (identities(old), identities(new));
-    let kept = |ink: &[Ink], other: &HashSet<_>| -> Vec<_> {
-        ink.iter().map(|ink| ink.identity).filter(|identity| other.contains(identity)).collect()
-    };
-    let in_order = kept(old, &after) == kept(new, &before);
+    let in_order = old.iter().map(|ink| ink.identity).filter(|id| after.contains(id))
+        .eq(new.iter().map(|ink| ink.identity).filter(|id| before.contains(id)));
     [(old, &after), (new, &before)].map(|(ink, other)| {
         ink.iter()
             .filter(|ink| ink.bounds[0] <= ink.bounds[2] && !(in_order && other.contains(&ink.identity)))

@@ -285,14 +285,6 @@ class _Window with WidgetsBindingObserver {
       switch (operation) {
         case Operation.draw:
           drawAction = action;
-          final committedBefore = audit.committedPoints;
-          final points = replayStroke(fixtureSeed, bounds, action);
-          final start = origin + points.first;
-          final hits = tester.hitTestOnBinding(start).path.map((entry) => entry.target).toList();
-          if (!hits.contains(tester.renderObject(canvas))) {
-            throw StateError('Draw action $action starts at $start on '
-              '${hits.isEmpty ? 'nothing' : hits.first.runtimeType}, not on the canvas');
-          }
           final pacer = ReplayPacer();
           Future<void> drawStep(int sample, Future<void> Function() dispatch) async {
             await pacer.beforeSample(sample);
@@ -301,24 +293,33 @@ class _Window with WidgetsBindingObserver {
             await dispatch();
             await step(true, null);
           }
-          TestGesture? pen;
+
+          final committedBefore = audit.committedPoints;
+          final points = replayStroke(fixtureSeed, bounds, action);
+          final start = origin + points.first;
+          final hits = tester.hitTestOnBinding(start).path.map((entry) => entry.target).toList();
+          if (!hits.contains(tester.renderObject(canvas))) {
+            throw StateError('Draw action $action starts at $start on '
+              '${hits.isEmpty ? 'nothing' : hits.first.runtimeType}, not on the canvas');
+          }
+          TestGesture? gesture;
           late final int activePoints;
           try {
             await drawStep(0, () async {
-              pen = await tester.startGesture(start, kind: PointerDeviceKind.stylus);
+              gesture = await tester.startGesture(start, kind: PointerDeviceKind.stylus);
             });
             if (frame.activeMesh.outlinePoints.isEmpty) {
               throw StateError('Draw action did not start a visible stroke');
             }
             for (var i = 1; i < points.length; i++) {
-              await drawStep(i, () => pen!.moveTo(origin + points[i], timeStamp: replayTime(i)));
+              await drawStep(i, () => gesture!.moveTo(origin + points[i], timeStamp: replayTime(i)));
             }
             activePoints = frame.activeMesh.outlinePoints.length;
           } catch (_) {
-            await pen?.cancel();
+            await gesture?.cancel();
             rethrow;
           }
-          await drawStep(points.length, () => pen!.up(timeStamp: replayTime(points.length)));
+          await drawStep(points.length, () => gesture!.up(timeStamp: replayTime(points.length)));
           final committed = audit.committedPoints - committedBefore;
           if (frame.activeLast != null || frame.activeMesh.indices.isNotEmpty || frame.activeMesh.outlinePoints.isNotEmpty ||
               activePoints == 0 || committed != activePoints) {

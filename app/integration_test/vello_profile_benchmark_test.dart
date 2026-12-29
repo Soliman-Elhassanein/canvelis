@@ -325,7 +325,10 @@ void main() {
       final check = suite == 'heavy_check';
       final folder = await Directory(outPath == null ? Directory.systemTemp.path : File(outPath).parent.path).createTemp('heavy-');
       final log = rawLogPath == null ? null : File(rawLogPath).openWrite();
-      final bench = HeavyBenchmark(tester, size: check ? HeavySize.small : HeavySize.full, folder: folder, log: log, watchPixels: check);
+      final verifyZoom = check && const bool.fromEnvironment('CANVELIS_HEAVY_VERIFY_ZOOM');
+      final bench = HeavyBenchmark(tester, size: check && !verifyZoom ? HeavySize.small : HeavySize.full,
+          folder: folder, log: log, watchPixels: check, verifyZoom: verifyZoom);
+      if (verifyZoom) report['verification'] = 'zoom_pixels';
       report['hardware'] = bench.hardware;
       final workloads = report['workloads']! as Map<String, Object?>;
       try {
@@ -338,7 +341,9 @@ void main() {
           },
         );
         heavy['completed'] = true;
-        if (check) expect(heavyTroubles(heavy), isEmpty);
+        final troubles = heavyTroubles(heavy);
+        bench.problems.addAll(troubles.skip(bench.problems.length));
+        expect(troubles, isEmpty);
       } catch (error, stack) {
         bench.problems.add('$error');
         report['error'] = '$error\n$stack';

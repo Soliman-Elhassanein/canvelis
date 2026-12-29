@@ -441,8 +441,9 @@ class RustEngine implements CanvasEngine {
   Future<core.AudioState> answerRecord(BigInt request, bool allow, String folder, BigInt key) =>
       core.answerRecord(request: request, allow: allow, folder: folder, key: key);
   Future<core.AudioState> stopAudio() => core.stopAudio();
-  Future<core.AudioState> pauseAudio() => core.pauseAudio();
-  Future<core.AudioState> seekAudio(BigInt at) => core.seekAudio(at: at);
+  Future<core.AudioState> stopAudioRequest(BigInt request) => core.stopAudioRequest(request: request);
+  Future<core.AudioState> pauseAudio(BigInt owner) => core.pauseAudioRequest(request: owner);
+  Future<core.AudioState> seekAudio(BigInt at, {required BigInt owner}) => core.seekAudioRequest(request: owner, at: at);
   Future<core.AudioState> playAudio(int id, String path, BigInt at) => core.playAudio(id: id, path: path, at: at);
   (BigInt, String) newSoundName() => core.newSoundName();
   String? soundName(int id) => core.recorderSound(id: id)?.$1;

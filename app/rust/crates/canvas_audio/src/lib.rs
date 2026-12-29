@@ -96,14 +96,18 @@ pub struct Microphone {
     input: Option<Device>,
 }
 
+pub fn next_audio_request() -> u64 {
+    static REQUEST: AtomicU64 = AtomicU64::new(1);
+    REQUEST.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Microphone {
     pub fn press(&mut self) -> Result<Record, Error> {
         if self.granted {
             self.start()?;
             Ok(Record::Started)
         } else {
-            static REQUEST: AtomicU64 = AtomicU64::new(1);
-            let id = REQUEST.fetch_add(1, Ordering::Relaxed);
+            let id = next_audio_request();
             self.pending = Some(id);
             Ok(Record::Ask(id))
         }

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::f64::consts::SQRT_2;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use vello_cpu::color::{AlphaColor, Srgb};
@@ -44,6 +45,7 @@ pub struct Composition<'a> {
 }
 
 struct Stored {
+    uploads: Arc<AtomicUsize>,
     pixmap: Arc<Pixmap>,
     serial: u64,
 }
@@ -93,7 +95,7 @@ pub fn put_image(id: u64, width: u16, height: u16, premultiplied: Vec<u8>) -> bo
         PixelMetadata::new(ImageAlphaType::AlphaPremultiplied, !opaque));
     registry.next += 1;
     let serial = registry.next;
-    registry.images.insert(id, Stored { pixmap: Arc::new(pixmap), serial });
+    registry.images.insert(id, Stored { pixmap: Arc::new(pixmap), serial, uploads: Arc::default() });
     #[cfg(all(feature = "reuse-uploads", not(target_arch = "wasm32")))]
     let retired = registry.uploads.each_mut().map(|view| view.remove(&id));
     drop(registry);
@@ -120,8 +122,15 @@ pub fn image_count() -> usize {
     registry().lock().map(|r| r.images.len()).unwrap_or(0)
 }
 
+pub fn image_stats(id: u64) -> Option<(u64, usize)> {
+    let registry = registry().lock().ok()?;
+    let stored = registry.images.get(&id)?;
+    Some((stored.serial, stored.uploads.load(Ordering::Relaxed)))
+}
+
 #[derive(Clone)]
 pub(crate) struct Used {
+    pub uploads: Arc<AtomicUsize>,
     pub id: u64,
     pub serial: u64,
     pub pixmap: Arc<Pixmap>,
@@ -131,7 +140,7 @@ pub(crate) enum Step {
     Fill(AlphaColor<Srgb>, BezPath, Affine),
     Image(usize, Rect, Affine),
     Clip(BezPath),
-    Shadow(AlphaColor<Srgb>, BezPath, Rect, [f32; 2]),
+    Shadow { color: AlphaColor<Srgb>, around: BezPath, cast: Rect, shape: [f32; 2], integral_offset: bool },
     Opacity(f32),
     Blend(BlendMode),
     Pop,
@@ -196,7 +205,7 @@ fn stroke_path(path: &mut BezPath, points: &[[f32; 2]], style: &Stroke, bounds: 
     path.extend(stroke(line, style, &Default::default(), 0.1));
 }
 
-fn prepare(c: &Composition) -> Option<Prepared> {
+fn validate_geometry(c: &Composition) -> Option<()> {
     if c.width == 0 || c.height == 0 || c.width > MAX_SIDE || c.height > MAX_SIDE
         || u32::from(c.width) * u32::from(c.height) > MAX_PIXELS
         || c.ops.len() > MAX_OPS || c.points.len() > MAX_FLOATS
@@ -205,6 +214,11 @@ fn prepare(c: &Composition) -> Option<Prepared> {
     {
         return None;
     }
+    Some(())
+}
+
+fn prepare(c: &Composition) -> Option<Prepared> {
+    validate_geometry(c)?;
     let registry = registry().lock().ok()?;
     let mut images: Vec<Used> = Vec::new();
     let mut slots: HashMap<u64, usize> = HashMap::new();
@@ -256,7 +270,12 @@ fn prepare(c: &Composition) -> Option<Prepared> {
                     return None;
                 }
                 let slot = *slots.entry(*image).or_insert_with(|| {
-                    images.push(Used { id: *image, serial: stored.serial, pixmap: stored.pixmap.clone() });
+                    images.push(Used {
+                        id: *image,
+                        serial: stored.serial,
+                        pixmap: stored.pixmap.clone(),
+                        uploads: stored.uploads.clone(),
+                    });
                     images.len() - 1
                 });
                 Step::Image(slot, source, affine(transform)?)
@@ -285,7 +304,9 @@ fn prepare(c: &Composition) -> Option<Prepared> {
                 } else {
                     let mut around = cast.inflate(3. * blur, 3. * blur).union(card).to_path(0.1);
                     around.extend(hole);
-                    Step::Shadow(color, around, cast, [radius as f32, (blur * SQRT_2) as f32])
+                    let shape = [radius as f32, (blur * SQRT_2) as f32];
+                    let integral_offset = offset.iter().all(|v| v.fract() == 0.) && spread.fract() == 0.;
+                    Step::Shadow { color, around, cast, shape, integral_offset }
                 }
             }
             Op::Opacity { alpha } => {
@@ -319,6 +340,8 @@ fn prepare(c: &Composition) -> Option<Prepared> {
 }
 
 pub(crate) trait Painter {
+    const SNAP_SHADOW_CAST: bool = false;
+
     fn fill(&mut self, color: AlphaColor<Srgb>, path: &BezPath, transform: Affine);
     fn image(&mut self, slot: usize, image: &Used, source: Rect, transform: Affine);
     fn clip(&mut self, path: &BezPath);
@@ -332,13 +355,20 @@ pub(crate) fn sampler() -> ImageSampler {
     ImageSampler { x_extend: Extend::Pad, y_extend: Extend::Pad, quality: ImageQuality::Medium, alpha: 1. }
 }
 
-pub(crate) fn paint(prepared: &Prepared, painter: &mut impl Painter) {
+pub(crate) fn paint<P: Painter>(prepared: &Prepared, painter: &mut P) {
     for step in &prepared.steps {
         match step {
             Step::Fill(color, path, transform) => painter.fill(*color, path, *transform),
             Step::Image(slot, source, transform) => painter.image(*slot, &prepared.images[*slot], *source, *transform),
             Step::Clip(path) => painter.clip(path),
-            Step::Shadow(color, around, cast, shape) => painter.shadow(*color, around, cast, *shape),
+            Step::Shadow { color, around, cast, shape, integral_offset } => {
+                let mut bounds = *cast;
+                if P::SNAP_SHADOW_CAST && *integral_offset && cast.width() >= 1. && cast.height() >= 1. {
+                    let snap = |v: f64| (v + 0.5).floor();
+                    bounds = Rect::new(snap(cast.x0), snap(cast.y0), snap(cast.x1), snap(cast.y1));
+                }
+                painter.shadow(*color, around, &bounds, *shape);
+            }
             Step::Opacity(alpha) => painter.opacity(*alpha),
             Step::Blend(mode) => painter.blend(*mode),
             Step::Pop => painter.pop(),
@@ -347,6 +377,8 @@ pub(crate) fn paint(prepared: &Prepared, painter: &mut impl Painter) {
 }
 
 impl Painter for RenderContext {
+    const SNAP_SHADOW_CAST: bool = true;
+
     fn fill(&mut self, color: AlphaColor<Srgb>, path: &BezPath, transform: Affine) {
         self.set_transform(transform);
         self.set_paint(color);
@@ -402,12 +434,153 @@ pub fn compose(composition: &Composition, prefer_gpu: bool) -> Option<Raster> {
     };
     #[cfg(target_arch = "wasm32")]
     let _ = prefer_gpu;
+    let pixmap = render_cpu(prepared);
+    Some(Raster { pixels: pixmap.data_as_u8_slice().to_vec(), width, height, left: 0., top: 0., gpu: false })
+}
+
+pub fn with_cpu_pixels<T>(composition: &Composition, consume: impl FnOnce(&[u8]) -> T) -> Option<T> {
+    if composition.ops.len() > MAX_OPS { return None; }
+    let pixmap = if !composition.ops.is_empty() && composition.ops.iter().all(|op| {
+        matches!(op, Op::Fill { transform, .. } if *transform == Affine::IDENTITY.as_coeffs())
+    }) {
+        render_identity_fills(composition)?
+    } else {
+        render_cpu(prepare(composition)?)
+    };
+    Some(consume(pixmap.data_as_u8_slice()))
+}
+
+fn render_identity_fills(c: &Composition) -> Option<Pixmap> {
+    validate_geometry(c)?;
+    let mut counts = c.counts;
+    let mut capacity = 0;
+    for op in c.ops {
+        let Op::Fill { contours, .. } = *op else { return None };
+        let (fill, rest) = counts.split_at_checked(contours as usize)?;
+        if fill.is_empty() || fill.iter().any(|&n| n < 3) {
+            return None;
+        }
+        capacity = capacity.max(fill.len() + fill.iter().map(|&n| n as usize).sum::<usize>());
+        counts = rest;
+    }
+    if !counts.is_empty() {
+        return None;
+    }
+
+    if c.counts.len() >= 4096 && c.points.len() <= 1 << 20 && c.height >= 128
+        && c.width <= 1024 && c.height <= 1024 && u32::from(c.width) * u32::from(c.height) <= 1 << 19
+        && !cfg!(target_arch = "wasm32")
+    {
+        let workers = std::thread::available_parallelism().map_or(1, usize::from).min(6);
+        if workers > 1 {
+            if let Some(pixmap) = render_bands(c, workers) {
+                return Some(pixmap);
+            }
+        }
+    }
+    Some(render_fill_rows(c, capacity, &[], 0..usize::from(c.height)))
+}
+
+fn render_bands(c: &Composition, workers: usize) -> Option<Pixmap> {
+    let height = usize::from(c.height);
+    let rows = height.div_ceil(workers).next_multiple_of(4);
+    let stride = usize::from(c.width) * 4;
+    let mut bounds = Vec::with_capacity(c.counts.len());
+    let mut points = c.points.as_chunks::<2>().0;
+    let mut work = vec![0; workers];
+    for &count in c.counts {
+        let (contour, rest) = points.split_at(count as usize);
+        points = rest;
+        let mut top = height;
+        let mut bottom = 0;
+        for &[x, y] in contour {
+            if x.abs() > 2048. || y.abs() > 2048. {
+                return None;
+            }
+            let row = (y as usize).min(height - 1);
+            top = top.min(row);
+            bottom = bottom.max(row);
+        }
+        top = top.saturating_sub(1);
+        bottom = (bottom + 1).min(height - 1);
+        bounds.push((top, bottom));
+        for size in &mut work[top / rows..=bottom / rows] {
+            *size += count as usize + 1;
+        }
+    }
+    let total = c.points.len() / 2 + c.counts.len();
+    if work.iter().sum::<usize>() > total * 2 || work.iter().any(|&size| size * 4 > total * 3) {
+        return None;
+    }
+
+    let mut output = Pixmap::new(c.width, c.height);
+    let bounds = bounds.as_slice();
+    let work = work.as_slice();
+    std::thread::scope(|scope| {
+        let mut bands = output.data_as_u8_slice_mut().chunks_mut(rows * stride).enumerate();
+        let paint = move |(index, target): (usize, &mut [u8])| {
+            let start = index * rows;
+            if work[index] != 0 {
+                let pixels = render_fill_rows(c, work[index], bounds, start..start + rows);
+                let offset = start * stride;
+                target.copy_from_slice(&pixels.data_as_u8_slice()[offset..offset + target.len()]);
+            }
+        };
+        let first = bands.next()?;
+        for band in bands {
+            std::thread::Builder::new().spawn_scoped(scope, move || paint(band)).ok()?;
+        }
+        paint(first);
+        Some(())
+    })?;
+    Some(output)
+}
+
+fn render_fill_rows(c: &Composition, capacity: usize, bounds: &[(usize, usize)], rows: std::ops::Range<usize>) -> Pixmap {
+    let mut context = RenderContext::new(c.width, c.height);
+    let mut path = BezPath::with_capacity(capacity);
+    let mut counts = c.counts.iter().enumerate();
+    let mut xy = c.points.as_chunks::<2>().0;
+    for op in c.ops {
+        let Op::Fill { argb, contours, transform } = *op else { unreachable!() };
+        path.truncate(0);
+        for (index, &n) in counts.by_ref().take(contours as usize) {
+            let (points, rest) = xy.split_at(n as usize);
+            xy = rest;
+            if let Some(&(top, bottom)) = bounds.get(index) {
+                if bottom < rows.start || top >= rows.end {
+                    continue;
+                }
+            }
+            let [x, y] = points[0];
+            path.move_to((f64::from(x), f64::from(y)));
+            for &[x, y] in &points[1..] {
+                path.line_to((f64::from(x), f64::from(y)));
+            }
+            path.close_path();
+        }
+        if path.is_empty() {
+            continue;
+        }
+        let [a, r, g, b] = argb.to_be_bytes();
+        context.fill(AlphaColor::from_rgba8(r, g, b, a), &path, Affine::new(transform));
+    }
+    drop(path);
+    finish_cpu(context, c.width, c.height)
+}
+
+fn render_cpu(prepared: Prepared) -> Pixmap {
+    let (width, height) = (prepared.width, prepared.height);
     let mut context = RenderContext::new(width, height);
     paint(&prepared, &mut context);
+    finish_cpu(context, width, height)
+}
+
+fn finish_cpu(mut context: RenderContext, width: u16, height: u16) -> Pixmap {
     context.flush();
     let mut pixmap = Pixmap::new(width, height);
     context.render(&mut pixmap, &mut Resources::new());
-    Some(Raster { pixels: pixmap.data_as_u8_slice().to_vec(), width, height, left: 0., top: 0., gpu: false })
+    pixmap
 }
 
 #[cfg(test)]
@@ -418,6 +591,75 @@ mod tests {
 
     fn rect_points(l: f32, t: f32, r: f32, b: f32) -> [f32; 8] {
         [l, t, r, t, r, b, l, b]
+    }
+
+    #[test]
+    fn borrowed_identity_fills_match_owned_bytes_across_contours_and_overlaps() {
+        let ops = [
+            Op::Fill { argb: 0x80765432, contours: 2, transform: ID },
+            Op::Fill { argb: 0x99123456, contours: 1, transform: ID },
+        ];
+        let points = [
+            rect_points(-2.5, 0.25, 9.75, 12.),
+            rect_points(6., 4., 2., 8.),
+            rect_points(4.5, 3., 18., 7.25),
+        ].concat();
+        let c = Composition { width: 17, height: 11, ops: &ops, points: &points, counts: &[4, 4, 4] };
+        let expected = compose(&c, false).unwrap().pixels;
+        assert_eq!(with_cpu_pixels(&c, |pixels| pixels.to_vec()).unwrap(), expected);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn banded_fills_match_owned_pixels_for_rotated_and_stretched_contours() {
+        let ops = [
+            Op::Fill { argb: 0x88345891, contours: 5000, transform: ID },
+            Op::Fill { argb: 0xbeff4080, contours: 2, transform: ID },
+        ];
+        for (sin, cos, stretch) in [(0.6, 0.8, 1.), (0., 1., 1.35)] {
+            let mut points = Vec::new();
+            for i in 0..5000 {
+                let x = (i % 80) as f32 * 2.75 - 109.;
+                let y = (i / 80) as f32 * 3.25 - 101.;
+                for [u, v] in [[x, y], [x + 6., y + 0.25], [x + 5., y + 4.], [x - 1., y + 3.]] {
+                    points.extend([160.25 + u * cos - v * sin, 157.75 + (u * sin + v * cos) * stretch]);
+                }
+            }
+            points.extend(rect_points(-1., -2., 300.25, 318.));
+            points.extend(rect_points(215., 48., 73., 256.));
+            let counts = vec![4; 5002];
+            let c = Composition { width: 323, height: 317, ops: &ops, points: &points, counts: &counts };
+            let expected = compose(&c, false).unwrap().pixels;
+            for workers in [2, 4, 6] {
+                let actual = render_bands(&c, workers).unwrap();
+                assert_eq!(actual.data_as_u8_slice(), expected.as_slice());
+            }
+        }
+    }
+
+    #[test]
+    fn banded_fills_decline_repeated_full_height_contours() {
+        let ops = [Op::Fill { argb: u32::MAX, contours: 64, transform: ID }];
+        let points = rect_points(1., 0., 20., 300.).repeat(64);
+        let c = Composition { width: 240, height: 300, ops: &ops, points: &points, counts: &[4; 64] };
+        assert!(render_bands(&c, 4).is_none());
+    }
+
+    #[test]
+    fn borrowed_identity_fills_reject_invalid_geometry_before_consuming_pixels() {
+        let points = rect_points(0., 0., 3., 3.);
+        let reject = |contours, counts: &[u32], points: &[f32]| {
+            let ops = [Op::Fill { argb: u32::MAX, contours, transform: ID }];
+            let c = Composition { width: 4, height: 4, ops: &ops, points, counts };
+            assert!(compose(&c, false).is_none());
+            assert!(with_cpu_pixels(&c, |_| ()).is_none());
+        };
+        reject(0, &[], &[]);
+        reject(u32::MAX, &[4], &points);
+        reject(1, &[2, 2], &points);
+        reject(1, &[3, 3], &[0.; 12]);
+        reject(1, &[3], &points);
+        reject(1, &[4], &[f32::INFINITY; 8]);
     }
 
     fn at(raster: &Raster, x: usize, y: usize) -> [u8; 4] {
@@ -460,6 +702,24 @@ mod tests {
             assert_eq!(at(r, 3, 3), at(r, 6, 8), "the group is one layer, so overlaps do not darken");
             assert_eq!(at(r, 10, 8), [0xee, 0xf0, 0xf3, 255], "the clip cuts the group");
         });
+    }
+
+    #[test]
+    fn cpu_repin_at_half_pixel_keeps_the_shadow_outside_the_fractional_card() {
+        let card = [121.5, 357., 249.5, 485.];
+        let ops = [
+            Op::Fill { argb: 0xffffffff, contours: 1, transform: ID },
+            Op::Shadow { argb: 0x12050713, card, radius: 16., offset: [0., 5.], spread: 0., blur: 9.7376 },
+            Op::Shadow { argb: 0x16050713, card, radius: 16., offset: [0., 1.], spread: 0., blur: 2.23205 },
+        ];
+        let points = rect_points(0., 0., 375., 700.);
+        let c = Composition { width: 375, height: 700, ops: &ops, points: &points, counts: &[4] };
+        let raster = compose(&c, false).unwrap();
+        let corner = at(&raster, 248, 479);
+        assert!(close(corner, [241, 241, 241, 255], 3), "{corner:?}");
+        assert_eq!(at(&raster, 248, 426), [255; 4]);
+        let boundary = at(&raster, 249, 426)[0];
+        assert!(at(&raster, 250, 426)[0] < boundary && boundary < 255, "{boundary}");
     }
 
     #[test]

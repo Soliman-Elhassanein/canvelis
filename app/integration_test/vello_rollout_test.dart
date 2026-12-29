@@ -7,6 +7,7 @@ import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/renderer_policy.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
+import 'package:canvelis/canvas/render/vello_tiles.dart' show VelloTiles;
 import 'package:canvelis/export/export_choice.dart';
 import 'package:canvelis/export/export_runner.dart';
 import 'package:canvelis/main.dart';
@@ -14,11 +15,13 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import '../test/support/pump.dart';
+import 'vello_benchmark_metrics.dart' show isSoftwareAdapter;
 import 'vello_parity.dart';
 
 const _clear = Rect.fromLTRB(20, 345, 220, 510);
@@ -48,12 +51,24 @@ Future<({int inkPixels, int insideFarPixels, int farPixels, int strayPixels, int
   WidgetTester tester,
   FlutterPresenter pictures,
   core.FrameOut frame,
-  Size size,
-) async {
+  Size size, {
+  GlobalKey? editBoundary,
+}) async {
   final ratio = tester.view.devicePixelRatio;
-  final width = (size.width * ratio).round();
-  final height = (size.height * ratio).round();
-  final shown = await screenPixels(ratio);
+  final width = (size.width * ratio).ceil();
+  final height = (size.height * ratio).ceil();
+  final ByteData shown;
+  if (editBoundary == null) {
+    shown = await screenPixels(ratio);
+  } else {
+    final boundary = editBoundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final capture = await boundary.toImage(pixelRatio: ratio);
+    try {
+      shown = (await capture.toByteData())!;
+    } finally {
+      capture.dispose();
+    }
+  }
   final recorder = ui.PictureRecorder();
   final reference = pictures.createExportPresenter(decoded: pictures.embeds)..viewport = size;
   try {
@@ -69,6 +84,8 @@ Future<({int inkPixels, int insideFarPixels, int farPixels, int strayPixels, int
 
   final paper = vector.getUint32(0);
   var ink = 0;
+  var visible = 0;
+  var edited = 0;
   var insideFar = 0;
   var far = 0;
   var stray = 0;
@@ -108,6 +125,8 @@ Future<({int inkPixels, int insideFarPixels, int farPixels, int strayPixels, int
       final vInk = gap(v, paper) > 64;
       final sInk = gap(s, paper) > 64;
       if (vInk) ink++;
+      if (sInk && vInk) visible++;
+      if (sInk && vInk && y >= 425 * ratio) edited++;
       if (!vInk && sInk && !isEdge(x, y, v)) stray++;
       final diff = gap(s, v);
       if (diff > maxGap) maxGap = diff;
@@ -117,19 +136,44 @@ Future<({int inkPixels, int insideFarPixels, int farPixels, int strayPixels, int
       }
     }
   }
+  expect(visible, greaterThan(500), reason: 'displayed ink overlaps the reference at $size');
+  if (editBoundary != null) expect(edited, greaterThan(0), reason: 'the five new strokes are visible');
+  expect(insideFar, 0, reason: 'interior pixels match at $size');
+  expect(stray, 0, reason: 'no stray interior ink at $size');
   return (inkPixels: ink, insideFarPixels: insideFar, farPixels: far, strayPixels: stray, maxGap: maxGap);
 }
+
+Future<void> _disposeTexture(WidgetTester tester, VelloTexture texture) async {
+  await texture.dispose();
+  expect(texture.targetId, isNull);
+  for (var i = 0; i < 40; i++) {
+    await tester.pump(const Duration(milliseconds: 20));
+    final stats = await texture.globalStats();
+    if (stats['activeTargets'] == 0 && stats['pendingImports'] == 0) {
+      expect(stats['collectedImports'], stats['retiredImports']);
+      return;
+    }
+  }
+  fail('Texture resources still live after disposal: ${await texture.globalStats()}');
+}
+
+List<List<num>> _savedInk() => [
+  for (final stroke in core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes)
+    [stroke.color, stroke.widthNorm, ...stroke.points],
+];
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => RustLib.init());
 
   final policy = RendererPolicy.fromEnvironment();
-  final expectFallback = Platform.environment['CANVELIS_EXPECT_FALLBACK'] == '1';
+  final expectFallback = Platform.environment['CANVELIS_EXPECT_FALLBACK'] == '1' ||
+      const String.fromEnvironment('CANVELIS_EXPECT_FALLBACK') == '1';
   final outPath = Platform.environment['CANVELIS_ROLLOUT_OUT'];
   final exitWhenDone = Platform.environment['CANVELIS_ROLLOUT_EXIT'] == '1';
 
   final report = <String, Object?>{
+    'platform': Platform.operatingSystem,
     'policy': {
       'direct_mode': policy.directMode.name,
       'readback_prefer_gpu': policy.readbackPreferGpu,
@@ -165,6 +209,20 @@ void main() {
     FlutterError.onError = reportedErrors.add;
 
     try {
+      if (expectFallback) expect(policy.directMode, DirectMode.on);
+      Future<void> loseTarget(int id, Future<void> Function() repaint) async {
+        final start = reportedErrors.length;
+        await core.velloDirectClose(target: id);
+        await repaint();
+        if (policy.directMode == DirectMode.force) {
+          final loss = reportedErrors.skip(start).single;
+          expect(loss.library, 'vello texture');
+          expect(loss.exception, isA<DirectUnavailable>());
+          reportedErrors.removeAt(start);
+        }
+        expect(reportedErrors, isEmpty);
+      }
+
       final viewports = <String, Object?>{};
       report['viewports'] = viewports;
 
@@ -174,6 +232,8 @@ void main() {
         _drawSyntheticStrokes(count: 32, startId: 1);
 
         await tester.pumpWidget(appAt(size));
+        final first = canvasPainter(tester);
+        await _compareRegion(tester, first.presenter as FlutterPresenter, first.frame, size);
         await tester.pump();
 
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
@@ -227,6 +287,11 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
           expect(texture.opened, isFalse, reason: 'fallback env must not open direct');
           expect(texture.failure, isNotNull);
+          if (Platform.isLinux && Platform.environment['VK_DRIVER_FILES'] == '/dev/null') {
+            expect(texture.failure, contains('no Vulkan adapter'));
+          }
+          expect(direct.gpuTiles, 0);
+          expect(direct.usedInLastPaint, isFalse);
           expect(texture.recoveries, 0, reason: 'permanent fallback must not enter recovery retry loop');
           expect(direct.ready, greaterThan(0), reason: 'software Vello CPU fallback renders tiles at $size');
           expect(direct.activePath, isNot(VelloPresentationPath.gpuDirect));
@@ -246,7 +311,7 @@ void main() {
             'far_pixels': px.farPixels,
             'stray_pixels': px.strayPixels,
           };
-          await texture.dispose();
+          await _disposeTexture(tester, texture);
           await tester.pumpWidget(const SizedBox.shrink());
           continue;
         }
@@ -254,10 +319,12 @@ void main() {
         for (var i = 0; i < 120 && !direct.usedInLastPaint && texture.failure == null; i++) {
           await tester.pump(const Duration(milliseconds: 25));
         }
-        expect(texture.failure, isNull, reason: 'hardware Linux default should open direct without failure');
+        expect(texture.failure, isNull, reason: 'direct presentation should open on ${Platform.operatingSystem}');
         expect(texture.opened, isTrue);
         expect(texture.adapter, isNotNull);
         expect(texture.adapter!.toLowerCase(), isNot(contains('llvmpipe')));
+        expect(texture.adapter!.trim(), isNotEmpty);
+        expect(isSoftwareAdapter(texture.adapter), isFalse);
         expect(direct.usedInLastPaint, isTrue);
         expect(direct.activePath, anyOf(VelloPresentationPath.gpuDirect, VelloPresentationPath.mixed));
         final stats = await texture.platformStats();
@@ -284,13 +351,15 @@ void main() {
 
         if (size.width == 800) {
           final beforeId = texture.targetId!;
-          await core.velloDirectClose(target: beforeId);
-          core.pan(dx: 8, dy: 4);
-          coreChanged(tester);
-          await tester.pump(const Duration(milliseconds: 50));
-          for (var i = 0; i < 160 && (texture.recoveries == 0 || !texture.opened || !direct.usedInLastPaint); i++) {
-            await tester.pump(const Duration(milliseconds: 25));
-          }
+          await loseTarget(beforeId, () async {
+            core.pan(dx: 8, dy: 4);
+            coreChanged(tester);
+            await tester.pump(const Duration(milliseconds: 50));
+            await _compareRegion(tester, pictures, painter().frame, size);
+            for (var i = 0; i < 160 && (texture.recoveries == 0 || !texture.opened || !direct.usedInLastPaint); i++) {
+              await tester.pump(const Duration(milliseconds: 25));
+            }
+          });
           expect(texture.recoveries, greaterThanOrEqualTo(1));
           expect(texture.opened, isTrue);
           expect(texture.targetId, isNot(beforeId));
@@ -318,7 +387,7 @@ void main() {
           };
         }
 
-        await texture.dispose();
+        await _disposeTexture(tester, texture);
         await tester.pumpWidget(const SizedBox.shrink());
       }
 
@@ -337,21 +406,110 @@ void main() {
         expect(await session.openPath(cnvlPath), CanvasOpenResult.opened);
         expect(core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length, 10);
 
-        await tester.pumpWidget(Align(
+        const size = Size(800, 700);
+        final editBoundary = GlobalKey();
+        await tester.pumpWidget(OverflowBox(
           alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: 800,
-            height: 700,
+          minWidth: 800,
+          maxWidth: 800,
+          minHeight: 700,
+          maxHeight: 700,
+          child: RepaintBoundary(
+            key: editBoundary,
             child: SpikeApp(autosave: session.autosave, canvasPath: cnvlPath),
           ),
         ));
         await tester.pump(const Duration(milliseconds: 50));
 
+        final tiles = (canvasPainter(tester).presenter as FlutterPresenter).vello!;
+        final direct = tiles is DirectVelloTiles ? tiles : null;
+        final texture = direct?.texture;
+        final hardware = policy.directMode != DirectMode.off && !expectFallback;
+
+        Future<void> checkEdits() async {
+          final painter = canvasPainter(tester);
+          await _compareRegion(tester, painter.presenter as FlutterPresenter, painter.frame, size,
+              editBoundary: editBoundary);
+        }
+
+        Future<void> waitForInk(VelloTiles current) async {
+          final layer = current is DirectVelloTiles ? current : null;
+          final active = layer?.texture;
+          await pumpUntil(
+            tester,
+            () => hardware
+                ? active!.opened && layer!.usedInLastPaint && active.exactCovering
+                : current.ready > 0 && !current.moving && current.debugPending == 0,
+            waitingFor: 'committed ink on ${policy.modeName}',
+          );
+          if (hardware) {
+            final stats = await active!.platformStats();
+            expect(active.adapter!.trim(), isNotEmpty);
+            expect(isSoftwareAdapter(active.adapter), isFalse);
+            expect(stats['failure'], anyOf(null, ''));
+            expect(stats['presented'], greaterThan(0));
+            expect(stats['activeTargets'], 1);
+          } else if (expectFallback) {
+            expect(active!.failure, isNotNull);
+            expect(active.recoveries, 0);
+            expect(active.targetId, isNull);
+            expect(current.gpuTiles, 0);
+          }
+        }
+
+        await waitForInk(tiles);
+        final original = texture?.targetId;
         _drawSyntheticStrokes(count: 5, startId: 200, yBase: 430);
-        session.autosave?.edited();
-        await session.flush();
+        session.autosave!.edited();
+        expect(session.hasUnsavedChanges, isTrue);
+        final edited = _savedInk();
+        expect(edited, hasLength(15));
+        if (hardware) {
+          await loseTarget(original!, () async {
+            coreChanged(tester);
+            await tester.pump();
+            await checkEdits();
+            await pumpUntil(
+              tester,
+              () => texture!.targetId != original && texture.opened,
+              waitingFor: 'a replacement target after editing',
+            );
+            await waitForInk(tiles);
+            await checkEdits();
+          });
+          expect(texture!.recoveries, greaterThan(0));
+          expect(_savedInk(), edited);
+        }
+
+        final beforePause = texture?.targetId;
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        try {
+          binding.handleMemoryPressure();
+          if (texture != null) {
+            await texture.flushCloses();
+            expect(texture.targetId, isNull);
+            expect((await texture.globalStats())['activeTargets'], 0);
+          }
+        } finally {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        }
         coreChanged(tester);
+        await tester.pump();
+        await checkEdits();
+        await session.flush();
+        expect(session.hasUnsavedChanges, isFalse);
         await tester.pump(const Duration(milliseconds: 50));
+        await waitForInk(tiles);
+        await checkEdits();
+        if (hardware) expect(texture!.targetId, isNot(beforePause));
+        expect(_savedInk(), edited);
+        report['pending_edit_recovery'] = {
+          'initial_target': original,
+          'before_pause': beforePause,
+          'after_resume': texture?.targetId,
+          'path': tiles.activePath.name,
+          'strokes': edited.length,
+        };
 
         final target = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CanvasPainter);
         final painter = tester.widget<CustomPaint>(target).painter! as CanvasPainter;
@@ -372,13 +530,27 @@ void main() {
         expect(String.fromCharCodes(svgBytes.take(64)), contains('<svg'));
         expect(pngBytes, isNotEmpty);
 
+        if (texture != null) await _disposeTexture(tester, texture);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
 
         core.loadScene(seed: BigInt.zero, strokes: 0);
         final reopened = FileStore(journalDirectory: journalDir);
         expect(await reopened.openPath(cnvlPath), CanvasOpenResult.opened);
+        core.frame(width: 800, height: 700, frameIntervalUs: BigInt.from(8333));
         expect(core.minimapUpdate(aspect: 1, knownInkRev: BigInt.zero).snapshot!.strokes.length, 15);
+        expect(_savedInk(), edited);
+        await tester.pumpWidget(appAt(size));
+        final pictures = canvasPainter(tester).presenter as FlutterPresenter;
+        await _compareRegion(tester, pictures, canvasPainter(tester).frame, size);
+        final restored = pictures.vello!;
+        await waitForInk(restored);
+        await tester.pump();
+        await _compareRegion(tester, pictures, canvasPainter(tester).frame, size);
+        if (restored is DirectVelloTiles) {
+          await _disposeTexture(tester, restored.texture!);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
 
         report['cnvl_roundtrip_and_export'] = {
           'initial_strokes': 10,

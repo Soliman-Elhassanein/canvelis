@@ -687,6 +687,36 @@ fn cut_keeps_strokes_too_small_to_copy() {
 }
 
 #[test]
+fn merged_pen_colors_invalidate_each_frame_and_round_trip_exactly() {
+    let mut core = Canvas::default();
+    core.frame(W, H, 0);
+    for y in [400.0, 420.0, 440.0] {
+        gesture(&mut core, &[[400.0, y], [600.0, y]]);
+    }
+    core.set_tool(Tool::Select);
+    lasso(&mut core, 380.0, 380.0, 620.0, 480.0);
+    assert_eq!(core.selection_count(), 3);
+    core.frame(W, H, 0);
+    let before = core.save_document(&[1; 16]).unwrap();
+    let steps = core.history.undo.len();
+    for (color, merge) in [(0xFFD93025, false), (0xFF188038, true)] {
+        core.restyle_selection(false, Some(color), None, merge);
+        let frame = core.frame(W, H, 0);
+        assert!(!frame.changed.unwrap().only_added);
+        assert!(frame.tiles.iter().any(|t| t.changed_mesh.is_some()));
+        assert!(crate::scene::ink(core.infinite_scene()).iter().all(|s| s.3.color == color));
+    }
+    let after = core.save_document(&[1; 16]).unwrap();
+    assert_eq!(core.history.undo.len(), steps + 1);
+    core.undo();
+    assert!(!core.frame(W, H, 0).changed.unwrap().only_added);
+    assert_eq!(core.save_document(&[1; 16]).unwrap(), before);
+    core.redo();
+    assert!(!core.frame(W, H, 0).changed.unwrap().only_added);
+    assert_eq!(core.save_document(&[1; 16]).unwrap(), after);
+}
+
+#[test]
 fn restyle_changes_one_kind_and_not_the_tool() {
     let mut core = Canvas::default();
     core.frame(W, H, 0);
