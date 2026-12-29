@@ -930,6 +930,10 @@ mod tests {
 
     #[test]
     fn seeded_box_matches_every_stroke_in_the_viewport() {
+        seeded_box();
+    }
+
+    fn seeded_box() -> Session {
         let mut session = Session::default();
         session.load_scene(0, 100_000);
         session.set_viewport(1440.0, 900.0);
@@ -959,6 +963,110 @@ mod tests {
         check_bounds(&session);
         assert!(Arc::ptr_eq(&before, &session.snapshot()));
         assert!(!session.can_undo());
+        session
+    }
+
+    #[test]
+    fn seeded_selection_commits_each_preview_once_and_cancels_without_history() {
+        let mut session = seeded_box();
+        let ids = session.interaction().selection;
+        let selected: std::collections::HashSet<_> = ids.iter().copied().collect();
+        let mut states = vec![session.snapshot()];
+        let camera = session.view.camera.clone();
+        let check = |before: &Scene, after: &Scene, drag: Option<&DragState>, recolor: bool| {
+            assert_eq!(before.tiles().len(), after.tiles().len());
+            for (id, (old, new)) in before.tiles().iter().zip(after.tiles()).enumerate() {
+                assert_eq!(old.order, new.order);
+                assert_eq!(old.strokes.len(), new.strokes.len());
+                let scale = canvas_model::coords::cell_scale(old.origin.level, camera.view_level, camera.zoom);
+                let relocated = old.origin != new.origin;
+                if relocated {
+                    let pose = drag.unwrap();
+                    assert_eq!(pose.moved, [120.0, 60.0]);
+                    assert_eq!(new.origin, old.origin.shifted(pose.moved.map(|v| v / scale)));
+                }
+                for (index, (p, q)) in old.strokes.iter().zip(&new.strokes).enumerate() {
+                    let picked = selected.contains(&(id, index));
+                    assert!(!relocated || picked);
+                    let mut style = p.style;
+                    if picked && recolor { style.color = 0xffd93025; }
+                    assert_eq!((q.style, q.time, q.group), (style, p.time, p.group));
+                    let Some(pose) = drag.filter(|_| picked && !relocated) else {
+                        assert_eq!((q.offset, q.bounds, q.drawn_zoom), (p.offset, p.bounds, p.drawn_zoom));
+                        assert!(p.iter_points().eq(q.iter_points()));
+                        continue;
+                    };
+                    let pivot = camera.screen_to_canvas(pose.pivot[0], pose.pivot[1], 1440.0, 900.0);
+                    let base = pivot.relative_to(&old.origin, old.origin.level, 1.0);
+                    let [a, b, c, d] = pose.rest().linear;
+                    let map = |x: f64, y: f64| [a * x + b * y, c * x + d * y];
+                    let delta = map(f64::from(p.offset[0]) - base[0], f64::from(p.offset[1]) - base[1]);
+                    assert_eq!(q.offset, [0, 1].map(|i| (base[i] + delta[i] + pose.moved[i] / scale) as f32));
+                    assert_eq!(p.point_count(), q.point_count());
+                    for (source, target) in p.iter_points().zip(q.iter_points()) {
+                        let [x, y] = map(f64::from(source.x), f64::from(source.y));
+                        let width = (f64::from(source.width) * pose.scale) as f32;
+                        assert_eq!(target, Point { x: x as f32, y: y as f32, width });
+                    }
+                }
+            }
+        };
+
+        for (step, by) in [[120.0, 60.0], [-60.0, 60.0], [60.0, 120.0], [180.0, 180.0]].into_iter().enumerate() {
+            let before = session.snapshot();
+            let (bounds @ [l, t, r, b], _) = session.selection_box().unwrap();
+            let at = [[720.0, 450.0], [l, b], [r, b], [(l + r) / 2.0, t - ROTATE_HANDLE_PX]][step];
+            for cancel in [true, false] {
+                match step {
+                    1 => session.start_pull(9, at, Corner::Size),
+                    2 => session.start_pull(9, at, Corner::Shape),
+                    _ => session.pointer_down(9, at[0], at[1], None, 0),
+                }
+                pull_to(&mut session, at, by.map(|v| v / 2.0));
+                assert_eq!(session.interaction().hidden, ids);
+                pull_to(&mut session, at, by);
+                let drag = session.interaction().drag.unwrap();
+                match step {
+                    0 => assert_eq!(drag.moved, by),
+                    1 => assert!(drag.scale > 1.0),
+                    2 => assert!(drag.stretch.is_some_and(|[x, y]| y > x && x > 1.0)),
+                    _ => assert!(drag.angle > 0.0),
+                }
+                if cancel {
+                    session.cancel_stroke();
+                    assert_eq!(session.selection_box().unwrap().0, bounds);
+                    assert!(Arc::ptr_eq(&before, &session.snapshot()));
+                    check(&before.scene, session.infinite_scene(), None, false);
+                    assert_eq!(session.history.undo.len(), step);
+                } else {
+                    session.pointer_up(9, 0);
+                    assert_eq!(session.interaction().rested, Some(drag.rest()));
+                    check(&before.scene, session.infinite_scene(), Some(&drag), false);
+                    assert_eq!(session.history.undo.len(), step + 1);
+                    states.push(session.snapshot());
+                }
+                let shown = session.interaction();
+                assert_eq!(shown.selection, ids);
+                assert!(shown.hidden.is_empty() && shown.drag.is_none());
+                check_bounds(&session);
+            }
+        }
+        session.restyle_selection(false, Some(0xffd93025), None, false);
+        assert_eq!(session.interaction().selection, ids);
+        check(&states[4].scene, session.infinite_scene(), None, true);
+        assert_eq!(session.history.undo.len(), 5);
+        states.push(session.snapshot());
+        for state in states.iter().rev().skip(1) {
+            session.undo();
+            assert_eq!(session.selection_count(), 0);
+            check(&state.scene, session.infinite_scene(), None, false);
+        }
+        assert!(!session.can_undo());
+        for state in states.iter().skip(1) {
+            session.redo();
+            check(&state.scene, session.infinite_scene(), None, false);
+        }
+        assert!(!session.can_redo());
     }
 
     #[test]

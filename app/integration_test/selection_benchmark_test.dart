@@ -73,6 +73,7 @@ void main() {
         core.pointerUp(id: BigInt.two, tUs: BigInt.from(61 * 16_667));
       }));
       samples.report('standalone CPU $name');
+      expect(core.selectionCount(), count);
       return times;
     }
 
