@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../canvas/adapters/helper_page.dart';
 import '../canvas/adapters/web_keys.dart';
+import '../screens/canvas_pointers.dart' show PenPointer;
 import '../screens/canvas_shortcuts.dart';
 import 'embed_clipboard.dart';
 
@@ -31,7 +32,8 @@ class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObse
   static const _clickSlop = 6.0;
 
   final _touches = <int>{};
-  final _pressed = <int, int>{};
+  final _pendingPens = <int, PointerDownEvent>{};
+  final _pressed = <int, ({int button, int count, bool pen})>{};
   ({Duration time, Offset at, int button, int count})? _lastClick;
 
   static const _zoomRests = Duration(milliseconds: 150);
@@ -76,7 +78,7 @@ class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObse
     if (!_inside) return;
     _inside = false;
     if (!_page.disposed) {
-      _page.tell('move', {..._at(event?.localPosition ?? const Offset(-1, -1), event?.buttons ?? 0), 'left': true});
+      _page.tell('move', {..._at(event?.localPosition ?? const Offset(-1, -1), _mouseButtons(event)), 'left': true});
       _page.cursor.value = SystemMouseCursors.basic;
     }
   }
@@ -101,10 +103,16 @@ class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObse
   Map<String, Object?> _at(Offset at, int buttons) =>
       {'x': at.dx.round(), 'y': at.dy.round(), 'held': heldKeys() | heldButtons(buttons)};
 
+  static int _mouseButtons(PointerEvent? event) {
+    if (event == null) return 0;
+    return event.isPen ? event.buttons & kPrimaryButton : event.buttons;
+  }
+
   static int _buttonOf(int buttons) =>
       buttons & kSecondaryButton != 0 ? 1 : buttons & kMiddleMouseButton != 0 ? 2 : 0;
 
   void _down(PointerDownEvent event) {
+    if (event.penSideButton) return;
     widget.focus.requestFocus();
     if (!widget.accepts(event)) return;
     if (event.kind == PointerDeviceKind.touch) {
@@ -112,24 +120,37 @@ class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObse
       _touch(event, 'down');
       return;
     }
+    if (event.isPen) {
+      _pendingPens[event.pointer] = event;
+      return;
+    }
     if (event.kind == PointerDeviceKind.mouse) _enter();
-    final button = _buttonOf(event.buttons);
+    _beginPress(event);
+  }
+
+  void _beginPress(PointerDownEvent event) {
+    final button = _buttonOf(_mouseButtons(event));
     final last = _lastClick;
     final again = last != null && last.button == button && event.timeStamp - last.time < _doubleClick &&
         (event.localPosition - last.at).distance < _clickSlop;
     final count = again ? last.count % 3 + 1 : 1;
     _lastClick = (time: event.timeStamp, at: event.localPosition, button: button, count: count);
-    _pressed[event.pointer] = button;
+    _pressed[event.pointer] = (button: button, count: count, pen: event.isPen);
     _page.tell('move', _at(event.localPosition, 0));
     _press(event, up: false);
   }
 
-  void _press(PointerEvent event, {required bool up}) => _page.tell('press', {
-    ..._at(event.localPosition, event.buttons),
-    'button': _pressed[event.pointer],
-    'up': up,
-    'count': _lastClick?.count ?? 1,
-  });
+  void _press(PointerEvent event, {required bool up}) {
+    final press = _pressed[event.pointer]!;
+    final cancel = press.pen && event is PointerCancelEvent;
+    if (cancel) _lastClick = null;
+    _page.tell('press', {
+      ..._at(cancel ? const Offset(-1, -1) : event.localPosition, cancel ? 0 : _mouseButtons(event)),
+      'button': press.button,
+      'up': up,
+      'count': press.count,
+    });
+  }
 
   void _touch(PointerEvent event, String phase) => _page.tell('touch', {
     'finger': event.pointer,
@@ -139,14 +160,28 @@ class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObse
   });
 
   void _move(PointerMoveEvent event) {
+    final down = _pendingPens[event.pointer];
+    if (down != null) {
+      if (event.penSideButton) {
+        _pendingPens.remove(event.pointer);
+        return;
+      }
+      if ((event.localPosition - down.localPosition).distance < _clickSlop) return;
+      _pendingPens.remove(event.pointer);
+      _beginPress(down);
+    }
     if (_touches.contains(event.pointer)) {
       _touch(event, 'move');
     } else if (_pressed.containsKey(event.pointer)) {
-      _page.tell('move', _at(event.localPosition, event.buttons));
+      _page.tell('move', _at(event.localPosition, _mouseButtons(event)));
     }
   }
 
   void _lift(PointerEvent event, String phase) {
+    if (_pendingPens.remove(event.pointer) case final down?) {
+      if (event is PointerCancelEvent) return;
+      _beginPress(down);
+    }
     if (_touches.remove(event.pointer)) {
       _touch(event, phase);
     } else if (_pressed.containsKey(event.pointer)) {

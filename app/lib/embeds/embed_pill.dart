@@ -24,7 +24,7 @@ class PillTools extends InheritedWidget {
 class EmbedPill extends StatefulWidget {
   const EmbedPill({super.key, required this.id, required this.title, required this.rect, required this.area,
       required this.open, required this.toggle, required this.drag, required this.pin, required this.actions,
-      required this.pen, this.tools, required this.kind, this.fullLength = false, this.deleteLabel, this.minimize, this.focus, this.palette});
+      this.tools, required this.kind, this.fullLength = false, this.deleteLabel, this.minimize, this.focus, this.palette});
 
   final int id;
   static bool fits(Rect box, {bool recorder = false}) => box.width > 40 && box.height >= (recorder ? 16 : 20);
@@ -37,7 +37,6 @@ class EmbedPill extends StatefulWidget {
   final Widget Function(Widget) drag;
   final ({bool pinned, VoidCallback press})? pin;
   final List<PillAction> Function(BuildContext) actions;
-  final ValueChanged<PointerEvent> pen;
   final Widget? tools;
   final String? deleteLabel;
   final EmbedKind kind;
@@ -57,29 +56,20 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
 
   Widget _grip(Widget child) {
     final name = widget.title.name;
-    void route(PointerEvent event) {
-      if (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus) widget.pen(event);
-    }
-    return Listener(
-      onPointerDown: route,
-      onPointerMove: route,
-      onPointerUp: route,
-      onPointerCancel: route,
-      child: widget.drag(Semantics(
-        button: true,
-        expanded: widget.open,
-        label: widget.open ? 'Hide actions for $name' : 'Show actions for $name',
-        onTap: widget.toggle,
-        child: FocusableActionDetector(
-          mouseCursor: SystemMouseCursors.grab,
-          actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
-            widget.toggle();
-            return null;
-          })},
-          child: child,
-        ),
-      )),
-    );
+    return widget.drag(Semantics(
+      button: true,
+      expanded: widget.open,
+      label: widget.open ? 'Hide actions for $name' : 'Show actions for $name',
+      onTap: widget.toggle,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.grab,
+        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
+          widget.toggle();
+          return null;
+        })},
+        child: child,
+      ),
+    ));
   }
 
   static const _menuWidth = 212.0;

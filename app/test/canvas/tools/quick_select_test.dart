@@ -156,6 +156,38 @@ void main() {
     expect(handSelected(tester), isTrue);
   }));
 
+  for (final kind in [PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus]) {
+    testWidgets('$kind side buttons never ink and only secondary quick selects', (tester) => onLinux(() async {
+      await open(tester);
+      const at = Offset(600, 450);
+      for (final button in [kPrimaryStylusButton, kPrimaryButton | kPrimaryStylusButton, kSecondaryStylusButton]) {
+        final pen = await tester.startGesture(at, kind: kind, buttons: button);
+        await tester.pump();
+        expect(activeTool(tester), button == kSecondaryStylusButton ? core.Tool.select : core.Tool.draw);
+        await pen.moveBy(const Offset(50, 0));
+        await pen.up();
+        await tester.pump();
+        await tester.pump();
+        expect(core.canUndo(), isFalse);
+      }
+    }));
+  }
+
+  testWidgets('a pointer-only pen cancel releases the canvas for the next stroke', (tester) => onLinux(() async {
+    await open(tester);
+    const at = Offset(600, 450);
+    final pen = await tester.startGesture(at, pointer: 42, kind: PointerDeviceKind.invertedStylus);
+    await tester.pump();
+    await pen.updateWithCustomEvent(const PointerCancelEvent(pointer: 42));
+    await tester.pump();
+    final before = core.debugSessionStats().strokeCount;
+    final mouse = await leftDown(tester, at);
+    await move(tester, mouse, at + const Offset(80, 0));
+    await mouse.up();
+    await tester.pump();
+    expect(core.debugSessionStats().strokeCount, before + BigInt.one);
+  }));
+
   testWidgets('a right drag selects and keeps the Select tool until the selection clears', (tester) => onLinux(() async {
     await open(tester);
     final pen = await leftDown(tester, const Offset(600, 450));

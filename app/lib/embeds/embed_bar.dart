@@ -1,9 +1,43 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../canvas/render/pinned_card.dart' show pageZoomOf;
 
 const pinnedEmbedGroup = #pinnedEmbed;
+
+class EmbedPenBackground extends StatefulWidget {
+  const EmbedPenBackground({required this.draw, this.child, super.key});
+
+  final ValueChanged<PointerEvent>? draw;
+  final Widget? child;
+
+  @override
+  State<EmbedPenBackground> createState() => _EmbedPenBackgroundState();
+}
+
+class _EmbedPenBackgroundState extends State<EmbedPenBackground> {
+  final _pens = <int, PointerDeviceKind>{};
+
+  void _route(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      if (event.kind != PointerDeviceKind.stylus && event.kind != PointerDeviceKind.invertedStylus) return;
+      _pens[event.pointer] = event.kind;
+    }
+    final kind = event is PointerUpEvent || event is PointerCancelEvent
+        ? _pens.remove(event.pointer) : _pens[event.pointer];
+    if (kind == null) return;
+    widget.draw?.call(event.kind == kind ? event : event.copyWith(kind: kind));
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: _route, onPointerMove: _route, onPointerUp: _route, onPointerCancel: _route,
+    child: widget.child,
+  );
+}
 
 class EmbedMenus extends ChangeNotifier {
   final controls = EmbedControls();

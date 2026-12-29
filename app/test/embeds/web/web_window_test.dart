@@ -488,7 +488,7 @@ void main() {
           id: 1, title: _title('A very long name that has to end in dots before it reaches the buttons of the bar'),
           rect: Rect.fromLTWH(10, 100, width - 20, 400), area: Rect.fromLTWH(0, 0, width, 600),
           open: true, toggle: () {}, drag: (child) => child, pin: (pinned: false, press: () {}),
-          actions: (_) => [], pen: (_) {}, kind: core.EmbedKind.web, tools: WebBar(tab: tab, title: _title('Site')),
+          actions: (_) => [], kind: core.EmbedKind.web, tools: WebBar(tab: tab, title: _title('Site')),
         ))));
         await settlePill(tester);
         expect(tester.getSize(find.byType(EmbedTitle)).width, greaterThan(88), reason: '$width');

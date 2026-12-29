@@ -8,7 +8,7 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/retained_ink.dart' show pageRect;
 import '../settings.dart' show PdfTool;
 import '../src/rust/api.dart' show EmbedFrame, EmbedKind, FrameOut;
-import 'pdf_pages_view.dart' show PdfPress;
+import 'pdf_pages_view.dart' show PdfPress, pdfPenButton;
 import 'pdf_reading.dart';
 import 'pinned_in_use.dart';
 
@@ -155,14 +155,14 @@ class PagePresses {
       if (end) return marking.endStroke();
       marking.moveStroke(local);
     } else if (hit.press == PdfPress.erase) {
-      if (end) return marking.endErasing();
+      if (end) return marking.endErasing(cancel: event is PointerCancelEvent);
       marking.erase(local - event.localDelta, local);
     } else if (event is PointerMoveEvent) {
       reading.dragPick(hit.localPosition - reading.columnView!.topLeft, local,
           viewportHeight: hit.target.size.height, pan: (dy) => _pan(0, dy));
     } else if (end) {
+      if (event is PointerCancelEvent) return reading.cancelPicking();
       reading.stopPicking();
-      if (event is PointerCancelEvent) return reading.picker.clear();
       if (reading.picker.picking) return reading.picker.finish();
       reading.click(local, event.timeStamp, twice: true, links: false);
     }
@@ -170,17 +170,23 @@ class PagePresses {
 
   void _handle(PointerEvent event, _PageHit hit) {
     final page = hit.page;
+    if (page?.kind == EmbedKind.pdf && event is PointerDownEvent && pdfPenButton(event)) return;
     if (page != null && page.kind == EmbedKind.visual) {
       if (event is PointerSignalEvent || event is PointerPanZoomStartEvent ||
           event is PointerPanZoomUpdateEvent || event is PointerPanZoomEndEvent) {
         hit.send(event);
         return;
       }
-      if (event is PointerDownEvent && inUse.visuals?.id != page.id && inUse.visuals?.editing != page.id &&
-          (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus ||
-          event.kind == PointerDeviceKind.touch && !inUse.pdfs.controller.handSelected &&
-          inUse.visuals?.prefs.settings.fingerToPan == false && inUse.visuals?.hasEntry(page.id) != true)) {
-        return;
+      if (event is PointerDownEvent && inUse.visuals?.id != page.id && inUse.visuals?.editing != page.id) {
+        if (event.kind == PointerDeviceKind.invertedStylus) return;
+        if (event.kind == PointerDeviceKind.stylus && (event.buttons != kPrimaryButton ||
+            inUse.visuals?.hasEntry(page.id) != true || !hit.visualEntryControl)) {
+          return;
+        }
+        if (event.kind == PointerDeviceKind.touch && !inUse.pdfs.controller.handSelected &&
+            inUse.visuals?.prefs.settings.fingerToPan == false && inUse.visuals?.hasEntry(page.id) != true) {
+          return;
+        }
       }
     }
     if (page != null && page.fullLength) return _column(event, hit, page.id);
@@ -296,6 +302,13 @@ class _PageHit extends BoxHitTestEntry {
   PdfPress? press;
   final EmbedFrame? page;
   final List<HitTestEntry> path;
+
+  bool get visualEntryControl {
+    for (final entry in path) {
+      if (entry.target case RenderMetaData(metaData: #visualEntryControl)) return true;
+    }
+    return false;
+  }
 
   bool get shown => (path.first.target as RenderObject).attached;
 

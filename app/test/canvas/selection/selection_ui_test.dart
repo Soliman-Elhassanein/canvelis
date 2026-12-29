@@ -20,6 +20,7 @@ import '../../support/controller_sequences.dart';
 import '../../support/pills.dart';
 import '../../support/pump.dart';
 import '../../support/recording_engine.dart';
+import '../../support/selection.dart';
 
 List<(int, bool)> committedRuns(Size size) {
   core.invalidateTiles();
@@ -61,25 +62,6 @@ void main() {
         onUpdateSettings: (next) async => saved = next),
     ));
     await tester.pump();
-  }
-
-  Future<void> path(WidgetTester tester, List<Offset> points) async {
-    final gesture = await tester.startGesture(points.first, kind: PointerDeviceKind.mouse);
-    await tester.pump();
-    for (final p in points.skip(1)) {
-      await gesture.moveTo(p);
-      await tester.pump();
-    }
-    await gesture.up();
-    await tester.pump();
-  }
-
-  Future<void> drawAndSelect(WidgetTester tester, Offset from, Offset to) async {
-    await path(tester, [from, Offset.lerp(from, to, 0.5)!, to]);
-    await tapDockTool(tester, 'Select');
-    await tester.pump();
-    final r = Rect.fromPoints(from, to).inflate(20);
-    await path(tester, [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft, r.topLeft.translate(0, 1)]);
   }
 
   const settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left, seenHints: {'penMenuHint', 'highlighterMenuHint', 'pinchExit'});

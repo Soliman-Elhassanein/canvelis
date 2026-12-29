@@ -297,6 +297,115 @@ void main() {
     await _close(tester);
   }, skip: !Platform.isLinux);
 
+  testWidgets('resized floating draft margin draws once and releases a cancelled pen for retry', (tester) async {
+    await _open(tester, 1280, floating: true);
+    await _tap(tester, find.byTooltip('Pen'));
+    final id = core.listEmbeds().single.id;
+    expect(core.moveFloatingEmbed(id: id, rect: [240, 130, 490, 380], width: 560, commit: true), isTrue);
+    coreChanged(tester);
+    await frames(tester);
+    final card = find.byType(VisualBox);
+    final prompt = find.byType(VisualPrompt);
+    final center = tester.getCenter(card);
+    final bottom = tester.getRect(card).bottomCenter;
+    final promptBottom = tester.getRect(prompt).bottomCenter;
+    expect(bottom.dy, greaterThan(promptBottom.dy));
+    final margin = (bottom + promptBottom) / 2;
+    const pen = PointerDeviceKind.stylus;
+    const delta = Offset(65, 0);
+    await tester.dragFrom(margin, delta, kind: pen);
+    await frames(tester);
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    final held = TestPointer(98, pen);
+    await tester.sendEventToBinding(held.down(margin));
+    await tester.sendEventToBinding(held.move(margin - delta));
+    await tester.pump();
+    expect(core.gestureActive(), isTrue);
+    await tester.sendEventToBinding(const PointerCancelEvent(pointer: 98, kind: PointerDeviceKind.touch));
+    await tester.pump();
+    expect(core.gestureActive(), isFalse);
+    final before = core.debugSessionStats().strokeCount;
+    await tester.dragFrom(margin, const Offset(0, -120), kind: pen);
+    await frames(tester);
+    expect(core.debugSessionStats().strokeCount, before + BigInt.one);
+    expect(tester.getCenter(card), center);
+    await tester.tapAt(tester.getCenter(paste), kind: pen);
+    await frames(tester);
+    expect(codeField, findsOneWidget);
+    expect(core.debugSessionStats().strokeCount, before + BigInt.one);
+    await _close(tester);
+  }, skip: !Platform.isLinux);
+
+  testWidgets('pen draws from blank floating draft space and taps its controls without ink', (tester) async {
+    await _open(tester, 1280, floating: true);
+    await _tap(tester, find.byTooltip('Pen'));
+    final box = find.byType(VisualPrompt);
+    final center = tester.getCenter(box);
+    final blank = tester.getTopLeft(box) + const Offset(8, 8);
+    const pen = PointerDeviceKind.stylus;
+    await tester.dragFrom(blank, const Offset(70, 40), kind: pen);
+    await frames(tester);
+    expect(tester.getCenter(box), center);
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    await tester.tapAt(tester.getCenter(paste), kind: pen);
+    await frames(tester);
+    expect(codeField, findsOneWidget);
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    await _close(tester);
+  }, skip: !Platform.isLinux);
+
+  testWidgets('pen moves a floating visual by its pill and grip only', (tester) async {
+    await _open(tester, 1280, floating: true);
+    final id = core.listEmbeds().single.id;
+    final box = find.byType(VisualPrompt);
+    final center = tester.getCenter(box);
+    const delta = Offset(30, 15);
+    const pen = PointerDeviceKind.stylus;
+    await tester.drag(pillOf(id), delta, kind: pen);
+    await frames(tester);
+    expect(tester.getCenter(box), center + delta);
+    await tester.tapAt(tester.getCenter(pillOf(id)), kind: pen);
+    await frames(tester);
+    await tester.drag(gripOf(id), -delta, kind: pen);
+    await frames(tester);
+    expect(tester.getCenter(box), center);
+    expect(core.debugSessionStats().strokeCount, BigInt.zero);
+    await _close(tester);
+  }, skip: !Platform.isLinux);
+
+  testWidgets('reopened pinned draft takes pen on controls and leaves blank space for ink', (tester) async {
+    final client = await _open(tester, 1280);
+    final bytes = await tester.runAsync(() => core.saveDocument(canvasId: Uint8List(16)));
+    await _close(tester);
+    await tester.runAsync(() => core.openDocument(bytes: bytes!));
+    await openCanvas(tester, blank: false, settings: _settings);
+    final prompt = find.byType(VisualPrompt);
+    final draft = tester.widget<VisualPrompt>(prompt).draft..client = client;
+    const pen = PointerDeviceKind.stylus;
+    final blank = tester.getTopLeft(prompt) + const Offset(8, 8);
+    await tester.dragFrom(blank, const Offset(65, 0), kind: pen);
+    await frames(tester);
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    final view = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero).viewRevision;
+    Future<void> tapPen(Finder target) async {
+      await tester.tapAt(tester.getCenter(target), kind: pen);
+      await frames(tester);
+    }
+    await tapPen(paste);
+    expect(codeField, findsOneWidget);
+    await tapPen(find.text('Describe'));
+    await tapPen(words);
+    expect(draft.wordsFocus.hasFocus, isTrue);
+    await tester.enterText(words, _words);
+    await tapPen(send);
+    expect(client.calls, 1);
+    await tapPen(find.text('Stop'));
+    expect(client.stream.hasListener, isFalse);
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    expect(core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero).viewRevision, view);
+    await _close(tester);
+  }, skip: !Platform.isLinux);
+
   for (final reopen in [true, false]) {
     testWidgets('canvas draft follows the view through generation, reopen $reopen', (tester) async {
       final client = await _open(tester, 820);
@@ -608,11 +717,36 @@ void main() {
       expect(tester.getCenter(box), kind == PointerDeviceKind.stylus ? center : center + delta);
       await tester.tapAt(from + delta, kind: kind);
       await frames(tester);
-      await pillAction(tester, core.listEmbeds().single.id, 'Delete');
+      final id = core.listEmbeds().single.id;
+      if (kind == PointerDeviceKind.stylus) {
+        for (final target in [pillOf(id), pillButton(id, 'More'), find.text('Delete')]) {
+          await tester.tapAt(tester.getCenter(target), kind: kind);
+          await settlePill(tester);
+        }
+      } else {
+        await pillAction(tester, id, 'Delete');
+      }
       expect(core.listEmbeds(), isEmpty);
       await _close(tester);
     }, skip: !Platform.isLinux);
   }
+
+  testWidgets('touch deletes a floating visual after the stylus palm rejection window', (tester) async {
+    await _open(tester, 1280, floating: true);
+    final id = core.listEmbeds().single.id;
+    final box = find.byType(VisualPrompt);
+    final center = tester.getCenter(box);
+    final from = tester.getTopLeft(box) + const Offset(8, 8);
+    final to = from + const Offset(90, 45);
+    await press(tester, from, to: to, kind: PointerDeviceKind.stylus);
+    expect(tester.getCenter(box), center);
+    await press(tester, to, kind: PointerDeviceKind.stylus);
+    for (final target in [pillOf(id), pillButton(id, 'More'), find.text('Delete')]) {
+      await press(tester, tester.getCenter(target), kind: PointerDeviceKind.touch);
+    }
+    expect(core.listEmbeds(), isEmpty);
+    await _close(tester);
+  }, skip: !Platform.isLinux);
 
   for (final manual in [true, false]) {
     testWidgets('first answer fits once and respects a custom size $manual', (tester) async {

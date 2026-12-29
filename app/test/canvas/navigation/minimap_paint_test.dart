@@ -7,6 +7,7 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart' show MinimapStroke;
 import 'package:canvelis/theme/brand.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,12 +25,12 @@ core.MinimapSnapshot snapshot(int rev, double left, {double strokeX = 0.2, List<
   hasInk: true, canViewBack: false, pageRects: const [],
 );
 
-Future<void> show(WidgetTester tester, core.MinimapSnapshot snap, {int paper = 0xFFFFFFFF}) => tester.pumpWidget(MaterialApp(
+Future<void> show(WidgetTester tester, core.MinimapSnapshot snap, {int paper = 0xFFFFFFFF, VoidCallback? begin}) => tester.pumpWidget(MaterialApp(
   theme: CanvelisTheme.light(),
   home: Stack(children: [CanvasMinimapOverlay(
     viewportWidth: 1440, viewportHeight: 900, corner: Alignment.bottomRight, insets: EdgeInsets.zero,
     snapshot: snap, infinitePaperColor: paper, expanded: false,
-    onBeginNavigation: () {}, onJumpNormalized: (_, _) {}, onEndNavigation: () {}, onExpand: () {},
+    onBeginNavigation: begin ?? () {}, onJumpNormalized: (_, _) {}, onEndNavigation: () {}, onExpand: () {},
     onCollapse: () {}, onFitAll: () {}, onHome: () {}, onJumpBookmark: (_) {},
   )]),
 ));
@@ -38,6 +39,19 @@ Finder surface() => find.descendant(of: find.byKey(const ValueKey('minimap-surfa
 
 void main() {
   setUpAll(() => RustLib.init());
+
+  testWidgets('minimap ignores side buttons and releases a cancelled pen', (tester) async {
+    var starts = 0;
+    await show(tester, snapshot(1, 0.2), begin: () => starts++);
+    final at = tester.getCenter(find.byKey(const ValueKey('minimap-surface')));
+    await tester.tapAt(at, kind: PointerDeviceKind.stylus, buttons: kPrimaryStylusButton);
+    expect(starts, 0);
+    final pen = await tester.startGesture(at, kind: PointerDeviceKind.invertedStylus);
+    await pen.cancel();
+    await tester.tapAt(at, kind: PointerDeviceKind.stylus);
+    expect(starts, 2);
+    await tester.pumpAndSettle();
+  });
 
   Future<ByteData> inkPixels(WidgetTester tester) async {
     final ink = tester.renderObjectList<RenderCustomPaint>(surface()).last;

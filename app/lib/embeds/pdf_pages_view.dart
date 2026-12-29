@@ -19,6 +19,10 @@ import 'pdf_reading.dart';
 
 enum PdfPress { ignore, scroll, hand, select, draw, holdToErase, erase }
 
+bool pdfPenButton(PointerDownEvent event) =>
+    (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus) &&
+    event.buttons != kStylusContact;
+
 class PdfPagesView extends StatefulWidget {
   const PdfPagesView({super.key, required this.reading, required this.press, required this.cursor, required this.pen});
 
@@ -61,7 +65,11 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   }
 
   void _down(PointerDownEvent event) {
-    if (_reading.marking.notePointer != null) return _reading.marking.endNote(cancel: true);
+    if (pdfPenButton(event) || _selectPen != null) return;
+    if (_reading.marking.notePointer != null) {
+      if (!_penNote) _reading.marking.endNote(cancel: true);
+      return;
+    }
     if (_held.length >= 2 || _marking != null) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons & (kPrimaryButton | kMiddleMouseButton) == 0) return;
     final press = widget.press(event);
@@ -69,8 +77,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     if (_picking != null) {
       if (event.kind != PointerDeviceKind.touch || !_held.containsKey(_picking)) return;
       _picking = null;
-      _reading.stopPicking();
-      _reading.picker.clear();
+      _reading.cancelPicking();
     }
     if (_checking case final first?) {
       if (first.kind != PointerDeviceKind.touch && _pendingEnd == null) return;
@@ -80,7 +87,8 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     final marks = press == PdfPress.draw || press == PdfPress.holdToErase || press == PdfPress.erase;
     _fling.stop();
     _reading.focus.requestFocus();
-    _mayFollowLink = _held.isEmpty && event.buttons & kMiddleMouseButton == 0;
+    _tap = _held.isEmpty && (event.kind != PointerDeviceKind.mouse || event.buttons & kMiddleMouseButton == 0);
+    _canDoubleTap = press == PdfPress.select || event.kind == PointerDeviceKind.touch;
     _pressed = event.localPosition;
     _hold?.cancel();
     _reading.marking.dismiss();
@@ -89,10 +97,12 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       _reading.picker.clear();
       return _startScroll(event, pickWord: false);
     }
-    if (_held.isEmpty && event.buttons & kMiddleMouseButton == 0 && _reading.pressNote(_pressed, event.pointer)) {
+    if (_tap && _reading.pressNote(_pressed, event.pointer)) {
+      _penNote = event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus;
       return;
     }
     if (press == PdfPress.select && _held.isEmpty) {
+      if (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus) _selectPen = event.pointer;
       final place = _reading.placeOn(_pressed);
       if (event.kind != PointerDeviceKind.mouse) {
         if (place == null) return _startScroll(event, pickWord: false);
@@ -160,12 +170,15 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   static const _slop = 8.0;
 
   Timer? _hold;
+  int? _selectPen;
   int? _picking;
   int? _marking;
   bool _erasing = false;
   bool _leftSheet = false;
   PointerDeviceKind? _hand;
-  bool _mayFollowLink = false;
+  bool _tap = false;
+  bool _canDoubleTap = false;
+  bool _penNote = false;
   Offset _pressed = Offset.zero;
   Offset _pointer = Offset.zero;
 
@@ -179,13 +192,15 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   void _pickEnd(PointerEvent event) {
     _held.remove(event.pointer);
     _picking = null;
+    if (event is PointerCancelEvent) return _reading.cancelPicking();
     _reading.stopPicking();
     if (_reading.picker.picking) return _reading.picker.finish();
-    if (event is PointerUpEvent) _click(event, twice: true);
+    if (event is PointerUpEvent) _click(event);
   }
 
-  void _click(PointerUpEvent event, {required bool twice}) =>
-      _reading.click(event.localPosition, event.timeStamp, twice: twice, links: _mayFollowLink);
+  void _click(PointerUpEvent event) {
+    if (_tap) _reading.click(event.localPosition, event.timeStamp, twice: _canDoubleTap, links: true);
+  }
 
   bool _outsideSheet(PointerEvent event) => _reading.sheetClip?.call()?.contains(event.localPosition) == false;
 
@@ -219,6 +234,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
       }
       return;
     }
+    _trackTap(event);
     if (event.pointer == _checking?.pointer) {
       _pendingMove = event;
       return;
@@ -245,10 +261,6 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     }
     final from = _held[event.pointer];
     if (from == null) return;
-    if ((event.localPosition - _pressed).distance > _slop) {
-      _mayFollowLink = false;
-      _hold?.cancel();
-    }
     final to = event.localPosition;
     _held[event.pointer] = to;
     final other = _held.entries.where((held) => held.key != event.pointer).firstOrNull?.value;
@@ -272,7 +284,7 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
   void _markEnd(PointerEvent event) {
     _marking = null;
     if (_erasing) {
-      _reading.marking.endErasing();
+      _reading.marking.endErasing(cancel: event is PointerCancelEvent);
     } else if (event is PointerCancelEvent) {
       _reading.marking.dropStroke();
     } else {
@@ -280,12 +292,23 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     }
   }
 
+  void _trackTap(PointerEvent event) {
+    if (!_tap || event.pointer != _checking?.pointer && event.pointer != _picking && !_held.containsKey(event.pointer)) return;
+    if ((event.localPosition - _pressed).distance <= _slop) return;
+    _tap = false;
+    _hold?.cancel();
+    _reading.breakDoubleTap();
+  }
+
   void _up(PointerEvent event) {
     if (_hand != null && !mounted) return;
+    if (_selectPen == event.pointer) _selectPen = null;
+    _trackTap(event);
     if (event.pointer == _checking?.pointer) {
-      if (_pendingMove == null || event is PointerCancelEvent) {
+      if (_tap || _pendingMove == null || event is PointerCancelEvent) {
         _checking = null;
-        if (event is PointerUpEvent) _click(event, twice: true);
+        if (event is PointerCancelEvent) return _reading.cancelPicking();
+        if (event is PointerUpEvent) _click(event);
         return;
       }
       _pendingEnd = event;
@@ -301,12 +324,12 @@ class _PdfPagesViewState extends State<PdfPagesView> with SingleTickerProviderSt
     if (event.pointer == _picking) return _pickEnd(event);
     if (!_held.containsKey(event.pointer)) return;
     _hold?.cancel();
-    if (event is PointerUpEvent && _held.length == 1 &&
-        (event.localPosition - _pressed).distance <= _slop) {
+    if (event is PointerCancelEvent && _canDoubleTap) _reading.cancelPicking();
+    if (event is PointerUpEvent && _held.length == 1 && _tap) {
       if (_hand != null) {
-        if (_mayFollowLink) _reading.followLink(event.localPosition);
+        _reading.followLink(event.localPosition);
       } else {
-        _click(event, twice: event.kind == PointerDeviceKind.touch);
+        _click(event);
       }
     }
     _held.remove(event.pointer);

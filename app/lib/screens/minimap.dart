@@ -10,6 +10,7 @@ import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show MinimapPageRect, MinimapPin, MinimapSnapshot, MinimapUpdate;
 import '../canvas/render/paper_painter.dart' show isDarkPaper, pageEdgeColor;
 import '../theme/brand.dart';
+import 'canvas_pointers.dart' show PenPointer;
 
 class CanvasMinimapOverlay extends StatefulWidget {
   const CanvasMinimapOverlay({
@@ -152,7 +153,7 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
   }
 
   void _handlePointerDown(PointerDownEvent event, Size size, {required bool animateBounce}) {
-    if (_activePointer != null) return;
+    if (_activePointer != null || event.penSideButton) return;
     _activePointer = event.pointer;
     _dragging = true;
     if (animateBounce) _startBounce();

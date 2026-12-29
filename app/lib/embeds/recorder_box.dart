@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import '../src/rust/api.dart' show AudioMode;
 import '../theme/brand.dart';
 
-const _devices = {PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.trackpad};
+const _devices = {PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.trackpad, PointerDeviceKind.stylus};
 
 class RecorderBox extends StatelessWidget {
   const RecorderBox({
@@ -86,11 +86,19 @@ class RecorderBox extends StatelessWidget {
       ),
       child: Text(label),
     ));
-    final controls = onKeep != null ? Padding(
-      padding: const EdgeInsets.all(4),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        action('Keep original', false), const SizedBox(width: 6), action('Replace audio', true),
-      ]),
+    final controls = onKeep != null ? RawGestureDetector(
+      gestures: {
+        EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+          () => EagerGestureRecognizer(supportedDevices: const {PointerDeviceKind.invertedStylus}),
+          (_) {},
+        ),
+      },
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          action('Keep original', false), const SizedBox(width: 6), action('Replace audio', true),
+        ]),
+      ),
     ) : Row(children: [
       if (empty) ...[
         SizedBox(width: 94, child: button('Record', onRecord, FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -99,7 +107,7 @@ class RecorderBox extends StatelessWidget {
           const SizedBox(width: 8),
           Text('Record', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: theme.ink)),
         ])))),
-        Expanded(child: CustomPaint(size: const Size.fromHeight(4), painter: _Track(theme.edge))),
+        Expanded(child: IgnorePointer(child: CustomPaint(size: const Size.fromHeight(4), painter: _Track(theme.edge)))),
         SizedBox(width: 90, child: button('Import', onImport, FittedBox(fit: BoxFit.scaleDown, child: DecoratedBox(
           decoration: BoxDecoration(color: theme.hover, borderRadius: BorderRadius.circular(20)),
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
@@ -115,8 +123,8 @@ class RecorderBox extends StatelessWidget {
           circle(recording ? Icons.stop_rounded : playing ? Icons.pause : Icons.play_arrow,
               30, recording ? theme.danger : theme.ink, recording ? theme.onDanger : theme.onInk))),
         if (recording || missing)
-          Expanded(child: Center(child: Text(recording ? 'Recording…' : 'Sound file missing',
-            style: TextStyle(color: theme.danger, fontSize: 12, fontWeight: FontWeight.w600))))
+          Expanded(child: IgnorePointer(child: Center(child: Text(recording ? 'Recording…' : 'Sound file missing',
+            style: TextStyle(color: theme.danger, fontSize: 12, fontWeight: FontWeight.w600)))))
         else
           Expanded(child: LayoutBuilder(builder: (context, constraints) => Semantics(
             label: 'Move through recording, $elapsed / $duration', slider: true,
@@ -129,7 +137,8 @@ class RecorderBox extends StatelessWidget {
               },
               child: Focus(child: Builder(builder: (context) => GestureDetector(
                 key: ValueKey('recorder-seek-$id'), supportedDevices: _devices, behavior: HitTestBehavior.opaque,
-                onTapDown: (e) => seek(e.localPosition.dx / constraints.maxWidth),
+                onTapUp: (e) => seek(e.localPosition.dx / constraints.maxWidth),
+                onHorizontalDragStart: (e) => seek(e.localPosition.dx / constraints.maxWidth),
                 onHorizontalDragUpdate: (e) => seek(e.localPosition.dx / constraints.maxWidth),
                 child: DecoratedBox(
                   decoration: BoxDecoration(border: Focus.of(context).hasFocus ? Border.all(color: theme.accent) : null),
@@ -138,7 +147,7 @@ class RecorderBox extends StatelessWidget {
               ))),
             ),
           ))),
-        if (!missing) Container(
+        if (!missing) IgnorePointer(child: Container(
           margin: EdgeInsets.only(left: 8, right: recording ? 12 : 0),
           constraints: BoxConstraints(maxWidth: recording ? 50 : 86),
           child: FittedBox(fit: BoxFit.scaleDown, child: Text.rich(TextSpan(
@@ -148,15 +157,19 @@ class RecorderBox extends StatelessWidget {
                 style: TextStyle(color: theme.graphite, fontWeight: FontWeight.w400)),
             ],
           ))),
-        ),
+        )),
         if (!recording) SizedBox(width: 42, child: button('Record', onRecord,
           circle(Icons.mic_none, 26, theme.danger.withValues(alpha: .1), theme.danger))),
       ],
     ]);
-    return FittedBox(fit: BoxFit.fill, child: Container(
+    return FittedBox(fit: BoxFit.fill, child: SizedBox(
       width: 260, height: 44,
-      decoration: BoxDecoration(color: theme.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: theme.line)),
-      child: MediaQuery.withNoTextScaling(child: controls),
+      child: Stack(fit: StackFit.expand, children: [
+        IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(
+          color: theme.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: theme.line),
+        ))),
+        Padding(padding: const EdgeInsets.all(1), child: MediaQuery.withNoTextScaling(child: controls)),
+      ]),
     ));
   }
 }

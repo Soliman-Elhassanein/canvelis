@@ -3,6 +3,11 @@ import 'package:flutter/widgets.dart';
 
 import '../src/rust/api.dart' show Tool;
 
+extension PenPointer on PointerEvent {
+  bool get isPen => kind == PointerDeviceKind.stylus || kind == PointerDeviceKind.invertedStylus;
+  bool get penSideButton => isPen && buttons & (kPrimaryStylusButton | kSecondaryStylusButton) != 0;
+}
+
 enum CanvasPress {
   ignore,
 
@@ -30,6 +35,7 @@ class CanvasPointers {
   int? quickSelect;
   Tool? quickSelectTool;
 
+  PointerDeviceKind? kindOf(int pointer) => _held[pointer];
   bool get anyHeld => _held.isNotEmpty;
   bool get onlyTouchesHeld => _held.values.every((kind) => kind == PointerDeviceKind.touch);
 

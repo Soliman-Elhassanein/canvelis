@@ -164,6 +164,10 @@ class CanvasInput {
          _touches.isNotEmpty)) {
       return (lockZoom && lockPan) ? 'ignored' : 'zoom';
     }
+    if (sample.device == InputDevice.pen && _panning?.device == InputDevice.pen &&
+        _panning!.pointer != sample.pointer) {
+      return 'ignored';
+    }
     if (_wantsPan(sample) || _panning?.pointer == sample.pointer) {
       return lockPan ? 'ignored' : 'pan';
     }
@@ -237,6 +241,7 @@ class CanvasInput {
     if (sample.device == InputDevice.pen) {
       if (sample.kind == InputKind.down) {
         _pens.add(sample.pointer);
+        if (_panning?.device == InputDevice.pen) return;
         _touchGesture = false;
         _touchPanCancelled = false;
         _touches.clear();

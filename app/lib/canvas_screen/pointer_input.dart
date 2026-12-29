@@ -44,6 +44,7 @@ class CanvasPointerInput {
     required this.mayPaste,
     required this.canPaste,
     required this.paste,
+    required this.dismissCompact,
     required this.pressTaken,
     required this.pages,
     this.finishPinchExit,
@@ -55,6 +56,7 @@ class CanvasPointerInput {
   final bool Function(PointerDownEvent) mayPaste;
   final Future<bool> Function() canPaste;
   final Future<void> Function(Offset at) paste;
+  final bool Function() dismissCompact;
   final bool Function(PointerDownEvent event) pressTaken;
   final PagePresses pages;
   final void Function(List<InputSample>)? finishPinchExit;
@@ -81,6 +83,7 @@ class CanvasPointerInput {
   bool get grabbing => panning || (_hand && _pointers.handDragging);
   bool get quickSelecting => _pointers.quickSelect != null;
 
+  PointerDownEvent? _pendingStroke;
   _EraseHold? _erase;
 
   bool get temporarilyErasing {
@@ -131,12 +134,14 @@ class CanvasPointerInput {
   void cancelHold() => _hold.cancel();
 
   void drain({bool keepPenContact = false}) {
+    _pendingStroke = null;
     _stopEraseHold();
     _pointers.dropMiddle();
     _host.feed.drain(keepPenContact: keepPenContact);
   }
 
   void _cancelInput() {
+    _pendingStroke = null;
     _pointers.dropMiddle();
     _host.feed.cancel();
   }
@@ -185,7 +190,15 @@ class CanvasPointerInput {
   void _down(PointerDownEvent event) {
     if (!_isPalm(event)) _stopEraseHold();
     cancelHold();
-    if (_host.compact) _host.closePopovers();
+    if (_pendingStroke != null || event.penSideButton && !CanvasPointers.isSecondary(event)) return;
+    if (_host.compact && event.isPen && dismissCompact()) {
+      if (!held && !pages.owns(event) && !event.penSideButton && !_hand && !_host.laserSelected &&
+          (_tool == Tool.draw || _tool == Tool.highlight || _tool == Tool.shape)) {
+        _pendingStroke = event;
+      }
+      return;
+    }
+    if (_host.compact && !event.isPen) _host.closePopovers();
     if (_host.laserSelected) {
       if (CanvasPointers.isSecondary(event)) return;
       _laserPointers.add(event.pointer);
@@ -227,7 +240,7 @@ class CanvasPointerInput {
     switch (event) {
       case PointerDownEvent():
         cancelHold();
-        if (held) return;
+        if (held || event.penSideButton) return;
         final before = _hand ? Tool.select : _tool;
         if (!_selecting) activate(Tool.select);
         select();
@@ -242,10 +255,18 @@ class CanvasPointerInput {
   }
 
   void _move(PointerMoveEvent event) {
+    final down = _pendingStroke;
+    if (down != null && down.pointer == event.pointer) {
+      if ((event.localPosition - down.localPosition).distance <= HoldToStraighten.slopPx) return;
+      _pendingStroke = null;
+      if (event.penSideButton) return;
+      _down(down);
+    }
+    if (event.penSideButton && _pointers.kindOf(event.pointer) != null) cancelHold();
     final hold = _erase;
     PenHoldAction? action;
     if (hold != null && hold.down.pointer == event.pointer) {
-      if (CanvasPointers.isSecondary(event)) {
+      if (event.penSideButton) {
         _stopEraseHold();
       } else if (hold.rest case final rest?) {
         final early = hold.beforeDeadline(event);
@@ -270,6 +291,9 @@ class CanvasPointerInput {
   }
 
   void _release(PointerEvent event) {
+    if (_pendingStroke?.pointer == event.pointer) _pendingStroke = null;
+    final kind = _pointers.kindOf(event.pointer);
+    if (event is PointerCancelEvent && kind != null && kind != event.kind) event = event.copyWith(kind: kind);
     final release = _pointers.release(event);
     if (release.changed) _host.frames.changed(FrameReason.tools);
     if (!release.held) return;
@@ -297,15 +321,17 @@ class CanvasPointerInput {
 
   void _startLongPress(PointerDownEvent event) {
     final touch = event.kind == PointerDeviceKind.touch;
-    if (!touch && !_selecting) return;
+    final handPen = _hand && event.isPen;
+    if (event.penSideButton || !touch && !_selecting && !handPen) return;
     final at = event.localPosition;
     final box = selectionBox();
     final onSelection = box != null && [box, moveHandle(box), rotateHandle(box)].any((area) => area.contains(at));
-    if (onSelection || event.buttons & kMiddleMouseButton != 0 || !mayPaste(event)) return;
+    final middle = event.kind == PointerDeviceKind.mouse && event.buttons & kMiddleMouseButton != 0;
+    if (onSelection || middle || !mayPaste(event)) return;
     _hold.start(at);
   }
 
-  bool get held => _pointers.anyHeld;
+  bool get held => _pendingStroke != null || _pointers.anyHeld;
 
   void signal(PointerSignalEvent event) {
     final arrival = nowUs();

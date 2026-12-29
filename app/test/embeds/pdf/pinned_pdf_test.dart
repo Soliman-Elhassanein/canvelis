@@ -65,6 +65,25 @@ void main() {
 
   PdfWindows pdfs(WidgetTester tester) => tester.widget<PinnedEmbeds>(find.byType(PinnedEmbeds)).inUse.pdfs;
 
+  testWidgets('pinned PDF ignores pen side buttons before taking focus', (tester) async {
+    final id = await _pinned(tester, pdfTool: PdfTool.pen);
+    final at = tester.getCenter(find.byType(PdfPagesView));
+    expect(pdfs(tester).focused, isNull);
+    for (final kind in [PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus]) {
+      for (final side in [kPrimaryStylusButton, kSecondaryStylusButton]) {
+        for (final buttons in [side, side | kStylusContact]) {
+          final pen = await tester.startGesture(at, kind: kind, buttons: buttons);
+          expect(pdfs(tester).focused, isNull);
+          await pen.cancel();
+        }
+      }
+    }
+    final pen = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
+    expect(pdfs(tester).focused, id);
+    await pen.cancel();
+    await close(tester);
+  });
+
   for (final pinned in [true, false]) {
     testWidgets('the list leaves zoomed pages in place with pinned=$pinned', (tester) async {
       final id = add();

@@ -397,6 +397,106 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final hand in [false, true]) {
+    testWidgets('pen drag from recorder button stays off canvas, hand $hand', (tester) async {
+      await openCanvas(tester, settings: const DeviceSettings(penPopupShown: true));
+      final id = core.addRecorder()!;
+      coreChanged(tester);
+      await frames(tester);
+      if (hand) await tapDockTool(tester, 'Hand');
+      await frames(tester);
+      final box = find.byKey(ValueKey('recorder-$id'));
+      final before = tester.getCenter(box);
+      await tester.drag(find.byKey(ValueKey('recorder-import-$id')), const Offset(-140, 0), kind: PointerDeviceKind.stylus);
+      await frames(tester);
+      expect(tester.getCenter(box), before);
+      expect(core.debugSessionStats().strokeCount, BigInt.zero);
+    });
+  }
+
+  testWidgets('recorder background releases a pen on touch-kind cancel and accepts immediate retry', (tester) async {
+    await openCanvas(tester, settings: const DeviceSettings(penPopupShown: true));
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await frames(tester);
+    final blank = tester.getCenter(find.byKey(ValueKey('recorder-$id')));
+    final pen = TestPointer(98, PointerDeviceKind.stylus);
+    await tester.sendEventToBinding(pen.down(blank));
+    await tester.sendEventToBinding(pen.move(blank + const Offset(60, 0)));
+    await tester.pump();
+    expect(core.gestureActive(), isTrue);
+    await tester.sendEventToBinding(const PointerCancelEvent(pointer: 98, kind: PointerDeviceKind.touch));
+    await tester.pump();
+    expect(core.gestureActive(), isFalse);
+    final before = core.debugSessionStats().strokeCount;
+    await tester.dragFrom(blank, const Offset(-70, 0), kind: PointerDeviceKind.stylus);
+    await frames(tester);
+    expect(core.debugSessionStats().strokeCount, before + BigInt.one);
+    expect(core.gestureActive(), isFalse);
+  });
+
+  testWidgets('pen activates each recorder control once and cancel allows immediate retry', (tester) async {
+    final actions = <String>[];
+    Future<void> show(core.AudioMode mode, {int length = 0, bool replacing = false}) async {
+      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Material(child: Center(child: RecorderBox(
+        id: 7, mode: mode, samples: BigInt.zero, length: BigInt.from(length), missing: false,
+        onRecord: () => actions.add(replacing ? 'Replace' : 'Record'), onMain: () => actions.add(mode.name),
+        onSeek: (at) => actions.add('seek $at'), onImport: () => actions.add('Import'),
+        onKeep: replacing ? () => actions.add('Keep') : null,
+      )))));
+    }
+    const pen = PointerDeviceKind.stylus;
+    Future<void> tapPen(Finder target) => tester.tapAt(tester.getCenter(target), kind: pen);
+    Finder button(String name) => find.byKey(ValueKey('recorder-$name-7'));
+    Future<void> ignored(Finder target) async {
+      final at = tester.getCenter(target);
+      final before = actions.length;
+      await tester.tapAt(at, kind: PointerDeviceKind.invertedStylus);
+      for (final buttons in [
+        kPrimaryStylusButton, kPrimaryButton | kPrimaryStylusButton,
+        kSecondaryStylusButton, kPrimaryButton | kSecondaryStylusButton,
+      ]) {
+        final side = await tester.startGesture(at, kind: pen, buttons: buttons);
+        await side.up();
+      }
+      expect(actions.length, before);
+    }
+    await show(core.AudioMode.idle);
+    final cancelled = await tester.startGesture(tester.getCenter(button('record')), kind: pen);
+    await cancelled.cancel();
+    await ignored(button('record'));
+    await tapPen(button('record'));
+    await tapPen(button('import'));
+    await show(core.AudioMode.recording);
+    await tapPen(button('stop'));
+    await show(core.AudioMode.idle, length: 100);
+    await tapPen(button('play'));
+    await show(core.AudioMode.playing, length: 100);
+    await tapPen(button('pause'));
+    final seek = await tester.startGesture(tester.getCenter(button('seek')), kind: pen);
+    await tester.pump(const Duration(milliseconds: 150));
+    await seek.cancel();
+    await ignored(button('seek'));
+    await tapPen(button('seek'));
+    expect(actions, ['Record', 'Import', 'recording', 'idle', 'playing', 'seek 50']);
+    for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+      final track = tester.getRect(button('seek'));
+      final before = actions.length;
+      await tester.tapAt(track.center, kind: kind);
+      expect(actions.length, before + 1);
+      expect(actions.last, 'seek 50');
+      await tester.dragFrom(track.center, Offset(track.width, 0), kind: kind);
+      expect(actions.last, 'seek 100');
+    }
+    final beforeReplace = actions.length;
+    await show(core.AudioMode.idle, length: 100, replacing: true);
+    await ignored(find.text('Keep original'));
+    await ignored(find.text('Replace audio'));
+    await tapPen(find.text('Keep original'));
+    await tapPen(find.text('Replace audio'));
+    expect(actions.skip(beforeReplace), ['Keep', 'Replace']);
+  });
+
   testWidgets('denial and a late grant after interruption leave the recorder ready for a fresh request', (tester) async {
     if (skipCapture()) return;
     final folder = Directory.systemTemp.createTempSync('permission-');
@@ -418,16 +518,19 @@ void main() {
     coreChanged(tester);
     await frames(tester);
     final record = find.byKey(ValueKey('recorder-record-$id'));
-    await tester.tap(record);
+    await tester.tapAt(tester.getCenter(record), kind: PointerDeviceKind.stylus);
     const declined = 'Microphone access declined';
     await pumpUntilFound(tester, find.text(declined));
     expect(requests, 1);
     expect(core.audioState().error, declined);
     expect(core.audioState().mode, core.AudioMode.idle);
     expect(core.recorderSound(id: id), isNull);
-    await tester.tap(record);
+    await tester.tapAt(tester.getCenter(record), kind: PointerDeviceKind.stylus);
     await pumpUntil(tester, () => requests == 2, waitingFor: 'pending microphone permission');
     expect(core.audioState().mode, core.AudioMode.asking);
+    await tester.tapAt(tester.getCenter(record), kind: PointerDeviceKind.stylus);
+    await frames(tester);
+    expect(requests, 2);
     await interruptRecorder(tester);
     pending.complete(true);
     await frames(tester);
@@ -435,12 +538,14 @@ void main() {
     expect(core.recorderSound(id: id), isNull);
     expect(folder.listSync(), isEmpty);
 
-    await tester.tap(record);
+    await tester.tapAt(tester.getCenter(record), kind: PointerDeviceKind.stylus);
     await pumpUntilFound(tester, find.byKey(ValueKey('recorder-stop-$id')));
     await pumpUntil(tester, () => core.audioState().samples > BigInt.zero);
     expect(core.audioState().mode, core.AudioMode.recording);
     expect(requests, 3);
-    await interruptRecorder(tester);
+    await tester.tapAt(tester.getCenter(find.byKey(ValueKey('recorder-stop-$id'))), kind: PointerDeviceKind.stylus);
+    await settleAudio(tester, core.AudioMode.idle);
+    expect(core.debugSessionStats().strokeCount, BigInt.zero);
     final (name, samples) = core.recorderSound(id: id)!;
     expect(samples, greaterThan(BigInt.zero));
     expect(await tester.runAsync(() => core.soundSamples(path: '${folder.path}/Sounds/$name').timeout(_audioTimeout)), samples);
@@ -661,9 +766,9 @@ void main() {
     final pause = find.byKey(ValueKey('recorder-pause-$id'));
     final replay = find.byKey(const ValueKey('ink-replay'));
     RecorderBox box() => tester.widget<RecorderBox>(find.byKey(ValueKey('recorder-$id')));
-    await tester.tap(play);
+    await tester.tapAt(tester.getCenter(play), kind: PointerDeviceKind.stylus);
     await pumpUntilFound(tester, pause);
-    await tester.tap(pause);
+    await tester.tapAt(tester.getCenter(pause), kind: PointerDeviceKind.stylus);
     await pumpUntil(tester, () => box().mode == core.AudioMode.paused);
     for (final index in [64, 12]) {
       final start = saved[index].start;
@@ -764,7 +869,7 @@ void main() {
     var source = File('${folder.path}/bad.opus')..writeAsStringSync('invalid');
     messenger.setMockMethodCallHandler(picker, (_) async => [source.path]);
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
-    await tester.tap(find.text('Import'));
+    await tester.tapAt(tester.getCenter(find.text('Import')), kind: PointerDeviceKind.stylus);
     await pumpUntilFound(tester, find.text('Choose a Canvelis recording (.opus).'));
     expect(core.recorderSound(id: id), isNull);
     expect(Directory('${folder.path}/Sounds').listSync(), isEmpty);
@@ -778,9 +883,10 @@ void main() {
     core.undo();
     coreChanged(tester);
     await frames(tester);
-    await tester.tap(find.text('Import'));
+    await tester.tapAt(tester.getCenter(find.text('Import')), kind: PointerDeviceKind.stylus);
     await pumpUntil(tester, () => core.recorderSound(id: id) != null);
     final copy = core.recorderSound(id: id)!;
+    expect(core.debugSessionStats().strokeCount, BigInt.zero);
     expect(copy.$1, isNot(original.$1));
     expect(copy.$2, original.$2);
     expect(File('${folder.path}/Sounds/${copy.$1}').readAsBytesSync(), source.readAsBytesSync());
@@ -922,15 +1028,16 @@ void main() {
     final seek = find.byKey(ValueKey('recorder-seek-$id'));
     final replay = find.byKey(const ValueKey('ink-replay'));
     expect(replay, findsNothing);
-    await tester.tap(seek);
+    await tester.tapAt(tester.getCenter(seek), kind: PointerDeviceKind.stylus);
     await frames(tester);
     expect(replay, findsOneWidget);
-    await tester.drag(seek, const Offset(90, 0));
+    await tester.drag(seek, const Offset(90, 0), kind: PointerDeviceKind.stylus);
     await frames(tester);
     expect(replay, findsNothing);
-    await tester.tap(seek);
+    await tester.tapAt(tester.getCenter(seek), kind: PointerDeviceKind.stylus);
     await frames(tester);
     expect(replay, findsOneWidget);
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
     core.deleteEmbed(id: id);
     await tester.tap(find.byKey(const ValueKey('dock-more-options')));
     await frames(tester);
@@ -1012,7 +1119,7 @@ void main() {
     await frames(tester);
   });
 
-  testWidgets('pen writes over controls and lock saves the take', (tester) async {
+  testWidgets('pen writes over inactive recorder space and lock saves the take', (tester) async {
     if (skipCapture()) return;
     final folder = Directory.systemTemp.createTempSync('recorder-');
     addTearDown(() => folder.deleteSync(recursive: true));
@@ -1026,7 +1133,11 @@ void main() {
     await frames(tester);
     await settleAudio(tester, core.AudioMode.recording);
     final point = tester.getCenter(find.byKey(ValueKey('recorder-stop-$id')));
-    final pen = await tester.startGesture(point, kind: PointerDeviceKind.stylus);
+    await tester.dragFrom(point, const Offset(90, 10), kind: PointerDeviceKind.stylus);
+    await frames(tester);
+    expect(core.debugSessionStats().strokeCount, BigInt.zero);
+    expect(core.audioState().mode, core.AudioMode.recording);
+    final pen = await tester.startGesture(tester.getCenter(find.text('Recording…')), kind: PointerDeviceKind.stylus);
     await pen.moveBy(const Offset(90, 10));
     await pen.up();
     await frames(tester);
@@ -1081,14 +1192,15 @@ void main() {
     expect(find.byKey(ValueKey('recorder-play-$id')), findsNothing);
     expect(find.byKey(ValueKey('recorder-record-$id')), findsNothing);
     expect(find.byKey(ValueKey('recorder-seek-$id')), findsNothing);
-    await tester.tap(find.text('Keep original'));
+    await tester.tapAt(tester.getCenter(find.text('Keep original')), kind: PointerDeviceKind.stylus);
     await frames(tester);
     expect(core.recorderSound(id: id), old);
     await tap('recorder-record-$id');
     expect(core.audioState().mode, core.AudioMode.idle);
-    await tester.tap(find.text('Replace audio'));
+    await tester.tapAt(tester.getCenter(find.text('Replace audio')), kind: PointerDeviceKind.stylus);
     await frames(tester);
     await settleAudio(tester, core.AudioMode.recording);
+    expect(core.debugSessionStats().strokeCount, BigInt.zero);
     final name = core.recorderSound(id: id)!.$1;
     expect(name, isNot(old.$1));
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

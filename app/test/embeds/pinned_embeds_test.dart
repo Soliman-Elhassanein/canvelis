@@ -128,7 +128,7 @@ class _CanvasState extends State<_Canvas> {
         pill: (embed, drag, tools, top) => EmbedPill(
           id: embed.id, title: _title(embed.id, embed.name), rect: embed.pictureRect, area: Offset.zero & _view,
           open: cornersOn == embed.id, toggle: () => setState(() => cornersOn = cornersOn == embed.id ? null : embed.id),
-          drag: drag, pin: (pinned: true, press: () {}), actions: (_) => [], pen: (_) {}, tools: tools, kind: embed.kind,
+          drag: drag, pin: (pinned: true, press: () {}), actions: (_) => [], tools: tools, kind: embed.kind,
         ),
         accepts: (_) => true, controls: (child) => child,
         onCorner: (_, _) => false,

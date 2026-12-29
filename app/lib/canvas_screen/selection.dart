@@ -10,6 +10,7 @@ import '../embeds/embed_corner.dart';
 import '../screens/canvas_controls.dart' show SelectionActionBar;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart' show selectionHandleLabels;
+import '../screens/canvas_pointers.dart' show PenPointer;
 import '../src/rust/api.dart' show EmbedFrame, FrameOut, SelectionOut;
 import 'canvas_host.dart';
 
@@ -120,7 +121,7 @@ class CanvasSelection {
   );
 
   void _pullDown(PointerDownEvent event, SelectionCorner corner) {
-    if (_pulling != null || !accepts(event)) return;
+    if (_pulling != null || event.penSideButton || !accepts(event)) return;
     if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
     _pulling = event.pointer;
     _host.controller.startPull(_sample(event), corner);

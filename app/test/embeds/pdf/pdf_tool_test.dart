@@ -64,6 +64,68 @@ void main() {
   DeviceSettings device({PdfTool tool = PdfTool.select}) => DeviceSettings(canvasFolder: folder.path, defaultPdfTool: tool,
       seenHints: const {'pen-menu', 'highlighter-menu'}, penPopupShown: true);
 
+  for (final tool in [PdfTool.pen, PdfTool.eraser]) {
+    testWidgets('PDF $tool ignores pen side buttons and preserves middle mouse scrolling', (tester) async {
+      final id = _addKept();
+      await open(tester, settings: device(tool: tool));
+      final at = _pages(tester).center;
+      final view = tester.widget<PdfPagesView>(find.byType(PdfPagesView));
+      final reading = view.reading;
+      if (tool == PdfTool.eraser) {
+        final local = tester.renderObject<RenderBox>(find.byType(PdfPagesView)).globalToLocal(at);
+        expect(reading.marking.startStroke(local, view.pen()), isTrue);
+        reading.marking.moveStroke(local + const Offset(30, 0));
+        reading.marking.endStroke();
+        await wait(tester, 3);
+      }
+      final before = core.debugSessionStats().undoLen;
+      final place = reading.place;
+      for (final kind in [PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus]) {
+        for (final side in [kPrimaryStylusButton, kSecondaryStylusButton, kPrimaryStylusButton | kSecondaryStylusButton]) {
+          for (final buttons in [side, side | kStylusContact]) {
+            final pen = await tester.startGesture(at, kind: kind, buttons: buttons);
+            await pen.moveBy(const Offset(0, -60));
+            await pen.up();
+            await tester.pump();
+            expect(reading.place, place, reason: '$kind $buttons');
+            expect(_marks(id), hasLength(tool == PdfTool.eraser ? 1 : 0));
+            expect(core.debugSessionStats().undoLen, before);
+            expect(view.press(PointerDownEvent(kind: kind, buttons: buttons)), PdfPress.ignore);
+          }
+        }
+      }
+      final mouse = await tester.startGesture(at, kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+      await mouse.moveBy(const Offset(0, -60));
+      await mouse.up();
+      expect(reading.place.down, greaterThan(place.down));
+      await close(tester);
+    });
+  }
+
+  testWidgets('full length PDF eraser cancels without history and retries on pen up', (tester) async {
+    final id = _addKept();
+    expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
+    expect(core.setPdfLength(id: id, height: 5100), isTrue);
+    await open(tester, settings: device());
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await _choose(tester, 'Pen');
+    const at = Offset(450, 500);
+    await _drag(tester, at, kind: PointerDeviceKind.stylus);
+    expect(core.pdfMarks(id: id).single.kind, core.PdfMarkKind.pen);
+    await _choose(tester, 'Eraser');
+    final before = core.debugSessionStats().undoLen;
+    final pen = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
+    await pen.moveBy(const Offset(120, 60));
+    await pen.cancel();
+    await wait(tester, 3);
+    expect(core.pdfMarks(id: id), hasLength(1));
+    expect(core.debugSessionStats().undoLen, before);
+    await _drag(tester, at, kind: PointerDeviceKind.stylus);
+    expect(core.pdfMarks(id: id), isEmpty);
+    expect(core.debugSessionStats().undoLen, before + BigInt.one);
+    await close(tester);
+  });
+
   testWidgets('full length tools select text, add notes and share undo with the canvas', (tester) async {
     final id = _addKept();
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);

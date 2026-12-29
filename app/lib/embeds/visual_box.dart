@@ -96,13 +96,14 @@ class VisualBox extends StatelessWidget {
                   }
                   return false;
                 },
-                child: Center(child: SingleChildScrollView(
-                  physics: const NeverScrollableScrollPhysics(),
-                  child: Stack(children: [
-                    if (entryDrag case final drag?) Positioned.fill(child: drag),
-                    VisualPrompt(windows, entry, key: ObjectKey(entry)),
-                  ]),
-                )),
+                child: Stack(fit: StackFit.expand, children: [
+                  ?entryDrag,
+                  Center(child: SingleChildScrollView(
+                    physics: const NeverScrollableScrollPhysics(),
+                    hitTestBehavior: entryDrag == null ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
+                    child: VisualPrompt(windows, entry, key: ObjectKey(entry)),
+                  )),
+                ]),
               ),
             ),
           ),
