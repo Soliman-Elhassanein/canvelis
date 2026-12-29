@@ -101,6 +101,35 @@ extension _EditsCases on _TextureCases {
         expect(await above(still, at), [false, false, false]);
       });
 
+      test('undo after selection clears redraws oversized damage until the delayed texture arrives', () async {
+        final selection = selected(bounds: [0, 0, 80, 10], pivot: []);
+        presenter.update(infinite([_ink(1, color: 0xffff0000), _ink(2, x: 70, color: 0xffff0000)], selection: selection));
+        await pumpEventQueue();
+        FrameOut still({SelectionOut? selection}) => infinite([tile(1), tile(2, x: 70)], selection: selection);
+        presenter.update(still(selection: selection));
+        expect(texture.exactCovering, isTrue);
+        core.answer = null;
+        final before = core.renders.length;
+        final undo = infinite([_ink(1, color: 0xff0000ff), _ink(2, x: 70, color: 0xff0000ff)],
+            changed: const ChangedInk(left: 0, top: 0, right: 80, bottom: 10, onlyAdded: false));
+        for (final frame in [undo, still()]) {
+          presenter.update(frame);
+          expect(texture.covering, isFalse);
+          expect(texture.patch, isNull);
+          expect(await colors((c) => presenter.paint(c, frame, pixelRatio: 1), [(5, 5), (45, 5), (75, 5)]),
+              [0x0000ffff, paper, 0x0000ffff]);
+          expect(presenter.lastInkPath, InkPresentationPath.cpuReadback);
+        }
+        expect(core.renders, hasLength(before + 1));
+        core.finish(core.renders.last);
+        await pumpEventQueue();
+        final restored = still();
+        presenter.update(restored);
+        expect(texture.exactCovering, isTrue);
+        expect(await behind(restored, const [(5, 5), (75, 5)]), [false, false]);
+        expect(presenter.lastInkPath, InkPresentationPath.gpuDirect);
+      });
+
       for (final outlines in [2000, 2001]) {
         test('changed ink at $outlines outlines respects the patch limit', () async {
           await settle(seen([_ink(1)]));

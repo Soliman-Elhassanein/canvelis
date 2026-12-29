@@ -661,6 +661,7 @@ class VelloTexture implements PictureHolder {
   bool _exact = false;
   bool _whole = false;
   int _turn = 0;
+  int _lastSelectedTurn = -1;
   int _paintedTurn = 0;
   Map<BigInt, int> _wrongSince = const {};
   InkMark? _mark;
@@ -940,6 +941,7 @@ class VelloTexture implements PictureHolder {
       null => 0,
     };
     _turn++;
+    if (selected) _lastSelectedTurn = _turn;
     _mark = mark;
     _pages = pages;
     _unseen = false;
@@ -1041,7 +1043,8 @@ class VelloTexture implements PictureHolder {
       _wrongSince = {for (final id in motion?.wrong ?? const <BigInt>{}) id: _wrongSince[id] ?? _turn};
       final editing = _changes.isNotEmpty && floating == null && rested == null;
       final fits = motion != null && editing && _fitPatch(wanted, motion.kept);
-      final outdatedEdit = selected && editing && !fits && _changes.any((change) => !change.area.onlyAdded);
+      final outdatedEdit = editing && !fits &&
+          _changes.any((change) => !change.area.onlyAdded && change.turn <= _lastSelectedTurn + 1);
       if (motion != null && !outdatedEdit) {
         if (motion.wrong.isEmpty || fits) {
           _paintedTurn = 0;
