@@ -460,11 +460,12 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     pieces.clear();
   }
 
-  Set<core.VisibleTile>? _livePageHits(List<core.VisibleTile> tiles, ScreenInk ink, bool dark) {
+  Set<core.VisibleTile>? _livePageHits(List<core.VisibleTile> tiles, ScreenInk ink, bool dark, LiveInk? tail, bool aligned) {
     final ratio = ink.ratio;
     final remaining = ink.maxPixels - ink.usage.pixels;
     if (!viewport.isFinite || !ratio.isFinite || ratio <= 0) return null;
-    final measure = (viewport.width * ratio).ceil() * (viewport.height * ratio).ceil() > remaining;
+    final viewPixels = (viewport.width * ratio).ceil() * (viewport.height * ratio).ceil();
+    final measure = viewPixels > remaining;
     final view = ui.Rect.fromLTWH(0, 0, viewport.width * ratio, viewport.height * ratio);
     int pixels(ui.Rect bounds) {
       final box = ui.Rect.fromLTRB(bounds.left * ratio, bounds.top * ratio, bounds.right * ratio, bounds.bottom * ratio)
@@ -490,9 +491,19 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         if (first && total > 0 && total + pixels(run) > remaining) break;
       }
     }
-    if (total + (run == null ? 0 : pixels(run)) <= remaining) return hits;
     ui.Rect? combined;
     var contours = 0;
+    if (tail != null && total + viewPixels > remaining && (!aligned || !vello!.canPaint(tail.tile, ratio))) {
+      final content = tail.ink.inkFor(overlap, tail.dark);
+      if (content != null && content.layers.every((layer) => layer.blend == ui.BlendMode.srcOver)) {
+        final box = _placedBox((tail.tile.transform, tail.ink));
+        if (!box.isFinite || tail.tile.transform.scale <= 0) return null;
+        run = run?.expandToInclude(box) ?? box;
+        combined = box;
+        contours = content.counts.length;
+      }
+    }
+    if (total + (run == null ? 0 : pixels(run)) <= remaining) return hits;
     for (final tile in tiles) {
       final content = _ink[tile.id]?.inkFor(overlap, dark);
       if (content == null || content.layers.any((layer) => layer.blend != ui.BlendMode.srcOver)) return null;
@@ -517,11 +528,11 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   void _paintTiles(ui.Canvas canvas, List<core.VisibleTile> tiles, bool dark, double ratio,
-      {ScreenInk? ink, bool rough = false, bool pack = false, bool livePage = false}) {
+      {ScreenInk? ink, bool rough = false, bool pack = false, bool livePage = false, LiveInk? tail, bool aligned = true}) {
     final cache = vello;
     final interim = rough || cache?.moving == true;
     final hits = livePage && !interim && cache != null && ink != null && tiles.length >= 3
-        ? _livePageHits(tiles, ink, dark)
+        ? _livePageHits(tiles, ink, dark, tail, aligned)
         : null;
     final pending = pack ? <(VelloInk, InkPlacement)>[] : null;
     for (final tile in tiles) {
@@ -591,7 +602,8 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
             selection != null && selection.hasInk && selection.pivot.isEmpty && selection.moved.isEmpty &&
             !_ink.hasFloating && vello is! DirectVelloTiles && vello?.preferGpu == false;
         _paintTiles(canvas, tiles, dark, ratio, ink: ink, rough: rough, pack: pack,
-            livePage: !isDesk && !_exporting && page != null && ink != null);
+            livePage: !isDesk && !_exporting && page != null && ink != null,
+            tail: !raised && page?.activeTransform != null ? live : null, aligned: aligned);
         if (raised) ink?.flush(canvas);
       });
       if (isDesk) {

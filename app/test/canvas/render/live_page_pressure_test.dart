@@ -107,7 +107,7 @@ void main() {
     });
   }
 
-  test('first live page frame stays current across a cached tile splitting two large runs', () async {
+  Future<void> checkSplitPage({required bool smallTail}) async {
     const size = ui.Size(1400, 900);
     const rect = [0.0, 0.0, 1400.0, 900.0];
     final tiles = _MiddleTile();
@@ -135,7 +135,7 @@ void main() {
     final request = paged([page(1, rect, [
       tile(1, mesh: spread(10, 10, right: 1390, bottom: 890)),
       tile(2, mesh: square(40, 40, 80, 80)),
-      tile(3, mesh: spread(25, 25, right: 1375, bottom: 875)),
+      tile(3, mesh: smallTail ? square(1365, 865, 1375, 875) : spread(25, 25, right: 1375, bottom: 875)),
     ], live: square(60, 60, 100, 100))]);
     final actual = await paint(presenter, request);
     expect(tiles.draws, 1);
@@ -156,7 +156,12 @@ void main() {
     expect(committed.getUint32(tip), (inkColor(BigInt.two) << 8 & 0xffffffff) | 0xff);
     expect(committed.getUint32((60 * 1400 + 60) * 4), (inkColor(BigInt.from(3)) << 8 & 0xffffffff) | 0xff);
     expect(Uint8List.sublistView(committed), orderedEquals(Uint8List.sublistView(reference)));
-  });
+  }
+
+  test('first live page frame stays current across a cached tile splitting two large runs',
+      () => checkSplitPage(smallTail: false));
+  test('first live page frame stays current when active ink expands the last run',
+      () => checkSplitPage(smallTail: true));
 
   for (final transition in ['undo', 'cancel', 'handoff']) {
     test('declined page upload stays current through $transition under split pressure', () async {
