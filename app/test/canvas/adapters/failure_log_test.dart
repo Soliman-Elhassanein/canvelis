@@ -18,6 +18,7 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/updates/update_state.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -38,9 +39,10 @@ void main() {
 
   String log() => File('$data/failures.log').readAsStringSync();
   List<String> entries() => const LineSplitter().convert(log()).join('\n').split('\n\n').where((e) => e.isNotEmpty).toList();
+  String sourceId(String path) => 'app:${sha256.convert(utf8.encode(path)).toString().substring(0, 12)}:';
   Matcher tells(String line, {String? from}) => contains(allOf(
-      matches(RegExp('^\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z development ${Platform.operatingSystem}\n${RegExp.escape(line)}\n')),
-      contains(from == null ? '#' : 'package:canvelis/$from:')));
+      matches(RegExp('^\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z development ${Platform.operatingSystem} \\[redacted-v2\\]\n${RegExp.escape(line)}\n')),
+      contains(from == null ? '#' : sourceId(from))));
   void expectPrivate() {
     for (final word in _private) {
       expect(log(), isNot(contains(word)));
@@ -93,7 +95,7 @@ void main() {
           'Writing the export failed: PathNotFoundException 2',
         ],
       ]);
-      expect(entries(), everyElement(contains('package:canvelis/export/save_target.dart:')));
+      expect(entries(), everyElement(contains(sourceId('export/save_target.dart'))));
       expectPrivate();
     });
 
@@ -125,18 +127,40 @@ void main() {
 
     test('a full log drops its oldest entries', () async {
       Directory(data).createSync(recursive: true);
-      final old = [for (var i = 0; i < 1000; i++) 'entry $i ${'x' * 980}'];
+      final old = [for (var i = 0; i < 1000; i++) 'entry $i ${'x' * 1036}'];
       File('$data/failures.log').writeAsStringSync('${old.join('\n\n')}\n\n');
-      expect(File('$data/failures.log').lengthSync(), inInclusiveRange(990000, 1000000));
+      expect(File('$data/failures.log').lengthSync(), inInclusiveRange(1047000, 1 << 20));
       for (var i = 0; i < 40; i++) {
         logFailure('Failure $i', StateError('x'), StackTrace.current);
         await failuresWritten();
-        expect(File('$data/failures.log').lengthSync(), lessThanOrEqualTo(1000000));
+        expect(File('$data/failures.log').lengthSync(), lessThanOrEqualTo(1 << 20));
       }
       final kept = entries();
       expect(kept.length, inInclusiveRange(500, 600));
       expect(kept.sublist(0, kept.length - 40), old.sublist(1000 - (kept.length - 40)));
       expect(kept.last, contains('Failure 39: StateError'));
+    });
+
+    test('custom library names and stack labels do not disclose canvas paths', () async {
+      FlutterError.onError!(FlutterErrorDetails(
+        library: '/home/Jane/private.cnvl',
+        exception: StateError('private'),
+        stack: StackTrace.fromString('#0  /home/Jane/private.cnvl (package:canvelis/main.dart:1:2)'),
+      ));
+      await failuresWritten();
+      expect(log(), contains('StateError'));
+      expectPrivate();
+    });
+
+    test('SDK patch frames keep line numbers without labels or package paths', () async {
+      logFailure('Parsing failed', const FormatException(), StackTrace.fromString(
+          '#0  Jane (dart:convert-patch/convert_patch.dart:12:3)\n'
+          '#1  open (package:canvelis/home/Jane/private.cnvl.dart:1:2)'));
+      final preview = await previewFailureLog();
+      expect(preview, contains('#0 (dart:12:3)'));
+      expect(preview, contains(':1:2)'));
+      expect(preview, isNot(contains('private')));
+      expectPrivate();
     });
 
     test('a folder that cannot be written harms nothing', () async {
