@@ -19,10 +19,14 @@ final _keyPattern = RegExp(r'^[0-9a-f]{32}$');
 
 enum FeedbackType { bug, feature }
 
+enum FeedbackResult { delivered, saved, unsaved, sending }
+
 final class FeedbackImage {
-  FeedbackImage._(Uint8List bytes) : png = bytes.asUnmodifiableView();
+  FeedbackImage._(Uint8List bytes, this.width, this.height) : png = bytes.asUnmodifiableView();
 
   final Uint8List png;
+  final int width;
+  final int height;
 
   static bool fitsRgba(int width, int height) =>
       width > 0 && height > 0 && width * 4 + 1 <= (128 << 20) ~/ height;
@@ -45,7 +49,7 @@ final class FeedbackImage {
       if (data.lengthInBytes > _maxImage) {
         throw const FormatException('Choose a smaller image. Each PNG must be 5 MiB or less.');
       }
-      return FeedbackImage._(Uint8List.sublistView(data));
+      return FeedbackImage._(Uint8List.sublistView(data), image.width, image.height);
     } on FormatException {
       rethrow;
     } catch (_) {
@@ -68,7 +72,8 @@ final class FeedbackDraft {
     this.log,
     FeedbackDraft? retryOf,
   }) : images = List.unmodifiable(images),
-       _savedPath = retryOf?._savedPath;
+       _savedPath = retryOf?._savedPath,
+       _interruptedEdit = retryOf?._interruptedEdit;
 
   final FeedbackType type;
   final String message;
@@ -76,6 +81,7 @@ final class FeedbackDraft {
   final List<FeedbackImage> images;
   final String? log;
   String? _savedPath;
+  String? _interruptedEdit;
 
   Future<(Uint8List, String)> _encode() async {
     if (message.trim().isEmpty || message.runes.length > 10000) {
@@ -130,6 +136,8 @@ final class FeedbackClient {
   final Uri? _endpoint;
   static final _sending = <FeedbackDraft>{};
   String? _selected;
+
+  (String?, Uri?) get draftScope => (platform.dataDirectory(), _endpoint);
 
   Future<String> previewLog() => previewFailureLog();
 
@@ -252,7 +260,8 @@ final class FeedbackClient {
     }
   }
 
-  Future<(String, RandomAccessFile)> _save(String folder, Uint8List bytes, String key, String? previous) async {
+  Future<(String, RandomAccessFile)> _save(String folder, Uint8List bytes, String key, FeedbackDraft draft) async {
+    final previous = draft._savedPath;
     final pending = await Directory('$folder/feedback-drafts').create(recursive: true);
     final staging = await pending.createTemp('edit-$pid-');
     var claimed = false;
@@ -274,6 +283,7 @@ final class FeedbackClient {
       claimed = false;
       return (path, handle);
     } catch (_) {
+      if (claimed) draft._interruptedEdit = staging.path;
       if (handle != null) {
         try {
           if (!claimed) await handle.truncate(0);
@@ -316,22 +326,31 @@ final class FeedbackClient {
     }
   }
 
-  Future<bool> send(FeedbackDraft draft) async {
-    if (!_sending.add(draft)) return false;
-    final previous = draft._savedPath;
+  Future<bool> send(FeedbackDraft draft) async => await submit(draft) == FeedbackResult.delivered;
+
+  Future<FeedbackResult> submit(FeedbackDraft draft) async {
+    if (!_sending.add(draft)) return FeedbackResult.sending;
     RandomAccessFile? saved;
     try {
+      if (draft._interruptedEdit case final staging?) {
+        final recovered = await _recoverEdit(Directory(staging), '$pid') ?? '$staging.json';
+        if (!await File(recovered).exists()) return FeedbackResult.unsaved;
+        if (_selected == draft._savedPath) _selected = recovered;
+        draft._savedPath = recovered;
+        draft._interruptedEdit = null;
+      }
+      final previous = draft._savedPath;
       final (bytes, key) = await Isolate.run(draft._encode);
       final folder = platform.dataDirectory();
-      if (folder == null) return false;
-      final (path, handle) = await _save(folder, bytes, key, previous);
+      if (folder == null) return FeedbackResult.unsaved;
+      final (path, handle) = await _save(folder, bytes, key, draft);
       saved = handle;
       if (!await _deliver(bytes, key)) {
         await handle.setPosition(_draftHeader.length);
         await handle.writeString('1');
         await handle.flush();
         _selected = draft._savedPath = path;
-        return false;
+        return FeedbackResult.saved;
       }
       try {
         await _clearDelivered(handle);
@@ -340,9 +359,9 @@ final class FeedbackClient {
         logFailure('Clearing the delivered feedback draft failed');
       }
       if (_selected == previous) _selected = null;
-      return true;
+      return FeedbackResult.delivered;
     } on IOException {
-      return false;
+      return FeedbackResult.unsaved;
     } finally {
       try {
         await saved?.close();

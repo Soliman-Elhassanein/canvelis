@@ -24,6 +24,7 @@ import '../updates/update_source.dart' show isTestUpdateSource;
 import 'ai_settings.dart';
 import 'first_run.dart';
 import 'instant_dropdown.dart';
+import 'message_us.dart';
 import 'themes.dart';
 
 Future<void> showSettingsSheet({
@@ -32,6 +33,7 @@ Future<void> showSettingsSheet({
   required double viewportWidth,
   required Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged,
   required Future<String?> Function() onPickFolder,
+  Future<String?> Function()? pickImagePath,
   WebPage Function(String) openWebsite = openWebPage,
   AppUpdates? updates,
   SettingsSection? initialSection,
@@ -48,6 +50,7 @@ Future<void> showSettingsSheet({
     viewportWidth: viewportWidth,
     onSettingsChanged: onSettingsChanged,
     onPickFolder: onPickFolder,
+    pickImagePath: pickImagePath,
     onClose: () => Navigator.of(context).pop(),
   );
 
@@ -81,6 +84,7 @@ enum SettingsSection {
   keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
   websites('Websites', 'Sign in', Icons.language),
   ai('AI', 'Service, model and key', Icons.auto_awesome_outlined),
+  messageUs('Message us', 'Report a bug or request a feature', Icons.chat_bubble_outline),
   about('About', 'Version, updates', Icons.info_outline);
 
   const SettingsSection(this.label, this.summary, this.icon);
@@ -101,6 +105,7 @@ class SettingsSheetContent extends StatefulWidget {
     required this.viewportWidth,
     required this.onSettingsChanged,
     required this.onPickFolder,
+    this.pickImagePath,
     required this.onClose,
   });
 
@@ -113,6 +118,7 @@ class SettingsSheetContent extends StatefulWidget {
   final double viewportWidth;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
   final Future<String?> Function() onPickFolder;
+  final Future<String?> Function()? pickImagePath;
   final VoidCallback onClose;
 
   @override
@@ -233,6 +239,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
               const SizedBox(height: 12),
               AiSettings(settings: _settings, words: widget.visualWords, client: widget.aiClient, onSave: _save),
             ],
+            SettingsSection.messageUs => [MessageUs(pickImagePath: widget.pickImagePath)],
             SettingsSection.about => _about(t),
           },
         ],

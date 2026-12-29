@@ -192,6 +192,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     viewportWidth: MediaQuery.sizeOf(context).width,
     updates: widget.updates,
     onPickFolder: widget.onPickFolder ?? () async => null,
+    pickImagePath: widget.pickImageFile,
     onSettingsChanged: (next) async {
       final write = widget.onEnqueueSettings ?? widget.onUpdateSettings;
       final saved = write == null ? next : await write(next);

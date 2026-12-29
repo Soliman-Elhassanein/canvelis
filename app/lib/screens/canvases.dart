@@ -56,6 +56,7 @@ class CanvasesScreen extends StatefulWidget {
     required this.onOpenFile,
     required this.onSettingsChanged,
     required this.onPickFolder,
+    this.pickImagePath,
     required this.onRootMissing,
     this.updates,
     this.toasts,
@@ -75,6 +76,7 @@ class CanvasesScreen extends StatefulWidget {
   final Future<void> Function() onOpenFile;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
   final Future<String?> Function() onPickFolder;
+  final Future<String?> Function()? pickImagePath;
   final VoidCallback onRootMissing;
   final AppUpdates? updates;
   final CanvasToasts? toasts;
