@@ -204,6 +204,7 @@ void main() {
         const liveRgba = live << 8 & 0xffffff00 | 0xff;
         core.setPrediction(on_: true);
         core.setTool(tool: core.Tool.draw);
+        if (ballpoint) core.setPenKind(ballpoint: true, dashed: false);
         core.setPenStyle(color: live, widthPx: 6);
         final pen = BigInt.from(1000);
         var t = 2000000;
