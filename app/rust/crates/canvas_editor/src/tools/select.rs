@@ -927,6 +927,39 @@ mod tests {
     }
 
     #[test]
+    fn seeded_box_matches_every_stroke_in_the_viewport() {
+        let mut session = Session::default();
+        session.load_scene(0, 100_000);
+        session.set_viewport(1440.0, 900.0);
+        session.set_tool(Tool::Select);
+        session.set_select_mode(SelectMode::Rectangle);
+        let before = session.snapshot();
+        let mut expected = Vec::new();
+        let camera = &session.view.camera;
+        for id in before.scene.drawing_ids() {
+            let tile = &before.scene.tiles()[id];
+            let [x, y] = camera.canvas_to_screen(&tile.origin, 1440.0, 900.0);
+            let scale = canvas_model::coords::cell_scale(tile.origin.level, camera.view_level, camera.zoom);
+            for (index, stroke) in tile.strokes.iter().enumerate() {
+                let hits = stroke.iter_points().filter(|p| {
+                    let screen_x = x + scale * (f64::from(stroke.offset[0]) + f64::from(p.x));
+                    let screen_y = y + scale * (f64::from(stroke.offset[1]) + f64::from(p.y));
+                    (594.0..846.0).contains(&screen_x) && (324.0..576.0).contains(&screen_y)
+                }).count();
+                if hits * 2 >= stroke.point_count() { expected.push((id, index)); }
+            }
+        }
+        assert_eq!(expected.len(), 10_419);
+        session.pointer_down(1, 594.0, 324.0, None, 0);
+        session.pointer_move(1, 846.0, 576.0, None, 4000);
+        session.pointer_up(1, 8000);
+        assert_eq!(session.interaction().selection.as_ref(), expected.as_slice());
+        check_bounds(&session);
+        assert!(Arc::ptr_eq(&before, &session.snapshot()));
+        assert!(!session.can_undo());
+    }
+
+    #[test]
     fn selection_bounds_follow_live_tiles_membership_and_view() {
         let mut session = selected_ink(513, 513);
         let original = check_bounds(&session);
