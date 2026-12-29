@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { sanitizePng } from './feedback-png.mjs';
 
 const mib = 1024 ** 2;
@@ -25,25 +26,35 @@ function validate(report) {
   return 201;
 }
 
-function expire(directory, now) {
+function expire(directory, now, keyDigest) {
   const info = lstatSync(directory);
   if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077)) {
     throw new Error('Feedback storage requires a private directory');
   }
   const cutoff = now - 30 * 86400000;
+  let existing;
   for (const name of readdirSync(directory)) {
-    const match = /^report-(\d+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(json|tmp)$/.exec(name);
-    if (match && Number(match[1]) <= cutoff) rmSync(join(directory, name), { force: true });
+    const match = /^report-(\d+)-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64})\.(json|tmp)$/.exec(name);
+    if (!match) continue;
+    if (Number(match[1]) <= cutoff) rmSync(join(directory, name), { force: true });
+    else if (match[2] === keyDigest && match[3] === 'json') existing = join(directory, name);
   }
+  return existing;
 }
 
-function store(directory, now, report) {
-  expire(directory, now);
-  const base = join(directory, `report-${now}-${randomUUID()}`);
+function store(directory, now, report, key) {
+  const digest = key && createHash('sha256').update(key).digest('hex');
+  const existing = expire(directory, now, digest);
+  if (existing) {
+    if (!lstatSync(existing).isFile()) return 500;
+    return isDeepStrictEqual(JSON.parse(readFileSync(existing, 'utf8')), report) ? 201 : 409;
+  }
+  const base = join(directory, `report-${now}-${digest ?? randomUUID()}`);
   const pending = base + '.tmp';
   try {
     writeFileSync(pending, JSON.stringify(report, null, 2), { flag: 'wx', mode: 0o600 });
     renameSync(pending, base + '.json');
+    return 201;
   } catch (error) {
     if (error.code !== 'EEXIST') rmSync(pending, { force: true });
     throw error;
@@ -66,6 +77,8 @@ export function listenForFeedback(directory, port, clock = Date.now) {
     const recent = (clients.get(client) ?? []).filter(time => time > now - 60000);
     if (recent.length >= 5) return reply(429);
     clients.set(client, [...recent, now]);
+    const key = req.headers['idempotency-key'];
+    if (key !== undefined && !/^[0-9a-f]{32}$/.test(key)) return reply(400);
     if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'])) return reply(415);
     if (Number(req.headers['content-length']) > requestLimit) return reply(413);
     const chunks = [];
@@ -88,11 +101,10 @@ export function listenForFeedback(directory, port, clock = Date.now) {
       return reply(400);
     }
     try {
-      store(directory, clock(), report);
+      return reply(store(directory, clock(), report, key));
     } catch {
       return reply(500);
     }
-    reply(201);
   });
   const cleanup = setInterval(() => {
     const now = clock();

@@ -59,8 +59,41 @@ async function receiver(t, prepare) {
       req.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
     });
   }
-  return { directory, send, port, now, advance(ms) { now += ms; } };
+  return { directory, send, server, port, now, advance(ms) { now += ms; } };
 }
+
+test('a lost reply can be retried without replacing the report or extending retention', async t => {
+  const { directory, send, server, advance } = await receiver(t);
+  const key = '0123456789abcdef'.repeat(2);
+  const options = { headers: { 'Idempotency-Key': key } };
+  server.once('request', (_, res) => {
+    res.end = () => res.destroy();
+  });
+  await assert.rejects(send(bug, options), { code: 'ECONNRESET' });
+  const files = readdirSync(directory);
+  assert.equal(files.length, 1);
+  assert.ok(!files[0].includes(key));
+  advance(60000);
+  const reordered = { images: [], message: bug.message, type: 'bug' };
+  assert.deepEqual(await send(reordered, options), [201, '{"ok":true}']);
+  assert.deepEqual(await send({ ...bug, log: 'different' }, options), [409, '{"ok":false}']);
+  assert.deepEqual(readdirSync(directory), files);
+  assert.deepEqual(JSON.parse(readFileSync(join(directory, files[0]), 'utf8')), bug);
+  advance(30 * 86400000 - 60000);
+  assert.equal((await send({ ...bug, log: 'different' }, options))[0], 201);
+  assert.equal(readdirSync(directory).length, 1);
+});
+
+test('only 32 lowercase hexadecimal digits are accepted and retries count against the limit', async t => {
+  const { send, directory } = await receiver(t);
+  const submit = key => send(bug, { headers: { 'Idempotency-Key': key } });
+  for (const key of ['', 'a'.repeat(31), 'A'.repeat(32)]) assert.equal((await submit(key))[0], 400);
+  const valid = 'a'.repeat(32);
+  assert.equal((await submit(valid))[0], 201);
+  assert.equal((await submit(valid))[0], 201);
+  assert.equal((await submit(valid))[0], 429);
+  assert.equal(readdirSync(directory).length, 1);
+});
 
 test('receipt preserves only submitted fields and strips PNG metadata for both report types', async t => {
   const { send, directory, advance } = await receiver(t);
