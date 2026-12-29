@@ -91,6 +91,21 @@ void main() {
     expect(sink.calls, ['zoom']);
   });
 
+  test('stylus clock lifting a second pen preserves palm rejection for the owner', () {
+    final sink = _Sink();
+    final input = CanvasInput(sink);
+    input.consume(_s(1, InputKind.down, device: InputDevice.pen, pointer: 77));
+    final other = _s(2, InputKind.down, device: InputDevice.pen, pointer: 42);
+    expect(input.gestureFor(other), 'ignored');
+    input.consume(other);
+    input.consume(_s(3, InputKind.up, device: InputDevice.pen, pointer: 42));
+    expect(input.acceptsOffCanvas(_s(4, InputKind.down, timeUs: 400000)), isFalse);
+    input.consume(_s(5, InputKind.move, device: InputDevice.pen, pointer: 77));
+    input.consume(_s(6, InputKind.up, device: InputDevice.pen, pointer: 77));
+    expect(sink.calls, ['pen:down', 'pen:move', 'pen:move', 'pen:up']);
+    expect(input.acceptsOffCanvas(_s(7, InputKind.down, timeUs: 400000)), isTrue);
+  });
+
   test('tool switches finish Hand ownership and preserve palm rejection until the pen lifts', () {
     final sink = _Sink();
     final input = CanvasInput(sink, fingerToPan: false);

@@ -40,10 +40,13 @@ class RunRecords {
   int get matchedFrames => _matchedFrames;
   int get ambiguousFrames => _ambiguousFrames;
   int? _lastEvictedPendingCutoff;
-  _RecordedStroke? _liveStroke;
+  int _nextInputId = 0;
+  int nextInputId() => _nextInputId++;
+
+  final _liveStrokes = <Object?, _RecordedStroke>{};
   final Map<int, _RecordedStroke> _frameStrokes = {};
   final Map<int, _RecordedStroke> _startingStrokes = {};
-  final Map<int, _RecordedStroke> _pointerStrokes = {};
+  final _pointerStrokes = <(Object?, int), _RecordedStroke>{};
   final Map<int, _StrokeSample> _recentStrokeSamples = {};
   final Map<String, Map<String, Object?>> _nativeInputs = {};
   final Map<String, Map<Object?, Object?>> _nativeTimings = {};
@@ -76,8 +79,9 @@ class RunRecords {
           sample.unlink();
           if (sample.stroke.samples.isEmpty) {
             final pointer = expired['pointer'] as int?;
-            if (pointer != null && identical(_pointerStrokes[pointer], sample.stroke)) {
-              _pointerStrokes.remove(pointer);
+            if (pointer != null) {
+              final key = (sample.stroke.source, pointer);
+              if (identical(_pointerStrokes[key], sample.stroke)) _pointerStrokes.remove(key);
             }
           }
         }
@@ -144,7 +148,8 @@ class RunRecords {
 
   void input({required Map<String, Object?> common, required int id,
       required String inputType, required int arrivalUs, required int osEventUs,
-      int? commitUs, String? phase, int pointer = 0, double? x, double? y}) {
+      int? commitUs, String? phase, int pointer = 0, double? x, double? y, Object? source}) {
+    if (id >= _nextInputId) _nextInputId = id + 1;
     final line = <String, Object?>{
       ...common, 'kind': 'input', 'input_id': id, 'frame_id': null,
       'input_type': inputType, 'gesture': null, 'arrival_us': arrivalUs,
@@ -153,14 +158,15 @@ class RunRecords {
     };
     _append(line);
     _inputs[id] = line;
+    final contact = (source, pointer);
     if (phase == 'down') {
-      _pointerStrokes[pointer] = _startingStrokes[id] = _RecordedStroke(line);
+      _pointerStrokes[contact] = _startingStrokes[id] = _RecordedStroke(line, source);
     }
-    if (_pointerStrokes[pointer] case final stroke?) {
+    if (_pointerStrokes[contact] case final stroke?) {
       final sample = _StrokeSample(line, stroke);
       stroke.samples.add(sample);
       if (_recent != null) _recentStrokeSamples[id] = sample;
-      if (phase == 'up' || phase == 'cancel') _pointerStrokes.remove(pointer);
+      if (phase == 'up' || phase == 'cancel') _pointerStrokes.remove(contact);
     }
     if (const ['front_buffer', 'metal'].contains(common['ink_layer']) && phase != null) {
       final key = _nativeKey(osEventUs, phase);
@@ -173,26 +179,56 @@ class RunRecords {
     }
   }
 
+  void retirePointer(int pointer, {Object? source, int? throughInput}) {
+    final contact = (source, pointer);
+    final stroke = _pointerStrokes[contact];
+    if (throughInput == null || stroke != null && (stroke.start['input_id'] as int) <= throughInput) {
+      _pointerStrokes.remove(contact);
+    }
+    if (_liveStrokes[source]?.start['pointer'] == pointer) _liveStrokes.remove(source);
+  }
+
+  void retireSource(Object source) {
+    _pointerStrokes.removeWhere((key, _) => identical(key.$1, source));
+    _liveStrokes.remove(source);
+  }
+
+  void retireInput(int id, String gesture, {Object? source}) {
+    final row = _inputs.remove(id);
+    if (row == null) return;
+    _startingStrokes.remove(id);
+    row['gesture'] = gesture;
+    if (row['phase'] case final String phase) {
+      final key = _nativeKey(row['os_event_us'] as int, phase);
+      if (identical(_nativeInputs[key], row)) _nativeInputs.remove(key);
+    }
+    retirePointer(row['pointer'] as int, source: source);
+  }
+
   int frame({required Map<String, Object?> common, required int vsyncUs,
-      required int cutoffUs, required Map<int, String> inputs,
+      required int cutoffUs, required Map<int, String> inputs, Map<int, int>? finished,
       required int inputUs, required int coreUs, required int drawUs,
       required int? memoryBytes, String? firstUse, String? inkPath, List<String>? reasons,
-      int? pictureBytes, List<double>? activeTip, List<double>? activeLast}) {
+      int? pictureBytes, List<double>? activeTip, List<double>? activeLast, Object? source}) {
     final id = _nextFrame++;
     _totalFrames++;
     final joined = <Map<String, Object?>>[];
     for (final entry in inputs.entries) {
+      if (finished?[entry.key] case final pointer?) {
+        retirePointer(pointer, source: source, throughInput: entry.key);
+      }
       final input = _inputs.remove(entry.key);
       final stroke = _startingStrokes.remove(entry.key);
       if (input == null) continue;
       input.addAll({'frame_id': id, 'gesture': entry.value,
         'wait_us': cutoffUs - (input['arrival_us'] as int)});
       if (entry.value == 'draw' && input['phase'] == 'down') {
-        _liveStroke = stroke;
-      } else if ((_liveStroke?.start['pointer'] == input['pointer'] &&
+        if (stroke != null) _liveStrokes[source] = stroke;
+      }
+      if ((_liveStrokes[source]?.start['pointer'] == input['pointer'] &&
           const ['up', 'cancel'].contains(input['phase'])) ||
-          (entry.value == 'zoom' && _liveStroke?.start['input_type'] == 'finger')) {
-        _liveStroke = null;
+          (entry.value == 'zoom' && _liveStrokes[source]?.start['input_type'] == 'finger')) {
+        _liveStrokes.remove(source);
       }
       joined.add(input);
     }
@@ -215,7 +251,7 @@ class RunRecords {
     };
     _append(line);
     _frames[id] = [line, ...joined];
-    if (_liveStroke case final stroke? when activeTip != null) {
+    if (_liveStrokes[source] case final stroke? when activeTip != null) {
       _frameStrokes[id] = stroke;
     }
     _webHandoff?.call((handoffUs) {
@@ -408,7 +444,9 @@ class RunRecords {
 }
 
 class _RecordedStroke {
-  _RecordedStroke(this.start);
+  _RecordedStroke(this.start, this.source);
+
+  final Object? source;
 
   final Map<String, Object?> start;
   final samples = LinkedList<_StrokeSample>();

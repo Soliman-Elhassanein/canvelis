@@ -417,6 +417,288 @@ void main() {
     await close(tester);
   });
 
+  group('stylus clock recorder ownership', () {
+    const size = Size(800, 600);
+    CanvasFeed makeFeed({VoidCallback? onStart}) {
+      final pictures = FlutterPresenter();
+      addTearDown(pictures.dispose);
+      return CanvasFeed(
+        memory: PictureMemory(), frames: Frames(), controller: CanvasController(FakeEngine()),
+        input: CanvasInput(_NoInput()), records: records, ink: InkLayer((_) {}), presenter: pictures,
+        frameOf: (_, _, _) => infiniteFrame([]), onStrokeStart: onStart ?? () {},
+      )..viewport = size;
+    }
+
+    void send(CanvasFeed feed, PointerEvent event, InputKind kind) =>
+        feed.enqueue(event, kind, 100, refreshHz: 60, prediction: false, hand: false);
+
+    Future<void> cutoff(WidgetTester tester, CanvasFeed feed, double x) async {
+      tester.binding.scheduleFrameCallback((_) {
+        final taken = feed.takeInput(size, refreshRate: 60, pixelRatio: 1);
+        final frame = core.FrameOut(
+          floatingEmbeds: const [], pinnedEmbeds: const [], tiles: const [], activeMesh: emptyMesh(),
+          activeTip: core.ScreenPoint(x: x, y: 0), spaceKind: core.SpaceKind.infinite,
+          pages: const [], activePageIndex: 0, pageCount: 0,
+        );
+        feed.record(frame, taken, reasons: {FrameReason.pointer}, refreshHz: 60, prediction: false);
+      });
+      await tester.pump();
+    }
+
+    setUp(() {
+      records = RunRecords(recordFrameMemory: false, webHandoff: (complete) => complete(1000));
+    });
+
+    const down = PointerDownEvent(pointer: 42, kind: PointerDeviceKind.stylus, position: Offset(10, 0));
+    const other = PointerDownEvent(pointer: 77, kind: PointerDeviceKind.stylus, position: Offset(50, 0));
+    const up = PointerUpEvent(pointer: 42, kind: PointerDeviceKind.stylus, position: Offset(10, 0));
+
+    for (final consumed in [false, true]) {
+      for (final action in ['interrupt', 'pinch', 'pen']) {
+        testWidgets('touch preemption $action consumed=$consumed', (tester) async {
+          var starts = 0;
+          final feed = makeFeed(onStart: () => starts++);
+          final peer = makeFeed();
+          addTearDown(feed.dispose);
+          addTearDown(peer.dispose);
+          send(peer, other, InputKind.down);
+          await cutoff(tester, peer, 51);
+          send(feed, const PointerDownEvent(pointer: 77, kind: PointerDeviceKind.touch, position: Offset(20, 0)), InputKind.down);
+          if (consumed) await cutoff(tester, feed, 22);
+          if (action == 'pinch') {
+            send(feed, const PointerDownEvent(pointer: 42, kind: PointerDeviceKind.touch, position: Offset(10, 0)), InputKind.down);
+          } else {
+            send(feed, down, InputKind.down);
+            if (action == 'interrupt') {
+              send(feed, const PointerMoveEvent(pointer: 42, kind: PointerDeviceKind.stylus,
+                  position: Offset(30, 0)), InputKind.move);
+              feed.interruptHold(42, finish: true);
+            }
+          }
+          await cutoff(tester, feed, 14);
+          await tester.pump(const Duration(milliseconds: 160));
+          final quiet = feed.quiet.value;
+          await cutoff(tester, feed, 15);
+          final later = records.lines.last;
+          final live = records.retainedCounts['live_pointers'];
+          await cutoff(tester, peer, 53);
+          final peerLag = records.lines.last['tip_lag_px'];
+          feed.cancel();
+          peer.cancel();
+          expect(starts, action == 'pinch' ? 1 : 2);
+          expect(quiet, action == 'pen');
+          expect(later['first_use'], isNull);
+          expect(later['tip_lag_px'], action == 'pen' ? 5 : null);
+          expect(live, action == 'interrupt' ? 1 : 2);
+          expect(peerLag, 3);
+          expect(records.retainedCounts['live_pointers'], 0);
+        });
+      }
+    }
+
+    testWidgets('direct cancel clears recorded first use only for its feed', (tester) async {
+      final feed = makeFeed(), peer = makeFeed();
+      addTearDown(feed.dispose);
+      addTearDown(peer.dispose);
+      for (final current in [feed, peer]) {
+        send(current, down, InputKind.down);
+        await cutoff(tester, current, 12);
+        expect(records.lines.last['first_use'], 'first_stroke');
+      }
+      feed.cancel();
+      await cutoff(tester, feed, 24);
+      final later = records.lines.last;
+      await cutoff(tester, peer, 15);
+      final peerFrame = records.lines.last;
+      peer.cancel();
+      expect(later['first_use'], isNull);
+      expect(later['tip_lag_px'], isNull);
+      expect(peerFrame['first_use'], 'first_stroke');
+      expect(peerFrame['tip_lag_px'], 5);
+      expect(records.retainedCounts['live_pointers'], 0);
+    });
+
+    for (final next in ['none', 'lift', 'cancel', 'competitor']) {
+      testWidgets('first cutoff finishes interrupted ink before $next', (tester) async {
+        var starts = 0;
+        final feed = makeFeed(onStart: () => starts++);
+        final peer = makeFeed();
+        addTearDown(feed.dispose);
+        addTearDown(peer.dispose);
+        send(peer, down, InputKind.down);
+        await cutoff(tester, peer, 12);
+        send(feed, down, InputKind.down);
+        send(feed, const PointerMoveEvent(pointer: 42, kind: PointerDeviceKind.stylus,
+            position: Offset(30, 0)), InputKind.move);
+        feed.interruptHold(42, finish: true);
+        if (next == 'lift') send(feed, up, InputKind.up);
+        if (next == 'cancel') {
+          send(feed, const PointerCancelEvent(pointer: 42, kind: PointerDeviceKind.stylus), InputKind.cancel);
+        }
+        if (next == 'competitor') send(feed, other, InputKind.down);
+        await cutoff(tester, feed, 54);
+        final joined = records.lines.last;
+        final rows = records.lines.where((row) =>
+            row['kind'] == 'input' && row['frame_id'] == joined['frame_id']).toList();
+        expect(rows.map((row) => row['phase']), [
+          'down', 'move', if (next == 'lift') 'up', if (next == 'cancel') 'cancel', if (next == 'competitor') 'down',
+        ]);
+        expect(rows.map((row) => row['input_id']).toSet(), hasLength(rows.length));
+        expect(joined['samples'], rows.length);
+        expect(joined['first_use'], 'first_stroke');
+        await tester.pump(const Duration(milliseconds: 160));
+        final quiet = feed.quiet.value;
+        await cutoff(tester, feed, 55);
+        final later = records.lines.last;
+        await cutoff(tester, peer, 15);
+        final peerLag = records.lines.last['tip_lag_px'];
+        feed.cancel();
+        peer.cancel();
+        expect(starts, next == 'competitor' ? 2 : 1);
+        expect(quiet, next == 'competitor');
+        expect(later['first_use'], isNull);
+        expect(joined['tip_lag_px'], next == 'competitor' ? 4 : null);
+        expect(later['tip_lag_px'], next == 'competitor' ? 5 : null);
+        expect(peerLag, 5);
+        expect(records.retainedCounts['pending_inputs'], 0);
+        expect(records.retainedCounts['live_pointers'], 0);
+      });
+    }
+
+    testWidgets('pending peer with the same pointer survives cancellation', (tester) async {
+      final first = makeFeed(), peer = makeFeed();
+      addTearDown(first.dispose);
+      addTearDown(peer.dispose);
+      send(first, down, InputKind.down);
+      send(peer, down, InputKind.down);
+      first.cancel();
+      await cutoff(tester, peer, 13);
+      final inputs = records.lines.where((row) => row['kind'] == 'input').toList();
+      expect(inputs.map((row) => row['input_id']).toSet(), hasLength(2));
+      expect(inputs.first['gesture'], 'ignored');
+      expect(inputs.first['frame_id'], isNull);
+      expect(inputs.last['gesture'], 'draw');
+      expect(inputs.last['frame_id'], records.lines.last['frame_id']);
+      expect(records.lines.last['tip_lag_px'], 3);
+      expect(records.retainedCounts['live_pointers'], 1);
+      peer.cancel();
+    });
+
+    testWidgets('disposing one live feed leaves peer tip history intact', (tester) async {
+      final first = makeFeed(), peer = makeFeed();
+      addTearDown(peer.dispose);
+      send(peer, down, InputKind.down);
+      await cutoff(tester, peer, 11);
+      send(first, const PointerDownEvent(pointer: 42, kind: PointerDeviceKind.stylus,
+          position: Offset(90, 0)), InputKind.down);
+      await cutoff(tester, first, 92);
+      expect(records.lines.last['tip_lag_px'], 2);
+      first.dispose();
+      await cutoff(tester, peer, 15);
+      expect(records.lines.last['tip_lag_px'], 5);
+      send(peer, up, InputKind.up);
+      await cutoff(tester, peer, 15);
+      expect(records.retainedCounts['live_pointers'], 0);
+    });
+
+    for (final dispose in [false, true]) {
+      testWidgets('ignored consumed pen is retired dispose=$dispose', (tester) async {
+        final feed = makeFeed();
+        send(feed, down, InputKind.down);
+        send(feed, other, InputKind.down);
+        await cutoff(tester, feed, 12);
+        expect(records.lines[1]['gesture'], 'ignored');
+        expect(records.lines[1]['frame_id'], isA<int>());
+        if (dispose) {
+          feed.dispose();
+        } else {
+          feed.cancel();
+          addTearDown(feed.dispose);
+        }
+        expect(records.retainedCounts['live_pointers'], 0);
+        expect(records.retainedCounts['pending_inputs'], 0);
+      });
+    }
+
+    for (final keep in [false, true]) {
+      testWidgets('empty drain forgets only the finished feed keepPenContact=$keep', (tester) async {
+        final feed = makeFeed(), peer = makeFeed();
+        addTearDown(feed.dispose);
+        addTearDown(peer.dispose);
+        send(feed, down, InputKind.down);
+        await cutoff(tester, feed, 12);
+        expect(records.lines.last['tip_lag_px'], 2);
+        send(peer, down, InputKind.down);
+        await cutoff(tester, peer, 13);
+        expect(records.retainedCounts['pending_inputs'], 0);
+        expect(records.retainedCounts['live_pointers'], 2);
+        final rows = records.lines.length;
+        feed.drain(keepPenContact: keep);
+        expect(records.lines, hasLength(rows));
+        expect(feed.input.drawing, isFalse);
+        await cutoff(tester, feed, 24);
+        expect(records.lines.last['tip_lag_px'], isNull);
+        expect(records.lines.last['first_use'], isNull);
+        expect(records.retainedCounts['live_pointers'], 1);
+        await cutoff(tester, peer, 15);
+        expect(records.lines.last['tip_lag_px'], 5);
+        send(peer, up, InputKind.up);
+        await cutoff(tester, peer, 15);
+        expect(records.retainedCounts['live_pointers'], 0);
+      });
+    }
+
+    for (final drain in [false, true]) {
+      testWidgets('queued up cannot attribute a later tip to stale ink drain=$drain', (tester) async {
+        final feed = makeFeed();
+        addTearDown(feed.dispose);
+        send(feed, down, InputKind.down);
+        await cutoff(tester, feed, 12);
+        expect(records.lines.last['tip_lag_px'], 2);
+        send(feed, up, InputKind.up);
+        if (drain) {
+          feed.drain();
+          feed.endQuiet();
+        } else {
+          feed.cancel();
+        }
+        expect(records.lines.last['frame_id'], isNull);
+        expect(records.lines.last['gesture'], drain ? 'draw' : 'ignored');
+        await cutoff(tester, feed, 24);
+        expect(records.lines.last['tip_lag_px'], isNull);
+        expect(records.retainedCounts['live_pointers'], 0);
+      });
+    }
+  });
+
+  for (final terminal in ['cancel', 'dispose', 'drain']) {
+    test('stylus clock interrupted input terminates without a frame on $terminal', () {
+      final pictures = FlutterPresenter();
+      final feed = CanvasFeed(
+        memory: PictureMemory(), frames: Frames(), controller: CanvasController(FakeEngine()),
+        input: CanvasInput(_NoInput()), records: records, ink: InkLayer((_) {}), presenter: pictures,
+        frameOf: (_, _, _) => throw UnimplementedError(), onStrokeStart: () {},
+      );
+      addTearDown(pictures.dispose);
+      void send(PointerEvent event, InputKind kind) => feed.enqueue(event, kind, 100,
+          refreshHz: 60, prediction: false, hand: false);
+      send(const PointerDownEvent(pointer: 42, kind: PointerDeviceKind.stylus), InputKind.down);
+      send(const PointerMoveEvent(pointer: 42, kind: PointerDeviceKind.stylus), InputKind.move);
+      feed.interruptHold(42);
+      if (terminal == 'drain') feed.drain();
+      if (terminal == 'cancel') feed.cancel();
+      if (terminal != 'cancel') feed.dispose();
+      expect(records.retainedCounts['pending_inputs'], 0);
+      expect(records.retainedCounts['live_pointers'], 0);
+      expect(records.lines, hasLength(2));
+      expect(records.lines.map((row) => row['gesture']), everyElement('ignored'));
+      expect(records.lines.map((row) => row['frame_id']), everyElement(isNull));
+      if (terminal == 'cancel') feed.dispose();
+      send(const PointerUpEvent(pointer: 42, kind: PointerDeviceKind.stylus), InputKind.up);
+      expect(records.lines, hasLength(2));
+    });
+  }
+
   test('a failed rough retry leaves the last recorded layers together', () {
     final pictures = FlutterPresenter();
     final feed = CanvasFeed(
