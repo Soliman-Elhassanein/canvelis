@@ -1672,7 +1672,9 @@ class VelloTexture implements PictureHolder {
     if (wanted == null) return false;
     if (key.same(wanted)) return true;
     if (_patch != null && _changes.any((change) =>
-        change.turn > key.turn && change.turn <= _freshInkThrough && !change.area.onlyAdded)) return false;
+        change.turn > key.turn && change.turn <= _freshInkThrough && !change.area.onlyAdded)) {
+      return false;
+    }
     final motion = _motionPlacement(key, wanted, record: false);
     return motion != null && !motion.wrong.any((id) => key.turn + 1 < (_wrongSince[id] ?? _turn + 1) && !_showsSame(id, key));
   }
