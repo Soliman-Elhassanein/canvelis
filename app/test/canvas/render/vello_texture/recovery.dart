@@ -2,6 +2,64 @@ part of '../vello_texture_test.dart';
 
 extension _RecoveryCases on _TextureCases {
   void registerRecovery() {
+    for (final lost in [false, true]) {
+      final cause = lost ? 'surface loss' : 'an unavailable Vulkan adapter';
+      test('first and settled software frames preserve edits after $cause', () async {
+        final texture = await opened(
+          withCore: _Core(fails: !lost, openError: 'no Vulkan adapter: failed to find an appropriate adapter'),
+          recoveryDelay: const Duration(minutes: 1),
+        );
+        final cpu = VelloTiles(Frames(), preferGpu: false);
+        final direct = DirectVelloTiles(Frames(), fallback: cpu)..texture = texture;
+        final presenter = FlutterPresenter(vello: direct)..viewport = const ui.Size(100, 50);
+        addTearDown(() async {
+          presenter.dispose();
+          await texture.dispose();
+          expect(cpu.bytes, 0);
+          expect(core.closed, lost ? [7] : isEmpty);
+          expect(transport.closed, core.closed);
+        });
+
+        final dense = square(0, 0, 10, 10, copies: 64);
+        presenter.update(infinite([tile(1, mesh: dense, x: 10, y: 10)]));
+        if (lost) {
+          await pumpEventQueue();
+          presenter.update(infinite([tile(1, x: 10, y: 10)]));
+          expect(texture.covering, isTrue);
+          transport.failed!(7, 'surface lost');
+        }
+        expect(texture.opened, isFalse);
+        expect(texture.failure, contains(lost ? 'surface lost' : 'no Vulkan adapter'));
+
+        Future<void> check(FrameOut frame) async {
+          presenter.update(frame);
+          final recorder = ui.PictureRecorder();
+          presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(100, 50);
+          picture.dispose();
+          final bytes = (await image.toByteData())!;
+          image.dispose();
+          int pixel(int x) => bytes.getUint32((15 * 100 + x) * 4);
+          expect([pixel(15), pixel(45), pixel(75)], [0xffffffff, 0xc62828ff, 0x2e7d32ff]);
+          expect(texture.layer, isNull);
+          expect(direct.usedInLastPaint, isFalse);
+        }
+
+        await check(infinite([tile(1, x: 40, y: 10), tile(2, mesh: dense, x: 70, y: 10)]));
+        final end = DateTime.now().add(const Duration(seconds: 15));
+        while (cpu.ready != 2 || cpu.debugPending != 0) {
+          if (DateTime.now().isAfter(end)) fail('CPU fallback did not settle after $cause');
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        final draws = cpu.debugCpuDraws;
+        await check(infinite([tile(1, x: 40, y: 10), tile(2, x: 70, y: 10)]));
+        expect(cpu.debugCpuDraws - draws, 2);
+        expect(cpu.debugGpuDraws, 0);
+        expect(core.opens, 1);
+      });
+    }
+
     test('coverage and paint use the same path and fallback receives missed deltas', () async {
       final texture = await opened();
       final fallback = _Fallback();

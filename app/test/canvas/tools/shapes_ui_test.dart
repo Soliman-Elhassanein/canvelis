@@ -658,6 +658,90 @@ void main() {
     }
   });
 
+  for (final pan in [false, true]) {
+    testWidgets('injected tablet pen survives queued palm motion and navigation, finger pan=$pan', (tester) async {
+      tester.view.display.refreshRate = 120;
+      addTearDown(tester.view.display.reset);
+      final records = RunRecords(recordFrameMemory: false);
+      await open(tester, size: _tablet, records: records,
+          settings: _settings.copyWith(palmRejection: true, fingerToPan: pan));
+      final initialView = core.navigationRevision();
+      Duration at(int ms) => Duration(milliseconds: ms);
+      Future<TestGesture> contact(int id, Offset point, int ms, {PointerDeviceKind kind = PointerDeviceKind.touch}) async {
+        final gesture = await tester.createGesture(pointer: id, kind: kind);
+        await gesture.down(point, timeStamp: at(ms));
+        return gesture;
+      }
+
+      const rest = Offset(300, 760);
+      final early = pan ? null : await contact(71, rest, 998);
+      if (early != null) await early.moveBy(const Offset(24, 0), timeStamp: at(999));
+      final pen = await contact(42, const Offset(240, 400), 1000, kind: stylus);
+      final palm = early ?? await contact(71, rest, 1001);
+      for (var i = 1; i <= 96; i++) {
+        await pen.moveTo(Offset(240.0 + 3 * i, 400), timeStamp: at(1000 + 2 * i));
+        await palm.moveTo(Offset(300.0 + i, 760), timeStamp: at(1001 + 2 * i));
+      }
+      if (pan) {
+        await pen.cancel(timeStamp: at(1200));
+      } else {
+        await pen.up(timeStamp: at(1200));
+      }
+      await palm.cancel(timeStamp: at(1201));
+      final quiet = await contact(72, rest, 1447);
+      await quiet.moveBy(const Offset(80, 0), timeStamp: at(1448));
+      await quiet.up(timeStamp: at(1449));
+      await tester.pump();
+
+      final batch = records.lines.where((row) => row['kind'] == 'input').toList();
+      expect(batch, hasLength(pan ? 199 : 200));
+      expect(batch.map((row) => row['input_id']).toSet(), hasLength(batch.length));
+      expect(batch.map((row) => row['frame_id']), everyElement(isA<int>()));
+      expect(batch.map((row) => row['frame_id']).toSet(), hasLength(1));
+      expect(batch.map((row) => row['refresh_hz']), everyElement(120.0));
+      final writing = batch.where((row) => row['input_type'] == 'pen');
+      expect(writing.map((row) => row['phase']), ['down', ...List.filled(96, 'move'), pan ? 'cancel' : 'up']);
+      expect(writing.map((row) => row['gesture']), everyElement('draw'));
+      final rejected = batch.where((row) => row['input_type'] == 'finger' && (row['os_event_us'] as int) > 1000000);
+      expect(rejected, hasLength(pan ? 101 : 100));
+      expect(rejected.map((row) => row['gesture']), everyElement('ignored'));
+      final afterStroke = initialView + BigInt.one;
+      expect(core.navigationRevision(), afterStroke);
+      expect(core.debugSessionStats().undoLen, BigInt.one);
+      expect(core.debugSessionStats().strokeCount, BigInt.one);
+      final line = ink()!;
+      expect(line.contains(const Offset(240, 400)), isTrue);
+      expect(line.contains(const Offset(528, 400)), isTrue);
+      expect(line.bottom, lessThan(410));
+
+      final first = await contact(73, rest, 1450);
+      final second = pan ? null : await contact(74, const Offset(520, 760), 1451);
+      await first.moveBy(const Offset(40, 0), timeStamp: at(1452));
+      if (second != null) await second.up(timeStamp: at(1453));
+      await first.up(timeStamp: at(1454));
+      await tester.pump();
+      final cameraChanges = pan ? BigInt.one : BigInt.two;
+      expect(core.navigationRevision(), afterStroke + cameraChanges);
+      expect(core.debugSessionStats().strokeCount, BigInt.one);
+      final moved = ink()!;
+      expect(moved, isNot(line));
+
+      final next = await contact(43, const Offset(300, 650), 1500, kind: stylus);
+      await next.moveTo(const Offset(500, 650), timeStamp: at(1510));
+      await next.up(timeStamp: at(1520));
+      await tester.pump();
+      expect(core.debugSessionStats().strokeCount, BigInt.two);
+      expect(core.debugSessionStats().undoLen, BigInt.two);
+      expect(ink()!.contains(const Offset(500, 650)), isTrue);
+      expect(records.retainedCounts['live_pointers'], 0);
+      core.undo();
+      expect(ink(), moved);
+      core.undo();
+      expect(ink(), isNull);
+      expect(core.canUndo(), isFalse);
+    });
+  }
+
   testWidgets('a resting palm neither stops a hold nor ends the erasing', (tester) async {
     await open(tester, settings: _settings.copyWith(eraserMode: EraserMode.stroke));
     for (final palmFirst in [true, false]) {
