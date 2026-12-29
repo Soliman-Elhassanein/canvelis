@@ -294,6 +294,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     mayPaste: _embeds.mayPaste,
     canPaste: _embeds.canPaste,
     paste: _embeds.pasteAt,
+    dismissCompact: () {
+      final open = _drawing.popoverOpen || _inspector != null;
+      _drawing.closePopovers();
+      _closeInspector();
+      return open;
+    },
     pressTaken: _pressTaken,
     pages: _embeds.presses,
     finishPinchExit: _navigation.finishPinchExit,

@@ -11,7 +11,7 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas_prefs.dart';
 import '../settings.dart';
 import 'pdf_reading.dart' show PdfPen;
-import 'pdf_pages_view.dart' show PdfPress;
+import 'pdf_pages_view.dart' show PdfPress, pdfPenButton;
 
 class PdfTools {
   PdfTools({required this.engine, required this.controller, required this.prefs, required this.canvasIdHex, required this.accepts,
@@ -75,8 +75,8 @@ class PdfTools {
   };
 
   PdfPress press(int id, PointerDownEvent event) {
-    if (!accepts(event)) return PdfPress.ignore;
-    if (event.buttons & kMiddleMouseButton != 0) return PdfPress.scroll;
+    if (pdfPenButton(event) || !accepts(event)) return PdfPress.ignore;
+    if (event.kind == PointerDeviceKind.mouse && event.buttons & kMiddleMouseButton != 0) return PdfPress.scroll;
     return switch (_inHand(id)) {
       null => PdfPress.scroll,
       PdfTool.hand => PdfPress.hand,

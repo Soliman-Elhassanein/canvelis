@@ -1056,6 +1056,166 @@ void main() {
     await close(tester);
   });
 
+  for (final resolved in [false, true]) {
+    for (final mode in ['jitter', 'palm', 'drag back']) {
+      testWidgets('Select pen double tap with $mode and lookup resolved $resolved', (tester) async {
+        add(link: 'reading.pdf');
+        await open(tester);
+        final at = onScreen(tester, 0, .6, .5);
+        final first = await tester.createGesture(kind: PointerDeviceKind.stylus);
+        await first.down(at, timeStamp: const Duration(milliseconds: 20));
+        if (resolved) await wait(tester, 3);
+        if (mode == 'jitter') await first.moveBy(const Offset(1, 0), timeStamp: const Duration(milliseconds: 90));
+        await first.up(timeStamp: const Duration(milliseconds: 100));
+        final second = await tester.createGesture(kind: PointerDeviceKind.stylus);
+        await second.down(at, timeStamp: const Duration(milliseconds: 120));
+        if (resolved) await wait(tester, 3);
+        if (mode == 'palm') {
+          final palm = await tester.createGesture();
+          await palm.down(at + const Offset(60, 0), timeStamp: const Duration(milliseconds: 150));
+          await palm.up(timeStamp: const Duration(milliseconds: 170));
+        }
+        if (mode == 'drag back') {
+          await second.moveBy(const Offset(0, -50), timeStamp: const Duration(milliseconds: 150));
+          await second.moveTo(at, timeStamp: const Duration(milliseconds: 180));
+        }
+        await second.up(timeStamp: const Duration(milliseconds: 200));
+        await wait(tester, 7);
+        expect(field, mode == 'drag back' ? findsNothing : findsOneWidget);
+        await close(tester);
+      });
+    }
+
+    testWidgets('Select pen double tap adds one blank note with lookup resolved $resolved', (tester) async {
+      final id = add(link: 'reading.pdf');
+      core.keepPdfMarksInCanvas(id: id, stay: true);
+      await open(tester);
+      final at = onScreen(tester, 0, .6, .5);
+      final before = core.debugSessionStats().undoLen;
+      for (final ms in [100, 200]) {
+        final pen = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
+        if (resolved) await wait(tester, 3);
+        await pen.up(timeStamp: Duration(milliseconds: ms));
+        await tester.pump();
+        if (ms == 100) expect(field, findsNothing);
+      }
+      await wait(tester, 5);
+      await write(tester, 'Once');
+      expect(core.pdfMarks(id: id).single.text, 'Once');
+      expect(core.debugSessionStats().undoLen, before + BigInt.one);
+      await close(tester);
+    });
+
+    testWidgets('Select pen cancel drops text and allows retry with lookup resolved $resolved', (tester) async {
+      add(link: 'reading.pdf');
+      await open(tester);
+      final reading = readingOf(tester);
+      final line = (await tester.runAsync(() => reading.pdf.text(2)))!.box(170);
+      final at = onScreen(tester, 0, (line.left + line.right) / 2, (line.top + line.bottom) / 2);
+      final before = core.debugSessionStats().undoLen;
+      final pen = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
+      await pen.moveBy(const Offset(110, 0));
+      if (resolved) {
+        await wait(tester, 5);
+        expect(reading.picker.text, isNotEmpty);
+      }
+      await pen.cancel();
+      await wait(tester, 5);
+      expect(reading.picker.picking, isFalse);
+      expect(reading.picker.isEmpty, isTrue);
+      expect(core.debugSessionStats().undoLen, before);
+      await tester.dragFrom(at, const Offset(110, 0), kind: PointerDeviceKind.stylus);
+      await wait(tester);
+      expect(reading.picker.text, isNotEmpty);
+      await close(tester);
+    });
+  }
+
+  testWidgets('a cancelled Select pen tap breaks a blank double tap', (tester) async {
+    add(link: 'reading.pdf');
+    await open(tester);
+    final at = onScreen(tester, 0, .6, .5);
+    for (final ms in [100, 150, 200]) {
+      final pen = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
+      if (ms == 150) {
+        await pen.cancel();
+      } else {
+        await pen.up(timeStamp: Duration(milliseconds: ms));
+      }
+    }
+    await wait(tester, 5);
+    expect(field, findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a pen owns its note drag through palm and mouse contacts until cancel or up', (tester) async {
+    final id = add(link: 'reading.pdf');
+    core.keepPdfMarksInCanvas(id: id, stay: true);
+    await open(tester);
+    final marking = readingOf(tester).marking;
+    marking.addNoteAt((index: 0, x: .5, y: .5));
+    await wait(tester, 3);
+    await write(tester, 'Keep');
+    final at = onScreen(tester, 0, .5, .5);
+    final before = core.debugSessionStats().undoLen;
+    final original = core.pdfMarks(id: id).single.places.first;
+    for (final cancel in [true, false]) {
+      final pen = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
+      await pen.moveBy(const Offset(40, 0));
+      for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+        final second = await tester.startGesture(at, kind: kind);
+        await second.moveBy(const Offset(-30, 0));
+        await second.up();
+        expect(marking.dragging, isTrue);
+      }
+      await pen.moveBy(const Offset(20, 0));
+      if (cancel) {
+        await pen.cancel();
+      } else {
+        await pen.up();
+      }
+      await wait(tester, 3);
+      expect(marking.notePointer, isNull);
+      final note = core.pdfMarks(id: id).single;
+      expect(note.text, 'Keep');
+      expect(note.places.first, cancel ? equals(original) : greaterThan(original));
+      expect(core.debugSessionStats().undoLen, cancel ? before : before + BigInt.one);
+    }
+    await close(tester);
+  });
+
+  for (final canvas in [true, false]) {
+    testWidgets('pen erase cancel preserves ink and history before retry, canvas $canvas', (tester) async {
+      final id = add(link: 'reading.pdf');
+      core.keepPdfMarksInCanvas(id: id, stay: canvas);
+      await open(tester, pdfTool: PdfTool.eraser);
+      final reading = readingOf(tester);
+      final at = onScreen(tester, 0, .5, .5);
+      final view = tester.renderObject<RenderBox>(find.byType(PdfPagesView));
+      final local = view.globalToLocal(at);
+      final marking = reading.marking;
+      expect(marking.startStroke(local, (color: 0xff204060, width: 4, highlighter: false)), isTrue);
+      marking.moveStroke(local + const Offset(40, 0));
+      marking.endStroke();
+      await wait(tester);
+      final before = core.debugSessionStats().undoLen;
+      final original = marking.allMarks().single.mark.id;
+      final pen = await tester.startGesture(at, kind: PointerDeviceKind.stylus);
+      await pen.moveBy(const Offset(20, 0));
+      await pen.cancel();
+      await wait(tester, 5);
+      expect(marking.allMarks().single.mark.id, original);
+      expect(core.debugSessionStats().undoLen, before);
+      await tester.dragFrom(at, const Offset(30, 0), kind: PointerDeviceKind.stylus);
+      await wait(tester);
+      expect(marking.allMarks(), isEmpty);
+      expect(core.debugSessionStats().undoLen, before + BigInt.one);
+      await undo(tester);
+      expect(marking.allMarks(), hasLength(1));
+      await close(tester);
+    });
+  }
+
   for (final canvas in [true, false]) {
     testWidgets('dragging a note across pages clamps it and preserves typed text, canvas $canvas', (tester) async {
       final id = add(link: 'reading.pdf', pages: [(2, 7)]);

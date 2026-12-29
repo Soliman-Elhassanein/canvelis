@@ -30,8 +30,8 @@ class PdfMarking {
 
   late Map<int, List<PdfMark>> _canvas = _byPage();
   ({int index, PdfPen pen, double scale, List<PdfPoint> points})? _stroke;
-  final _erased = <PdfChange>[];
-  final _erasedIds = <String>{};
+  final _erased = <String, RemovePdfMark>{};
+  final _erasedIds = <int>{};
   PdfNote? _note;
   ({int index, PdfMark mark, bool inCanvas, bool comment})? _edit;
   ({PdfNote note, Offset grip, int pointer})? _press;
@@ -73,7 +73,7 @@ class PdfMarking {
   }
 
   Iterable<PdfMark> canvasMarksOn(int page) =>
-      (_canvas[page] ?? const <PdfMark>[]).where((mark) => !_erasedIds.contains(mark.id));
+      (_canvas[page] ?? const <PdfMark>[]).where((mark) => _erasedIds.isEmpty || !_erasedIds.contains(int.parse(mark.id)));
 
   Iterable<PdfMark> drawnOver(int page) => [
     for (final mark in _pdfMarksOn(page).whereType<PdfNoteMark>())
@@ -248,37 +248,26 @@ class PdfMarking {
   void erase(Offset from, Offset to) {
     const radius = eraserCursorDiameterPx / 2;
     final steps = math.max(1, ((to - from).distance / radius).ceil());
+    final before = _erasedIds.length;
     for (var i = 1; i <= steps; i++) {
-      _eraseAt(Offset.lerp(from, to, i / steps)!, radius: radius);
+      collectErase(Offset.lerp(from, to, i / steps)!, radius, _erasedIds, _erased);
     }
+    if (_erasedIds.length != before) _reading.redraw();
   }
 
-  void _eraseAt(Offset at, {required double radius}) {
-    final place = _reading.placeOn(at);
-    if (place == null) return;
-    final page = _pageAt(place.index);
-    final shields = eraseShields?.call() ?? const <RRect>[];
-    final inPdf = [
-      for (final mark in _touched(at, _pdfMarksOn, withinPx: radius, shields: shields))
-        if (_canRemove(mark)) RemovePdfMark(page, mark),
-    ];
-    if (inPdf.isNotEmpty) {
-      _erased.addAll(inPdf);
-      _reading.pdf.change(inPdf);
-    }
-    final inCanvas = _touched(at, canvasMarksOn, withinPx: radius, shields: shields).map((mark) => mark.id).toList();
-    if (inCanvas.isEmpty) return;
-    _erasedIds.addAll(inCanvas);
-    _reading.redraw();
-  }
-
-  void endErasing() {
-    if (_erased.isNotEmpty) _store.recordPdfChanges([..._erased]);
+  void endErasing({bool cancel = false}) {
+    final changes = _erased.values.toList();
     _erased.clear();
+    if (cancel) {
+      _erasedIds.clear();
+      return _reading.redraw();
+    }
+    _change(changes, inCanvas: false);
+    if (_erasedIds.isEmpty) return;
     final gone = [
       for (final MapEntry(key: page, value: marks) in _canvas.entries)
         for (final mark in marks)
-          if (_erasedIds.contains(mark.id)) RemovePdfMark(page, mark),
+          if (_erasedIds.contains(int.parse(mark.id))) RemovePdfMark(page, mark),
     ];
     _erasedIds.clear();
     _change(gone, inCanvas: true);

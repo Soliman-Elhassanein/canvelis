@@ -245,6 +245,81 @@ void main() {
     }
   });
 
+  for (final panel in ['Settings', 'Tools', 'Style']) {
+    testWidgets('compact pen tap dismisses $panel without ink', (tester) async {
+      for (final width in [375.0, 820.0, 1280.0]) {
+        await open(tester, Size(width, 812), compact);
+        await tester.tap(panel == 'Style' ? find.byTooltip(RegExp('^Color and width')) : find.byTooltip('Tools, Pen'));
+        await tester.pump();
+        if (panel == 'Settings') {
+          await tester.tap(find.text('Settings'));
+          await tester.pumpAndSettle();
+        }
+        final shown = switch (panel) {
+          'Settings' => find.byKey(const ValueKey('inspector')),
+          'Style' => find.byType(DrawingStylePopover),
+          _ => find.text('Settings'),
+        };
+        expect(shown, findsOneWidget);
+        final at = Offset(width / 2, 120);
+        final kind = width == 820 ? PointerDeviceKind.invertedStylus : PointerDeviceKind.stylus;
+        final pen = await tester.startGesture(at, kind: kind);
+        await tester.pump();
+        await pen.moveBy(const Offset(1, 1));
+        await pen.up();
+        await tester.pumpAndSettle();
+        expect(shown, findsNothing);
+        expect(core.canUndo(), isFalse);
+        await tester.tapAt(at, kind: kind);
+        await tester.pump();
+        expect(core.canUndo(), isTrue);
+      }
+    });
+  }
+
+  for (final kind in [PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus]) {
+    testWidgets('compact Shapes discards $kind on Escape or cancel and accepts a fresh drag', (tester) async {
+      for (final width in [375.0, 820.0, 1280.0]) {
+        await open(tester, Size(width, 812), compact);
+        await tester.tap(find.byTooltip('Tools, Pen'));
+        await tester.pump();
+        await tester.tap(find.byTooltip('Shapes'));
+        await tester.pump();
+        Future<TestGesture> dismiss(int pointer) async {
+          await tester.tap(find.byTooltip('Tools, Shapes'));
+          await tester.pump();
+          expect(find.text('Tools'), findsOneWidget);
+          final pen = await tester.startGesture(Offset(width / 2, 120), kind: kind, pointer: pointer);
+          await tester.pump();
+          expect(find.text('Tools'), findsNothing);
+          await pen.moveBy(const Offset(2, 1));
+          return pen;
+        }
+
+        final escaped = await dismiss(71);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await escaped.moveBy(const Offset(80, 60));
+        await escaped.up();
+        await tester.pump();
+        expect(core.canUndo(), isFalse);
+        expect(core.gestureActive(), isFalse);
+
+        final cancelled = await dismiss(72);
+        await cancelled.updateWithCustomEvent(const PointerCancelEvent(pointer: 72));
+        await tester.pump();
+        expect(core.canUndo(), isFalse);
+        final retry = await dismiss(73);
+        await retry.moveBy(const Offset(80, 60));
+        await tester.pump();
+        await retry.up();
+        await tester.pump();
+        expect(core.canUndo(), isTrue);
+        expect(core.gestureActive(), isFalse);
+      }
+    });
+  }
+
   testWidgets('compact draws on first press through the dock without activating controls', (tester) async {
     for (final side in ToolPosition.values) {
       await open(tester, const Size(375, 812), compact.copyWith(defaultToolPosition: side));

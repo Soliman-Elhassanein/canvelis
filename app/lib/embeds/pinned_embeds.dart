@@ -138,9 +138,12 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
 
   void _pullDown(EmbedFrame embed, EmbedCorner? corner, PointerDownEvent event, Rect? first) {
     if (_pull != null || !widget.accepts(event)) return;
-    if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
+    if (event.kind == PointerDeviceKind.invertedStylus ||
+        event.kind == PointerDeviceKind.stylus && event.buttons != kPrimaryButton ||
+        event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) {
+      return;
+    }
     if (corner == null) {
-      if (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus) return;
       widget.onPillDown?.call(embed, event);
       if (embed.id != _inUse.id) _inUse.release();
     } else if (widget.onCorner(embed, event)) {
@@ -270,9 +273,6 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
   );
 
   Widget _recorder(EmbedFrame embed, Iterable<EmbedFrame> above) {
-    void draw(PointerEvent event) {
-      if (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus) widget.draw?.call(event);
-    }
     final rect = embed.pictureRect;
     return Positioned.fromRect(
       key: ValueKey('pinned-recorder-${embed.id}'),
@@ -282,11 +282,10 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
           for (final other in above)
             if (other.pictureRect.overlaps(rect)) (_shape(other), widget.presses.sheetOf(other.id)),
         ], rect.topLeft),
-        child: Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: draw, onPointerMove: draw, onPointerUp: draw, onPointerCancel: draw,
-          child: widget.recorder!(embed),
-        ),
+        child: Stack(fit: StackFit.expand, children: [
+          EmbedPenBackground(draw: widget.draw),
+          widget.recorder!(embed),
+        ]),
       ),
     );
   }

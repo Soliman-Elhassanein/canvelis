@@ -260,6 +260,26 @@ void main() {
   });
 
   for (final floating in [false, true]) {
+    testWidgets('pen toggles wide page and its pill once, floating $floating', (tester) async {
+      await openCanvas(tester, settings: const DeviceSettings(penPopupShown: true));
+      final id = await _addPage(tester, text: _sampleNotes, at: const Offset(220, 220), width: 360);
+      if (floating) await pillAction(tester, id, 'Float on screen');
+      await openPill(tester, id);
+      Future<void> pen(Finder target) async {
+        await tester.tapAt(tester.getCenter(target), kind: PointerDeviceKind.stylus);
+        await settlePill(tester);
+      }
+      final view = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero).viewRevision;
+      await pen(pillButton(id, 'Open wide'));
+      if (gripOf(id).evaluate().isNotEmpty) await pen(gripOf(id));
+      expect(gripOf(id), findsNothing);
+      await pen(pillOf(id));
+      await pen(pillButton(id, 'Restore size'));
+      expect(tester.widget<FloatingLayer>(find.byType(FloatingLayer).first).wideId, isNull);
+      expect(core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero).viewRevision, view);
+      expect(core.debugSessionStats().strokeCount, BigInt.zero);
+    });
+
     testWidgets('wide page keeps More actions, floating $floating', (tester) async {
       await openCanvas(tester, size: const Size(1280, 800), settings: const DeviceSettings(penPopupShown: true));
       final id = await _addPage(tester, text: _sampleNotes, at: const Offset(220, 220), width: 360);

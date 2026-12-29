@@ -69,25 +69,29 @@ void main() {
     }, variant: onLinux);
   }
 
-  testWidgets('a pill over ink keeps its rename action and passes pen strokes through', (tester) async {
+  testWidgets('a pill over ink keeps its rename action and takes only strokes starting on it', (tester) async {
     final canvas = WebCanvas(tester);
     await canvas.show(settings: settings);
     await addImage(tester, zoom: 5);
     final card = canvas.frame.pinned.single;
     final bar = card.pictureRect;
-    await canvas.stroke([bar.topCenter - const Offset(0, 50), bar.bottomCenter + const Offset(0, 50)]);
-    await openPill(tester, card.id);
+    await canvas.stroke([bar.topCenter - const Offset(0, 70), bar.bottomCenter + const Offset(0, 50)],
+        kind: PointerDeviceKind.stylus);
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    await settlePill(tester);
+    await tester.tapAt(tester.getCenter(pillOf(card.id)), kind: PointerDeviceKind.mouse);
+    await settlePill(tester);
     final name = find.bySemanticsLabel(card.name);
     expect(tester.getSemantics(name).getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
     final before = core.debugSessionStats().strokeCount;
     const by = Offset(50, 40);
-    await tester.tap(gripOf(card.id));
+    await tester.tapAt(tester.getCenter(gripOf(card.id)), kind: PointerDeviceKind.mouse);
     await settlePill(tester);
     await tester.drag(pillOf(card.id), by, kind: PointerDeviceKind.stylus);
     await tester.pump();
     await tester.pump();
-    expect(core.debugSessionStats().strokeCount, before + BigInt.one);
-    expect(canvas.frame.pinned.single.pictureRect.center, bar.center);
+    expect(core.debugSessionStats().strokeCount, before);
+    expect(canvas.frame.pinned.single.pictureRect.center, within(distance: .01, from: bar.center + by));
     await canvas.close();
   }, variant: onLinux);
 

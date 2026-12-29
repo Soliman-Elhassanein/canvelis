@@ -156,6 +156,19 @@ void main() {
     }
   }
 
+  onLinux('selection corners ignore inverted pen side buttons', (tester) async {
+    await open(tester);
+    await hook(tester, const Offset(500, 300));
+    final before = box();
+    final pen = await tester.startGesture(tester.getCenter(_shape), kind: PointerDeviceKind.invertedStylus,
+        buttons: kPrimaryButton | kSecondaryStylusButton);
+    await pen.moveBy(const Offset(80, 40));
+    await tester.pump();
+    await pen.up();
+    await tester.pump();
+    expect(box(), before);
+  });
+
   onLinux('the two lower marks reshape, flip and size ink under a mouse, a pen and a finger, at each UI scale', (tester) async {
     for (final uiScale in const [1.0, 0.75]) {
       for (final kind in const [PointerDeviceKind.mouse, PointerDeviceKind.stylus, PointerDeviceKind.touch]) {

@@ -76,6 +76,20 @@ void main() {
     });
   }
 
+  test('a second pen cannot take over a Hand drag', () {
+    final sink = _Sink();
+    final input = CanvasInput(sink);
+    input.consume(_s(1, InputKind.down, device: InputDevice.pen, handPan: true));
+    final other = _s(2, InputKind.down, pointer: 2, device: InputDevice.pen, handPan: true);
+    input.consume(other);
+    input.consume(_s(3, InputKind.move, pointer: 2, device: InputDevice.pen, x: 80));
+    input.consume(_s(4, InputKind.cancel, pointer: 2, device: InputDevice.pen));
+    input.consume(_s(5, InputKind.move, device: InputDevice.pen, x: 10));
+    input.consume(_s(6, InputKind.up, device: InputDevice.pen));
+    expect(sink.pans, [[10, 0]]);
+    expect(input.handPanning, isFalse);
+  });
+
   test('a locked Hand drag stays ignored, and a second finger can still pinch', () {
     final sink = _Sink();
     final input = CanvasInput(sink, lockPan: true);

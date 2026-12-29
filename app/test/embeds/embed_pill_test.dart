@@ -497,16 +497,38 @@ void main() {
     await pdf.close(tester);
   });
 
-  testWidgets('a stylus stroke starting on a resting pill reaches the canvas', (tester) async {
-    await openCanvas(tester);
-    final id = await image(tester);
-    final before = card(id).pictureRect;
-    await tester.drag(pill(id), const Offset(70, 10), kind: PointerDeviceKind.stylus);
-    await settle(tester);
-    expect(core.debugSessionStats().strokeCount, BigInt.one);
-    expect(card(id).pictureRect, before);
-    expect(grip(id), findsNothing);
-  });
+  for (final floating in [false, true]) {
+    for (final hand in [false, true]) {
+      testWidgets('pen owns resting pill and open grip, floating $floating hand $hand', (tester) async {
+        await openCanvas(tester);
+        final id = await image(tester, floating: floating);
+        if (hand) await press(tester, find.byTooltip('Hand'));
+        final view = core.frame(width: 1440, height: 900, frameIntervalUs: BigInt.zero).viewRevision;
+        Rect rect() => floating ? pictureRect(tester, id) : card(id).pictureRect;
+        const by = Offset(40, 10);
+        const pen = PointerDeviceKind.stylus;
+        final before = rect();
+        final cancelled = await tester.startGesture(tester.getCenter(pill(id)), kind: pen);
+        await cancelled.moveBy(by);
+        await tester.pump();
+        await cancelled.cancel();
+        await settle(tester);
+        expect(rect(), before);
+        await tester.drag(pill(id), by, kind: pen);
+        await settle(tester);
+        expect(rect(), before.shift(by));
+        expect(grip(id), findsNothing);
+        await tester.tapAt(tester.getCenter(pill(id)), kind: pen);
+        await settle(tester);
+        await tester.drag(grip(id), -by, kind: pen);
+        await settle(tester);
+        expect(rect(), before);
+        expect(grip(id), findsOneWidget);
+        expect(core.debugSessionStats().strokeCount, BigInt.zero);
+        expect(core.frame(width: 1440, height: 900, frameIntervalUs: BigInt.zero).viewRevision, view);
+      });
+    }
+  }
 
   testWidgets('floating corners resize while the pill stays open', (tester) async {
     await openCanvas(tester);

@@ -177,6 +177,14 @@ class PdfReading extends ChangeNotifier {
     _edge = null;
   }
 
+  void breakDoubleTap() => _lastClick = null;
+
+  void cancelPicking() {
+    stopPicking();
+    _lastClick = null;
+    picker.clear();
+  }
+
   bool pressNote(Offset at, int pointer) {
     if (!marking.pressNote(at, pointer)) return false;
     _lastClick = null;

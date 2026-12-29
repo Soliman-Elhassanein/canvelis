@@ -115,6 +115,7 @@ class VisualEntry extends StatelessWidget {
     final target = (48 / scale).clamp(48.0, 150.0);
     final note = TextStyle(color: t.ink, fontSize: 13, height: 1.35);
     final caption = Text(model, style: note, maxLines: 1, overflow: TextOverflow.ellipsis);
+    Widget control(Widget child) => MetaData(metaData: #visualEntryControl, child: child);
 
     InputDecoration hint(String label) => InputDecoration(
       filled: false,
@@ -157,7 +158,7 @@ class VisualEntry extends StatelessWidget {
                       border: Border.all(color: draft.wordsFocus.hasFocus ? t.markerText : t.line),
                     ),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Actions(
+                    child: control(Actions(
                       actions: {
                         if (!editing && !draft.busy)
                           PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => _paste()),
@@ -204,7 +205,7 @@ class VisualEntry extends StatelessWidget {
                           ),
                         ),
                       ),
-                    ),
+                    )),
                   ),
                   const SizedBox(height: 8),
                   Padding(
@@ -227,14 +228,14 @@ class VisualEntry extends StatelessWidget {
                               ],
                             ),
                           ),
-                          TextButton(
+                          control(TextButton(
                             style: TextButton.styleFrom(minimumSize: Size(target, target), foregroundColor: t.ink),
                             onPressed: draft.stop,
                             child: const Text('Stop'),
-                          ),
+                          )),
                         ] else ...[
                           if (!editing)
-                            TextButton.icon(
+                            control(TextButton.icon(
                               style: TextButton.styleFrom(
                                 foregroundColor: t.ink2,
                                 minimumSize: Size(target, target),
@@ -243,7 +244,7 @@ class VisualEntry extends StatelessWidget {
                               icon: Icon(code ? Icons.edit_outlined : Icons.code, size: 20),
                               label: Text(code ? 'Describe' : 'Paste code'),
                               onPressed: code ? _switchMode : () => _paste(button: true),
-                            ),
+                            )),
                           if (editing) ...[
                             Expanded(
                               child: TextButton(
@@ -271,7 +272,7 @@ class VisualEntry extends StatelessWidget {
                             ),
                           ] else
                             const Spacer(),
-                          IconButton(
+                          control(IconButton(
                             tooltip: 'Generate visual',
                             constraints: BoxConstraints.tightFor(width: target, height: target),
                             onPressed: editing && needsSettings ? null : _submit,
@@ -281,7 +282,7 @@ class VisualEntry extends StatelessWidget {
                               backgroundColor: t.actionFill,
                               child: Icon(Icons.arrow_upward, color: t.onAction, size: 19),
                             ),
-                          ),
+                          )),
                         ],
                       ],
                     ),

@@ -129,7 +129,6 @@ class FloatingLayer extends StatefulWidget {
     required this.webWindow,
     this.visuals,
     this.paletteBounds,
-    this.pen,
     this.composer,
   });
 
@@ -178,7 +177,6 @@ class FloatingLayer extends StatefulWidget {
   final Widget Function(int id, EmbedTitle title, double zoom) webWindow;
   final VisualWindows? visuals;
   final Rect? paletteBounds;
-  final ValueChanged<PointerEvent>? pen;
 
   final VelloComposer? composer;
 
@@ -186,7 +184,7 @@ class FloatingLayer extends StatefulWidget {
   State<FloatingLayer> createState() => FloatingLayerState();
 }
 
-enum _Pull { move, grip, words, title, resize, scale }
+enum _Pull { move, grip, draft, words, title, resize, scale }
 
 class _Drag {
   _Drag(this.embed, this.pointer, this.start, this.from, this.pull) : rect = from.rect, width = from.width;
@@ -325,11 +323,11 @@ class FloatingLayerState extends State<FloatingLayer> {
 
   void _down(FloatingEmbedOut embed, PointerDownEvent event, _Pull pull) {
     if (_drag != null || !widget.accepts(event)) return;
-    if ((pull == _Pull.grip || pull == _Pull.title) &&
-        (event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus)) {
+    if (event.kind == PointerDeviceKind.invertedStylus ||
+        event.kind == PointerDeviceKind.stylus && (pull == _Pull.draft || event.buttons != kPrimaryButton) ||
+        event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) {
       return;
     }
-    if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) return;
     widget.onFocus(embed.id);
     if (!_typing(embed.id)) focusPicture(embed.id);
     final fit = _shown(embed);
@@ -408,7 +406,7 @@ class FloatingLayerState extends State<FloatingLayer> {
       }
       return;
     }
-    if (drag.pull == _Pull.grip || drag.pull == _Pull.title) return _toggleActions(drag.embed.id);
+    if (drag.pull == _Pull.grip || drag.pull == _Pull.draft || drag.pull == _Pull.title) return _toggleActions(drag.embed.id);
     if (drag.pull != _Pull.move) return;
     final last = _lastTap;
     if (last != null && last.id == drag.embed.id && event.timeStamp - last.time <= embedDoublePressTime &&
@@ -443,7 +441,10 @@ class FloatingLayerState extends State<FloatingLayer> {
   Widget _visual(FloatingEmbedOut embed, double zoom) => Material(
     color: BrandTokens.of(context).surface,
     child: VisualBox(windows: widget.visuals!, id: embed.id, zoom: zoom,
-      entryDrag: _input(embed, const SizedBox.expand(), pull: _Pull.grip),
+      entryDrag: EmbedPenBackground(
+        draw: (event) => widget.visuals!.canvasInput(event, draw: true),
+        child: _input(embed, const SizedBox.expand(), pull: _Pull.draft),
+      ),
       still: CustomPaint(painter: _EmbedPainter(widget.images, embed.picture, embed.damaged, widget.pixelRatio,
           widget.composer, floatingSlot(embed.id), window: true))),
   );
@@ -539,8 +540,10 @@ class FloatingLayerState extends State<FloatingLayer> {
         )),
         EmbedPill(
           id: id, title: title, rect: rect, area: widget.area, open: open, toggle: toggle,
-          pen: (event) => widget.pen?.call(event),
-          drag: (child) => GestureDetector(onTap: toggle, child: child),
+          drag: (child) => GestureDetector(
+            supportedDevices: const {PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.trackpad},
+            onTap: toggle, child: child,
+          ),
           pin: embed == null ? (pinned: true, press: () => widget.onFloat?.call(id))
               : (pinned: false, press: () => widget.onPin?.call(id, _shown(embed))),
           kind: EmbedKind.page,
@@ -584,7 +587,6 @@ class FloatingLayerState extends State<FloatingLayer> {
         widget.controls(EmbedPill(
           id: id, title: title, rect: rect, area: widget.area, open: open,
           toggle: () => _toggleActions(id),
-          pen: (event) => widget.pen?.call(event),
           drag: (child) => _input(embed, child, pull: embed.kind.windowed ? _Pull.title : _Pull.grip),
           pin: (pinned: false, press: () => widget.onPin?.call(id, fit)),
           focus: _firstAction,

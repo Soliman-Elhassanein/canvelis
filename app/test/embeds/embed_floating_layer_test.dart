@@ -430,7 +430,7 @@ void main() {
       final before = pictureRect(tester, id);
       await tester.drag(pillOf(id), const Offset(-60, 30), kind: kind);
       await tester.pump();
-      expect(pictureRect(tester, id), kind == PointerDeviceKind.stylus ? before : before.shift(const Offset(-60, 30)), reason: '$kind');
+      expect(pictureRect(tester, id), before.shift(const Offset(-60, 30)), reason: '$kind');
       expect(find.byTooltip('Pin to canvas'), findsNothing);
       await tester.tapAt(pictureRect(tester, id).center, kind: kind);
       await tester.pump(const Duration(milliseconds: 120));

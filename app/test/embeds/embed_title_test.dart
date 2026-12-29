@@ -69,13 +69,25 @@ void main() {
     testWidgets('drag the ${floating ? 'floating' : 'pinned'} image title with mouse, finger and pen', (tester) => onLinux(() async {
       await openCanvas(tester);
       await (floating ? floatImage : addImage)(tester, zoom: 6);
-      final title = pillOf(core.listEmbeds().single.id);
+      final pill = pillOf(core.listEmbeds().single.id);
+      Offset dragPoint() => tester.getRect(pill).centerLeft + const Offset(20, 0);
       for (final kind in [ui.PointerDeviceKind.mouse, ui.PointerDeviceKind.touch, ui.PointerDeviceKind.stylus]) {
-        final start = tester.getRect(title).centerLeft + const Offset(20, 0);
+        final start = dragPoint();
         const by = Offset(60, 30);
+        if (kind == ui.PointerDeviceKind.stylus) {
+          final cancelled = await tester.startGesture(start, kind: kind);
+          await cancelled.moveBy(by);
+          await tester.pump();
+          await cancelled.cancel();
+          await _settle(tester);
+          expect(dragPoint(), start);
+          expect(core.debugSessionStats().strokeCount, BigInt.zero);
+        }
         await tester.dragFrom(start, by, kind: kind);
         await _settle(tester);
-        expect(tester.getRect(title).centerLeft + const Offset(20, 0), kind == ui.PointerDeviceKind.stylus ? start : start + by, reason: kind.name);
+        expect(dragPoint(), start + by, reason: kind.name);
+        expect(core.debugSessionStats().strokeCount, BigInt.zero, reason: kind.name);
+        expect(_field, findsNothing);
       }
     }));
   }
