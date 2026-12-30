@@ -136,11 +136,11 @@ void main() {
   });
 
   test('highlighters blend as the screen does for each overlap setting and on dark paper', () {
-    ExportGeometry highlight(int paper) => _geometry([
+    ExportGeometry highlight(int paper, {int color = 0xFFF5C518}) => _geometry([
       _page(
         sheets: [exportSheet(0, 0, 300, 300, exportPaper(PaperPattern.blank, color: paper))],
         mesh: squareTriangles(10, 10, 100),
-        strokes: [triangleRun(0xFFF5C518, 0, 6, highlighter: true, sheet: 0)],
+        strokes: [triangleRun(color, 0, 6, highlighter: true, sheet: 0)],
       ),
     ]);
     String page(ExportGeometry g, HighlighterOverlap overlap) {
@@ -148,11 +148,15 @@ void main() {
       return '${pdf.pages.single}\n${pdf.objects.values.join('\n')}\n${pdf.content(pdf.pages.single)}';
     }
 
+    final white = page(highlight(0xFFFFFFFF, color: 0xFFFFFFFF), HighlighterOverlap.blend);
+    expect(white, contains('/ca 0.376 /CA 1 /BM /Normal'));
+    expect(page(highlight(0xFFFFFFFF, color: 0x80FFFFFF), HighlighterOverlap.darken), contains('/ca 0.22 /CA 1 /BM /Normal'));
     expect(page(highlight(0xFFFFFFFF), HighlighterOverlap.blend), contains('/BM /Darken'));
     expect(page(highlight(0xFFFFFFFF), HighlighterOverlap.darken), contains('/BM /Multiply'));
     final dark = page(highlight(0xFF1E1E1E), HighlighterOverlap.blend);
     expect(dark, contains('/ca 0.376'), reason: '96 of 255, the dark-paper highlighter layer');
     expect(dark, isNot(contains('/BM /Darken')));
+    expect(page(highlight(0xFF1E1E1E, color: 0x80F5C518), HighlighterOverlap.blend), contains('/ca 0.376'));
     expect(page(highlight(0xFF1E1E1E), HighlighterOverlap.darken), contains('/ca 0.439'));
   });
 

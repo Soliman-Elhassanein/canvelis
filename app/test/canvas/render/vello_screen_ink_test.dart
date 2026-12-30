@@ -249,6 +249,31 @@ void main() {
 
   const size = ui.Size(64, 64);
 
+  for (final overlap in HighlighterOverlap.values) {
+    test('white highlighter lightens dark and blue ink with ${overlap.name} overlap', () async {
+      final alpha = overlap == HighlighterOverlap.blend ? 96 : 112;
+      for (final dark in [false, true]) {
+        final ink = _inkFrom([
+          _Spec(_dark, [_rect(0, 0, 32, 64)]),
+          _Spec(_blue, [_rect(32, 0, 64, 64)]),
+          _Spec(0xffffffff, [_rect(0, 8, 64, 36)], highlighter: true),
+          _Spec(0x80ffffff, [_rect(0, 24, 64, 52)], highlighter: true),
+        ], overlap: overlap, darkPaper: dark);
+        final result = await _render(size, 1, (screen, canvas) {
+          screen.add(canvas, ink, _identity);
+        }, background: dark ? _darkPaper : _paper);
+        int red(int x, int y) => result.bytes[(y * 64 + x) * 4];
+        for (final (x, base) in [(16, 32), (48, 21)]) {
+          final once = base + (255 - base) * alpha / 255;
+          expect(red(x, 4), base);
+          expect(red(x, 16), closeTo(once, 1));
+          expect(red(x, 44), closeTo(base + (255 - base) * alpha / 510, 1));
+          expect(red(x, 30), closeTo(once + (255 - once) * alpha / 510, 2));
+        }
+      }
+    });
+  }
+
   group('flush boundaries and exact bytes', () {
     test('disjoint srcOver layers separated by invisible darken layers retain both flushes and exact bytes', () async {
       final specs = [

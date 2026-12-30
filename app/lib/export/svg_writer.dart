@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart' show Alignment, BoxFit, applyBoxFit;
 
-import '../canvas/render/highlighter.dart' show darkPaperHighlighterAlpha, highlighterInk;
+import '../canvas/render/highlighter.dart' show highlighterInk, translucentHighlighter;
 import '../canvas/render/paper_painter.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show PaperPattern, PaperSpecOut;
@@ -354,9 +354,8 @@ class _SvgWriter {
     final String styleAttrs;
     if (!run.highlighter) {
       styleAttrs = _fillAttrs(run.color);
-    } else if (darkPaper) {
-      final alpha = darkPaperHighlighterAlpha(overlap) / 255;
-      styleAttrs = ' fill="${_hex(run.color)}" fill-opacity="${_n(alpha)}"';
+    } else if (translucentHighlighter(run.color, darkPaper: darkPaper, overlap: overlap, vectorExport: true) case final ink?) {
+      styleAttrs = _fillAttrs(ink);
     } else {
       final mode = overlap == HighlighterOverlap.blend ? 'darken' : 'multiply';
       final tint = highlighterInk(run.color).toARGB32();

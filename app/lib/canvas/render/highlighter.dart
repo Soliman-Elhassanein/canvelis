@@ -9,7 +9,13 @@ ui.Color highlighterInk(int color) {
   return ui.Color.fromARGB(255, mix(16), mix(8), mix(0));
 }
 
-int darkPaperHighlighterAlpha(HighlighterOverlap overlap) => overlap == HighlighterOverlap.blend ? 96 : 112;
+int? translucentHighlighter(int color, {required bool darkPaper, required HighlighterOverlap overlap, bool vectorExport = false}) {
+  final rgb = color & 0xffffff;
+  if (!darkPaper && rgb != 0xffffff) return null;
+  final strength = overlap == HighlighterOverlap.blend ? 96 : 112;
+  final alpha = vectorExport && rgb != 0xffffff ? strength : ((color >>> 24) * strength / 255).round();
+  return alpha << 24 | rgb;
+}
 
 (int, ui.BlendMode) inkPaint(
   int color, {
@@ -18,10 +24,8 @@ int darkPaperHighlighterAlpha(HighlighterOverlap overlap) => overlap == Highligh
   required HighlighterOverlap overlap,
 }) {
   if (!highlighter) return (color, ui.BlendMode.srcOver);
-  if (darkPaper) {
-    final alpha = ((color >>> 24) * darkPaperHighlighterAlpha(overlap) / 255).round();
-    return (alpha << 24 | (color & 0xffffff), ui.BlendMode.srcOver);
-  }
+  final ink = translucentHighlighter(color, darkPaper: darkPaper, overlap: overlap);
+  if (ink != null) return (ink, ui.BlendMode.srcOver);
   final blend = overlap == HighlighterOverlap.blend ? ui.BlendMode.darken : ui.BlendMode.multiply;
   return (highlighterInk(color).toARGB32(), blend);
 }

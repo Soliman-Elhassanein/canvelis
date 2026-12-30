@@ -2389,14 +2389,16 @@ double _antialiasMargin(ui.Canvas canvas) {
 
 void paintGlow(ui.Canvas canvas, List<Glow> glow) {
   final darkened = <ui.Color, (int, ui.Rect)>{};
+  var preserveOrder = false;
   for (final (transform, paths) in glow) {
     for (final (path, paint) in paths) {
+      if (paint.blendMode == ui.BlendMode.srcOver && darkened.isNotEmpty) preserveOrder = true;
       if (paint.blendMode != ui.BlendMode.darken) continue;
       final box = _glowBox(transform, path);
       darkened.update(paint.color, (kept) => (kept.$1 + 1, _aroundBoth(kept.$2, box)), ifAbsent: () => (1, box));
     }
   }
-  darkened.removeWhere((_, marks) => marks.$1 == 1 || marks.$2.isEmpty);
+  darkened.removeWhere((_, marks) => preserveOrder || marks.$1 == 1 || marks.$2.isEmpty);
   void draw(bool Function(ui.Paint) wanted, ui.Paint Function(ui.Paint) paintFor) {
     for (final (transform, paths) in glow) {
       canvas

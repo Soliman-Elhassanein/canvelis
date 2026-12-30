@@ -140,6 +140,20 @@ void main() {
     expect((blends(#saveLayer, 1), blends(#drawPath, 1)), (1, 1));
   });
 
+  test('white stays above earlier repeated coloured highlights', () async {
+    final glow = _glow(ui.BlendMode.darken);
+    glow.last.$2.add(_slanted(5, 4, 0xffffffff));
+    final together = await _pixels((canvas) => paintGlow(canvas, glow));
+    final ordered = await _pixels((canvas) {
+      for (final (transform, paths) in glow) {
+        for (final path in paths) {
+          paintGlow(canvas, [(transform, [path])]);
+        }
+      }
+    });
+    expect(together, ordered);
+  });
+
   for (final blend in [ui.BlendMode.darken, ui.BlendMode.multiply, ui.BlendMode.srcOver]) {
     test('highlighters look the same as when each is painted alone with ${blend.name}', () async {
       final together = await _pixels((canvas) => paintGlow(canvas, _glow(blend)));
