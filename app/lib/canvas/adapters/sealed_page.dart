@@ -17,6 +17,7 @@ String _document(String code) {
 class SealedPage extends HelperPage {
   SealedPage(String code, {String? program}) : super(_document(code), helper: WebHelper.visual(program: program));
 
+  double viewScale = 1;
   Timer? _poll;
   Timer? _fitDeadline;
   int? _fitWidth;

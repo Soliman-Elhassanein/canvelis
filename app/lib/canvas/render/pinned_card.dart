@@ -11,6 +11,20 @@ double pageZoomOf(double shown, double pageWidth) {
   return (zoom - 1).abs() < 1e-9 ? 1 : zoom;
 }
 
+bool fitsVisualViewport(Image image, Size viewport, {double? scale}) {
+  final width = viewport.width.round();
+  final height = viewport.height.round();
+  if (scale != null) {
+    return (image.width - width * scale).abs() <= 1 && (image.height - height * scale).abs() <= 1;
+  }
+  return (image.width * height - image.height * width).abs() <= width + height;
+}
+
+void paintVisualFrame(Canvas canvas, Image image, Rect rect) {
+  final source = Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
+  canvas.drawImageRect(image, source, rect, Paint()..filterQuality = FilterQuality.low);
+}
+
 Rect pinnedOnPixels(Rect rect, double ratio) =>
     Offset((rect.left * ratio).roundToDouble() / ratio, (rect.top * ratio).roundToDouble() / ratio) & rect.size;
 

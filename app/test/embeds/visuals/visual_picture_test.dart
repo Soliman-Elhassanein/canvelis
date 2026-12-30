@@ -32,6 +32,40 @@ void main() {
     expect((await image.toByteData())!.getUint8(3), 255);
   });
 
+  test('fractional visual viewport keeps the far controls of a high resolution frame', () async {
+    core.newCanvas();
+    const size = Size(900, 680);
+    core.FrameOut frame() => core.frame(width: size.width, height: size.height, frameIntervalUs: BigInt.zero);
+    frame();
+    const rect = [50.0, 50.0, 400.4, 249.6 + embedBarHeight];
+    final id = core.addVisual(name: 'Test', code: 'test', rect: rect);
+    final recorder = PictureRecorder();
+    Canvas(recorder)
+      ..drawColor(const Color(0xff334455), BlendMode.src)
+      ..drawCircle(const Offset(950, 575), 30, Paint()..color = const Color(0xffee2211));
+    final picture = recorder.endRecording();
+    addTearDown(picture.dispose);
+    final image = await picture.toImage(1000, 625);
+    addTearDown(image.dispose);
+    final png = (await image.toByteData(format: ImageByteFormat.png))!.buffer.asUint8List();
+    expect(core.setVisualPicture(id: id, png: png), isTrue);
+    expect(core.pinEmbed(id: id, shown: rect), isTrue);
+    final shown = frame();
+    final card = shown.pinnedEmbeds.single;
+    final ready = Completer<void>();
+    final images = EmbedImages((id) => core.imageAssetBytes(assetId: id))..onChanged = ready.complete;
+    addTearDown(images.dispose);
+    images.lookup(card.picture, 1000, 1);
+    await ready.future;
+    final presenter = FlutterPresenter(embeds: images)..viewport = size..update(shown);
+    addTearDown(presenter.dispose);
+    final origin = card.pictureRect.topLeft;
+    Future<int> at(int x, int y) => pixelAt(presenter, shown, origin.dx.round() + x, origin.dy.round() + y, size: size);
+    expect(await at(380, 230), 0xffee2211);
+    expect(await at(365, 230), 0xff334455);
+    expect(await at(380, 215), 0xff334455);
+  });
+
   for (final kind in [core.EmbedKind.visual, core.EmbedKind.web, core.EmbedKind.pdf]) {
     test('$kind keeps a square at the same place during resize, after release and on reopen', () async {
       core.newCanvas();

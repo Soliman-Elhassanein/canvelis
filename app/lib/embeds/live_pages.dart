@@ -83,7 +83,14 @@ class LivePages extends StatelessWidget {
     presses: presses,
     child: TapRegion(
       groupId: pinnedEmbedGroup,
-      onTapOutside: (_) => inUse.release(),
+      onTapOutside: (_) {
+        final target = inUse.visuals?.pinned;
+        if (target != null && inUse.visuals!.inUse(target)) {
+          inUse.focusCanvas();
+        } else {
+          inUse.release();
+        }
+      },
       child: Stack(children: [
         for (final (index, embed) in embeds.indexed)
           if (embed.kind.windowed && embed.kind != EmbedKind.page && !embed.fullLength) ...[

@@ -2103,6 +2103,9 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       embeds.paintColumn?.call(canvas, frame.id, rect, viewport, pixelRatio);
     } else if (canvas is VelloCanvas && canvas.completeFrame && (frame.damaged || embeds.failed(frame.picture))) {
       _paintSceneDamaged(canvas, rect, frame.picture);
+    } else if (frame.kind == EmbedKind.visual) {
+      embeds.paintVisual(canvas, pinnedOnPixels(rect, pixelRatio), frame.picture,
+          pageWidth: frame.pageWidth, damaged: frame.damaged, pixelRatio: pixelRatio);
     } else {
       embeds.paint(canvas, rect, frame.picture,
           pageWidth: frame.kind.windowed ? frame.pageWidth : null, damaged: frame.damaged, pixelRatio: pixelRatio);

@@ -376,9 +376,15 @@ class CanvasEmbeds {
     _windows.closePanels();
     _windows.leaveAll();
     closeSearch();
-    _inUse.release();
+    final visual = _visuals.id;
+    if (visual != null && _visuals.inUse(visual)) {
+      _websites.release();
+      _windows.release();
+    } else {
+      _inUse.release();
+      if (_visuals.id != null) unawaited(_visuals.rest());
+    }
     _visuals.leaveDraft();
-    if (_visuals.id != null) unawaited(_visuals.rest());
     if (actions.focused != null || actions.actionsFor != null || actions.layerMenu != null) actions.clearFocus();
     onCanvasZoom(clearSelection: !newSelection);
     if (!_host.focus.hasFocus && ModalRoute.of(_host.context())?.isCurrent != false) _host.focus.requestFocus();

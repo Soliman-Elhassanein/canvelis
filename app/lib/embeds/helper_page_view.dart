@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../canvas/adapters/helper_page.dart';
+import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_keys.dart';
+import '../canvas/render/pinned_card.dart' show fitsVisualViewport, paintVisualFrame;
 import '../screens/canvas_pointers.dart' show PenPointer;
 import '../screens/canvas_shortcuts.dart';
 import 'embed_clipboard.dart';
@@ -259,6 +261,7 @@ class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObse
     return LayoutBuilder(builder: (context, constraints) {
       final size = constraints.biggest;
       final scale = (pixelRatio * _sharpFor).clamp(_leastScale, math.max(pixelRatio, _mostPixels / size.longestSide)).toDouble();
+      if (_page case final SealedPage visual) visual.viewScale = scale;
       _page.resize(size.width.round(), size.height.round(), scale);
       return Focus(
         focusNode: widget.focus,
@@ -287,7 +290,10 @@ class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObse
               onExit: _leave,
               child: child,
             ),
-            child: RepaintBoundary(child: CustomPaint(size: Size.infinite, painter: _PagePainter(_page.picture, scale, stretched: _scaled))),
+            child: RepaintBoundary(child: CustomPaint(
+              size: Size.infinite,
+              painter: _PagePainter(_page.picture, scale, stretched: _scaled, visual: _page is SealedPage),
+            )),
           ),
         ),
       );
@@ -296,16 +302,21 @@ class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObse
 }
 
 class _PagePainter extends CustomPainter {
-  _PagePainter(this.picture, this.scale, {required this.stretched}) : super(repaint: picture);
+  _PagePainter(this.picture, this.scale, {required this.stretched, required this.visual}) : super(repaint: picture);
 
   final ValueNotifier<ui.Image?> picture;
   final double scale;
   final bool stretched;
+  final bool visual;
 
   @override
   void paint(Canvas canvas, Size size) {
     final image = picture.value;
     if (image == null) return;
+    if (visual && fitsVisualViewport(image, size)) {
+      paintVisualFrame(canvas, image, Offset.zero & size);
+      return;
+    }
     final other = stretched && (image.width - size.width * scale).abs() > 1 &&
         (image.width * size.height - image.height * size.width).abs() <= size.longestSide;
     if (image.width < size.width * scale || image.height < size.height * scale) {
@@ -319,5 +330,5 @@ class _PagePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PagePainter old) =>
-      old.picture != picture || old.scale != scale || old.stretched != stretched;
+      old.picture != picture || old.scale != scale || old.stretched != stretched || old.visual != visual;
 }

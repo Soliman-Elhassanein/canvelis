@@ -536,7 +536,7 @@ void main() {
     });
   }
 
-  testWidgets('canvas zoom releases full-length PDF, website, text, typed page, picture and AI visual without losing words', (tester) async {
+  testWidgets('canvas zoom releases full-length PDF, website, text, typed page, picture and pending visual approval without losing words', (tester) async {
     final colId = await _addPdf(fullLength: true);
     await _openScreen(tester);
     await revealControl(tester, find.byTooltip('Contents and marks'));
@@ -684,6 +684,7 @@ void main() {
       visuals.use(visualId);
       await wait(tester, 4);
       expect(visuals.id, visualId);
+      expect(visuals.asking, isTrue);
       core.zoomAt(x: 100, y: 100, factor: 1.25);
       coreChanged(tester);
       await wait(tester, 4);
@@ -896,10 +897,12 @@ void main() {
     await openPill(tester, id);
     expect(_ring, findsOneWidget);
     _checkHandlesOnBox(tester, id, _card(id).pictureRect, label: 'visual-generated');
+    final generatedPage = visuals.page;
     core.zoomAt(x: 100, y: 100, factor: .85);
     coreChanged(tester);
     await wait(tester, 4);
-    expect(visuals.id, isNull);
+    expect(visuals.inUse(id), isTrue);
+    expect(visuals.page, same(generatedPage));
     expect(_ring, findsNothing);
     expect(find.byKey(ValueKey('pinned-scale-$id')), findsNothing);
     expect(find.byKey(ValueKey('pinned-resize-$id')), findsNothing);
@@ -920,10 +923,12 @@ void main() {
     await openPill(tester, pastedId);
     expect(_ring, findsOneWidget);
     _checkHandlesOnBox(tester, pastedId, _card(pastedId).pictureRect, label: 'visual-pasted');
+    final pastedPage = visuals.page;
     core.zoomAt(x: 100, y: 100, factor: 1.2);
     coreChanged(tester);
     await wait(tester, 4);
-    expect(visuals.id, isNull);
+    expect(visuals.inUse(pastedId), isTrue);
+    expect(visuals.page, same(pastedPage));
     expect(_ring, findsNothing);
     expect(find.byKey(ValueKey('pinned-scale-$pastedId')), findsNothing);
     expect(find.byKey(ValueKey('pinned-resize-$pastedId')), findsNothing);

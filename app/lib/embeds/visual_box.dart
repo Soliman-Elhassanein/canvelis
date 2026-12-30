@@ -48,8 +48,8 @@ class VisualBar extends StatelessWidget {
         PdfHeaderButton(Icons.edit_outlined, 'Change it', () => windows.ask(id), width: 40, selected: windows.prompt?.target == id),
         PdfHeaderButton(Icons.code, 'See the code', () => windows.edit(id), width: 40),
       ],
-      if (!floating) FilledButton(
-        onPressed: active ? windows.rest : () => windows.use(id),
+      if (!floating || active) FilledButton(
+        onPressed: active ? windows.done : () => windows.use(id),
         child: Text(active ? 'Done' : 'Use', semanticsLabel: active ? 'Done using ${title.name}' : 'Use ${title.name}'),
       ),
     ]);
@@ -120,7 +120,7 @@ class VisualBox extends StatelessWidget {
         still!,
       if (page != null)
         HelperPageView(key: ObjectKey(page), page: page, focus: windows.focus, accepts: windows.accepts,
-            zoom: zoom, onEscape: windows.rest, scrollable: windows.inUse(id))
+            zoom: zoom, onEscape: windows.done, scrollable: windows.inUse(id))
       else
         GestureDetector(
           behavior: HitTestBehavior.opaque,

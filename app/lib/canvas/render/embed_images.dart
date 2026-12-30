@@ -11,6 +11,7 @@ import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, Floa
 import '../../theme/brand.dart';
 import 'frame_owner.dart';
 import 'picture_memory.dart';
+import 'pinned_card.dart' show fitsVisualViewport, paintVisualFrame;
 import 'vello_scheduler.dart';
 
 extension PinnedPicture on EmbedFrame {
@@ -282,6 +283,23 @@ class EmbedImages implements PictureHolder {
   }
 
   final _pageWidths = Expando<double>();
+
+  void paintVisual(ui.Canvas canvas, ui.Rect rect, int id, {required bool damaged, required double pageWidth, required double pixelRatio}) {
+    if (rect.isEmpty) return;
+    if (damaged || id == 0 || failed(id)) {
+      paint(canvas, rect, id, damaged: damaged, pixelRatio: pixelRatio);
+      return;
+    }
+    final image = lookup(id, rect.longestSide, pixelRatio);
+    if (image == null) return;
+    final viewport = ui.Size(pageWidth, rect.height * pageWidth / rect.width);
+    if (!fitsVisualViewport(image, viewport)) {
+      paint(canvas, rect, id, damaged: damaged, pageWidth: pageWidth, pixelRatio: pixelRatio);
+      return;
+    }
+    _pageWidths[image] = pageWidth;
+    paintVisualFrame(canvas, image, rect);
+  }
 
   void paint(
     ui.Canvas canvas,

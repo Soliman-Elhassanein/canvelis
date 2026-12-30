@@ -329,7 +329,12 @@ class FloatingLayerState extends State<FloatingLayer> {
       return;
     }
     widget.onFocus(embed.id);
-    if (!_typing(embed.id)) focusPicture(embed.id);
+    final visuals = widget.visuals;
+    if ((pull == _Pull.resize || pull == _Pull.scale) && visuals != null && visuals.inUse(embed.id)) {
+      visuals.focus.requestFocus();
+    } else if (!_typing(embed.id)) {
+      focusPicture(embed.id);
+    }
     final fit = _shown(embed);
     if (embed.kind == EmbedKind.text && (pull == _Pull.words || pull == _Pull.resize || pull == _Pull.scale)) {
       final last = _lastWordPress;
@@ -763,12 +768,19 @@ class _EmbedPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    void draw(Canvas target) {
+      if (window) {
+        images.paintVisual(target, Offset.zero & size, assetId, pageWidth: size.width, damaged: damaged, pixelRatio: pixelRatio);
+      } else {
+        images.paint(target, Offset.zero & size, assetId, damaged: damaged, pixelRatio: pixelRatio);
+      }
+    }
     final composer = this.composer;
     if (composer != null && !size.isEmpty && !window && assetId > 0 && !damaged && !images.failed(assetId)) {
       if (_showPicture(canvas, size, composer)) return;
     } else if (composer != null && !size.isEmpty) {
       final recording = VelloCanvas(size, pixelRatio, composer.idOf);
-      images.paint(recording, Offset.zero & size, assetId, pageWidth: window ? size.width : null, damaged: damaged, pixelRatio: pixelRatio);
+      draw(recording);
       final scene = recording.finish();
       if (scene == null || scene.images.isEmpty) {
         composer.refused(recording.refused ?? 'no image yet', slot: slot);
@@ -776,7 +788,7 @@ class _EmbedPainter extends CustomPainter {
         return;
       }
     }
-    images.paint(canvas, Offset.zero & size, assetId, pageWidth: window ? size.width : null, damaged: damaged, pixelRatio: pixelRatio);
+    draw(canvas);
   }
 
   @override
