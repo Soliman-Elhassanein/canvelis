@@ -50,6 +50,7 @@ fn export_work_probe() {
     let count = if dense { 1024 } else { 16 };
     let strokes = (0..count).map(|group| {
         let style = StrokeStyle {
+            fill_opacity: 0,
             kind: if group % 4 == 0 { BrushKind::Highlight } else { BrushKind::Pen },
             color: 0x80223344 + group,
             dash: (group % 4 == 1).then(Default::default),

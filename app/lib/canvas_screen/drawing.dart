@@ -131,7 +131,13 @@ class CanvasDrawing {
 
   void strokeStarted(Offset at) {
     ring = null;
-    if (!handSelected && tool == Tool.draw && _host.settings.holdToStraighten) hold.down(at);
+    if (handSelected || _host.pointing) return;
+    final enabled = switch (tool) {
+      Tool.draw => _host.settings.holdToStraighten,
+      Tool.highlight => _host.settings.highlighterHoldToStraighten,
+      _ => false,
+    };
+    if (enabled) hold.down(at);
   }
 
   void strokeEnded() {
@@ -194,7 +200,7 @@ class CanvasDrawing {
   void _applyTool(Tool? tool, {required bool laser}) {
     _host.laserSelected = laser;
     if (laser) ring = null;
-    if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app, dashed: _host.settings.shapeDashed);
+    if (tool == Tool.shape) _tools.applyShape(_host.settings);
     _host.controller.activateTool(tool?.app);
     _tools
       ..clear()

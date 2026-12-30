@@ -7,10 +7,218 @@ pub struct Eraser {
     pub radius: f64,
 }
 
+pub(crate) struct FillRegion {
+    pub vertices: Vec<[f64; 2]>,
+    pub outline: f64,
+    pub dashes: Vec<Eraser>,
+}
+
+impl FillRegion {
+    fn cross([x, y]: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
+        (b[0] - x) * (p[1] - y) - (b[1] - y) * (p[0] - x)
+    }
+
+    fn winding(&self) -> Option<f64> {
+        let first = *self.vertices.first()?;
+        let area = self.vertices.windows(2).map(|pair| Self::cross(first, pair[0], pair[1])).sum::<f64>();
+        (area != 0. && area.is_finite()).then_some(area.signum())
+    }
+
+    pub fn clip(&self, a: [f64; 2], b: [f64; 2], margins: [f64; 2]) -> Option<(f64, f64)> {
+        let winding = self.winding()?;
+        let (mut lo, mut hi) = (0., 1.);
+        for pair in self.vertices.windows(2) {
+            let side = |p| winding * Self::cross(pair[0], pair[1], p);
+            let length = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
+            if !clip_ge(&mut lo, &mut hi, side(a) + margins[0] * length, side(b) + margins[1] * length) { return None; }
+        }
+        Some((lo, hi))
+    }
+
+    pub fn hide_area(points: &[Point], regions: &[Self]) -> bool {
+        let polygon = points.iter().map(|p| [f64::from(p.x), f64::from(p.y)]).collect::<Vec<_>>();
+        let mut remaining = vec![polygon];
+        for region in regions {
+            region.subtract_area(&mut remaining);
+            if remaining.is_empty() { return true; }
+        }
+        for segment in regions.iter().flat_map(Self::outline_segments) {
+            let bounds = segment.bounds();
+            if remaining.iter().all(|piece| (0..2).any(|axis| {
+                piece.iter().all(|p| p[axis] < bounds[axis]) || piece.iter().all(|p| p[axis] > bounds[axis + 2])
+            })) { continue; }
+            segment.painted_area().subtract_area(&mut remaining);
+            if remaining.is_empty() { return true; }
+        }
+        false
+    }
+
+    fn outline_segments(&self) -> impl Iterator<Item = Eraser> + '_ {
+        let solid = self.vertices.windows(2).take_while(move |_| self.outline > 0.)
+            .map(move |edge| Eraser { a: edge[0], b: edge[1], radius: self.outline });
+        solid.chain(self.dashes.iter().copied())
+    }
+
+    fn subtract_area(&self, remaining: &mut Vec<Vec<[f64; 2]>>) {
+        let Some(winding) = self.winding() else { return; };
+        let mut next = Vec::new();
+        for mut piece in remaining.drain(..) {
+            if self.vertices.windows(2).any(|edge| piece.iter().all(|&p| winding * Self::cross(edge[0], edge[1], p) < 0.)) {
+                next.push(piece);
+                continue;
+            }
+            for edge in self.vertices.windows(2) {
+                let Some(&last) = piece.last() else { break; };
+                let side = |p| winding * Self::cross(edge[0], edge[1], p);
+                if piece.iter().all(|&p| side(p) >= 0.) { continue; }
+                let mut outside = Vec::new();
+                let mut inside = Vec::new();
+                let mut prev = last;
+                for &point in &piece {
+                    let (a, b) = (side(prev), side(point));
+                    if (a < 0.) != (b < 0.) {
+                        let t = a / (a - b);
+                        let hit = std::array::from_fn(|i| prev[i] + (point[i] - prev[i]) * t);
+                        inside.push(hit);
+                        outside.push(hit);
+                    }
+                    if b < 0. { outside.push(point); } else { inside.push(point); }
+                    prev = point;
+                }
+                if outside.len() >= 3 { next.push(outside); }
+                piece = inside;
+            }
+        }
+        *remaining = next;
+    }
+
+    pub fn spans(&self, a: [f64; 2], b: [f64; 2], radii: [f64; 2]) -> impl Iterator<Item = (f64, f64)> + '_ {
+        let margins = radii.map(|r| self.outline - r);
+        let extends_outside = margins.iter().any(|&m| m > 0.);
+        let interior = if !extends_outside {
+            self.clip(a, b, margins)
+        } else if margins.iter().all(|&m| m >= 0.) {
+            self.clip(a, b, [0.; 2])
+        } else {
+            self.clip(a, b, [0.; 2]).and_then(|(lo, hi)| {
+                let (start, end) = self.clip(a, b, margins)?;
+                let span = (lo.max(start), hi.min(end));
+                (span.0 <= span.1).then_some(span)
+            })
+        };
+        let check_edges = interior != Some((0., 1.)) && (extends_outside || !self.dashes.is_empty());
+        let boundary = self.outline_segments().take_while(move |_| check_edges)
+            .filter_map(move |segment| segment.shielded_span(a, b, radii));
+        interior.into_iter().chain(boundary)
+    }
+
+    fn ink_spans(&self, a: Point, b: Point) -> impl Iterator<Item = (f64, f64)> + '_ {
+        let [start, end] = [a, b].map(|p| [f64::from(p.x), f64::from(p.y)]);
+        self.spans(start, end, [a, b].map(|p| f64::from(p.width) * 0.5))
+    }
+
+    pub fn hide_line(points: &[Point], regions: &[Self]) -> bool {
+        if regions.is_empty() { return false; }
+        let mut cuts = Vec::new();
+        let mut exposed = Vec::new();
+        points.iter().zip(points.iter().skip(1).chain(points.last())).all(|(&a, &b)| {
+            cuts.clear();
+            cuts.extend(regions.iter().flat_map(|region| region.ink_spans(a, b)));
+            Eraser::subtract_cuts(0., 1., &mut cuts, &mut exposed);
+            exposed.is_empty()
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Shields<'a> {
+    pub rects: &'a [[f64; 4]],
+    pub fills: &'a [FillRegion],
+}
+
+impl Shields<'_> {
+    fn is_empty(self) -> bool { self.rects.is_empty() && self.fills.is_empty() }
+
+    fn contains(self, p: Point) -> bool {
+        in_shield(p, self.rects) || self.fills.iter().any(|fill| fill.ink_spans(p, p).next().is_some())
+    }
+}
+
 impl Eraser {
     pub fn bounds(&self) -> [f64; 4] {
         [self.a[0].min(self.b[0]) - self.radius, self.a[1].min(self.b[1]) - self.radius,
             self.a[0].max(self.b[0]) + self.radius, self.a[1].max(self.b[1]) + self.radius]
+    }
+
+    pub(crate) fn exposed_fill(&self, (start, end): (f64, f64), shields: Shields<'_>,
+        mut visible: impl FnMut(f64) -> bool, blockers: impl FnOnce() -> Vec<(f64, f64)>) -> bool {
+        let mut cuts = Vec::new();
+        let mut add = |(lo, hi): (f64, f64)| {
+            let span = (lo.max(start), hi.min(end));
+            if span.0 <= span.1 { cuts.push(span); }
+        };
+        for fill in shields.fills {
+            for span in fill.spans(self.a, self.b, [0.; 2]) { add(span); }
+        }
+        for &[x0, y0, x1, y1] in shields.rects {
+            let (mut lo, mut hi) = (0., 1.);
+            if clip_ge(&mut lo, &mut hi, self.a[0] - x0, self.b[0] - x0)
+                && clip_ge(&mut lo, &mut hi, x1 - self.a[0], x1 - self.b[0])
+                && clip_ge(&mut lo, &mut hi, self.a[1] - y0, self.b[1] - y0)
+                && clip_ge(&mut lo, &mut hi, y1 - self.a[1], y1 - self.b[1]) {
+                add((lo, hi));
+            }
+        }
+        let mut spans = Vec::new();
+        Self::subtract_cuts(start, end, &mut cuts, &mut spans);
+        if spans.iter().any(|&(lo, hi)| visible(lo.midpoint(hi))) { return true; }
+        if spans.is_empty() || start == end || self.a == self.b { return false; }
+        for (lo, hi) in blockers() {
+            let span = (lo.max(start), hi.min(end));
+            if span.0 < span.1 { cuts.push(span); }
+        }
+        Self::subtract_cuts(start, end, &mut cuts, &mut spans);
+        spans.iter().any(|&(lo, hi)| visible(lo.midpoint(hi)))
+    }
+
+    pub(crate) fn blocked_spans(&self, points: &[Point], out: &mut Vec<(f64, f64)>) {
+        let (dx, dy) = (self.b[0] - self.a[0], self.b[1] - self.a[1]);
+        let length = dx.hypot(dy);
+        if length == 0. || !length.is_finite() { return; }
+        let (ux, uy) = (dx / length, dy / length);
+        let project = |p: Point| {
+            let (x, y) = (f64::from(p.x) - self.a[0], f64::from(p.y) - self.a[1]);
+            (x * ux + y * uy, y * ux - x * uy, self.radius + f64::from(p.width) * 0.5)
+        };
+        let bounds = self.bounds();
+        for (&a, &b) in points.iter().zip(points.iter().skip(1).chain(points.last())) {
+            if self.out_of_reach(bounds, a, b) { continue; }
+            let (ax, ay, ar) = project(a);
+            let (bx, by, br) = project(b);
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for (x, y, r) in [(ax, ay, ar), (bx, by, br)] {
+                if y.abs() > r { continue; }
+                let reach = ((r - y) * (r + y)).sqrt();
+                lo = lo.min(x - reach);
+                hi = hi.max(x + reach);
+            }
+            let (vx, vy) = (bx - ax, by - ay);
+            let distance = vx.hypot(vy);
+            if distance > (ar - br).abs() {
+                let cosine = (ar - br) / distance;
+                let sine = (1. - cosine * cosine).sqrt();
+                for side in [-sine, sine] {
+                    let nx = (cosine * vx - side * vy) / distance;
+                    let ny = (cosine * vy + side * vx) / distance;
+                    let (y0, y1) = (ay + ar * ny, by + br * ny);
+                    if (y0 < 0.) == (y1 < 0.) { continue; }
+                    let x = ax + ar * nx + (vx + (br - ar) * nx) * y0 / (y0 - y1);
+                    lo = lo.min(x);
+                    hi = hi.max(x);
+                }
+            }
+            if lo < hi && hi > 0. && lo < length { out.push((lo / length, hi / length)); }
+        }
     }
 
     fn distance(&self, p: [f64; 2]) -> f64 {
@@ -32,8 +240,7 @@ impl Eraser {
             || f64::from(a.y.max(b.y)) < e[1] - reach || f64::from(a.y.min(b.y)) > e[3] + reach
     }
 
-    fn lowest_t(&self, a: Point, b: Point) -> Option<f64> {
-        let f = |t: f64| self.clearance(lerp(a, b, t));
+    fn lowest_t(f: impl Fn(f64) -> f64, inside: impl Fn(f64) -> bool) -> Option<f64> {
         let (mut low, mut high) = (0.0, 1.0);
         const GOLDEN: f64 = 0.381_966_011_250_105;
         for _ in 0..60 {
@@ -43,33 +250,67 @@ impl Eraser {
         }
         let lowest = [0.0, (low + high) / 2.0, 1.0].into_iter()
             .min_by(|&s, &t| f(s).total_cmp(&f(t))).unwrap();
-        if f(lowest) >= 0.0 { return None; }
-        Some(lowest)
+        inside(f(lowest)).then_some(lowest)
     }
 
     fn covered(&self, a: Point, b: Point) -> Option<(f64, f64)> {
         if self.out_of_reach(self.bounds(), a, b) { return None; }
-        let lowest = self.lowest_t(a, b)?;
-        let f = |t: f64| self.clearance(lerp(a, b, t));
+        Self::contact_span(|t| self.clearance(lerp(a, b, t)), |gap| gap < 0.)
+    }
+
+    fn painted_area(&self) -> FillRegion {
+        let normal = (self.b[0] - self.a[0]).atan2(self.a[1] - self.b[1]);
+        let mut vertices = Vec::with_capacity(21);
+        for (center, start) in [(self.a, normal), (self.b, normal + std::f64::consts::PI)] {
+            for step in 0..=9 {
+                let (sin, cos) = (start + std::f64::consts::PI * f64::from(step) / 9.).sin_cos();
+                vertices.push([center[0] + self.radius * cos, center[1] + self.radius * sin]);
+            }
+        }
+        vertices.push(vertices[0]);
+        FillRegion { vertices, outline: 0., dashes: Vec::new() }
+    }
+
+    fn shielded_span(&self, a: [f64; 2], b: [f64; 2], radii: [f64; 2]) -> Option<(f64, f64)> {
+        let bounds = self.bounds();
+        if (0..2).any(|i| a[i].max(b[i]) < bounds[i] || a[i].min(b[i]) > bounds[i + 2]) { return None; }
+        if self.distance(a) + radii[0] <= self.radius && self.distance(b) + radii[1] <= self.radius {
+            return Some((0., 1.));
+        }
+        if a == b && radii[0] == radii[1] { return None; }
+        Self::contact_span(|t| {
+            let at = std::array::from_fn(|i| a[i] + t * (b[i] - a[i]));
+            self.distance(at) + radii[0] + t * (radii[1] - radii[0]) - self.radius
+        }, |gap| gap <= 0.)
+    }
+
+    fn contact_span(f: impl Fn(f64) -> f64, contains: impl Fn(f64) -> bool) -> Option<(f64, f64)> {
+        let lowest = Self::lowest_t(&f, &contains)?;
         let edge = |mut outside: f64, mut inside: f64| {
             for _ in 0..60 {
                 let middle = (outside + inside) / 2.0;
-                if f(middle) < 0.0 { inside = middle; } else { outside = middle; }
+                if contains(f(middle)) { inside = middle; } else { outside = middle; }
             }
             outside
         };
-        let start = if f(0.0) < 0.0 { 0.0 } else { edge(0.0, lowest) };
-        let end = if f(1.0) < 0.0 { 1.0 } else { edge(1.0, lowest) };
+        let start = if contains(f(0.0)) { 0.0 } else { edge(0.0, lowest) };
+        let end = if contains(f(1.0)) { 1.0 } else { edge(1.0, lowest) };
         Some((start, end))
     }
 
-    fn erased_at(&self, p: Point, shields: &[[f64; 4]]) -> bool {
-        self.clearance(p) < 0.0 && !in_shield(p, shields)
+    fn erased_at(&self, p: Point, shields: Shields<'_>) -> bool {
+        self.clearance(p) < 0.0 && !shields.contains(p)
     }
 
-    fn collect_cuts(a: Point, b: Point, e0: f64, e1: f64, shields: &[[f64; 4]], slack: bool, cuts: &mut Vec<(f64, f64)>) {
+    fn collect_cuts(a: Point, b: Point, e0: f64, e1: f64, shields: Shields<'_>, slack: bool, cuts: &mut Vec<(f64, f64)>) {
         cuts.clear();
-        for &rect in shields {
+        for fill in shields.fills {
+            for (lo, hi) in fill.ink_spans(a, b) {
+                let span = (lo.max(e0), hi.min(e1));
+                if span.0 < span.1 { cuts.push(span); }
+            }
+        }
+        for &rect in shields.rects {
             if let Some((s0, s1)) = segment_in_rect(a, b, rect, slack) {
                 let lo = s0.max(e0);
                 let hi = s1.min(e1);
@@ -93,17 +334,17 @@ impl Eraser {
         if e1 > cursor { out.push((cursor, e1)); }
     }
 
-    fn exposed_slack(&self, a: Point, b: Point, shields: &[[f64; 4]], cuts: &mut Vec<(f64, f64)>, slack_spans: &mut Vec<(f64, f64)>) -> Option<(f64, f64)> {
+    fn exposed_slack(&self, a: Point, b: Point, shields: Shields<'_>, cuts: &mut Vec<(f64, f64)>, slack_spans: &mut Vec<(f64, f64)>) -> Option<(f64, f64)> {
         let (e0, e1) = self.covered(a, b)?;
         if e0 == e1 {
-            return (!in_shield(lerp(a, b, e0), shields)).then_some((e0, e1));
+            return (!shields.contains(lerp(a, b, e0))).then_some((e0, e1));
         }
         Self::collect_cuts(a, b, e0, e1, shields, true, cuts);
         Self::subtract_cuts(e0, e1, cuts, slack_spans);
         (!slack_spans.is_empty()).then_some((e0, e1))
     }
 
-    fn erased_spans(&self, a: Point, b: Point, shields: &[[f64; 4]], out: &mut Vec<(f64, f64)>, cuts: &mut Vec<(f64, f64)>, slack_spans: &mut Vec<(f64, f64)>) {
+    fn erased_spans(&self, a: Point, b: Point, shields: Shields<'_>, out: &mut Vec<(f64, f64)>, cuts: &mut Vec<(f64, f64)>, slack_spans: &mut Vec<(f64, f64)>) {
         out.clear();
         let Some((e0, e1)) = self.exposed_slack(a, b, shields, cuts, slack_spans) else { return; };
         if e0 == e1 {
@@ -116,6 +357,10 @@ impl Eraser {
     }
 
     pub fn hits(&self, points: &[Point], shields: &[[f64; 4]]) -> bool {
+        self.hits_visible(points, Shields { rects: shields, fills: &[] })
+    }
+
+    pub(crate) fn hits_visible(&self, points: &[Point], shields: Shields<'_>) -> bool {
         match points {
             [] => false,
             [p] => self.erased_at(*p, shields),
@@ -123,7 +368,7 @@ impl Eraser {
                 let (a, b) = (pair[0], pair[1]);
                 !self.out_of_reach(self.bounds(), a, b)
                     && (self.clearance(lerp(a, b, 0.0)) < 0.0 || self.clearance(lerp(a, b, 1.0)) < 0.0
-                        || self.lowest_t(a, b).is_some())
+                        || Self::lowest_t(|t| self.clearance(lerp(a, b, t)), |gap| gap < 0.).is_some())
             }),
             _ => {
                 let (mut cuts, mut slack_spans) = (Vec::new(), Vec::new());
@@ -135,10 +380,10 @@ impl Eraser {
     }
 
     pub fn cut(&self, points: &[Point], shields: &[[f64; 4]]) -> Option<Vec<Vec<Point>>> {
-        self.cut_with(points, shields, |piece, _, _| piece)
+        self.cut_with(points, Shields { rects: shields, fills: &[] }, |piece, _, _| piece)
     }
 
-    pub(crate) fn cut_with<T>(&self, points: &[Point], shields: &[[f64; 4]], mut keep: impl FnMut(Vec<Point>, usize, f64) -> T) -> Option<Vec<T>> {
+    pub(crate) fn cut_with<T>(&self, points: &[Point], shields: Shields<'_>, mut keep: impl FnMut(Vec<Point>, usize, f64) -> T) -> Option<Vec<T>> {
         let (mut segment, mut fraction) = (0, 0.0);
         let first = *points.first()?;
         if points.len() == 1 {
@@ -246,6 +491,25 @@ mod tests {
 
     fn line(from: f32, to: f32, steps: usize, width: f32) -> Vec<Point> {
         (0..=steps).map(|i| Point { x: from + (to - from) * i as f32 / steps as f32, y: 0.0, width }).collect()
+    }
+
+    #[test]
+    fn flush_shield_spans_include_both_ends_but_tool_contact_stays_strict() {
+        for vertical in [false, true] {
+            let at = |x, y| if vertical { [y, x] } else { [x, y] };
+            let segment = Eraser { a: at(5., 0.), b: at(15., 0.), radius: 5. };
+            let tool = Eraser { radius: 3., ..segment };
+            for (a, b) in [(0., 20.), (20., 0.)] {
+                let (lo, hi) = segment.shielded_span(at(a, 4.), at(b, 4.), [1.; 2]).unwrap();
+                assert!((lo - 0.25).abs() < 1e-7 && (hi - 0.75).abs() < 1e-7);
+                let points = [a, b].map(|x| {
+                    let [x, y] = at(x, 4.);
+                    Point { x: x as f32, y: y as f32, width: 2. }
+                });
+                assert!(!tool.hits(&points, &[]));
+                assert!(tool.cut(&points, &[]).is_none());
+            }
+        }
     }
 
     #[test]
@@ -478,12 +742,12 @@ mod tests {
     fn baseline_hits(eraser: &Eraser, points: &[Point], shields: &[[f64; 4]]) -> bool {
         match points {
             [] => false,
-            [p] => eraser.erased_at(*p, shields),
+            [p] => eraser.erased_at(*p, Shields { rects: shields, fills: &[] }),
             _ if shields.is_empty() => points.windows(2).any(|pair| eraser.covered(pair[0], pair[1]).is_some()),
             _ => {
                 let (mut cuts, mut slack_spans) = (Vec::new(), Vec::new());
                 points.windows(2).any(|pair| {
-                    eraser.exposed_slack(pair[0], pair[1], shields, &mut cuts, &mut slack_spans).is_some()
+                    eraser.exposed_slack(pair[0], pair[1], Shields { rects: shields, fills: &[] }, &mut cuts, &mut slack_spans).is_some()
                 })
             }
         }

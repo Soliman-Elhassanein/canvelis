@@ -442,6 +442,7 @@ class PreviewCache {
                 width: (stroke.widthNorm * widthPx).clamp(1.0, widthPx.toDouble()),
                 color: stroke.color,
                 highlighter: stroke.isHighlighter,
+                fill: stroke.isFill,
                 group: stroke.group,
               )),
               ratio: 1,

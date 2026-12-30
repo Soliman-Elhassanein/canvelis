@@ -305,6 +305,7 @@ fn live_style(mesh: &Mesh, live: &LiveStroke) -> Option<StyleRun> {
 type ActiveStrokeParts = (
     Mesh,
     Option<StyleRun>,
+    Option<StyleRun>,
     Option<Transform>,
     Option<(ScreenPoint, ScreenPoint)>,
 );
@@ -416,12 +417,23 @@ impl Frames {
         self.scheduler.tiles(&read.input()).into_iter().map(VisibleTile::from).collect()
     }
 
-    fn live_ink(&mut self, live: &LiveStroke, frame_interval_us: u64) -> (Mesh, Option<StyleRun>) {
+    fn live_ink(&mut self, live: &LiveStroke, frame_interval_us: u64) -> (Mesh, Option<StyleRun>, Option<StyleRun>) {
+        let stroke = &live.stroke;
+        if let Some(color) = stroke.style.fill_color() {
+            let mut mesh = Mesh::default();
+            mesh.append_fill(stroke.points(), [0.; 2], self.outlines_only);
+            let fill = live_style(&mesh, live).map(|run| StyleRun { color, ..run });
+            let mark = mesh.mark();
+            mesh.append_ink(stroke.points(), [0.; 2], stroke.style.dash, self.outlines_only);
+            let mut runs = Vec::new();
+            add_run(&mut runs, &mesh, stroke.style, false, mark);
+            return (mesh, runs.pop().map(StyleRun::from), fill);
+        }
         let needs_bounds = live.stroke.style.kind == canvas_model::stroke::BrushKind::Highlight;
         let prediction = live.prediction.then_some(frame_interval_us);
         if self.outlines_only && !needs_bounds && live.stroke.style.dash.is_some() {
             let outlines = self.dashes.get_or_insert_default().draw(&live.stroke, prediction);
-            return (outlines.clone(), live_style(outlines, live));
+            return (outlines.clone(), live_style(outlines, live), None);
         }
         let mesh = live.stroke.live_mesh(&mut self.growing, prediction);
         let mut style = live_style(mesh, live);
@@ -431,9 +443,9 @@ impl Frames {
                 outline_counts: mesh.outline_counts.clone(),
                 outline_points: mesh.outline_points.clone(),
                 ..Mesh::default()
-            }, style);
+            }, style, None);
         }
-        (mesh.clone(), style)
+        (mesh.clone(), style, None)
     }
 
     fn active_stroke_frame(
@@ -456,10 +468,10 @@ impl Frames {
             }
             canvas_render::Transform::new(scale, offset).map(Transform::from)
         });
-        let (active_mesh, active_style) = live.filter(|_| active_transform.is_some())
+        let (active_mesh, active_style, active_fill) = live.filter(|_| active_transform.is_some())
             .map(|live| self.live_ink(live, frame_interval_us)).unwrap_or_default();
         let positions = live.and_then(|live| tip_and_last(live, cam, width, height, frame_interval_us));
-        (active_mesh, active_style, active_transform, positions)
+        (active_mesh, active_style, active_fill, active_transform, positions)
     }
 
     fn view_revision(&mut self, view: &ViewState) -> u32 {
@@ -596,7 +608,7 @@ impl Frames {
             let paper = &document.default_paper;
             let infinite_pattern = (paper.pattern != PaperPattern::Blank)
                 .then(|| infinite_pattern(&view.camera, [width, height], paper.effective_spacing_mm()).into());
-            let (active_mesh, active_style, active_transform, positions) =
+            let (active_mesh, active_style, active_fill, active_transform, positions) =
                 self.active_stroke_frame(live, &view.camera, width, height, frame_interval_us);
             let selection = self.selection_out(read);
             return FrameOut {
@@ -613,6 +625,7 @@ impl Frames {
                 tiles,
                 active_mesh,
                 active_style,
+                active_fill,
                 active_transform,
                 active_tip: positions.map(|p| p.0),
                 active_last: positions.map(|p| p.1),
@@ -674,7 +687,7 @@ impl Frames {
             };
             let mut has_overflow = page.scene.has_overflow_beyond_rect(w_px, h_px);
 
-            let (p_mesh, p_style, p_transform) = match live.filter(|live| live.page == page.id) {
+            let (p_mesh, p_style, p_fill, p_transform) = match live.filter(|live| live.page == page.id) {
                 Some(live) => {
                     let stroke = &live.stroke;
                     let s_scale = cell_scale(stroke.anchor.level, page_cam.view_level, page_cam.zoom);
@@ -696,10 +709,10 @@ impl Frames {
                     } else {
                         None
                     };
-                    let (mesh, style) = tf.map(|_| self.live_ink(live, frame_interval_us)).unwrap_or_default();
-                    (mesh, style, tf.map(Transform::from))
+                    let (mesh, style, fill) = tf.map(|_| self.live_ink(live, frame_interval_us)).unwrap_or_default();
+                    (mesh, style, fill, tf.map(Transform::from))
                 }
-                None => (Mesh::default(), None, None),
+                None => (Mesh::default(), None, None, None),
             };
 
             has_overflow |= pinned_embeds.iter().any(|e| {
@@ -716,6 +729,7 @@ impl Frames {
                 tiles,
                 active_mesh: p_mesh,
                 active_style: p_style,
+                active_fill: p_fill,
                 active_transform: p_transform,
                 selection: None,
                 has_overflow,
@@ -737,6 +751,7 @@ impl Frames {
             tiles: Vec::new(),
             active_mesh: Mesh::default(),
             active_style: None,
+            active_fill: None,
             active_transform: None,
             active_tip: active_pos.map(|p| p.0),
             active_last: active_pos.map(|p| p.1),
@@ -984,18 +999,18 @@ mod tests {
                         for offset in 0..3 {
                             let j = (i as usize + offset) % 3;
                             let start = Instant::now();
-                            let (mesh, style) = if j == 2 {
+                            let (mesh, style, fill) = if j == 2 {
                                 let highlight = live.stroke.style.kind == canvas_model::stroke::BrushKind::Highlight;
                                 live.stroke.mesh_ink(&mut raw, live.prediction.then_some(8333), !highlight);
                                 let style = live_style(&raw, live);
                                 raw.vertices.clear();
                                 raw.indices.clear();
-                                (raw.clone(), style)
+                                (raw.clone(), style, None)
                             } else {
                                 renderers[j].live_ink(live, 8333)
                             };
                             times[j].push(start.elapsed().as_nanos());
-                            assert!(style.is_some());
+                            assert!(style.is_some() && fill.is_none());
                             bytes[j] = 4 * (mesh.vertices.len() + mesh.indices.len() +
                                 mesh.outline_counts.len() + mesh.outline_points.len());
                             pair[j] = mesh;

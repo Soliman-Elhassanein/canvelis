@@ -10,6 +10,7 @@ pub struct _PreviewStroke {
     pub color: u32,
     pub is_highlighter: bool,
     pub width_norm: f32,
+    pub is_fill: bool,
     pub group: u32,
 }
 

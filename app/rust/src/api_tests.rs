@@ -965,8 +965,8 @@ fn pen_and_highlighter_styles_reach_live_and_saved_ink() {
     draw(&mut core, 2, &[[100.0, 300.0], [300.0, 300.0]], Some(0.5));
     let ink = committed(&core);
     assert_eq!(ink.iter().map(|s| s.3).collect::<Vec<_>>(), [
-        StrokeStyle { dash: None, kind: BrushKind::Highlight, color: 0xFF38_BDF8 },
-        StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 },
+        StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Highlight, color: 0xFF38_BDF8 },
+        StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 },
     ]);
     assert!(ink[0].2.iter().all(|p| p.width == 96.0), "highlighter ignores pressure");
     assert!(ink[1].2.iter().all(|p| p.width == 4.0), "pen follows pressure");
@@ -1253,6 +1253,7 @@ fn sound_length_after_reopening_uses_the_file() {
 
 #[test]
 fn timed_highlight_bridge_rejects_the_previous_replay_layout() {
+    assert_ne!(crate::frb_generated::FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH, 963348400);
     assert_ne!(crate::frb_generated::FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH, -1133009506);
     assert_ne!(crate::frb_generated::FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH, 1574676191);
 }

@@ -730,7 +730,7 @@ fn restyle_changes_one_kind_and_not_the_tool() {
     let before = crate::scene::ink(core.infinite_scene());
     core.restyle_selection(false, Some(0xD93025), Some(6.0), false);
     let after = crate::scene::ink(core.infinite_scene());
-    assert_eq!(after[0].3, StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 });
+    assert_eq!(after[0].3, StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 });
     assert!(after[0].2.iter().all(|p| (p.width - 6.0).abs() < 1e-4));
     assert_eq!(after[1], before[1], "the highlighter is untouched");
     core.restyle_selection(true, Some(0x34C759), None, false);

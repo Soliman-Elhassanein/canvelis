@@ -15,6 +15,7 @@ pub struct PreviewStroke {
     pub color: u32,
     pub is_highlighter: bool,
     pub width_norm: f32,
+    pub is_fill: bool,
     pub group: u32,
 }
 
@@ -24,16 +25,66 @@ struct Candidate<'a> {
     color: u32,
     is_highlighter: bool,
     width_norm: f32,
+    fill: Option<u32>,
+    dashes: Box<[Vec<[f32; 2]>]>,
     group: u32,
 }
 
 const CLOSED_SAMPLES: usize = 9;
+const MAX_SHAPE_COST: usize = 3 * CLOSED_SAMPLES;
 
 impl Candidate<'_> {
+    fn cost(&self) -> usize {
+        let count = self.points.len();
+        if self.fill.is_none() { return count; }
+        count + if self.dashes.is_empty() { count } else { self.dashes.iter().map(Vec::len).sum() }
+    }
+
     fn minimum_points(&self, budget: usize) -> usize {
+        if self.fill.is_some() {
+            let contour = self.points.len().min(CLOSED_SAMPLES);
+            let runs = self.dashes.len();
+            if runs == 0 || runs > CLOSED_SAMPLES { return contour * 2; }
+            return contour + (3 * runs).min(2 * CLOSED_SAMPLES).min(self.cost() - self.points.len());
+        }
         let closed = self.points.len() > 2 && self.points.first() == self.points.last()
             && self.points.iter().any(|p| *p != self.points[0]);
         self.points.len().min(if closed { CLOSED_SAMPLES } else { 2 }).min(budget)
+    }
+
+    fn emit_shape(&self, color: u32, cost: usize, keep: usize, mut emit: impl FnMut(PreviewStroke)) {
+        let pts = &self.points;
+        let runs = &self.dashes;
+        let contour = pts.len().min(CLOSED_SAMPLES);
+        let endpoints = 2 * runs.len();
+        let dashed = !runs.is_empty() && keep >= contour + endpoints;
+        let limit = if dashed {
+            let outline = (3 * runs.len()).min(cost - pts.len());
+            keep.saturating_sub(outline).max(contour)
+        } else {
+            keep / 2
+        };
+        let count = if limit >= pts.len() { pts.len() } else { 1 + (limit - 1) / 4 * 4 };
+        let flat = sampled(pts, count);
+        let area = flat.windows(4).step_by(2).map(|p| {
+            f64::from(p[0]) * f64::from(p[3]) - f64::from(p[1]) * f64::from(p[2])
+        }).sum::<f64>();
+        if area == 0.0 { return; }
+        if dashed {
+            emit(PreviewStroke { color, is_fill: true, ..self.preview(flat) });
+            let mut available = cost - pts.len() - endpoints;
+            let mut extra = (keep - count - endpoints).min(available);
+            for run in runs {
+                let interior = run.len() - 2;
+                let add = (extra as u64 * interior as u64 / available.max(1) as u64) as usize;
+                emit(self.preview(sampled(run, 2 + add)));
+                extra -= add;
+                available -= interior;
+            }
+        } else {
+            emit(PreviewStroke { color, is_fill: true, ..self.preview(flat.clone()) });
+            emit(self.preview(flat));
+        }
     }
 
     fn preview(&self, points: Vec<f32>) -> PreviewStroke {
@@ -42,6 +93,7 @@ impl Candidate<'_> {
             color: self.color,
             is_highlighter: self.is_highlighter,
             width_norm: self.width_norm,
+            is_fill: false,
             group: self.group,
         }
     }
@@ -300,7 +352,7 @@ fn collect_candidates<'a>(
             if pts.is_empty() {
                 continue;
             }
-            let mut add = |pts: &[canvas_model::stroke::Point]| {
+            let project = |pts: &[canvas_model::stroke::Point]| {
                 let mut min_x = f32::INFINITY;
                 let mut min_y = f32::INFINITY;
                 let mut max_x = f32::NEG_INFINITY;
@@ -318,22 +370,35 @@ fn collect_candidates<'a>(
                     max_y = max_y.max(ny);
                     mapped.push([nx, ny]);
                 }
-                if mapped.is_empty() {
-                    return;
-                }
-                if max_x >= -0.05 && min_x <= 1.05 && max_y >= -0.05 && min_y <= 1.05 {
+                (max_x >= -0.05 && min_x <= 1.05 && max_y >= -0.05 && min_y <= 1.05).then(|| {
                     let mean_width = pts.iter().map(|p| f64::from(p.width)).sum::<f64>() / pts.len() as f64;
-                    candidates.push(Candidate {
+                    Candidate {
                         order: &tile.order,
                         points: mapped,
                         color: style.color,
+                        fill: style.fill_color(),
+                        dashes: Box::default(),
                         is_highlighter: style.kind == BrushKind::Highlight,
                         width_norm: (mean_width * scale / ref_w) as f32,
                         group: *group,
-                    });
-                }
+                    }
+                })
             };
-            if let Some(dash) = style.dash { dash.preview_runs(pts, &mut dash_points, add); } else { add(pts); }
+            if let Some(dash) = style.dash.filter(|_| style.fill_color().is_none()) {
+                dash.preview_runs(pts, &mut dash_points, |run| candidates.extend(project(run)));
+            } else if let Some(mut shape) = project(pts) {
+                if let Some(dash) = style.dash {
+                    let mut runs = Vec::new();
+                    dash.preview_runs(pts, &mut dash_points, |run| {
+                        if std::ptr::eq(run, pts.as_ref()) || run.len() < 2 { return; }
+                        if let Some(line) = project(run).filter(|line| line.points.len() >= 2) {
+                            runs.push(line.points);
+                        }
+                    });
+                    shape.dashes = runs.into_boxed_slice();
+                }
+                candidates.push(shape);
+            }
         }
     }
     candidates
@@ -341,6 +406,15 @@ fn collect_candidates<'a>(
 
 fn sample_indices(count: usize, keep: usize) -> impl ExactSizeIterator<Item = usize> {
     (0..keep).map(move |i| (i as u64 * (count - 1) as u64 / (keep - 1).max(1) as u64) as usize)
+}
+
+fn sampled(points: &[[f32; 2]], keep: usize) -> Vec<f32> {
+    if keep == points.len() { return points.as_flattened().to_vec(); }
+    let mut flat = Vec::with_capacity(keep * 2);
+    for index in sample_indices(points.len(), keep) {
+        flat.extend(points[index]);
+    }
+    flat
 }
 
 fn sample_regions(candidates: &mut Vec<Candidate<'_>>, budget: usize, cost: usize) -> usize {
@@ -352,13 +426,18 @@ fn sample_regions(candidates: &mut Vec<Candidate<'_>>, budget: usize, cost: usiz
         let [x, y] = [x + u, y + v].map(|sum| ((sum * 0.5 * SIDE as f32) as usize).min(SIDE - 1));
         (stroke.minimum_points(budget) - 1) * CELLS + x * SIDE + y
     };
-    let mut offsets = [0usize; CLOSED_SAMPLES * CELLS];
+    let mut offsets = vec![0usize; 2 * CELLS];
     for stroke in candidates.iter() {
-        offsets[bucket(stroke)] += 1;
+        let index = bucket(stroke);
+        if index >= offsets.len() { offsets.resize((index / CELLS + 1) * CELLS, 0usize); }
+        offsets[index] += 1;
     }
-    let counts: [usize; CLOSED_SAMPLES] = std::array::from_fn(|i| offsets[i * CELLS..(i + 1) * CELLS].iter().sum());
+    let mut counts = [0usize; MAX_SHAPE_COST];
+    for (count, cells) in counts.iter_mut().zip(offsets.as_chunks::<CELLS>().0) {
+        *count = cells.iter().sum();
+    }
     let mut remaining = budget;
-    let mut slots = [0; CLOSED_SAMPLES];
+    let mut slots = [0; MAX_SHAPE_COST];
     let mut reserve: usize = counts.iter().enumerate().filter(|&(_, &n)| n > 0).map(|(i, _)| i + 1).sum();
     if reserve > budget { reserve = 0; }
     for (i, &count) in counts.iter().enumerate().rev() {
@@ -412,47 +491,48 @@ fn decimate_candidates<'a>(
     if budget == 0 {
         return (Vec::new(), Vec::new());
     }
-    let total: usize = candidates.iter().map(|c| c.points.len()).sum();
+    if budget < MAX_SHAPE_COST {
+        candidates.retain(|c| c.fill.is_none() || c.minimum_points(budget) <= budget);
+    }
+    let total: usize = candidates.iter().map(Candidate::cost).sum();
     let mut strokes = Vec::new();
     let mut orders = Vec::new();
-    let mut used = 0usize;
-    if total <= budget {
-        for candidate in candidates {
-            let flat = candidate.points.iter().flatten().copied().collect();
-            orders.push(candidate.order);
-            strokes.push(candidate.preview(flat));
-        }
-        return (strokes, orders);
-    }
+    let reserve = kind == SpaceKind::Infinite || candidates.iter().any(|c| c.fill.is_some());
+    let mut remaining = budget;
     let mut reserved = 0;
-    if kind == SpaceKind::Infinite && budget > 1 {
+    if total > budget && reserve && budget > 1 {
         reserved = candidates.iter().map(|c| c.minimum_points(budget)).sum();
         if reserved > budget {
             reserved = sample_regions(&mut candidates, budget, reserved);
         }
     }
     for candidate in candidates {
+        if remaining == 0 { break; }
         let pts = &candidate.points;
-        let remaining_budget = budget.saturating_sub(used);
-        if remaining_budget == 0 {
-            break;
-        }
-        let minimum = if kind == SpaceKind::Infinite { candidate.minimum_points(budget) } else { pts.len().min(2) };
-        let share = (pts.len() as u64 * budget as u64 / total as u64) as usize;
-        reserved = reserved.saturating_sub(minimum);
-        let keep = share.max(minimum).min(remaining_budget - reserved).min(pts.len());
-        let mut flat = Vec::with_capacity(keep * 2);
-        let span = if kind == SpaceKind::Infinite && keep == 2 && pts.first() == pts.last() {
-            pts.len() / 2 + 1
+        let cost = candidate.cost();
+        let keep = if total <= budget {
+            cost
         } else {
-            pts.len()
+            let minimum = if reserve { candidate.minimum_points(budget) } else { pts.len().min(2) };
+            reserved = reserved.saturating_sub(minimum);
+            let share = (cost as u64 * budget as u64 / total as u64) as usize;
+            share.max(minimum).min(remaining - reserved).min(cost)
         };
-        for index in sample_indices(span, keep) {
-            flat.extend(pts[index]);
+        let mut emit = |stroke: PreviewStroke| {
+            remaining -= stroke.points.len() / 2;
+            orders.push(candidate.order);
+            strokes.push(stroke);
+        };
+        if let Some(color) = candidate.fill {
+            candidate.emit_shape(color, cost, keep, emit);
+        } else {
+            let span = if kind == SpaceKind::Infinite && keep == 2 && pts.first() == pts.last() {
+                pts.len() / 2 + 1
+            } else {
+                pts.len()
+            };
+            emit(candidate.preview(sampled(&pts[..span], keep)));
         }
-        used += keep;
-        orders.push(candidate.order);
-        strokes.push(candidate.preview(flat));
     }
     (strokes, orders)
 }
@@ -825,6 +905,47 @@ mod tests {
     }
 
     #[test]
+    fn dense_filled_thumbnails_keep_outlines_with_their_interiors() {
+        use canvas_model::figure::ShapeKind;
+        for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse] {
+            for dashed in [false, true] {
+                let strokes = (0..76).map(|group| {
+                    let mut stroke = mark(group, false, false);
+                    stroke.style.fill_opacity = 25;
+                    stroke.style.dash = dashed.then(Default::default);
+                    stroke.offset = [(group % 12) as f32 * 24., (group / 12) as f32 * 24.];
+                    stroke.points = kind.between([0.; 2], [20.; 2], false).points(3., 1.).into();
+                    stroke
+                }).collect();
+                let tiles = [DocumentTile { origin: Default::default(), order: Default::default(), strokes }];
+                for space in [SpaceKind::Infinite, SpaceKind::Pages] {
+                    let candidates = collect_candidates(&tiles, 300., 200., 600, |_| (1., [0.; 2]));
+                    let (out, orders) = decimate_candidates(candidates, 600, space);
+                    assert_eq!(orders.len(), out.len());
+                    assert!(out.iter().map(|s| s.points.len() / 2).sum::<usize>() <= 600);
+                    assert!(out.windows(2).all(|w| w[0].group <= w[1].group));
+                    let shapes = || out.chunk_by(|a, b| a.group == b.group);
+                    assert!(shapes().count() >= 20);
+                    if dashed { assert!(shapes().any(|shape| shape.len() > 2)); }
+                    for shape in shapes() {
+                        let (fill, outline) = shape.split_first().unwrap();
+                        assert!(fill.is_fill && !outline.is_empty());
+                        assert!(outline.iter().all(|s| !s.is_fill && s.points.len() >= 4));
+                        let points = fill.points.as_chunks::<2>().0;
+                        assert_eq!(points.first(), points.last());
+                        let twice_area = points.windows(2).map(|p| p[0][0] * p[1][1] - p[1][0] * p[0][1]).sum::<f32>();
+                        assert!(twice_area.abs() > 0.008);
+                        if !dashed || outline.len() == 1 {
+                            assert_eq!(outline.len(), 1);
+                            assert_eq!(fill.points, outline[0].points);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_infinite_sampling_reserves_later_dots_and_endpoints() {
         let order = OrderKey::default();
         let candidates = || [1000, 1, 2].into_iter().map(|len| Candidate {
@@ -832,6 +953,8 @@ mod tests {
             points: vec![[0., 0.]; len],
             color: 0,
             is_highlighter: false,
+            fill: None,
+            dashes: Box::default(),
             width_norm: 0.01,
             group: 0,
         }).collect();

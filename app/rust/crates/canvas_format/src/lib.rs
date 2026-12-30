@@ -35,7 +35,8 @@ pub struct DocumentStroke {
 }
 
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = FORMAT_RED_TRAIL;
+pub const FORMAT_VERSION: u16 = FORMAT_SHAPE_FILL;
+const FORMAT_SHAPE_FILL: u16 = 22;
 const FORMAT_RED_TRAIL: u16 = 21;
 const FORMAT_TYPED_PAGE: u16 = 20;
 const FORMAT_SOUND: u16 = 19;
@@ -574,6 +575,9 @@ impl Writer {
                         if let Some(head) = dash.solid_from { self.u32(head); }
                     }
                 }
+                if version >= FORMAT_SHAPE_FILL {
+                    self.u8(style.fill_opacity);
+                }
                 if version >= 5 {
                     self.f32(*drawn_zoom);
                 }
@@ -835,7 +839,7 @@ impl Reader<'_> {
             1 => BrushKind::Highlight,
             other => return Err(format!("brush {other} is unknown")),
         };
-        Ok(StrokeStyle { dash: None, kind, color: self.u32()? })
+        Ok(StrokeStyle { fill_opacity: 0, dash: None, kind, color: self.u32()? })
     }
 
     fn u16(&mut self) -> Result<u16, String> {
@@ -945,6 +949,12 @@ impl Reader<'_> {
                         return Err("arrow head lies outside the stroke".into());
                     }
                     style.dash = Some(dash);
+                }
+                if version >= FORMAT_SHAPE_FILL {
+                    style.fill_opacity = self.u8()?;
+                    if style.fill_opacity > 100 || (style.fill_opacity != 0 && (points.len() < 4 || points.first() != points.last())) {
+                        return Err("invalid shape fill".into());
+                    }
                 }
                 let drawn_zoom = if version >= 5 { self.f32()? } else { 0.0 };
                 if !drawn_zoom.is_finite() || drawn_zoom < 0.0 {
@@ -1074,10 +1084,14 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
         (EmbedContent::Pdf(pdf), _) if pdf.window_size.is_some() => FORMAT_WITHOUT_TEXT_BACKGROUND,
         (EmbedContent::Pdf(_), EmbedPlace::Pinned { .. }) => FORMAT_WITHOUT_FLOATING_WINDOW,
     }).max().unwrap_or(FORMAT_WITHOUT_PDF);
-    let version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_FULL_LENGTH) } else { embed_version };
-    let has_dashes = tiles.iter().chain(pages.iter().flat_map(|p| p.scene.tiles()))
-        .any(|tile| tile.strokes.iter().any(|stroke| stroke.style.dash.is_some()));
-    let version = if has_dashes { version.max(FORMAT_WITHOUT_SOUND) } else { version };
+    let mut version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_FULL_LENGTH) } else { embed_version };
+    for stroke in tiles.iter().chain(pages.iter().flat_map(|p| p.scene.tiles())).flat_map(|tile| &tile.strokes) {
+        if stroke.style.fill_opacity != 0 {
+            version = FORMAT_SHAPE_FILL;
+            break;
+        }
+        if stroke.style.dash.is_some() { version = version.max(FORMAT_WITHOUT_SOUND); }
+    }
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
     writer.bytes.extend_from_slice(canvas_id);
@@ -1174,7 +1188,7 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
                     let len = writer.bytes.len() - start;
                     writer.bytes.resize(start + len.next_multiple_of(TIMING_BYTES), 0);
                 }
-                if has_red_trail {
+                if has_red_trail && version < FORMAT_RED_TRAIL {
                     writer.bytes[4..6].copy_from_slice(&FORMAT_RED_TRAIL.to_le_bytes());
                 }
             }

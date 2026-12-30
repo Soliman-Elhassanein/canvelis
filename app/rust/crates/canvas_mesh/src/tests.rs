@@ -159,9 +159,9 @@ fn assert_strokes_drawn(scene: &Scene, camera: &Camera, triangles: &[[[f64; 2]; 
     }
 }
 
-const RED: StrokeStyle = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 };
-const BLUE: StrokeStyle = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF1E_64E8 };
-const MARKER: StrokeStyle = StrokeStyle { dash: None, kind: BrushKind::Highlight, color: 0xFFF5_C518 };
+const RED: StrokeStyle = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFFD9_3025 };
+const BLUE: StrokeStyle = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF1E_64E8 };
+const MARKER: StrokeStyle = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Highlight, color: 0xFFF5_C518 };
 
 fn kinds(runs: &[StyleRun]) -> Vec<(u32, bool)> {
     runs.iter().map(|run| (run.color, run.is_highlighter)).collect()
@@ -607,7 +607,7 @@ fn hidden_strokes_draw_nothing_but_still_save() {
 #[test]
 fn mesh_producer_cache_stays_within_byte_budgets_and_skips_oversized_strokes() {
     let mut producer = MeshProducer::default();
-    let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 };
+    let style = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 };
     let mut huge_points = Vec::with_capacity(8_000);
     for i in 0..8_000 {
         huge_points.push(Point { x: i as f32 * 2.0, y: ((i % 7) as f32) * 3.0, width: 3.0 });
@@ -775,11 +775,32 @@ fn tile_job<'a>(id: u64, tile: &'a canvas_model::scene::TileData, center: [f32; 
 }
 
 #[test]
+fn filled_dashed_shapes_keep_two_paints_in_tiles_and_while_moving() {
+    let style = StrokeStyle { fill_opacity: 50, dash: Some(Default::default()), ..RED };
+    let mut stroke = Stroke::new(CanvasPos::default(), 3., 1.).styled(style);
+    stroke.redraw(Some(&canvas_model::figure::ShapeKind::Rectangle.between([80., 0.], [0., 50.], false)));
+    let mut scene = Scene::default();
+    scene.add(stroke);
+    let job = tile_job(1, &scene.tiles()[0], [0.; 2], &[0]);
+    let placed = PlacedStroke { style, group: 1, points: job.tile.strokes[0].points() };
+    for outlines_only in [true, false] {
+        for tile in [fresh_centered(outlines_only, &job), floating_part(std::slice::from_ref(&placed), outlines_only)] {
+            assert_eq!(kinds(&tile.runs), [(0x80D9_3025, false), (RED.color, false)]);
+            assert_eq!(tile.runs[0].outline_count, 1);
+            assert_eq!(tile.runs[1].outline_start, 1);
+            assert!(tile.runs[1].outline_count > 1);
+            assert_eq!(tile.mesh.indices.is_empty(), outlines_only);
+        }
+    }
+}
+
+#[test]
 fn appending_strokes_inside_a_retained_tile_reuses_prefix_and_matches_fresh_build() {
     use canvas_model::dash::Dash;
     use canvas_model::scene::{AffineMap, PointMap, SharedPoints};
 
     let dashed_red = StrokeStyle {
+        fill_opacity: 0,
         dash: Some(Dash { phase: 1.25, solid_from: None, fitted: false }),
         kind: BrushKind::Pen,
         color: RED.color,
@@ -1066,6 +1087,7 @@ fn scheduler_append_and_edits_match_fresh_producer_and_keep_no_snapshot_refs() {
 
     let camera = Camera::default();
     let dashed_blue = StrokeStyle {
+        fill_opacity: 0,
         dash: Some(Dash { phase: 0.75, solid_from: None, fitted: false }),
         kind: BrushKind::Pen,
         color: BLUE.color,

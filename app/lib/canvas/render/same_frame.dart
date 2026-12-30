@@ -14,8 +14,8 @@ bool sameFrame(FrameOut last, FrameOut next) =>
     _all(last.pinnedEmbeds, next.pinnedEmbeds, _sameEmbed) &&
     _all(last.floatingEmbeds, next.floatingEmbeds, _sameWindow) &&
     _all(last.tiles, next.tiles, _sameTile) &&
-    _noStroke(last.activeMesh, last.activeStyle, last.activeTransform) &&
-    _noStroke(next.activeMesh, next.activeStyle, next.activeTransform) &&
+    _noStroke(last.activeMesh, last.activeStyle, last.activeFill, last.activeTransform) &&
+    _noStroke(next.activeMesh, next.activeStyle, next.activeFill, next.activeTransform) &&
     last.activeTip == next.activeTip &&
     last.activeLast == next.activeLast &&
     _sameSelection(last.selection, next.selection) &&
@@ -37,8 +37,9 @@ bool _all<T>(List<T> last, List<T> next, bool Function(T last, T next) same) {
   return true;
 }
 
-bool _noStroke(Mesh activeMesh, StyleRun? activeStyle, Transform? activeTransform) =>
-    activeTransform == null && activeStyle == null && activeMesh.indices.isEmpty && activeMesh.outlineCounts.isEmpty;
+bool _noStroke(Mesh activeMesh, StyleRun? activeStyle, StyleRun? activeFill, Transform? activeTransform) =>
+    activeTransform == null && activeStyle == null && activeFill == null &&
+    activeMesh.indices.isEmpty && activeMesh.outlineCounts.isEmpty;
 
 bool _samePage(PageFrameOut last, PageFrameOut next) =>
     _all(last.pinnedEmbeds, next.pinnedEmbeds, _sameEmbed) &&
@@ -47,8 +48,8 @@ bool _samePage(PageFrameOut last, PageFrameOut next) =>
     listEquals(last.rectScreen, next.rectScreen) &&
     last.paper == next.paper &&
     _all(last.tiles, next.tiles, _sameTile) &&
-    _noStroke(last.activeMesh, last.activeStyle, last.activeTransform) &&
-    _noStroke(next.activeMesh, next.activeStyle, next.activeTransform) &&
+    _noStroke(last.activeMesh, last.activeStyle, last.activeFill, last.activeTransform) &&
+    _noStroke(next.activeMesh, next.activeStyle, next.activeFill, next.activeTransform) &&
     _sameSelection(last.selection, next.selection) &&
     last.hasOverflow == next.hasOverflow;
 

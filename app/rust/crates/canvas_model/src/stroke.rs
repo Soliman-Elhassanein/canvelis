@@ -1,7 +1,7 @@
 mod fountain;
 
 use crate::coords::CanvasPos;
-use crate::figure::{Figure, Spot};
+use crate::figure::{apart, Figure, ShapeKind, Spot};
 use crate::predictor::Predictor;
 use crate::shape::{curve_bounds, tail_curve_bounds, GrowingMesh, Mesh};
 use crate::straighten::straighten;
@@ -19,13 +19,19 @@ pub enum BrushKind {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StrokeStyle {
+    pub fill_opacity: u8,
     pub dash: Option<crate::dash::Dash>,
     pub kind: BrushKind,
     pub color: u32,
 }
 
 impl StrokeStyle {
-    pub const DEFAULT_PEN: Self = Self { dash: None, kind: BrushKind::Pen, color: DEFAULT_PEN_COLOR };
+    pub fn fill_color(self) -> Option<u32> {
+        let alpha = (u32::from(self.fill_opacity) * 255 + 50) / 100;
+        (alpha != 0).then_some((alpha << 24) | (self.color & 0x00ff_ffff))
+    }
+
+    pub const DEFAULT_PEN: Self = Self { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: DEFAULT_PEN_COLOR };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -110,6 +116,28 @@ impl Stroke {
             };
         }
         self.finish();
+    }
+
+    pub fn straightened_highlight(&self, recorded: bool) -> Option<Self> {
+        let spot = |p: &Point| [p.x, p.y].map(|v| f64::from(v) * self.px_per_unit);
+        let (from, to) = (spot(self.points.first()?), spot(self.points.last()?));
+        if apart(from, to) <= 6.0 { return None; }
+        let mut clean = Self::new(self.anchor.clone(), self.base_width, self.px_per_unit).styled(self.style);
+        clean.redraw(Some(&ShapeKind::Line.between(from, to, false)));
+        if recorded && self.points.len() > 2 {
+            let (a, b) = (clean.points[0], clean.points[1]);
+            let lengths = self.points.windows(2).map(|pair| apart(spot(&pair[0]), spot(&pair[1])));
+            let total = lengths.clone().sum::<f64>();
+            let mut travelled = 0.;
+            clean.points.truncate(1);
+            for length in lengths.take(self.points.len() - 2) {
+                travelled += length;
+                clean.points.push(crate::erase::lerp(a, b, travelled / total));
+            }
+            clean.points.push(b);
+            clean.finish();
+        }
+        Some(clean)
     }
 
     pub fn straightened(&self) -> Option<Self> {
@@ -486,7 +514,7 @@ mod tests {
 
     #[test]
     fn highlighter_ignores_pressure_and_keeps_its_full_width() {
-        let style = StrokeStyle { dash: None, kind: BrushKind::Highlight, color: DEFAULT_HIGHLIGHTER_COLOR };
+        let style = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Highlight, color: DEFAULT_HIGHLIGHTER_COLOR };
         let mut stroke = Stroke::new(CanvasPos::default(), 20.0, 1.0).styled(style);
         stroke.push(0.0, 0.0, Some(0.1), 0);
         stroke.push(10.0, 0.0, Some(0.5), 10);

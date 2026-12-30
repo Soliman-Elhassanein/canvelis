@@ -47,6 +47,7 @@ class MinimapStroke {
   final int color;
   final bool isHighlighter;
   final double widthNorm;
+  final bool isFill;
   final int group;
 
   const MinimapStroke({
@@ -54,6 +55,7 @@ class MinimapStroke {
     required this.color,
     required this.isHighlighter,
     required this.widthNorm,
+    required this.isFill,
     required this.group,
   });
 
@@ -63,6 +65,7 @@ class MinimapStroke {
       color.hashCode ^
       isHighlighter.hashCode ^
       widthNorm.hashCode ^
+      isFill.hashCode ^
       group.hashCode;
 
   @override
@@ -74,6 +77,7 @@ class MinimapStroke {
           color == other.color &&
           isHighlighter == other.isHighlighter &&
           widthNorm == other.widthNorm &&
+          isFill == other.isFill &&
           group == other.group;
 }
 

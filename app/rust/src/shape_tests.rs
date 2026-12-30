@@ -132,6 +132,209 @@ fn a_dragged_shape_shows_at_once_and_stays_as_one_even_stroke() {
     }
 }
 
+fn assert_preview_survives_history_and_reopen(core: &mut Canvas, rough: Option<Vec<Vec<Point>>>) {
+    let live = &core.interaction.pen.stroke().unwrap().1;
+    let preview = live.points().to_vec();
+    let style = live.style;
+    let check = |canvas: &Canvas| {
+        let strokes = crate::scene::ink(&canvas.snapshot().scene);
+        assert_eq!(strokes.len(), 1);
+        assert_eq!(strokes[0].2, preview);
+        assert_eq!(strokes[0].3, style);
+    };
+    core.pointer_up(1, 1_000_000);
+    check(core);
+    core.undo();
+    if let Some(original) = &rough {
+        assert_eq!(&ink(core), original);
+        core.undo();
+    }
+    assert!(ink(core).is_empty() && !core.can_undo());
+    core.redo();
+    if let Some(original) = rough {
+        assert_eq!(ink(core), original);
+        core.redo();
+    }
+    check(core);
+    let mut reopened = Canvas::default();
+    reopened.open_document(&core.save_document(&[1; 16]).unwrap()).unwrap();
+    check(&reopened);
+}
+
+#[test]
+fn styled_shape_outlines_keep_their_preview() {
+    for kind in KINDS {
+        for dashed in [false, true] {
+            let mut core = canvas(kind);
+            core.set_pen_style(0xFF1F7A3D, 8.0);
+            core.tools.shape_dashed = dashed;
+            press(&mut core, &[[400.0, 300.0], [600.0, 420.0]]);
+            let live = &core.interaction.pen.stroke().unwrap().1;
+            assert_eq!(live.style.color, 0xFF1F7A3D);
+            assert_eq!(live.style.dash.is_some(), dashed);
+            assert!(!live.points().is_empty() && live.points().iter().all(|p| p.width == 8.0));
+            assert_preview_survives_history_and_reopen(&mut core, None);
+        }
+    }
+}
+
+#[test]
+fn fill_opacity_survives_preview_thumbnail_export_and_history() {
+    for (opacity, alpha) in [(0, 0u32), (25, 64), (50, 128), (100, 255)] {
+        for kind in KINDS {
+            let mut core = canvas(kind);
+            core.tools.shape_fill = opacity;
+            core.tools.shape_dashed = true;
+            core.set_pen_style(0xff123456, 4.0);
+            press(&mut core, &[[400., 300.], [600., 440.]]);
+            let filled = opacity > 0 && matches!(kind, ShapeKind::Rectangle | ShapeKind::Ellipse);
+            let color = (alpha << 24) | 0x123456;
+            let frame = core.frame(VIEW[0], VIEW[1], 16_667);
+            assert_eq!(frame.active_fill.map(|run| run.color), filled.then_some(color));
+            assert_eq!(frame.active_style.unwrap().color, 0xff123456);
+            assert_preview_survives_history_and_reopen(&mut core, None);
+            let bytes = core.save_document(&[1; 16]).unwrap();
+            assert_eq!(bytes[4] == 22, filled);
+            core.invalidate_tiles();
+            let committed = core.frame(VIEW[0], VIEW[1], 16_667);
+            let runs = committed.tiles[0].changed_styles.as_ref().unwrap();
+            assert_eq!(runs[0].color, if filled { color } else { 0xff123456 });
+            assert_eq!(runs.last().unwrap().color, 0xff123456);
+            let map = core.snapshot().scene.minimap_strokes(&Default::default(), 0, 1., [-500., -400., 1000., 800.], 4096);
+            assert_eq!(map.iter().find(|s| s.is_fill).map(|s| s.color), filled.then_some(color));
+            let preview = crate::preview::preview_strokes(&bytes, 10000);
+            assert_eq!(preview.strokes.iter().find(|s| s.is_fill).map(|s| s.color), filled.then_some(color));
+            let out = export_geometry_of(&core.export_snapshot(VIEW[0], VIEW[1]), ExportRange::Screen, None, None, ExportUnit::Px);
+            assert_eq!(out.pages[0].strokes[0].color, if filled { color } else { 0xff123456 });
+            assert_eq!(out.pages[0].strokes.last().unwrap().color, 0xff123456);
+        }
+    }
+}
+
+#[test]
+fn a_flat_shape_needs_no_fill_until_it_has_an_interior() {
+    for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse] {
+        let mut core = canvas(kind);
+        core.tools.shape_fill = 25;
+        press(&mut core, &[[400., 300.], [600., 300.]]);
+        core.set_shape_exact(true);
+        assert!(core.frame(VIEW[0], VIEW[1], 16_667).active_fill.is_some());
+        core.set_shape_exact(false);
+        core.pointer_up(1, 1_000_000);
+        assert!(core.save_document(&[1; 16]).unwrap()[4] < 22);
+    }
+}
+
+#[test]
+fn filled_page_preview_and_reopened_ink_keep_the_same_color() {
+    let mut core = pages(ShapeKind::Ellipse);
+    core.tools.shape_fill = 50;
+    core.set_pen_style(0xff123456, 4.);
+    press(&mut core, &[[400., 300.], [600., 440.]]);
+    let frame = core.frame(VIEW[0], VIEW[1], 16_667);
+    assert_eq!(frame.pages.iter().find_map(|p| p.active_fill.as_ref()).unwrap().color, 0x80123456);
+    core.pointer_up(1, 1_000_000);
+    let bytes = core.save_document(&[1; 16]).unwrap();
+    assert_eq!(bytes[4], 22);
+    let mut reopened = Canvas::default();
+    reopened.open_document(&bytes).unwrap();
+    let saved = crate::scene::ink(&reopened.snapshot().pages[0].scene);
+    assert_eq!(saved[0].3.fill_color(), Some(0x80123456));
+    assert_eq!(saved[0].3.color, 0xff123456);
+}
+
+#[test]
+fn a_recorded_highlight_keeps_its_sample_clock_when_straightened_and_undone() {
+    let mut core = canvas(ShapeKind::Line);
+    core.set_tool(Tool::Highlight);
+    let clock = std::sync::Arc::new(canvas_editor::Recording::new(17));
+    core.recording = Some(clock.clone());
+    clock.update(100);
+    core.pointer_down(1, 400., 300., None, 0);
+    clock.update(125);
+    core.pointer_move(1, 450., 320., None, 4000);
+    clock.update(800);
+    core.pointer_move(1, 600., 300., None, 4000);
+    assert!(core.straighten_stroke());
+    clock.update(900);
+    core.pointer_up(1, 8000);
+    let check = |core: &Canvas, straight| {
+        let snapshot = core.snapshot();
+        let stroke = &snapshot.scene.tiles()[0].strokes[0];
+        let time = stroke.time.unwrap();
+        assert_eq!((time.start, time.end), (100, 900));
+        assert_eq!(stroke.sample_offsets.as_deref().unwrap(), [0, 25, 700]);
+        assert_eq!(stroke.points()[1].y == stroke.points()[0].y, straight);
+    };
+    check(&core, true);
+    core.undo();
+    check(&core, false);
+    core.redo();
+    check(&core, true);
+}
+
+#[test]
+fn a_short_highlight_remains_freehand() {
+    let mut core = canvas(ShapeKind::Line);
+    core.set_tool(Tool::Highlight);
+    press(&mut core, &[[400., 300.], [403., 301.], [405., 300.]]);
+    assert!(!core.straighten_stroke());
+}
+
+#[test]
+fn fill_covers_only_closed_shapes_from_drag_through_export() {
+    let inside = [477.0, 392.0];
+    for kind in KINDS {
+        for dashed in [false, true] {
+            let mut core = canvas(kind);
+            core.tools.shape_fill = 25;
+            core.tools.shape_dashed = dashed;
+            press(&mut core, &[[400.0, 300.0], [600.0, 440.0]]);
+            let closed = matches!(kind, ShapeKind::Rectangle | ShapeKind::Ellipse);
+            let frame = core.frame(VIEW[0], VIEW[1], 16_667);
+            let t = frame.active_transform.unwrap();
+            let live = triangles(&frame.active_mesh, |[x, y]| [
+                x * f64::from(t.scale) + f64::from(t.translate_x),
+                y * f64::from(t.scale) + f64::from(t.translate_y),
+            ]);
+            assert_eq!(covers(&live, inside), closed, "{kind:?} preview");
+            assert_preview_survives_history_and_reopen(&mut core, None);
+            assert_eq!(covers(&on_screen(&mut core), inside), closed, "{kind:?} after redo");
+            let mut reopened = Canvas::default();
+            reopened.open_document(&core.save_document(&[1; 16]).unwrap()).unwrap();
+            assert_eq!(covers(&on_screen(&mut reopened), inside), closed, "{kind:?} reopened");
+            let out = export_geometry_of(&reopened.export_snapshot(VIEW[0], VIEW[1]), ExportRange::Screen, None, None, ExportUnit::Px);
+            let exported = triangles(&out.pages[0].mesh, |p| p.map(|v| v / out.unit_per_px));
+            assert_eq!(covers(&exported, inside), closed, "{kind:?} exported");
+        }
+    }
+}
+
+#[test]
+fn straightening_a_highlight_preserves_its_style_and_undo_restores_freehand() {
+    let path: Vec<Spot> = (0..=60).map(|i| {
+        let t = f64::from(i) / 60.0;
+        [400.0 + 240.0 * t, 300.0 + 3.0 * (TAU * t).sin()]
+    }).collect();
+    let highlight = || {
+        let mut core = canvas(ShapeKind::Line);
+        core.set_tool(Tool::Highlight);
+        core.set_highlighter_style(0xFF00CCBB, 16.0);
+        core
+    };
+    let mut plain = highlight();
+    drag(&mut plain, &path);
+    let mut core = highlight();
+    press(&mut core, &path);
+    assert!(core.straighten_stroke());
+    let live = &core.interaction.pen.stroke().unwrap().1;
+    assert_eq!(live.style.kind, canvas_model::stroke::BrushKind::Highlight);
+    assert_eq!(live.style.color, 0xFF00CCBB);
+    assert!(live.points().len() >= 2);
+    assert!(live.points().iter().all(|p| p.width == 16.0 && (p.y - live.points()[0].y).abs() < 0.01));
+    assert_preview_survives_history_and_reopen(&mut core, Some(ink(&plain)));
+}
+
 #[test]
 fn a_press_without_a_drag_or_a_dropped_shape_leaves_nothing() {
     for kind in KINDS {
@@ -242,7 +445,7 @@ fn a_clean_triangle_with_a_wide_corner_keeps_straight_sides() {
 }
 
 #[test]
-fn only_a_pen_stroke_that_is_a_shape_is_straightened() {
+fn unrecognized_pen_closed_highlight_and_finished_shape_stay_unchanged() {
     let mut core = canvas(ShapeKind::Rectangle);
     assert!(!core.straighten_stroke(), "nothing is being drawn");
     let zigzag = [[300.0, 300.0], [340.0, 420.0], [380.0, 300.0], [420.0, 420.0], [460.0, 300.0]];
@@ -357,6 +560,665 @@ fn an_arrow_has_a_head_of_the_same_size_on_screen_at_every_zoom_and_never_flips(
             let tip = 400.0 + length;
             let line = [[400.0, 400.0], [tip, 400.0], [tip - wing[0], 400.0 - wing[1]], [tip, 400.0], [tip - wing[0], 400.0 + wing[1]]];
             assert_drawn(&on_screen(&mut core), &line, f64::from(width), 0.3, &format!("a pen of {width} over {length} px at {zoom}"));
+        }
+    }
+}
+
+fn layered_shape(kind: ShapeKind, opacity: u8, dashed: bool, y: f64) -> Canvas {
+    let mut core = canvas(kind);
+    core.set_tool(Tool::Draw);
+    drag(&mut core, &[[300., y], [700., y]]);
+    core.set_tool(Tool::Shape);
+    core.tools.shape_fill = opacity;
+    core.tools.shape_dashed = dashed;
+    drag(&mut core, &[[400., 300.], [600., 500.]]);
+    core
+}
+
+#[test]
+fn filled_interiors_take_the_tap_and_stroke_eraser_without_erasing_covered_ink() {
+    for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse] {
+        for tool in [Tool::Select, Tool::EraseStroke] {
+            for opacity in [0, 25, 100] {
+                let mut core = layered_shape(kind, opacity, false, 400.);
+                let before = ink(&core);
+                core.set_tool(tool);
+                drag(&mut core, &[[500., 400.]]);
+                if tool == Tool::Select {
+                    assert_eq!(core.selection_count(), 1);
+                    core.delete_selection();
+                }
+                let survivor = usize::from(opacity == 0);
+                assert_eq!(ink(&core), [before[survivor].clone()], "{tool:?} {kind:?} {opacity}");
+                core.undo();
+                assert_eq!(ink(&core), before);
+                core.redo();
+                assert_eq!(ink(&core), [before[survivor].clone()]);
+            }
+        }
+    }
+}
+
+#[test]
+fn dashed_fill_shields_the_same_gesture_but_not_a_new_one() {
+    let mut core = layered_shape(ShapeKind::Ellipse, 100, true, 400.);
+    let before = ink(&core);
+    core.set_tool(Tool::EraseStroke);
+    drag(&mut core, &[[500., 400.], [510., 400.], [490., 400.]]);
+    assert_eq!(ink(&core), [before[0].clone()]);
+    drag(&mut core, &[[500., 400.]]);
+    assert!(ink(&core).is_empty());
+    core.undo();
+    core.undo();
+    assert_eq!(ink(&core), before);
+}
+
+#[test]
+fn empty_ellipse_corners_and_ink_above_a_fill_remain_reachable() {
+    for tool in [Tool::Select, Tool::EraseStroke] {
+        let mut core = layered_shape(ShapeKind::Ellipse, 100, false, 315.);
+        let before = ink(&core);
+        core.set_tool(tool);
+        drag(&mut core, &[[415., 315.]]);
+        if tool == Tool::Select { core.delete_selection(); }
+        assert_eq!(ink(&core), [before[1].clone()]);
+    }
+    for tool in [Tool::Select, Tool::EraseStroke] {
+        let mut core = layered_shape(ShapeKind::Rectangle, 100, false, 400.);
+        let before = ink(&core);
+        core.set_tool(Tool::Draw);
+        drag(&mut core, &[[500., 250.], [500., 400.], [500., 550.]]);
+        let all = ink(&core);
+        core.set_tool(tool);
+        drag(&mut core, &[[500., 400.]]);
+        if tool == Tool::Select { core.delete_selection(); }
+        assert_eq!(ink(&core), before);
+        core.undo();
+        assert_eq!(ink(&core), all);
+    }
+}
+
+#[test]
+fn partial_eraser_does_not_cut_through_an_opaque_interior() {
+    let mut core = layered_shape(ShapeKind::Rectangle, 100, false, 400.);
+    let before = ink(&core);
+    core.set_tool(Tool::ErasePart);
+    drag(&mut core, &[[500., 400.], [510., 400.]]);
+    assert_eq!(ink(&core), before);
+}
+
+#[test]
+fn lasso_skips_ink_fully_hidden_by_an_opaque_fill() {
+    let mut core = canvas(ShapeKind::Ellipse);
+    core.set_tool(Tool::Draw);
+    drag(&mut core, &[[470., 400.], [530., 400.]]);
+    core.set_tool(Tool::Shape);
+    core.tools.shape_fill = 100;
+    drag(&mut core, &[[400., 300.], [600., 500.]]);
+    let before = ink(&core);
+    select_all(&mut core);
+    core.delete_selection();
+    assert_eq!(ink(&core), [before[0].clone()]);
+    core.undo();
+    assert_eq!(ink(&core), before);
+}
+
+fn paint_panel(core: &mut Canvas, left: f64, right: f64, opacity: u8) {
+    core.set_tool(Tool::Shape);
+    core.tools.shape_fill = opacity;
+    drag(core, &[[left, 300.], [right, 500.]]);
+}
+
+#[test]
+fn stroke_sweep_reaches_visible_sides_even_when_the_middle_is_covered() {
+    for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse] {
+        for make in [canvas, pages] {
+            for pen in [true, false] {
+                let mut core = make(kind);
+                core.set_shape_kind(kind);
+                paint_panel(&mut core, 400., 600., 100);
+                if pen {
+                    core.set_tool(Tool::Draw);
+                    drag(&mut core, &[[500., 250.], [500., 550.]]);
+                } else {
+                    paint_panel(&mut core, 460., 540., 100);
+                }
+                let before = ink(&core);
+                core.set_tool(Tool::EraseStroke);
+                drag(&mut core, &[[350., 400.], [650., 400.]]);
+                assert!(ink(&core).is_empty(), "{kind:?} pen={pen}");
+                let after = ink(&core);
+                core.undo();
+                assert_eq!(ink(&core), before);
+                core.redo();
+                assert_eq!(ink(&core), after);
+            }
+        }
+    }
+}
+
+#[test]
+fn lasso_preserves_ink_behind_two_fills_but_reaches_gaps_and_translucent_ink() {
+    for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse] {
+        for (overlap, opacity) in [(10., 100), (-10., 100), (10., 25), (10., 99), (10., 0)] {
+            let mut core = canvas(kind);
+            core.set_tool(Tool::Draw);
+            drag(&mut core, &[[430., 400.], [570., 400.]]);
+            paint_panel(&mut core, 400., 500. + overlap, opacity);
+            paint_panel(&mut core, 500. - overlap, 600., opacity);
+            let before = ink(&core);
+            core.set_tool(Tool::Select);
+            drag(&mut core, &[[300., 200.], [750., 200.], [750., 600.], [300., 600.]]);
+            let keep = usize::from(overlap > 0. && opacity == 100);
+            assert_eq!(core.selection_count() as usize, 3 - keep);
+            core.delete_selection();
+            assert_eq!(ink(&core), before[..keep]);
+            let after = ink(&core);
+            core.undo();
+            assert_eq!(ink(&core), before);
+            core.redo();
+            assert_eq!(ink(&core), after);
+        }
+    }
+}
+
+#[test]
+fn solid_outline_protects_a_hidden_pen_but_not_an_exposed_one() {
+    for x in [398., 393., 402.] {
+        let mut core = canvas(ShapeKind::Rectangle);
+        core.set_tool(Tool::Draw);
+        core.set_pen_style(0, 2.);
+        drag(&mut core, &[[x, 350.], [x, 450.]]);
+        core.set_pen_style(0, 10.);
+        paint_panel(&mut core, 400., 600., 100);
+        let before = ink(&core);
+        core.set_tool(Tool::EraseStroke);
+        drag(&mut core, &[[400., 400.]]);
+        assert_eq!(ink(&core), before[..usize::from(x != 393.)]);
+        let after = ink(&core);
+        core.undo();
+        assert_eq!(ink(&core), before);
+        core.redo();
+        assert_eq!(ink(&core), after);
+    }
+}
+
+#[test]
+fn one_tap_only_removes_the_front_of_a_dense_stack() {
+    let mut core = canvas(ShapeKind::Ellipse);
+    for _ in 0..512 { paint_panel(&mut core, 400., 600., 100); }
+    let before = ink(&core);
+    assert_eq!(before.len(), 512);
+    core.set_tool(Tool::EraseStroke);
+    drag(&mut core, &[[500., 400.]]);
+    assert_eq!(ink(&core), before[..511]);
+    core.undo();
+    assert_eq!(ink(&core), before);
+    core.redo();
+    assert_eq!(ink(&core), before[..511]);
+}
+
+#[test]
+fn lasso_keeps_a_filled_panel_only_when_the_union_covers_its_entire_area() {
+    for (end, start, opacity) in [(510., 490., 100), (480., 520., 100), (510., 490., 99), (600., 490., 100)] {
+        let mut core = canvas(ShapeKind::Rectangle);
+        core.tools.shape_fill = 100;
+        drag(&mut core, &[[430., 350.], [570., 450.]]);
+        paint_panel(&mut core, 400., end, opacity);
+        paint_panel(&mut core, start, 600., opacity);
+        let before = ink(&core);
+        core.set_tool(Tool::Select);
+        drag(&mut core, &[[300., 200.], [750., 200.], [750., 600.], [300., 600.]]);
+        core.delete_selection();
+        let expected = &before[..usize::from(end >= start && opacity == 100)];
+        assert_eq!(ink(&core), expected);
+        core.undo();
+        assert_eq!(ink(&core), before);
+        core.redo();
+        assert_eq!(ink(&core), expected);
+    }
+}
+
+#[test]
+fn lasso_reaches_a_visible_center_even_when_the_outline_is_hidden() {
+    let mut core = canvas(ShapeKind::Rectangle);
+    core.tools.shape_fill = 100;
+    drag(&mut core, &[[430., 350.], [570., 450.]]);
+    paint_panel(&mut core, 400., 470., 100);
+    paint_panel(&mut core, 530., 600., 100);
+    drag(&mut core, &[[415., 320.], [585., 370.]]);
+    drag(&mut core, &[[415., 430.], [585., 480.]]);
+    let before = ink(&core);
+    core.set_tool(Tool::Select);
+    drag(&mut core, &[[300., 200.], [750., 200.], [750., 600.], [300., 600.]]);
+    core.delete_selection();
+    assert!(ink(&core).is_empty());
+    core.undo();
+    assert_eq!(ink(&core), before);
+    core.redo();
+    assert!(ink(&core).is_empty());
+}
+
+#[test]
+fn a_corner_tangent_erases_a_solid_outline_in_one_move_or_two() {
+    for (offset, split, opacity) in [(0., false, 100), (0., true, 100), (1., false, 100), (-1., false, 100), (0., false, 0)] {
+        let mut core = canvas(ShapeKind::Rectangle);
+        paint_panel(&mut core, 400., 600., opacity);
+        let before = ink(&core);
+        core.set_tool(Tool::EraseStroke);
+        let mut path = vec![[350., 350. + offset], [450., 250. + offset]];
+        if split { path.insert(1, [400., 300.]); }
+        drag(&mut core, &path);
+        assert!(ink(&core).is_empty());
+        core.undo();
+        assert_eq!(ink(&core), before);
+        core.redo();
+        assert!(ink(&core).is_empty());
+    }
+}
+
+#[test]
+fn a_tap_just_outside_stacked_outlines_removes_only_the_front_shape() {
+    let mut core = canvas(ShapeKind::Rectangle);
+    for _ in 0..512 { paint_panel(&mut core, 400., 600., 100); }
+    let before = ink(&core);
+    core.set_tool(Tool::EraseStroke);
+    for x in [399., 401., 420.] {
+        drag(&mut core, &[[x, 400.]]);
+        assert_eq!(ink(&core), before[..511]);
+        core.undo();
+        assert_eq!(ink(&core), before);
+        core.redo();
+        assert_eq!(ink(&core), before[..511]);
+        core.undo();
+    }
+}
+
+#[test]
+fn the_exposed_gap_between_newer_pens_does_not_depend_on_move_frequency() {
+    for spacing in [20., 28.] {
+        for split in [false, true] {
+            let mut core = canvas(ShapeKind::Rectangle);
+            paint_panel(&mut core, 400., 432., 100);
+            core.set_tool(Tool::Draw);
+            core.set_pen_style(0, 2.);
+            for x in [416. - spacing / 2., 416. + spacing / 2.] {
+                drag(&mut core, &[[x, 250.], [x, 550.]]);
+            }
+            let before = ink(&core);
+            core.set_tool(Tool::EraseStroke);
+            if split {
+                drag(&mut core, &[[350., 400.], [414., 400.], [418., 400.], [650., 400.]]);
+            } else {
+                drag(&mut core, &[[350., 400.], [650., 400.]]);
+            }
+            assert!(ink(&core).is_empty());
+            core.undo();
+            assert_eq!(ink(&core), before);
+            core.redo();
+            assert!(ink(&core).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_dense_row_of_newer_pens_leaves_a_narrow_erasable_gap() {
+    for split in [false, true] {
+        let mut core = canvas(ShapeKind::Rectangle);
+        paint_panel(&mut core, 400., 600., 100);
+        core.set_tool(Tool::Draw);
+        core.set_pen_style(0, 2.);
+        for x in std::iter::once(406.).chain((0..12).map(|i| 426. + 16. * f64::from(i))) {
+            drag(&mut core, &[[x, 250.], [x, 550.]]);
+        }
+        let before = ink(&core);
+        core.set_tool(Tool::EraseStroke);
+        if split {
+            drag(&mut core, &[[350., 400.], [416., 400.], [650., 400.]]);
+        } else {
+            drag(&mut core, &[[350., 400.], [650., 400.]]);
+        }
+        assert!(ink(&core).is_empty());
+        core.undo();
+        assert_eq!(ink(&core), before);
+        core.redo();
+        assert!(ink(&core).is_empty());
+    }
+}
+
+#[test]
+fn a_dashed_line_blocks_the_panel_on_ink_but_not_in_the_gap() {
+    for tool in [Tool::EraseStroke, Tool::Select] {
+        for (dashed, x, survivor) in [(true, 470., 0), (true, 500., 1), (true, 530., 0), (false, 500., 0)] {
+            let mut core = canvas(ShapeKind::Rectangle);
+            paint_panel(&mut core, 400., 600., 100);
+            core.set_shape_kind(ShapeKind::Line);
+            core.set_pen_style(0xffab1234, 10.);
+            core.tools.shape_dashed = dashed;
+            drag(&mut core, &[[455., 400.], [600., 400.]]);
+            let before = crate::scene::ink(&core.snapshot().scene);
+            core.set_tool(tool);
+            drag(&mut core, &[[x, 400.]]);
+            if tool == Tool::Select { core.delete_selection(); }
+            let expected = &before[survivor..=survivor];
+            assert_eq!(crate::scene::ink(&core.snapshot().scene), expected, "{tool:?} x={x} dashed={dashed}");
+            core.undo();
+            assert_eq!(crate::scene::ink(&core.snapshot().scene), before);
+            core.redo();
+            assert_eq!(crate::scene::ink(&core.snapshot().scene), expected);
+        }
+    }
+}
+
+#[test]
+fn coincident_dash_hits_and_ellipse_lassos_remove_only_the_visible_layer() {
+    for (kind, dashed, count) in [
+        (ShapeKind::Rectangle, true, 2),
+        (ShapeKind::Rectangle, true, 512),
+        (ShapeKind::Rectangle, false, 2),
+        (ShapeKind::Ellipse, false, 512),
+        (ShapeKind::Ellipse, true, 2),
+    ] {
+        let mut core = canvas(kind);
+        core.tools.shape_dashed = dashed;
+        for i in 0..count {
+            core.set_pen_style(0xff000000 + i as u32, 10.);
+            paint_panel(&mut core, 400., 600., 100);
+        }
+        let before = crate::scene::ink(&core.snapshot().scene);
+        assert_eq!(before.len(), count);
+        if kind == ShapeKind::Rectangle {
+            core.set_tool(Tool::EraseStroke);
+            drag(&mut core, &[[415., 299.]]);
+        } else {
+            select_all(&mut core);
+            core.delete_selection();
+        }
+        assert_eq!(crate::scene::ink(&core.snapshot().scene), before[..count - 1]);
+        core.undo();
+        assert_eq!(crate::scene::ink(&core.snapshot().scene), before);
+        core.redo();
+        assert_eq!(crate::scene::ink(&core.snapshot().scene), before[..count - 1]);
+    }
+}
+
+#[test]
+fn the_first_dash_and_gap_agree_with_the_rendered_mesh() {
+    for (kind, from, to, y, first) in [
+        (ShapeKind::Line, [455., 400.], [600., 400.], 400., 470.),
+        (ShapeKind::Rectangle, [400., 300.], [600., 500.], 299., 415.),
+    ] {
+        let mut core = canvas(kind);
+        core.tools.shape_fill = 100;
+        core.tools.shape_dashed = true;
+        core.set_pen_style(0xffab1234, 10.);
+        drag(&mut core, &[from, to]);
+        let mesh = on_screen(&mut core);
+        assert!(covers(&mesh, [first, y]));
+        assert!(!covers(&mesh, [first + 30., y]));
+        assert!(covers(&mesh, [first + 60., y]));
+    }
+}
+
+fn shift_last_dash(core: &mut Canvas, phase: f64) {
+    if phase != 0. {
+        let mut doc = (*core.snapshot()).clone();
+        let camera = core.view.camera.clone();
+        let tile = doc.scene.drawing_ids().next_back().unwrap();
+        let index = doc.scene.tiles()[tile].strokes.len() - 1;
+        doc.scene.edit(&camera, VIEW, &[(tile, index)], [0.; 2], |stroke, _, _| {
+            let mut style = stroke.style;
+            style.dash.as_mut().unwrap().phase = phase;
+            canvas_model::scene::StrokeEdit::Replace(stroke.restyled(style))
+        });
+        core.load(camera, doc);
+        core.frame(VIEW[0], VIEW[1], 16_667);
+    }
+}
+
+#[test]
+fn a_painted_dash_shields_the_pen_below_but_a_gap_exposes_it() {
+    for (phase, x, hidden) in [(0., 415., true), (0., 445., false), (3., 415., false), (3., 445., true)] {
+        for tool in [Tool::Select, Tool::EraseStroke] {
+            let mut core = canvas(ShapeKind::Rectangle);
+            core.set_tool(Tool::Draw);
+            core.set_pen_style(0xffdc2030, 2.);
+            drag(&mut core, &[[x - 5., 298.], [x + 5., 298.]]);
+            core.set_pen_style(0xff5020dc, 10.);
+            core.tools.shape_dashed = true;
+            paint_panel(&mut core, 400., 600., 100);
+            shift_last_dash(&mut core, phase);
+            let before = crate::scene::ink(&core.snapshot().scene);
+            assert_eq!(before[1].3.dash.unwrap().phase, phase);
+            core.set_tool(tool);
+            if tool == Tool::Select {
+                drag(&mut core, &[[300., 200.], [750., 200.], [750., 600.], [300., 600.]]);
+                core.delete_selection();
+            } else {
+                drag(&mut core, &[[x, 299.]]);
+            }
+            let expected = if hidden { &before[..1] } else if tool == Tool::Select { &before[..0] } else { &before[1..] };
+            assert_eq!(crate::scene::ink(&core.snapshot().scene), expected, "{tool:?} phase={phase} x={x}");
+            core.undo();
+            assert_eq!(crate::scene::ink(&core.snapshot().scene), before);
+            core.redo();
+            assert_eq!(crate::scene::ink(&core.snapshot().scene), expected);
+        }
+    }
+}
+
+#[test]
+fn a_pen_crossing_two_dashes_is_reachable_only_through_its_exposed_span() {
+    for (tool, x) in [(Tool::EraseStroke, 415.), (Tool::EraseStroke, 445.), (Tool::Select, 445.)] {
+        let mut core = canvas(ShapeKind::Rectangle);
+        core.set_tool(Tool::Draw);
+        core.set_pen_style(0xffdc2030, 2.);
+        drag(&mut core, &[[410., 298.], [480., 298.]]);
+        core.set_pen_style(0xff5020dc, 10.);
+        core.tools.shape_dashed = true;
+        paint_panel(&mut core, 400., 600., 100);
+        let before = crate::scene::ink(&core.snapshot().scene);
+        core.set_tool(tool);
+        let expected = if tool == Tool::Select {
+            drag(&mut core, &[[300., 200.], [750., 200.], [750., 600.], [300., 600.]]);
+            core.delete_selection();
+            &before[..0]
+        } else {
+            drag(&mut core, &[[x, 299.]]);
+            if x == 415. { &before[..1] } else { &before[1..] }
+        };
+        assert_eq!(crate::scene::ink(&core.snapshot().scene), expected);
+        core.undo();
+        assert_eq!(crate::scene::ink(&core.snapshot().scene), before);
+        core.redo();
+        assert_eq!(crate::scene::ink(&core.snapshot().scene), expected);
+    }
+}
+
+#[test]
+fn a_filled_target_under_a_dash_stays_hidden_for_the_whole_gesture() {
+    for (phase, x, hidden) in [(0., 415., true), (0., 445., false), (3., 415., false), (3., 445., true)] {
+        let mut solo = canvas(ShapeKind::Rectangle);
+        solo.set_pen_style(0xff2359bc, 10.);
+        solo.tools.shape_dashed = true;
+        paint_panel(&mut solo, 400., 600., 100);
+        shift_last_dash(&mut solo, phase);
+        let mesh = on_screen(&mut solo);
+        let mut small = canvas(ShapeKind::Rectangle);
+        small.tools.shape_fill = 100;
+        small.set_pen_style(0xffbc5023, 2.);
+        drag(&mut small, &[[x - 5., 297.], [x + 5., 299.]]);
+        let lower = on_screen(&mut small);
+        assert!(covers(&lower, [x, 298.]));
+        assert_eq!(covers(&mesh, [x, 298.]), hidden);
+        assert_eq!(lower.iter().flatten().all(|&p| covers(&mesh, p)), hidden);
+        for (tool, moved) in [(Tool::EraseStroke, false), (Tool::EraseStroke, true), (Tool::Select, true)] {
+            let mut core = canvas(ShapeKind::Rectangle);
+            core.tools.shape_fill = 100;
+            core.set_pen_style(0xffbc5023, 2.);
+            drag(&mut core, &[[x - 5., 297.], [x + 5., 299.]]);
+            core.set_pen_style(0xff2359bc, 10.);
+            core.tools.shape_dashed = true;
+            paint_panel(&mut core, 400., 600., 100);
+            shift_last_dash(&mut core, phase);
+            let before = crate::scene::ink(&core.snapshot().scene);
+            assert_eq!(before.len(), 2);
+            assert_eq!(before[1].3.dash.unwrap().phase, phase);
+            assert_eq!(before[0].3.fill_opacity, 100);
+            core.set_tool(tool);
+            if tool == Tool::Select {
+                drag(&mut core, &[[300., 200.], [750., 200.], [750., 600.], [300., 600.]]);
+                core.delete_selection();
+            } else {
+                let sweep = [[x - 1., 298.], [x + 1., 298.]];
+                drag(&mut core, if moved { &sweep } else { &sweep[..1] });
+            }
+            let expected = if hidden { &before[..1] } else if tool == Tool::Select { &before[..0] } else { &before[1..] };
+            assert_eq!(crate::scene::ink(&core.snapshot().scene), expected, "{tool:?} x={x} moved={moved}");
+            core.undo();
+            assert_eq!(crate::scene::ink(&core.snapshot().scene), before);
+            core.redo();
+            assert_eq!(crate::scene::ink(&core.snapshot().scene), expected);
+            let mut reopened = Canvas::default();
+            reopened.open_document(&core.save_document(&[5; 16]).unwrap()).unwrap();
+            assert_eq!(crate::scene::ink(&reopened.snapshot().scene), expected);
+        }
+    }
+}
+
+#[test]
+fn a_solid_border_protects_a_filled_target_only_where_painted() {
+    let mut solo = canvas(ShapeKind::Rectangle);
+    solo.set_pen_style(0xff2359bc, 10.);
+    paint_panel(&mut solo, 400., 600., 100);
+    let upper = on_screen(&mut solo);
+    for x in [415., 445.] {
+        for y in [298., 294., 284.] {
+            let lower = || {
+                let mut core = canvas(ShapeKind::Rectangle);
+                core.tools.shape_fill = 100;
+                core.set_pen_style(0xffbc5023, 2.);
+                drag(&mut core, &[[x - 5., y - 1.], [x + 5., y + 1.]]);
+                core
+            };
+            let mesh = on_screen(&mut lower());
+            assert!(covers(&mesh, [x, y]));
+            assert_eq!(mesh.iter().flatten().all(|&p| covers(&upper, p)), y == 298.);
+            assert_eq!(mesh.iter().flatten().any(|&p| covers(&upper, p)), y != 284.);
+            for (tool, moved) in [(Tool::Select, true), (Tool::EraseStroke, false), (Tool::EraseStroke, true)] {
+                let mut core = lower();
+                core.set_pen_style(0xff2359bc, 10.);
+                paint_panel(&mut core, 400., 600., 100);
+                let before = crate::scene::ink(&core.snapshot().scene);
+                assert_eq!(before.len(), 2);
+                core.set_tool(tool);
+                if tool == Tool::Select {
+                    drag(&mut core, &[[300., 200.], [750., 200.], [750., 600.], [300., 600.]]);
+                    core.delete_selection();
+                } else {
+                    let sweep = [[x - 1., y], [x + 1., y]];
+                    drag(&mut core, if moved { &sweep } else { &sweep[..1] });
+                }
+                let expected = if y == 298. || (y == 294. && tool == Tool::EraseStroke && !moved) {
+                    &before[..1]
+                } else if y == 284. && tool == Tool::EraseStroke {
+                    &before[1..]
+                } else {
+                    &before[..0]
+                };
+                assert_eq!(crate::scene::ink(&core.snapshot().scene), expected, "{tool:?} x={x} y={y} moved={moved}");
+                core.undo();
+                assert_eq!(crate::scene::ink(&core.snapshot().scene), before);
+                core.redo();
+                assert_eq!(crate::scene::ink(&core.snapshot().scene), expected);
+                let mut reopened = Canvas::default();
+                reopened.open_document(&core.save_document(&[5; 16]).unwrap()).unwrap();
+                assert_eq!(crate::scene::ink(&reopened.snapshot().scene), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn lasso_keeps_the_exposed_corner_of_a_filled_target_reachable() {
+    let mut solo = canvas(ShapeKind::Rectangle);
+    solo.set_pen_style(0xff2359bc, 10.);
+    paint_panel(&mut solo, 400., 600., 100);
+    let upper = on_screen(&mut solo);
+    assert!(!covers(&upper, [396., 296.]));
+    for (x, width, hidden) in [(396., 2., false), (396., 4., false), (397., 4., false), (398., 4., true)] {
+        let y = x - 100.;
+        let mut core = canvas(ShapeKind::Rectangle);
+        core.tools.shape_fill = 100;
+        core.set_pen_style(0xffbc5023, width);
+        drag(&mut core, &[[x, y], [x + 10., y + 2.]]);
+        let lower = on_screen(&mut core);
+        assert_eq!(covers(&lower, [396., 296.]), !hidden);
+        assert_eq!(lower.iter().flatten().all(|&p| covers(&upper, p)), hidden);
+        if x == 397. {
+            for corner in [[x, y], [x + 10., y], [x + 10., y + 2.], [x, y + 2.]] {
+                assert!(covers(&upper, corner));
+            }
+        }
+        core.set_pen_style(0xff2359bc, 10.);
+        paint_panel(&mut core, 400., 600., 100);
+        let before = crate::scene::ink(&core.snapshot().scene);
+        core.set_tool(Tool::Select);
+        drag(&mut core, &[[300., 200.], [750., 200.], [750., 600.], [300., 600.]]);
+        assert_eq!(core.selection_count(), if hidden { 1 } else { 2 }, "x={x} width={width}");
+        core.delete_selection();
+        let expected = &before[..usize::from(hidden)];
+        assert_eq!(crate::scene::ink(&core.snapshot().scene), expected);
+        core.undo();
+        assert_eq!(crate::scene::ink(&core.snapshot().scene), before);
+        core.redo();
+        assert_eq!(crate::scene::ink(&core.snapshot().scene), expected);
+        let mut reopened = Canvas::default();
+        reopened.open_document(&core.save_document(&[5; 16]).unwrap()).unwrap();
+        assert_eq!(crate::scene::ink(&reopened.snapshot().scene), expected);
+    }
+}
+
+#[test]
+fn a_line_flush_with_a_solid_border_stays_hidden_across_outline_joins() {
+    let panel = |core: &mut Canvas| {
+        core.set_shape_kind(ShapeKind::Rectangle);
+        core.set_pen_style(0xff2359bc, 10.);
+        paint_panel(core, 400., 600., 100);
+    };
+    let mut solo = canvas(ShapeKind::Rectangle);
+    panel(&mut solo);
+    let upper = on_screen(&mut solo);
+    for x in [401., 402.] {
+        for y in [296., 297., 295.] {
+            let hidden = y >= 296.;
+            for tool in [Tool::Select, Tool::EraseStroke] {
+                let mut core = canvas(ShapeKind::Line);
+                core.set_pen_style(0xff21cd89, 2.);
+                drag(&mut core, &[[x, y], [420., y]]);
+                let lower = on_screen(&mut core);
+                assert!(covers(&lower, [415., y]));
+                assert_eq!(lower.iter().flatten().all(|&p| covers(&upper, p)), hidden);
+                panel(&mut core);
+                let before = crate::scene::ink(&core.snapshot().scene);
+                assert_eq!(before.len(), 2);
+                core.set_tool(tool);
+                if tool == Tool::Select {
+                    drag(&mut core, &[[300., 200.], [750., 200.], [750., 600.], [300., 600.]]);
+                    core.delete_selection();
+                } else {
+                    drag(&mut core, &[[415., 296.]]);
+                }
+                let expected = &before[..usize::from(hidden)];
+                assert_eq!(crate::scene::ink(&core.snapshot().scene), expected, "{tool:?} x={x} y={y}");
+                core.undo();
+                assert_eq!(crate::scene::ink(&core.snapshot().scene), before);
+                core.redo();
+                assert_eq!(crate::scene::ink(&core.snapshot().scene), expected);
+                let mut reopened = Canvas::default();
+                reopened.open_document(&core.save_document(&[5; 16]).unwrap()).unwrap();
+                assert_eq!(crate::scene::ink(&reopened.snapshot().scene), expected);
+            }
         }
     }
 }

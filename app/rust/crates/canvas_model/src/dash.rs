@@ -96,18 +96,18 @@ impl Dash {
         Self { phase, solid_from, fitted: true }
     }
 
-    pub(crate) fn erase<T>(self, points: &[Point], eraser: Eraser, shields: &[[f64; 4]], whole: bool,
+    pub(crate) fn erase<T>(self, points: &[Point], eraser: Eraser, shields: crate::erase::Shields<'_>, whole: bool,
         keep: impl Fn(Option<Self>, Vec<Point>) -> T) -> Option<Vec<T>> {
         let line = self.line(points);
         let tip = self.solid_from.and_then(|i| points.get(i as usize)).copied();
         if Self::overlong(&line) {
-            if whole { return eraser.hits(&line, shields).then(Vec::new); }
+            if whole { return eraser.hits_visible(&line, shields).then(Vec::new); }
             return eraser.cut_with(points, shields, |piece, _, _| keep(None, piece));
         }
         let head = tip.and_then(|tip| line.iter().position(|&p| p == tip));
         let fitted = Self { fitted: true, solid_from: head.map(|i| i as u32), ..self };
         let mut hit = false;
-        fitted.runs(&line, |run| hit = hit || eraser.hits(run, shields));
+        fitted.runs(&line, |run| hit = hit || eraser.hits_visible(run, shields));
         if !hit { return None; }
         if whole { return Some(Vec::new()); }
         let mut at = 0;

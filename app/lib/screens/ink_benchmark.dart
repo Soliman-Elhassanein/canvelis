@@ -171,7 +171,7 @@ class _Strokes implements InputSink {
   void _line(Offset from, Offset to, double width) {
     lines.add((
       points: Float32List.fromList([from.dx / 250, from.dy / 150, to.dx / 250, to.dy / 150]),
-      width: width, color: 0xff273449, highlighter: false, group: 0,
+      width: width, color: 0xff273449, highlighter: false, fill: false, group: 0,
     ));
   }
 

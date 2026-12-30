@@ -138,6 +138,26 @@ impl Mesh {
         }
     }
 
+    pub fn append_fill(&mut self, points: &[Point], offset: [f32; 2], outlines_only: bool) {
+        if points.len() < 4 || points.first() != points.last() { return; }
+        let area = points.windows(2).map(|edge| {
+            f64::from(edge[0].x) * f64::from(edge[1].y) - f64::from(edge[1].x) * f64::from(edge[0].y)
+        }).sum::<f64>();
+        if area == 0.0 { return; }
+        let count = points.len() - 1;
+        let base = u32::try_from(self.vertices.len() / 2).expect("mesh too large");
+        for i in 0..count {
+            let p = points[if area < 0.0 { count - 1 - i } else { i }];
+            let xy = [p.x + offset[0], p.y + offset[1]];
+            self.outline_points.extend(xy);
+            if !outlines_only {
+                let end = self.vertex(xy[0], xy[1]);
+                if i >= 2 { self.indices.extend([base, end - 1, end]); }
+            }
+        }
+        self.outline_counts.push(count as u32);
+    }
+
     fn vertex(&mut self, x: f32, y: f32) -> u32 {
         let index = u32::try_from(self.vertices.len() / 2).expect("mesh too large");
         self.vertices.extend_from_slice(&[x, y]);

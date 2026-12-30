@@ -224,7 +224,7 @@ void main() {
 
   testWidgets('Red trail holds through pauses, fades independently and leaves no ink', (tester) async {
     final canvas = WebCanvas(tester);
-    await canvas.show(settings: settings);
+    await canvas.show(settings: settings.copyWith(highlighterHoldToStraighten: true));
     await chooseRed(tester, canvas);
     const a = Offset(500, 400);
     const b = Offset(700, 400);

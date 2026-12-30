@@ -143,6 +143,7 @@ struct StrokeStamp {
 
 impl StrokeStamp {
     fn of(stroke: &TileStroke, end: MeshMark) -> Option<Self> {
+        if stroke.style.fill_opacity != 0 { return None; }
         let shared = stroke.shared_points();
         let shared_source = shared.has_shared_source();
         let (root, aff) = shared.conformal_root()?;
@@ -166,7 +167,7 @@ impl StrokeStamp {
     }
 
     fn matches_geometry(&self, stroke: &TileStroke) -> bool {
-        if self.kind != stroke.style.kind
+        if stroke.style.fill_opacity != 0 || self.kind != stroke.style.kind
             || self.group != stroke.group
             || self.offset != stroke.offset.map(f32::to_bits)
             || self.dash != dash_stamp(stroke.style.dash)
@@ -327,10 +328,19 @@ fn in_parallel<T: Send>(count: usize, points: usize, build: impl Fn(usize) -> T 
     built.into_iter().map(|(_, mesh)| mesh).collect()
 }
 
+fn append_fill(tile: &mut MeshTile, style: StrokeStyle, points: &[Point], offset: [f32; 2], outlines_only: bool) {
+    if let Some(color) = style.fill_color() {
+        let mark = tile.mesh.mark();
+        tile.mesh.append_fill(points, offset, outlines_only);
+        add_run(&mut tile.runs, &tile.mesh, StrokeStyle { color, ..StrokeStyle::DEFAULT_PEN }, false, mark);
+    }
+}
+
 fn floating_part(strokes: &[PlacedStroke<'_>], outlines_only: bool) -> MeshTile {
     let mut tile = MeshTile::default();
     let mut last_group = None;
     for stroke in strokes {
+        append_fill(&mut tile, stroke.style, stroke.points, [0.; 2], outlines_only);
         let mark = tile.mesh.mark();
         tile.mesh.append_ink(stroke.points, [0.0; 2], stroke.style.dash, outlines_only);
         add_run(&mut tile.runs, &tile.mesh, stroke.style, last_group == Some(stroke.group), mark);
@@ -481,6 +491,10 @@ impl MeshProducer {
         let mut first_same_stroke = false;
         for &i in strokes {
             let stroke = &source.strokes[i];
+            if stroke.style.fill_opacity != 0 {
+                let offset = [0, 1].map(|axis| stroke.offset[axis] - center[axis]);
+                append_fill(&mut tile, stroke.style, stroke.points_in(&mut self.points), offset, self.outlines_only);
+            }
             let mark = tile.mesh.mark();
             self.append_stroke_centered(&mut tile.mesh, stroke, center, prepared);
             if let Some(records) = &mut stamps {
@@ -638,9 +652,16 @@ impl MeshProducer {
         let mut last_group = None;
         for &i in job.strokes {
             let stroke = &job.tile.strokes[i];
+            let points = stroke.points_in(&mut self.points);
+            if let Some(color) = stroke.style.fill_color() {
+                let mark = tile.mesh.mark();
+                self.stroke.clear();
+                self.stroke.append_fill(points, stroke.offset, outlines_only);
+                view.append_clipped(&self.stroke, &mut tile.mesh);
+                add_run(&mut tile.runs, &tile.mesh, StrokeStyle { color, ..StrokeStyle::DEFAULT_PEN }, false, mark);
+            }
             let mark = tile.mesh.mark();
             self.stroke.clear();
-            let points = stroke.points_in(&mut self.points);
             self.stroke.append_ink(points, stroke.offset, stroke.style.dash, outlines_only);
             view.append_clipped(&self.stroke, &mut tile.mesh);
             if outlines_only && tile.mesh.outline_counts.len() == mark.outline_start {

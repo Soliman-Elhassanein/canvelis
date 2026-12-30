@@ -396,23 +396,24 @@ class RetainedInk {
     _ => _loose[mesh] = TileInk(mesh, styles),
   };
 
-  TileInk activeInk(Mesh mesh, core.StyleRun? style) => looseInk(mesh, style == null ? null : [style]);
+  TileInk activeInk(Mesh mesh, core.StyleRun? style, core.StyleRun? fill) =>
+      looseInk(mesh, style == null && fill == null ? null : [?fill, ?style]);
 
   LiveInk? liveOf(FrameOut frame) {
-    LiveInk? live(ui.Rect? page, bool dark, Mesh mesh, core.StyleRun? style, core.Transform? at) {
+    LiveInk? live(ui.Rect? page, bool dark, Mesh mesh, core.StyleRun? style, core.StyleRun? fill, core.Transform? at) {
       final transform = activeInkTransform(mesh, at);
       if (transform == null) return null;
-      final ink = activeInk(mesh, style);
+      final ink = activeInk(mesh, style, fill);
       final tile = core.VisibleTile(id: VelloTiles.liveId, transform: transform, bounds: _noBounds,
           changedMesh: mesh, changedStyles: ink.styles);
       return (page: page, dark: dark, tile: tile, ink: ink);
     }
     if (frame.spaceKind == SpaceKind.infinite) {
-      return live(null, selectionDark(frame), frame.activeMesh, frame.activeStyle, frame.activeTransform);
+      return live(null, selectionDark(frame), frame.activeMesh, frame.activeStyle, frame.activeFill, frame.activeTransform);
     }
     for (final page in frame.pages) {
       if (page.activeTransform == null) continue;
-      return live(pageRect(page), isDarkPaper(page.paper.paperColor), page.activeMesh, page.activeStyle, page.activeTransform);
+      return live(pageRect(page), isDarkPaper(page.paper.paperColor), page.activeMesh, page.activeStyle, page.activeFill, page.activeTransform);
     }
     return null;
   }

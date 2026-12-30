@@ -72,7 +72,7 @@ class RustEngine implements CanvasEngine {
   void setSelectMode(CanvasSelectMode mode) => core.setSelectMode(mode: mode.bridge);
 
   @override
-  void setShape(CanvasShape shape, {required bool dashed}) => core.setShapeKind(kind: shape.bridge, dashed: dashed);
+  void setShape(CanvasShape shape, {required bool dashed, required int fillOpacity}) => core.setShapeStyle(kind: shape.bridge, dashed: dashed, fillOpacity: fillOpacity);
 
   @override
   void setShapeExact(bool exact) => core.setShapeExact(exact: exact);
@@ -363,6 +363,7 @@ class RustEngine implements CanvasEngine {
       floatingEmbeds: frame.floatingEmbeds,
       activeMesh: frame.activeMesh,
       activeStyle: frame.activeStyle,
+      activeFill: frame.activeFill,
       activeTransform: hidePen ? null : frame.activeTransform,
       activeTip: hidePen ? null : frame.activeTip,
       activeLast: hidePen ? null : frame.activeLast,
@@ -384,6 +385,7 @@ class RustEngine implements CanvasEngine {
             paper: page.paper,
             activeMesh: page.activeMesh,
             activeStyle: page.activeStyle,
+            activeFill: page.activeFill,
             activeTransform: hidePen ? null : page.activeTransform,
             selection: page.selection,
             hasOverflow: page.hasOverflow,

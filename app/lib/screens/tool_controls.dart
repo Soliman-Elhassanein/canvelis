@@ -9,6 +9,7 @@ import '../canvas_prefs.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show SelectMode, ShapeKind, Tool;
 import 'canvas_controls.dart';
+import 'compact_switch.dart';
 import 'text_colors.dart';
 
 enum CompactPanel { tools, map, gauge }
@@ -127,6 +128,7 @@ class ToolControls extends ChangeNotifier with TextColors {
         selectModeOpen = !selectModeOpen;
       } else if (tool == Tool.shape) {
         shapesOpen = !shapesOpen;
+        addingColor = false;
       } else {
         eraserModeOpen = !eraserModeOpen;
       }
@@ -216,16 +218,26 @@ class ToolControls extends ChangeNotifier with TextColors {
     notifyListeners();
   }
 
+  void applyShape(DeviceSettings settings) {
+    controller.setShape(settings.shapeKind.app, dashed: settings.shapeDashed, fillOpacity: settings.shapeFill ? settings.shapeFillOpacity : 0);
+  }
+
   void setShape(ShapeKind kind) {
-    controller.setShape(kind.app, dashed: prefs.settings.shapeDashed);
-    unawaited(prefs.keep(prefs.settings.copyWith(shapeKind: kind)));
-    shapesOpen = false;
+    final settings = prefs.settings.copyWith(shapeKind: kind);
+    applyShape(settings);
+    unawaited(prefs.keep(settings));
+    close();
+  }
+
+  void setShapeStyle({bool? fill, bool? dashed, int? opacity}) {
+    final settings = prefs.settings.copyWith(shapeFill: fill, shapeDashed: dashed, shapeFillOpacity: opacity);
+    applyShape(settings);
+    unawaited(prefs.keep(settings));
     notifyListeners();
   }
 
-  void setShapeDashed(bool dashed) {
-    controller.setShape(prefs.settings.shapeKind.app, dashed: dashed);
-    unawaited(prefs.keep(prefs.settings.copyWith(shapeDashed: dashed)));
+  void setHighlighterHold(bool enabled) {
+    unawaited(prefs.keep(prefs.settings.copyWith(highlighterHoldToStraighten: enabled)));
     notifyListeners();
   }
 
@@ -315,10 +327,6 @@ class ToolControlsPopover extends StatelessWidget {
     final prefs = controls.prefs;
     final settings = prefs.settings;
     if (controls.selectModeOpen) return SelectModePopover(onClose: controls.close, mode: settings.selectMode, onChanged: controls.setSelectMode);
-    if (controls.shapesOpen) {
-      return ShapePopover(onClose: controls.close, shape: settings.shapeKind, onChanged: controls.setShape,
-        dashed: settings.shapeDashed, onDashed: controls.setShapeDashed);
-    }
     if (controls.eraserModeOpen) {
       return EraserModePopover(
         onClose: controls.close,
@@ -337,15 +345,44 @@ class ToolControlsPopover extends StatelessWidget {
     }
     final restyling = controls.restyleTool != null;
     final highlighting = (controls.restyleTool ?? tool) == Tool.highlight;
+    final shaping = controls.shapesOpen;
+    final closed = settings.shapeKind == ShapeKind.rectangle || settings.shapeKind == ShapeKind.ellipse;
     return DrawingStylePopover(
-      key: ValueKey((highlighting, restyling)),
+      key: ValueKey((highlighting, restyling, shaping)),
+      shapes: shaping ? ShapePopover(settings: settings, onChanged: controls.setShape, onDashed: (value) => controls.setShapeStyle(dashed: value)) : null,
+      extraSetting: shaping
+          ? Column(mainAxisSize: MainAxisSize.min, children: [
+              CompactSwitchTile(
+                title: const Text('Fill'),
+                value: closed && settings.shapeFill,
+                onChanged: closed ? (value) => controls.setShapeStyle(fill: value) : null,
+              ),
+              if (closed && settings.shapeFill) ...[
+                Row(children: [
+                  const Expanded(child: Text('Fill opacity')),
+                  Text('${settings.shapeFillOpacity}%'),
+                ]),
+                Slider(
+                  value: settings.shapeFillOpacity.toDouble(),
+                  max: 100,
+                  divisions: 100,
+                  semanticFormatterCallback: (value) => '${value.round()}%',
+                  label: '${settings.shapeFillOpacity}%',
+                  onChanged: (value) => controls.setShapeStyle(opacity: value.round()),
+                ),
+              ],
+            ])
+          : highlighting && !restyling
+              ? CompactSwitchTile(title: const Text('Hold to straighten'), value: settings.highlighterHoldToStraighten,
+                  onChanged: redTrail ? null : controls.setHighlighterHold)
+              : null,
       presets: highlighting ? settings.highlighterPresets : settings.penPresets,
       color: restyling ? controls.restyleStyle.$1 : highlighting ? settings.highlighterColor : settings.penColor,
       width: restyling ? controls.restyleStyle.$2 : highlighting ? settings.highlighterWidth : settings.penWidth,
       onPreset: settings.compact ? controls.close : null,
       onChanged: controls.setBrush,
       onPickColor: restyling ? null : onPickColor,
-      pens: highlighting || restyling ? null : settings,
+      pens: highlighting || restyling || shaping ? null : settings,
       onPen: controls.setPen,
       onColor: restyling ? (color) => controls.restyle(color: color) : null,
       onWidth: restyling ? (width) => controls.restyle(width: width) : null,

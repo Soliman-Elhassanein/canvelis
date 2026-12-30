@@ -223,9 +223,13 @@ class _ToolHeading extends StatelessWidget {
 
 class DrawingStylePopover extends StatefulWidget {
   final DeviceSettings? pens;
+  final ShapePopover? shapes;
+  final Widget? extraSetting;
   final ValueChanged<PenKind>? onPen;
   const DrawingStylePopover({
     this.pens,
+    this.shapes,
+    this.extraSetting,
     this.onPen,
     super.key,
     required this.presets,
@@ -458,7 +462,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
               color: BrandTokens.of(context).desk,
               borderRadius: BorderRadius.circular(9),
             ),
-            child: widget.onPreset != null ? Wrap(
+            child: widget.onPreset != null || widget.shapes != null ? Wrap(
               spacing: spacing,
               children: [
                 ...items.take(count),
@@ -518,7 +522,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
   Widget build(BuildContext context) {
     final pickedColor = color;
     final colorName = pickedColor == null ? null : presets.colorName(pickedColor);
-    final toolName = presets.name;
+    final toolName = widget.shapes == null ? presets.name : 'Shapes';
     final t = BrandTokens.of(context);
     final paper = !presets.isHighlighter && DrawingStylePopover.previewOnPaper(Color(pickedColor ?? presets.defaultColor), t.surface);
     return _ToolMenu(
@@ -539,7 +543,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                   padding: contentInset,
                   child: Row(children: [
                     Expanded(child: Text(
-                      forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : '$toolName color',
+                      forSelection ? 'Selected ${toolName.toLowerCase()} strokes' : widget.shapes != null ? toolName : '$toolName color',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: t.ink),
                     )),
                     if (_drag != null) _trash(t),
@@ -554,7 +558,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                         }),
                       ),
                     if (!forSelection &&
-                        (widget.onSmoothingChanged != null || widget.onPredictionChanged != null))
+                        (widget.onSmoothingChanged != null || widget.onPredictionChanged != null || widget.extraSetting != null))
                       IconButton(
                         key: const ValueKey('tool-settings-button'),
                         tooltip: '$toolName settings',
@@ -617,45 +621,50 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                         onSelectionChanged: (value) => widget.onRedTrail!(value.single),
                                       ),
                                     const SizedBox(height: 6),
-                                    Row(children: [
-                                      Expanded(
-                                        child: Text(
-                                          'Smoothing',
+                                    if (widget.shapes == null) ...[
+                                      Row(children: [
+                                        Expanded(
+                                          child: Text(
+                                            'Smoothing',
+                                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink),
+                                          ),
+                                        ),
+                                        Text(
+                                          '${(widget.smoothing * 100).round()}%',
+                                          key: const ValueKey('tool-smoothing-value'),
+                                          style: TextStyle(fontSize: 12, color: t.graphite),
+                                        ),
+                                      ]),
+                                      Slider(
+                                        key: const ValueKey('tool-smoothing-slider'),
+                                        value: widget.smoothing.clamp(0.0, 1.0),
+                                        activeColor: t.ink,
+                                        semanticFormatterCallback: (value) => '${(value * 100).round()}%',
+                                        label: '$toolName smoothing',
+                                        onChanged: widget.onSmoothingChanged,
+                                      ),
+                                      CompactSwitchTile(
+                                        key: const ValueKey('tool-prediction-switch'),
+                                        title: Text(
+                                          'Prediction',
                                           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink),
                                         ),
+                                        subtitle: Text(
+                                          'Extends stroke tip ahead of input',
+                                          style: TextStyle(fontSize: 11, color: t.graphite),
+                                        ),
+                                        value: widget.prediction,
+                                        onChanged: widget.onPredictionChanged,
                                       ),
-                                      Text(
-                                        '${(widget.smoothing * 100).round()}%',
-                                        key: const ValueKey('tool-smoothing-value'),
-                                        style: TextStyle(fontSize: 12, color: t.graphite),
-                                      ),
-                                    ]),
-                                    Slider(
-                                      key: const ValueKey('tool-smoothing-slider'),
-                                      value: widget.smoothing.clamp(0.0, 1.0),
-                                      activeColor: t.ink,
-                                      semanticFormatterCallback: (value) => '${(value * 100).round()}%',
-                                      label: '$toolName smoothing',
-                                      onChanged: widget.onSmoothingChanged,
-                                    ),
-                                    CompactSwitchTile(
-                                      key: const ValueKey('tool-prediction-switch'),
-                                      title: Text(
-                                        'Prediction',
-                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink),
-                                      ),
-                                      subtitle: Text(
-                                        'Extends stroke tip ahead of input',
-                                        style: TextStyle(fontSize: 11, color: t.graphite),
-                                      ),
-                                      value: widget.prediction,
-                                      onChanged: widget.onPredictionChanged,
-                                    ),
+                                    ],
+                                    ?widget.extraSetting,
                                   ],
                                 ),
                               ),
                             ),
                           ),
+                        if (widget.shapes case final shapes?)
+                          Padding(padding: contentInset.add(const EdgeInsets.only(bottom: 8)), child: shapes),
                         if (!forSelection || (pickedColor != null && presets.colors.any((entry) => entry.$2 == pickedColor)))
                           Padding(
                             padding: contentInset,
@@ -904,7 +913,7 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                               ],
                               if (widget.pens case final pens?)
                                 _PenSamples(pens, widget.onPen!)
-                              else if (!forSelection) ExcludeSemantics(
+                              else if (!forSelection && widget.shapes == null) ExcludeSemantics(
                                 child: Container(
                                   key: const ValueKey('sample-stroke'),
                                   height: 32,
@@ -1374,39 +1383,38 @@ class SelectModePopover extends StatelessWidget {
 }
 
 class ShapePopover extends StatelessWidget {
-  final VoidCallback onClose;
+  const ShapePopover({super.key, required this.settings, required this.onChanged, required this.onDashed});
 
-  const ShapePopover({super.key, required this.onClose, required this.shape, required this.onChanged, required this.dashed, required this.onDashed});
-
-  final bool dashed;
-  final ValueChanged<bool> onDashed;
-  final ShapeKind shape;
+  final DeviceSettings settings;
   final ValueChanged<ShapeKind> onChanged;
+  final ValueChanged<bool> onDashed;
 
   @override
-  Widget build(BuildContext context) => _ModePopover(
-    onClose: onClose,
-    title: 'Shapes',
-    footer: Row(children: [
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+    _ModeChoices(
+      selected: settings.shapeKind,
+      onChanged: onChanged,
+      options: const [
+        (ShapeKind.line, 'Line', 'Line'),
+        (ShapeKind.arrow, 'Arrow', 'Arrow'),
+        (ShapeKind.rectangle, 'Rectangle', 'Rectangle'),
+        (ShapeKind.ellipse, 'Ellipse', 'Ellipse'),
+      ],
+    ),
+    const SizedBox(height: 3),
+    Row(children: [
       for (final broken in [false, true]) ...[
         if (broken) const SizedBox(width: 4),
         Expanded(child: _SampleButton(
           label: broken ? 'Dashed' : 'Solid',
-          selected: dashed == broken,
+          selected: settings.shapeDashed == broken,
           select: () => onDashed(broken),
-          painter: _PenSample(broken ? PenKind.dashed : PenKind.ballpoint, BrandTokens.of(context).ink, 3, straight: true),
+          painter: _PenSample(broken ? PenKind.dashed : PenKind.ballpoint,
+            Color(settings.penColor), settings.penWidth, straight: true),
         )),
       ],
     ]),
-    selected: shape,
-    onChanged: onChanged,
-    options: const [
-      (ShapeKind.line, 'Line', 'Line'),
-      (ShapeKind.arrow, 'Arrow', 'Arrow'),
-      (ShapeKind.rectangle, 'Rectangle', 'Rectangle'),
-      (ShapeKind.ellipse, 'Ellipse', 'Ellipse'),
-    ],
-  );
+  ]);
 }
 
 class _AutoUnselectHeading extends StatefulWidget {
@@ -1636,11 +1644,10 @@ class _DockMoreOptionsPopoverState extends State<DockMoreOptionsPopover> {
 }
 
 class _ModePopover<T> extends StatelessWidget {
-  const _ModePopover({this.footer, this.autoUnselect, required this.title, required this.selected, required this.onChanged,
+  const _ModePopover({this.autoUnselect, required this.title, required this.selected, required this.onChanged,
     required this.onClose, required this.options});
 
   final String title;
-  final Widget? footer;
   final (bool, ValueChanged<bool>)? autoUnselect;
   final T selected;
   final ValueChanged<T> onChanged;
@@ -1649,7 +1656,6 @@ class _ModePopover<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
     return _ToolMenu(child: SizedBox(
       width: 232,
       child: SingleChildScrollView(
@@ -1659,38 +1665,50 @@ class _ModePopover<T> extends StatelessWidget {
             _AutoUnselectHeading(title, onClose, setting)
           else
             _ToolHeading(title, onClose),
-          LayoutBuilder(builder: (context, constraints) => Wrap(spacing: 6, runSpacing: 3, children: [
-            for (final (option, label, semantics) in options)
-              SizedBox(
-                width: (constraints.maxWidth - 6) / 2,
-                child: Semantics(
-                  button: true,
-                  selected: option == selected,
-                  label: semantics,
-                  excludeSemantics: true,
-                  onTap: () => onChanged(option),
-                  child: OutlinedButton(
-                    onPressed: () => onChanged(option),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      minimumSize: const Size(48, 32),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: const TextStyle(fontSize: 13),
-                      backgroundColor: option == selected ? t.selected : t.hover,
-                      foregroundColor: option == selected ? t.actionFill : t.ink,
-                      side: option == selected ? BorderSide(color: t.accent, width: 1.5) : BorderSide.none,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                    child: Text(label),
-                  ),
-                ),
-              ),
-          ])),
-          if (footer != null) const SizedBox(height: 3),
-          ?footer,
+          _ModeChoices(options: options, selected: selected, onChanged: onChanged),
         ]),
       ),
     ));
+  }
+}
+
+class _ModeChoices<T> extends StatelessWidget {
+  const _ModeChoices({required this.options, required this.selected, required this.onChanged});
+
+  final List<(T, String, String)> options;
+  final T selected;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return LayoutBuilder(builder: (context, constraints) => Wrap(spacing: 6, runSpacing: 3, children: [
+      for (final (option, label, semantics) in options)
+        SizedBox(
+          width: (constraints.maxWidth - 6) / 2,
+          child: Semantics(
+            button: true,
+            selected: option == selected,
+            label: semantics,
+            excludeSemantics: true,
+            onTap: () => onChanged(option),
+            child: OutlinedButton(
+              onPressed: () => onChanged(option),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                minimumSize: const Size(48, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                textStyle: const TextStyle(fontSize: 13),
+                backgroundColor: option == selected ? t.selected : t.hover,
+                foregroundColor: option == selected ? t.actionFill : t.ink,
+                side: option == selected ? BorderSide(color: t.accent, width: 1.5) : BorderSide.none,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              child: Text(label),
+            ),
+          ),
+        ),
+    ]));
   }
 }
 
@@ -1974,7 +1992,7 @@ class _PenSample extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final w = math.min(width, kind == PenKind.dashed ? 5.0 : 10.0);
-    if (!straight) {
+    if (!straight || color.computeLuminance() > .85) {
       canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(5)),
         Paint()..color = color.computeLuminance() > .85 ? const Color(PaperPalette.darkCharcoal) : Colors.white);
     }

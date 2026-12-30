@@ -86,7 +86,7 @@ class CanvasController {
 
   void setSelectMode(CanvasSelectMode mode) => _engine.setSelectMode(mode);
 
-  void setShape(CanvasShape shape, {required bool dashed}) => _engine.setShape(shape, dashed: dashed);
+  void setShape(CanvasShape shape, {required bool dashed, required int fillOpacity}) => _engine.setShape(shape, dashed: dashed, fillOpacity: fillOpacity);
 
   void setShapeExact(bool exact) {
     if (exact == _shapeExact) return;

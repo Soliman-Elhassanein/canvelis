@@ -7,7 +7,7 @@ import 'vello_tiles.dart' show InkPoints;
 import 'highlighter.dart';
 import 'vello_screen_ink.dart';
 
-typedef PreviewLine = ({Float32List points, double width, int color, bool highlighter, int group});
+typedef PreviewLine = ({Float32List points, double width, int color, bool highlighter, bool fill, int group});
 
 void paintPreviewInk(
   ui.Canvas canvas,
@@ -44,6 +44,20 @@ void paintPreviewInk(
   for (final stroke in strokes) {
     final pts = stroke.points;
     if (pts.length < 2) continue;
+    if (stroke.fill) {
+      flush();
+      final path = ui.Path();
+      for (var i = 0; i + 1 < pts.length; i += 2) {
+        final x = pts[i] * size.width, y = pts[i + 1] * size.height;
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(path..close(), ui.Paint()..color = ui.Color(stroke.color));
+      continue;
+    }
     final dark = stroke.highlighter && darkPaper(pts[0], pts[1]);
     final (color, nextBlend) = inkPaint(
       stroke.color,

@@ -133,8 +133,8 @@ void main() {
     final data = await pixels((canvas) {
       canvas.translate(-1000, 0);
       paintPreviewInk(canvas, const ui.Size(2048, 64), [
-        (points: Float32List.fromList([1023 / 2048, 0.5]), width: 10, color: 0xff112233, highlighter: false, group: 0),
-        (points: Float32List.fromList([1040 / 2048, 0.5]), width: 4, color: 0xffff0000, highlighter: false, group: 0),
+        (points: Float32List.fromList([1023 / 2048, 0.5]), width: 10, color: 0xff112233, highlighter: false, fill: false, group: 0),
+        (points: Float32List.fromList([1040 / 2048, 0.5]), width: 4, color: 0xffff0000, highlighter: false, fill: false, group: 0),
       ], ratio: 1, overlap: HighlighterOverlap.blend, darkPaper: (_, _) => false);
     });
     expect(rgb(data, 25, 32), 0x112233);

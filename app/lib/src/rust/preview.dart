@@ -142,6 +142,7 @@ class PreviewStroke {
   final int color;
   final bool isHighlighter;
   final double widthNorm;
+  final bool isFill;
   final int group;
 
   const PreviewStroke({
@@ -149,6 +150,7 @@ class PreviewStroke {
     required this.color,
     required this.isHighlighter,
     required this.widthNorm,
+    required this.isFill,
     required this.group,
   });
 
@@ -158,6 +160,7 @@ class PreviewStroke {
       color.hashCode ^
       isHighlighter.hashCode ^
       widthNorm.hashCode ^
+      isFill.hashCode ^
       group.hashCode;
 
   @override
@@ -169,5 +172,6 @@ class PreviewStroke {
           color == other.color &&
           isHighlighter == other.isHighlighter &&
           widthNorm == other.widthNorm &&
+          isFill == other.isFill &&
           group == other.group;
 }

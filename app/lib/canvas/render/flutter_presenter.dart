@@ -1501,7 +1501,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
             }
           }
           if (page.activeTransform case final transform?) {
-            inks.add((transform, _ink.activeInk(page.activeMesh, page.activeStyle)));
+            inks.add((transform, _ink.activeInk(page.activeMesh, page.activeStyle, page.activeFill)));
           }
           if (inks.isNotEmpty) _paintPart(canvas, part, inks, dark, ratio);
         });
@@ -1851,7 +1851,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       ];
       final live = onInk != null &&
           page.activeTransform != null &&
-          !_within(_placedBox((page.activeTransform!, _ink.activeInk(page.activeMesh, page.activeStyle))), rect);
+          !_within(_placedBox((page.activeTransform!, _ink.activeInk(page.activeMesh, page.activeStyle, page.activeFill))), rect);
       if (embeds.isEmpty && raisedPast.isEmpty && tiles.isEmpty && !live) continue;
       final dark = isDarkPaper(page.paper.paperColor);
       _paintFaint(canvas, (canvas) {
@@ -2077,7 +2077,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   void paintReplayActive(ui.Canvas canvas, PageFrameOut page, bool desk) {
-    final ink = (page.activeTransform!, _ink.activeInk(page.activeMesh, page.activeStyle));
+    final ink = (page.activeTransform!, _ink.activeInk(page.activeMesh, page.activeStyle, page.activeFill));
     final bounds = _placedBox(ink);
     final sheet = pageRect(page);
     if (desk && _within(bounds, sheet)) return;

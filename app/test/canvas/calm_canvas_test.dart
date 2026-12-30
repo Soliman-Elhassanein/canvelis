@@ -8,6 +8,7 @@ import 'package:canvelis/canvas/render/embed_images.dart';
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/frame_owner.dart';
 import 'package:canvelis/canvas/render/picture_memory.dart';
+import 'package:canvelis/canvas/render/same_frame.dart';
 import 'package:canvelis/canvas/render/vello_texture.dart';
 import 'package:canvelis/canvas/render/vello_tiles.dart';
 import 'package:canvelis/canvas_feed.dart';
@@ -782,6 +783,39 @@ void main() {
     pictures.dispose();
     first.dispose();
     second.dispose();
+  });
+
+  test('live fills prevent drawing reuse on both infinite and paged canvases', () {
+    final fill = outlineRun(0x40808080);
+    for (final paged in [false, true]) {
+      core.FrameOut frame(bool active) => core.FrameOut(
+        pinnedEmbeds: const [],
+        floatingEmbeds: const [],
+        tiles: const [],
+        activeMesh: emptyMesh(),
+        activeFill: !paged && active ? fill : null,
+        spaceKind: paged ? core.SpaceKind.pages : core.SpaceKind.infinite,
+        pages: [
+          if (paged) core.PageFrameOut(
+            pinnedEmbeds: const [],
+            pageId: BigInt.one,
+            pageNumber: 1,
+            rectScreen: Float32List.fromList([0, 0, 100, 100]),
+            paper: lightPaper,
+            tiles: const [],
+            activeMesh: emptyMesh(),
+            activeFill: active ? fill : null,
+            hasOverflow: false,
+          ),
+        ],
+        activePageIndex: 0,
+        pageCount: paged ? 1 : 0,
+      );
+      expect(sameFrame(frame(false), frame(false)), isTrue);
+      expect(sameFrame(frame(false), frame(true)), isFalse);
+      expect(sameFrame(frame(true), frame(false)), isFalse);
+      expect(sameFrame(frame(true), frame(true)), isFalse);
+    }
   });
 
   test('every field of a frame is compared before a drawing is used again', () {
