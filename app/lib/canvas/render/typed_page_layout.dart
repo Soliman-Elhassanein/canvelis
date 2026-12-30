@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../settings.dart' show PageSizePreset;
 import '../../src/rust/api.dart' show TypedPageOut;
-import '../../theme/brand.dart' show BrandTokens, documentLine, documentSubtleInk, highlightColor, quoteColor;
+import '../../theme/brand.dart' show BrandTokens, documentLine, documentSubtleInk, quoteColor;
 import 'text_box.dart';
 import 'text_marks.dart';
 
@@ -139,11 +139,13 @@ class TypedPageLayout {
     Color? sheetColor,
     Color? lineColor,
     Color? subtleInk,
+    bool showMarkdown = false,
     double minHeight = typedPageMinHeight,
     PageImageInfo Function(int assetId)? imageInfo,
   }) {
     update(
       page.text,
+      showMarkdown: showMarkdown,
       width: width,
       ink: ink,
       paper: paper,
@@ -244,6 +246,7 @@ class TypedPageLayout {
     required Color subtleInk,
     double? paperWidthMm,
     double? paperHeightMm,
+    bool showMarkdown = false,
     double minHeight = typedPageMinHeight,
     PageImageInfo Function(int assetId)? imageInfo,
   }) {
@@ -269,7 +272,7 @@ class TypedPageLayout {
     _paperHeightMm = paperHeightMm;
     _minHeight = minHeight;
 
-    final nextLines = textLines(text);
+    final nextLines = showMarkdown ? textLines(text).map(asWritten).toList() : textLines(text);
     final maxImgHeight = paginated ? _contentHeight : typedPageContinuousImageMaxHeight;
 
     if (configChanged) {
@@ -569,11 +572,11 @@ class TypedPageLayout {
   }
 
   void _buildGround(TextBlock block, Color readable, List<TextShape> out, List<ui.LineMetrics> metrics) {
-    if (block.parts.every((part) => part.marks & (highlightedText | struckText | codeText) == 0)) return;
+    if (block.parts.every((part) => part.marks & groundMarks == 0)) return;
     if (block.parts.length == 1 && block.parts.single.marks == codeText && block.right > 0) return;
     if (metrics.isEmpty) return;
     for (final (:start, :end, :marks) in block.parts) {
-      if (marks & (highlightedText | struckText | codeText) == 0) continue;
+      if (marks & groundMarks == 0) continue;
       for (final box in block.painter.getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: end))) {
         var idx = 0;
         final mid = (box.top + box.bottom) / 2;
@@ -587,14 +590,13 @@ class TypedPageLayout {
           block.left + box.right + beside * block.size,
           baseline + below * block.size,
         );
-        if (marks & highlightedText != 0) {
-          out.add((box: RRect.fromRectAndRadius(band(0.95, 0.27, 0), Radius.zero), line: const [], color: highlightColor, stroke: 0));
-        }
+        final ink = block.style(marks).color!;
+        addInlineShapes(out, marks, ink, band(0.95, 0.27, 0), block.size);
         if (marks & codeText != 0) {
           out.add((box: RRect.fromRectAndRadius(band(0.9, 0.3, 0.14), Radius.circular(_size * 0.2)), line: const [], color: readable.withValues(alpha: readable.a * 0.08), stroke: 0));
         }
         if (marks & struckText != 0) {
-          out.add((box: RRect.fromRectAndRadius(band(0.33, -0.26, 0), Radius.zero), line: const [], color: readable, stroke: 0));
+          out.add((box: RRect.fromRectAndRadius(band(0.33, -0.26, 0), Radius.zero), line: const [], color: ink, stroke: 0));
         }
       }
     }

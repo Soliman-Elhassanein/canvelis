@@ -15,6 +15,7 @@ const typedPageDefaultWidth = 540.0;
 const typedPageMinHeight = 200.0;
 
 TextStyle textBoxStyle(Color color, double size, {int marks = 0, int heading = 0}) {
+  if (markInk(marks) case final ink?) color = Color(ink);
   final code = marks & codeText != 0;
   final grey = marks & greyMark != 0;
   final highlighted = marks & highlightedText != 0;
@@ -30,6 +31,21 @@ TextStyle textBoxStyle(Color color, double size, {int marks = 0, int heading = 0
 }
 
 typedef TextShape = ({RRect? box, List<Offset> line, Color color, double stroke});
+
+void addInlineShapes(List<TextShape> shapes, int marks, Color ink, Rect area, double size) {
+  void fill(Rect rect, Color color) =>
+      shapes.add((box: RRect.fromRectAndRadius(rect, Radius.zero), line: const [], color: color, stroke: 0));
+  if (marks & (highlightedText | fillMask) != 0) {
+    fill(area, markBackground(marks) == null ? highlightColor : Color(markBackground(marks)!));
+  }
+  if (marks & (underlineText | dashedText) == 0) return;
+  final top = area.bottom - size * .15;
+  final step = marks & dashedText == 0 ? area.width : size * .45;
+  final dash = marks & dashedText == 0 ? step : size * .28;
+  for (var x = area.left; x < area.right; x += step) {
+    fill(Rect.fromLTRB(x, top, math.min(x + dash, area.right), top + size * .065), ink);
+  }
+}
 
 class TextBlock {
   TextBlock(this.text, this.parts, this.style, {required this.fromRight, this.left = 0, this.right = 0, this.sources = const [0]});
@@ -75,17 +91,17 @@ Color readableTextColor(Color color, Color? background) {
 }
 
 class TextBoxLayout {
-  TextBoxLayout.fromEmbed(TextEmbed text, double width, {Color? paper}) : this(text.text, color: Color(text.color), size: text.size,
+  TextBoxLayout.fromEmbed(TextEmbed text, double width, {Color? paper, bool showMarkdown = false}) : this(text.text, showMarkdown: showMarkdown, color: Color(text.color), size: text.size,
       width: width, background: text.background == null ? paper : Color(text.background!));
 
   TextBoxLayout.fromPage(TypedPageOut page, double width, {required Color ink, required Color paper})
       : this(page.text, color: ink, size: typedPageSize, width: width, background: paper,
           padding: typedPagePadding, minHeight: typedPageMinHeight);
 
-  TextBoxLayout(String text, {required Color color, required this.size, required double width, bool hug = false, this.background,
+  TextBoxLayout(String text, {required Color color, required this.size, required double width, bool hug = false, bool showMarkdown = false, this.background,
       this.padding = textBoxPadding, this.minHeight = 0})
       : color = readableTextColor(color, background) {
-    var sections = [for (final line in textLines(text)) ?_section(text, line)];
+    var sections = [for (final line in textLines(text)) ?_section(text, showMarkdown ? asWritten(line) : line)];
     if (sections.isEmpty && minHeight <= 0) sections = [for (final line in textLines(text)) ?_section(text, asWritten(line))];
     final inner = math.max(1.0, width - padding.horizontal);
     void across(double room) {
@@ -242,18 +258,19 @@ class TextBoxLayout {
   }
 
   void _ground(TextBlock block) {
-    if (block.parts.every((part) => part.marks & (highlightedText | struckText | codeText) == 0)) return;
+    if (block.parts.every((part) => part.marks & groundMarks == 0)) return;
     if (block.parts.length == 1 && block.parts.single.marks == codeText && block.right > 0) return;
     final lines = TextLines(block.painter);
     for (final (:start, :end, :marks) in block.parts) {
-      if (marks & (highlightedText | struckText | codeText) == 0) continue;
+      if (marks & groundMarks == 0) continue;
       for (final box in block.painter.getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: end))) {
         final baseline = lines.baselineAt((box.top + box.bottom) / 2);
         Rect band(double above, double below, double beside) => Rect.fromLTRB(box.left - beside * block.size,
             baseline - above * block.size, box.right + beside * block.size, baseline + below * block.size).shift(block.at);
-        if (marks & highlightedText != 0) _fill(band(0.95, 0.27, 0), highlightColor);
+        final ink = block.style(marks).color!;
+        addInlineShapes(shapes, marks, ink, band(0.95, 0.27, 0), block.size);
         if (marks & codeText != 0) _fill(band(0.9, 0.3, 0.14), color.withValues(alpha: color.a * 0.08), size * 0.2);
-        if (marks & struckText != 0) _fill(band(0.33, -0.26, 0), color);
+        if (marks & struckText != 0) _fill(band(0.33, -0.26, 0), ink);
       }
     }
   }

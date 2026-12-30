@@ -899,8 +899,8 @@ pub fn start_text(x: f64, y: f64) -> bool { session().start_text(x, y) }
 pub fn text_place(id: Option<u32>) -> Option<(f64, f64, f64)> { session().text_place(id).map(|[x, y, scale]| (x, y, scale)) }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn add_text(text: String, color: u32, size: f64, wrap: f64, width: f64, height: f64) -> Option<u32> {
-    session().add_text(TextEmbed::new(text, color, size, wrap), width, height)
+pub fn add_styled_text(text: String, color: u32, size: f64, wrap: f64, width: f64, height: f64, background: Option<u32>) -> Option<u32> {
+    session().add_text(TextEmbed::new(text, color, size, wrap).with_background(background), width, height)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -909,8 +909,9 @@ pub fn change_text(id: u32, text: String, color: u32, size: f64, wrap: f64, widt
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn keep_typed(id: Option<u32>, text: String, color: u32, size: f64, wrap: f64, width: f64, height: f64) {
-    session().keep_typed(id, TextEmbed::new(text, color, size, wrap), width, height);
+pub fn keep_styled_text_draft(id: Option<u32>, text: String, color: u32, size: f64, wrap: f64, extent: (f64, f64), background: Option<u32>) {
+    let (width, height) = extent;
+    session().keep_typed(id, TextEmbed::new(text, color, size, wrap).with_background(background), width, height);
 }
 
 #[flutter_rust_bridge::frb(mirror(LayerStep))]

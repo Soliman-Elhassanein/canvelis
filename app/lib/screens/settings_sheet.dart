@@ -12,6 +12,8 @@ import '../embeds/sign_in_page.dart';
 import '../embeds/web_address_field.dart';
 import '../keyboard_shortcuts.dart';
 import '../settings.dart';
+import '../performance.dart';
+import 'ink_benchmark.dart';
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
 import 'compact_switch.dart';
@@ -84,6 +86,7 @@ enum SettingsSection {
   keyboard('Keyboard', 'Shortcuts', Icons.keyboard_outlined),
   websites('Websites', 'Sign in', Icons.language),
   ai('AI', 'Service, model and key', Icons.auto_awesome_outlined),
+  performance('Performance', 'Diagnostics, overlay and benchmark', Icons.speed_outlined),
   messageUs('Message us', 'Report a bug or request a feature', Icons.chat_bubble_outline),
   about('About', 'Version, updates', Icons.info_outline);
 
@@ -239,6 +242,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
               const SizedBox(height: 12),
               AiSettings(settings: _settings, words: widget.visualWords, client: widget.aiClient, onSave: _save),
             ],
+            SettingsSection.performance => _performance(t),
             SettingsSection.messageUs => [MessageUs(pickImagePath: widget.pickImagePath)],
             SettingsSection.about => _about(t),
           },
@@ -883,6 +887,54 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     ),
   ];
 
+  List<Widget> _performance(BrandTokens t) {
+    final options = _settings.performance;
+    void save(PerformanceOptions next) => _save(_settings.copyWith(performance: next));
+    final shortcut = AppShortcuts.effective(AppShortcuts.performance, _settings.shortcutOverrides);
+    final keys = AppShortcuts.display(shortcut, apple: defaultTargetPlatform == TargetPlatform.macOS);
+    return [
+      CompactSwitchTile(
+        title: const Text('Collect diagnostics'),
+        subtitle: const Text('Keep recent timings in the local failure log, even when the overlay is hidden.'),
+        value: options.collect, onChanged: (value) => save(options.copyWith(collect: value)),
+      ),
+      CompactSwitchTile(
+        title: const Text('Show overlay'),
+        subtitle: keys.isEmpty ? null : Text(keys.map((key) => key.join(' + ')).join(' / ')),
+        value: options.overlay, onChanged: (value) => save(options.copyWith(overlay: value)),
+      ),
+      const Divider(),
+      for (final metric in PerformanceMetric.values)
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero, dense: true,
+          title: Text(switch (metric) {
+            PerformanceMetric.fps => 'FPS',
+            PerformanceMetric.latency => 'Input latency',
+            PerformanceMetric.rendering => 'Rendering time',
+            PerformanceMetric.dropped => 'Dropped frames',
+          }),
+          value: options.metrics.contains(metric),
+          onChanged: options.metrics.length == 1 && options.metrics.contains(metric) ? null : (value) {
+            final metrics = options.metrics.toSet();
+            if (value == true) {
+              metrics.add(metric);
+            } else {
+              metrics.remove(metric);
+            }
+            save(options.copyWith(metrics: metrics));
+          },
+        ),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        FilledButton(onPressed: () => showBenchmark(context, run: true), child: const Text('Run benchmark')),
+        TextButton(onPressed: () => showBenchmark(context, run: false), child: const Text('View last results')),
+      ]),
+      const SizedBox(height: 12),
+      Text('The overlay shows median latency and mean drawing and raster times. A dash means unavailable. $timingNote',
+        style: TextStyle(fontSize: 13, color: t.graphite)),
+    ];
+  }
+
   Widget _sectionRail(BrandTokens t) => ListView(
     padding: const EdgeInsets.all(8),
     children: [
@@ -894,6 +946,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
             child: ListTile(
               key: ValueKey('settings-tab-${section.name}'),
               minTileHeight: 48,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               selected: section == _section,
               selectedTileColor: t.selected,

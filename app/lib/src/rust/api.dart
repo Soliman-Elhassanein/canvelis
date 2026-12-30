@@ -298,20 +298,22 @@ bool startText({required double x, required double y}) =>
 (double, double, double)? textPlace({int? id}) =>
     RustLib.instance.api.crateApiTextPlace(id: id);
 
-int? addText({
+int? addStyledText({
   required String text,
   required int color,
   required double size,
   required double wrap,
   required double width,
   required double height,
-}) => RustLib.instance.api.crateApiAddText(
+  int? background,
+}) => RustLib.instance.api.crateApiAddStyledText(
   text: text,
   color: color,
   size: size,
   wrap: wrap,
   width: width,
   height: height,
+  background: background,
 );
 
 bool? changeText({
@@ -332,22 +334,22 @@ bool? changeText({
   height: height,
 );
 
-void keepTyped({
+void keepStyledTextDraft({
   int? id,
   required String text,
   required int color,
   required double size,
   required double wrap,
-  required double width,
-  required double height,
-}) => RustLib.instance.api.crateApiKeepTyped(
+  required (double, double) extent,
+  int? background,
+}) => RustLib.instance.api.crateApiKeepStyledTextDraft(
   id: id,
   text: text,
   color: color,
   size: size,
   wrap: wrap,
-  width: width,
-  height: height,
+  extent: extent,
+  background: background,
 );
 
 int addVisual({

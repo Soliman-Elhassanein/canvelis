@@ -4,6 +4,7 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/floating_embeds.dart' show settings;
@@ -19,8 +20,41 @@ void main() {
   ];
 
   for (final width in [375.0, 820.0, 1280.0]) {
+    testWidgets('Text colors and transparent backgrounds at $width', (tester) async {
+      await openCanvas(tester, size: Size(width, 800));
+      await key(tester, LogicalKeyboardKey.keyT);
+      expect(find.byTooltip('Background: None'), findsOneWidget);
+      expect(find.byTooltip('Font: Pink'), findsNothing);
+      await tester.tap(find.byTooltip('Custom font color'));
+      await frames(tester);
+      expect(find.byKey(const ValueKey('color-picker')), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await frames(tester);
+      await tester.tap(find.byTooltip('Font: Blue'));
+      await tester.tap(find.byTooltip('Background: Yellow'));
+      await frames(tester);
+      await tester.tap(find.byKey(const ValueKey('text-choice-box')));
+      await frames(tester);
+      await press(tester, Offset(width / 2, 400));
+      await type(tester, 'Color');
+      await key(tester, LogicalKeyboardKey.escape);
+      final id = onlyText(tester).id;
+      final saved = core.textEmbed(id: id)!;
+      expect(saved.color, 0xff38bdf8);
+      expect(saved.background, DrawingPresets.yellow);
+      core.undo();
+      expect(core.textEmbed(id: id), isNull);
+      core.redo();
+      expect(core.textEmbed(id: id), saved);
+      coreChanged(tester);
+      await frames(tester);
+      await openPill(tester, id);
+      expect(find.byTooltip('Text background'), findsNothing);
+      expect(pillButton(id, 'Show Markdown'), findsOneWidget);
+    });
+
     for (final dark in [false, true]) {
-      testWidgets('text background menu and contrast at $width dark=$dark', (tester) async {
+      testWidgets('text background rendering and contrast at $width dark=$dark', (tester) async {
         final viewport = Size(width, 800);
         await openCanvas(tester, size: viewport, dark: dark, settings: settings);
         core.setTool(tool: core.Tool.draw);
@@ -39,11 +73,8 @@ void main() {
         addTearDown(texts.dispose);
         final name = 'background-$width-${dark ? 'dark' : 'light'}';
         for (final (label, color) in choices) {
-          await openPill(tester, id);
-          await tester.tap(find.byTooltip('Text background'));
-          await frames(tester);
-          if (label == 'White') await keep(tester, '$name-menu');
-          await tester.tap(find.byTooltip(label));
+          expect(core.setTextBackground(id: id, background: color), isTrue);
+          coreChanged(tester);
           await frames(tester);
           await keep(tester, '$name-$label');
           final content = core.textEmbed(id: id)!;

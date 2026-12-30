@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas/adapters/sealed_page.dart';
 import 'package:canvelis/canvas/render/text_box.dart';
+import 'package:canvelis/embeds/embed_clipboard.dart' show PageClipboard;
 import 'package:canvelis/main.dart' show CanvasScreen;
 import 'package:canvelis/records.dart';
 import 'package:canvelis/settings.dart';
@@ -35,7 +36,7 @@ final _shot = GlobalKey();
 double _uiScale = 1;
 
 Future<void> openCanvas(WidgetTester tester, {Size size = const Size(1280, 800), double uiScale = 1, bool dark = false,
-    bool blank = true, Autosave? autosave, DeviceSettings settings = const DeviceSettings(), double ratio = 1,
+    bool blank = true, PageClipboard? pageClipboard, Autosave? autosave, DeviceSettings settings = const DeviceSettings(), double ratio = 1,
     RunRecords? records, SealedPage Function(String) startVisual = SealedPage.new}) async {
   if (blank) core.newCanvas();
   _uiScale = uiScale;
@@ -48,7 +49,7 @@ Future<void> openCanvas(WidgetTester tester, {Size size = const Size(1280, 800),
     debugShowCheckedModeBanner: false,
     theme: dark ? CanvelisTheme.dark() : CanvelisTheme.light(),
     builder: (_, child) => RepaintBoundary(key: _shot, child: AppScaleWrapper(scale: uiScale, child: child!)),
-    home: CanvasScreen(inkLayer: false, startVisual: startVisual, records: records, autosave: autosave, settings: settings),
+    home: CanvasScreen(inkLayer: false, pageClipboard: pageClipboard, startVisual: startVisual, records: records, autosave: autosave, settings: settings),
   ));
   await frames(tester);
 }
@@ -100,6 +101,23 @@ Future<void> key(WidgetTester tester, LogicalKeyboardKey key, {bool control = fa
   await frames(tester);
 }
 
+Future<void> openPageMenu(WidgetTester tester) async {
+  final tools = find.byTooltip(RegExp('^Tools,'));
+  if (tools.evaluate().isNotEmpty) {
+    await tester.tap(tools);
+    await frames(tester);
+    final more = find.text('More options');
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+  } else {
+    await tester.tap(find.byKey(const ValueKey('dock-more-options')));
+  }
+  await frames(tester);
+  expect(find.text('Continuous'), findsNothing);
+  await tester.tap(find.byKey(const ValueKey('dock-page')));
+  await frames(tester);
+}
+
 Future<void> type(WidgetTester tester, String text) async {
   tester.testTextInput.updateEditingValue(
       TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length)));
@@ -118,7 +136,7 @@ core.EmbedListItem? get listedText => core.listEmbeds().singleOrNull;
 int addText(String text, {Offset at = const Offset(200, 100), double width = 420, Color color = darkTextColor, double size = 20}) {
   final layout = TextBoxLayout(text, color: color, size: size, width: width);
   expect(core.startText(x: at.dx, y: at.dy), isTrue);
-  final id = core.addText(text: text, color: color.toARGB32(), size: size, wrap: 0, width: layout.box.width, height: layout.box.height);
+  final id = core.addStyledText(text: text, color: color.toARGB32(), size: size, wrap: 0, width: layout.box.width, height: layout.box.height);
   layout.dispose();
   return id!;
 }

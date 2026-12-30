@@ -49,6 +49,7 @@ Future<core.EmbedFrame> write(WidgetTester tester, String text, {Offset at = con
   await press(tester, at, to: to);
   await type(tester, text);
   await key(tester, LogicalKeyboardKey.escape);
+  await key(tester, LogicalKeyboardKey.keyS);
   return onlyText(tester);
 }
 
@@ -68,7 +69,7 @@ void main() {
     await type(tester, 'The first line\nand one more');
     await key(tester, LogicalKeyboardKey.escape);
     expect(field, findsNothing);
-    expect((written, core.selectionCount()), ('The first line\nand one more', 1));
+    expect((written, core.selectionCount()), ('The first line\nand one more', 0));
     final before = onlyText(tester);
     expect((before.rect[0], before.rect[1]), (300, 184));
     expect(before.rect[2] / before.pageWidth, closeTo(1, 1e-6));
@@ -266,6 +267,7 @@ void main() {
   testWidgets('a right corner drag wraps the text again and the height follows; the left corner keeps every break', (tester) async {
     await openCanvas(tester);
     final before = await write(tester, 'Some words that fit in one line at first');
+    await press(tester, const Offset(310, 200));
     final right = tester.getCenter(find.byKey(ValueKey('pinned-resize-${before.id}')));
     await press(tester, right, to: right.translate(-before.rect[2] / 2, 0));
     final narrow = onlyText(tester);
@@ -287,6 +289,7 @@ void main() {
   testWidgets('a picked text box has a Float action, and the action bar keeps its size', (tester) async {
     await openCanvas(tester);
     await write(tester, 'Hello');
+    await press(tester, const Offset(310, 200));
     expect(find.byTooltip('Float on screen'), findsOneWidget);
     final id = onlyText(tester).id;
     expect(pillButton(id, 'Rename ${core.listEmbeds().single.name}').hitTestable(), findsOneWidget);
@@ -314,7 +317,10 @@ void main() {
   testWidgets('the caret stays above the keyboard on a phone', (tester) async {
     await openCanvas(tester, size: const Size(375, 760));
     await key(tester, LogicalKeyboardKey.keyT);
+    await tester.tap(find.byKey(const ValueKey('text-choice-box')));
+    await frames(tester);
     await press(tester, const Offset(60, 600), kind: PointerDeviceKind.touch);
+    expect(field, findsOneWidget);
     await type(tester, 'Hello');
     final map = find.byKey(const ValueKey('minimap-card'));
     expect(map, findsOne);
@@ -366,6 +372,11 @@ void main() {
         final parts = textParts(text, line);
         expect(parts.map((part) => text.substring(part.start, part.end)).join(), text.substring(line.start, line.end), reason: text);
         for (final part in parts.where((part) => part.marks & greyMark != 0)) {
+          if (line.kind == TextLineKind.fence) {
+            expect((part.start, part.end), (line.start, line.end));
+            expect(text.substring(part.start, part.end), matches(RegExp(r'^ {0,3}(?:`{3,}[^`]*|~{3,}.*)$')), reason: text);
+            continue;
+          }
           expect(text.substring(part.start, part.end), matches(RegExp(r'^([-*=~`#>\d.\[\] xX\t\r]*|```\w+\s*)$')), reason: text);
         }
       }

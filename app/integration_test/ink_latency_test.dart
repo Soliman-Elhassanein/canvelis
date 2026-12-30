@@ -10,7 +10,9 @@ import 'package:canvelis/canvas/render/picture_memory.dart' show Kept;
 import 'package:canvelis/canvas/render/vello_texture.dart' show DirectVelloTiles, VelloGlCollector;
 import 'package:canvelis/main.dart';
 import 'package:canvelis/records.dart';
+import 'package:canvelis/performance.dart';
 import 'package:canvelis/settings.dart';
+import 'package:canvelis/screens/ink_benchmark.dart' show dragStep;
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/scene.dart' show VisibleTile;
@@ -42,8 +44,6 @@ int percentile(List<int> values, double p) {
 
 const coldFrames = 3;
 const steadyFrameUsP95 = 8333;
-
-Offset dragStep(Offset by, double t) => Offset(by.dx * t, by.dy * t + math.sin(t * 12) * 20);
 
 Offset dragEnd(Offset by) => dragStep(by, 1);
 
@@ -324,6 +324,7 @@ void main() {
     int? seeded,
     int pumpsAfterClone = 20,
     bool dragSelection = true,
+    bool overlay = false,
   }) async {
     final records = RunRecords();
     final boundary = GlobalKey();
@@ -351,7 +352,8 @@ void main() {
 
     DirectVelloTiles? direct;
     try {
-      var settings = const DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left);
+      var settings = DeviceSettings(penPopupShown: true, defaultToolPosition: ToolPosition.left,
+        performance: PerformanceOptions(overlay: overlay));
       await tester.pumpWidget(_canvasAt(CanvasScreen(
         inkLayer: false,
         records: records,
@@ -576,6 +578,15 @@ void main() {
     } finally {
       await _unmount(tester, direct);
     }
+  }
+
+  if (const bool.fromEnvironment('PERF_OVERHEAD')) {
+    testWidgets('overlay overhead on identical simulated handwriting', (tester) async {
+      for (final overlay in [false, true]) {
+        await seedStrokes(handwritingCount, 1);
+        await run(tester, 'overlay=$overlay', seeded: handwritingCount, overlay: overlay, dragSelection: false);
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
   const writingScenes = [(handwritingCount, 0.45158), (handwritingCount, 1.0)];

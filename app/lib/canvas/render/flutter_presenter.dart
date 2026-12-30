@@ -12,6 +12,7 @@ import 'edge_slices.dart';
 import 'embed_images.dart';
 import 'frame_presenter.dart';
 import 'live_run_bands.dart';
+import 'paper_cache.dart';
 import 'paper_painter.dart';
 import 'picture_memory.dart';
 import 'vello_compose.dart';
@@ -228,11 +229,13 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     this.screenUpload = screenUpload ?? ScreenUpload(const BridgeCompositor(preferGpu: false), memory: this.embeds.memory);
     this.embeds.addListener(_dropScreen);
     _liveBands = reuseLiveBands ? LiveRunBands(this.embeds.memory) : null;
+    _paperCache = PaperCache(this.embeds.memory);
     this.embeds.memory.join(_backdrop);
     this.embeds.memory.join(_floatingRuns);
   }
 
   final RetainedInk _ink;
+  late final PaperCache _paperCache;
   late final LiveRunBands? _liveBands;
   int get liveBandBytes => _liveBands?.bytes ?? 0;
   int get reusedLiveRuns => _liveBands?.reused ?? 0;
@@ -745,6 +748,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     _above.clear();
     _between.clear();
     _cardsPastEdges = const [];
+    _paperCache.beginFrame();
     _screenAbove?.dispose();
     _screenAbove = null;
     _over?.dispose();
@@ -1222,11 +1226,14 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
 
   bool _paintInfiniteBase(ui.Canvas canvas, FrameOut frame, double ratio) {
     final paper = frame.infinitePaper;
-    void background(ui.Canvas canvas) {
+    VelloScene? background(ui.Canvas canvas, [PaperCache? cache]) {
+      VelloScene? dots;
       if (paper != null && !viewport.isEmpty) {
-        paintInfinitePaper(canvas, viewport, paper, frame.infinitePattern);
+        dots = cache?.record(viewport, ratio, paper, frame.infinitePattern);
+        if (dots == null) _paperCache.paintInfinite(canvas, viewport, paper, frame.infinitePattern);
       }
       _paintEmbeds(canvas, _baseEmbeds(frame.pinnedEmbeds));
+      return dots;
     }
 
     if (_composed(canvas, ratio, background)) return true;
@@ -1863,18 +1870,18 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     }
   }
 
-  void _paintPagePaper(ui.Canvas canvas, PageFrameOut page) => paintPagePaper(
+  void _paintPagePaper(ui.Canvas canvas, PageFrameOut page) => _paperCache.paintPage(
     canvas,
+    viewport,
     pageRect(page),
     page.paper,
-    pageWidthMm: pageWidthMm,
-    pageHeightMm: pageHeightMm,
-    backgroundImage: page.paper.imageAssetId != null ? assets[page.paper.imageAssetId!] : null,
-    cullRect: viewport.isEmpty ? null : ui.Offset.zero & viewport,
+    pageWidthMm,
+    pageHeightMm,
+    image: page.paper.imageAssetId != null ? assets[page.paper.imageAssetId!] : null,
   );
 
   void Function(ui.Canvas canvas)? _infinitePaperOf(FrameOut frame) => switch (frame.infinitePaper) {
-    final paper? => (canvas) => paintInfinitePaper(canvas, viewport, paper, frame.infinitePattern),
+    final paper? => (canvas) => _paperCache.paintInfinite(canvas, viewport, paper, frame.infinitePattern),
     null => null,
   };
 
@@ -1998,12 +2005,12 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       ..strokeWidth = 1.0,
   );
 
-  bool _composed(ui.Canvas canvas, double pixelRatio, void Function(ui.Canvas) paint) {
+  bool _composed(ui.Canvas canvas, double pixelRatio, VelloScene? Function(ui.Canvas, PaperCache) paint) {
     final composer = this.composer;
     if (composer == null || viewport.isEmpty || !_fitsImage(viewport, pixelRatio)) return false;
     final recording = VelloCanvas(viewport, pixelRatio, composer.idOf);
-    paint(recording);
-    final scene = recording.finish();
+    final paper = paint(recording, _paperCache);
+    final scene = recording.finish(paper: paper);
     if (scene == null) {
       composer.refused(recording.refused ?? 'unbalanced saves');
       return false;
@@ -2018,6 +2025,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   void relieve() {
+    if (!_disposed) _paperCache.clear();
     _dragBackdrop.clear();
     _clearSelectionInk();
     for (final image in _damagedImages.values) {
@@ -2174,7 +2182,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     final layout = texts.pageOf(frame, ink: pageInk, paper: pagePaper, sheetColor: pageSheet,
         lineColor: pageLine, subtleInk: pageSubtleInk);
     final images = layout == null ? '' : texts.pageImageKey(layout, frame, viewport, imageOf, farPreview: far);
-    final key = 'page:${width}x$height:${viewport.width}x${viewport.height}:${frame.id} ${frame.name} ${frame.textStamp} ${frame.pageWidth} ${frame.rect} '
+    final key = 'page:${width}x$height:${viewport.width}x${viewport.height}:${frame.id} ${frame.name} ${frame.textStamp} ${texts.showsMarkdown(frame.id)} ${frame.pageWidth} ${frame.rect} '
         '${pageInk.toARGB32()} ${pagePaper.toARGB32()} ${pageSheet.toARGB32()} ${pageLine.toARGB32()} '
         '${pageSubtleInk.toARGB32()} $far $pixelRatio $images';
     screenUpload.drawPageImage(key, canvas, viewport, (area) => texts.pagePicture(
@@ -2208,7 +2216,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     final (width, height) = (canvas.width, canvas.height);
     final key = [
       width, height, viewport.width, viewport.height, canvas.pixelRatio,
-      for (final frame in frames) '${frame.id} ${frame.textStamp} ${frame.pageWidth} ${frame.rect}',
+      for (final frame in frames) '${frame.id} ${frame.textStamp} ${texts.showsMarkdown(frame.id)} ${frame.pageWidth} ${frame.rect}',
     ].join(',');
     screenUpload.drawPageImage(key, canvas, viewport, (area) => texts.picture(frames, viewport, width, height, area: area),
         bounds: () => texts.pictureBounds(frames));
@@ -2348,6 +2356,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     _disposed = true;
     embeds.removeListener(_dropScreen);
     _clearSelectionInk();
+    _paperCache.dispose();
     _liveBands?.dispose();
     embeds.memory.leave(_backdrop);
     embeds.memory.leave(_floatingRuns);
@@ -2465,6 +2474,7 @@ class CanvasPainter extends CustomPainter {
     this.presenter, {
     this.recording,
     this.presentedFrame,
+    this.onPainted,
     this.onGoToEmbed,
     this.textDirection,
     this.textOf,
@@ -2475,6 +2485,7 @@ class CanvasPainter extends CustomPainter {
   final String? Function(EmbedFrame embed)? textOf;
   final ui.Picture? recording;
   final FrameOut? presentedFrame;
+  final void Function(Object)? onPainted;
   final void Function(EmbedListItem)? onGoToEmbed;
   final ui.TextDirection? textDirection;
 
@@ -2518,6 +2529,7 @@ class CanvasPainter extends CustomPainter {
     canvas.clipRect(Offset.zero & size);
     if (recording case final picture?) {
       canvas.drawPicture(picture);
+      if (presentedFrame case final shown?) onPainted?.call(shown);
     } else {
       presenter.viewport = size;
       presenter.paint(canvas, frame);
@@ -2564,6 +2576,7 @@ extension ScreenExport on FlutterPresenter {
     _alive();
     final outputPixels = (viewport.width * pixelRatio).ceil() * (viewport.height * pixelRatio).ceil();
     final maxPixels = math.max(1 << 21, outputPixels * 16);
+    _paperCache.beginFrame();
     _exporting = true;
     try {
       final painted = _paintSyncScreen(canvas, frame, pixelRatio, true, committed: _tilesOf(frame), live: _ink.liveOf(frame),

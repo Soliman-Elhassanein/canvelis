@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 123277915;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 963348400;
 
 // Section: executor
 
@@ -309,14 +309,14 @@ fn wire__crate__api__add_recorder_impl(
         },
     )
 }
-fn wire__crate__api__add_text_impl(
+fn wire__crate__api__add_styled_text_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "add_text",
+            debug_name: "add_styled_text",
             port: None,
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
@@ -336,10 +336,17 @@ fn wire__crate__api__add_text_impl(
             let api_wrap = <f64>::sse_decode(&mut deserializer);
             let api_width = <f64>::sse_decode(&mut deserializer);
             let api_height = <f64>::sse_decode(&mut deserializer);
+            let api_background = <Option<u32>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
-                let output_ok = Ok::<_, ()>(crate::api::add_text(
-                    api_text, api_color, api_size, api_wrap, api_width, api_height,
+                let output_ok = Ok::<_, ()>(crate::api::add_styled_text(
+                    api_text,
+                    api_color,
+                    api_size,
+                    api_wrap,
+                    api_width,
+                    api_height,
+                    api_background,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -2766,14 +2773,14 @@ fn wire__crate__api__keep_pdf_marks_in_canvas_impl(
         },
     )
 }
-fn wire__crate__api__keep_typed_impl(
+fn wire__crate__api__keep_styled_text_draft_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "keep_typed",
+            debug_name: "keep_styled_text_draft",
             port: None,
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
@@ -2792,13 +2799,19 @@ fn wire__crate__api__keep_typed_impl(
             let api_color = <u32>::sse_decode(&mut deserializer);
             let api_size = <f64>::sse_decode(&mut deserializer);
             let api_wrap = <f64>::sse_decode(&mut deserializer);
-            let api_width = <f64>::sse_decode(&mut deserializer);
-            let api_height = <f64>::sse_decode(&mut deserializer);
+            let api_extent = <(f64, f64)>::sse_decode(&mut deserializer);
+            let api_background = <Option<u32>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>({
-                    crate::api::keep_typed(
-                        api_id, api_text, api_color, api_size, api_wrap, api_width, api_height,
+                    crate::api::keep_styled_text_draft(
+                        api_id,
+                        api_text,
+                        api_color,
+                        api_size,
+                        api_wrap,
+                        api_extent,
+                        api_background,
                     );
                 })?;
                 std::result::Result::Ok(output_ok)
@@ -10484,7 +10497,7 @@ fn pde_ffi_dispatcher_sync_impl(
         5 => wire__crate__api__add_page_impl(ptr, rust_vec_len, data_len),
         6 => wire__crate__api__add_pdf_impl(ptr, rust_vec_len, data_len),
         7 => wire__crate__api__add_recorder_impl(ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__add_text_impl(ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__add_styled_text_impl(ptr, rust_vec_len, data_len),
         9 => wire__crate__api__add_typed_page_impl(ptr, rust_vec_len, data_len),
         10 => wire__crate__api__add_visual_impl(ptr, rust_vec_len, data_len),
         11 => wire__crate__api__add_visual_draft_impl(ptr, rust_vec_len, data_len),
@@ -10538,7 +10551,7 @@ fn pde_ffi_dispatcher_sync_impl(
         79 => wire__crate__api__jump_to_bookmark_impl(ptr, rust_vec_len, data_len),
         80 => wire__crate__api__jump_to_page_impl(ptr, rust_vec_len, data_len),
         81 => wire__crate__api__keep_pdf_marks_in_canvas_impl(ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__keep_typed_impl(ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__keep_styled_text_draft_impl(ptr, rust_vec_len, data_len),
         83 => wire__crate__api__keep_typed_page_impl(ptr, rust_vec_len, data_len),
         84 => wire__crate__api__laser_replay_impl(ptr, rust_vec_len, data_len),
         85 => wire__crate__api__layer_room_impl(ptr, rust_vec_len, data_len),

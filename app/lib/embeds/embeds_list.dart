@@ -78,6 +78,7 @@ class EmbedThumbnail extends StatelessWidget {
 class EmbedsList extends StatefulWidget {
   const EmbedsList({
     super.key,
+    this.onOpenMarkdown,
     required this.items,
     required this.images,
     required this.onGoTo,
@@ -87,6 +88,7 @@ class EmbedsList extends StatefulWidget {
     required this.onDelete,
   });
 
+  final VoidCallback? onOpenMarkdown;
   final List<EmbedListItem> items;
   final EmbedImages images;
   final ValueChanged<EmbedListItem> onGoTo;
@@ -277,6 +279,13 @@ class _EmbedsListState extends State<EmbedsList> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.onOpenMarkdown case final open?)
+          ListTile(
+            key: const ValueKey('embeds-open-md'),
+            leading: const Icon(Icons.folder_open_outlined),
+            title: const Text('Open .md'),
+            onTap: open,
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
           child: widget.items.isEmpty

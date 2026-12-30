@@ -260,7 +260,7 @@ class RustEngine implements CanvasEngine {
   bool startText(double x, double y) => core.startText(x: x, y: y);
 
   @override
-  int? addText(TextContent content, {required double width, required double height}) => core.addText(text: content.text,
+  int? addText(TextContent content, {required double width, required double height}) => core.addStyledText(text: content.text, background: content.background,
       color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
 
   @override
@@ -271,8 +271,9 @@ class RustEngine implements CanvasEngine {
       text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
 
   @override
-  void keepTyped(int? id, TextContent content, {required double width, required double height}) => core.keepTyped(id: id,
-      text: content.text, color: content.color, size: content.size, wrap: content.wrap, width: width, height: height);
+  void keepTyped(int? id, TextContent content, {required double width, required double height}) =>
+      core.keepStyledTextDraft(id: id, text: content.text, color: content.color, size: content.size, wrap: content.wrap,
+          extent: (width, height), background: content.background);
 
   @override
   int? addTypedPage(String name, String text, List<int> images, {double? paperWidthMm, double? paperHeightMm,
@@ -412,6 +413,11 @@ class RustEngine implements CanvasEngine {
 
   Uint8List? imageAssetBytes(int assetId) => core.imageAssetBytes(assetId: assetId);
   (int, int, bool)? imageAssetInfo(int assetId) => core.imageAssetInfo(assetId: assetId);
+  bool Function() captureImageScope() {
+    final ticket = core.beginAddImages();
+    return () => core.addImages(ticket: ticket, items: const []).status == core.AddStatus.added;
+  }
+
   core.AddBudget pageImageBudget() => core.pageImageBudget();
   List<int> registerPageImages(List<core.IntakeItem> items) => core.registerPageImages(items: items);
   core.LayerRoom layerRoom(int? id) => id == null ? core.selectionLayerRoom() : core.layerRoom(id: id);

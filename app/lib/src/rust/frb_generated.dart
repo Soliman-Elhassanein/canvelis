@@ -71,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 123277915;
+  int get rustContentHash => 963348400;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -106,13 +106,14 @@ abstract class RustLibApi extends BaseApi {
 
   int? crateApiAddRecorder();
 
-  int? crateApiAddText({
+  int? crateApiAddStyledText({
     required String text,
     required int color,
     required double size,
     required double wrap,
     required double width,
     required double height,
+    int? background,
   });
 
   int? crateApiAddTypedPage({
@@ -375,14 +376,14 @@ abstract class RustLibApi extends BaseApi {
 
   bool crateApiKeepPdfMarksInCanvas({required int id, required bool stay});
 
-  void crateApiKeepTyped({
+  void crateApiKeepStyledTextDraft({
     int? id,
     required String text,
     required int color,
     required double size,
     required double wrap,
-    required double width,
-    required double height,
+    required (double, double) extent,
+    int? background,
   });
 
   void crateApiKeepTypedPage({
@@ -1053,13 +1054,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "add_recorder", argNames: []);
 
   @override
-  int? crateApiAddText({
+  int? crateApiAddStyledText({
     required String text,
     required int color,
     required double size,
     required double wrap,
     required double width,
     required double height,
+    int? background,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -1071,22 +1073,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_f_64(wrap, serializer);
           sse_encode_f_64(width, serializer);
           sse_encode_f_64(height, serializer);
+          sse_encode_opt_box_autoadd_u_32(background, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_box_autoadd_u_32,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiAddTextConstMeta,
-        argValues: [text, color, size, wrap, width, height],
+        constMeta: kCrateApiAddStyledTextConstMeta,
+        argValues: [text, color, size, wrap, width, height, background],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiAddTextConstMeta => const TaskConstMeta(
-    debugName: "add_text",
-    argNames: ["text", "color", "size", "wrap", "width", "height"],
+  TaskConstMeta get kCrateApiAddStyledTextConstMeta => const TaskConstMeta(
+    debugName: "add_styled_text",
+    argNames: [
+      "text",
+      "color",
+      "size",
+      "wrap",
+      "width",
+      "height",
+      "background",
+    ],
   );
 
   @override
@@ -3116,14 +3127,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  void crateApiKeepTyped({
+  void crateApiKeepStyledTextDraft({
     int? id,
     required String text,
     required int color,
     required double size,
     required double wrap,
-    required double width,
-    required double height,
+    required (double, double) extent,
+    int? background,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -3134,25 +3145,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(color, serializer);
           sse_encode_f_64(size, serializer);
           sse_encode_f_64(wrap, serializer);
-          sse_encode_f_64(width, serializer);
-          sse_encode_f_64(height, serializer);
+          sse_encode_box_autoadd_record_f_64_f_64(extent, serializer);
+          sse_encode_opt_box_autoadd_u_32(background, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 82)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiKeepTypedConstMeta,
-        argValues: [id, text, color, size, wrap, width, height],
+        constMeta: kCrateApiKeepStyledTextDraftConstMeta,
+        argValues: [id, text, color, size, wrap, extent, background],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiKeepTypedConstMeta => const TaskConstMeta(
-    debugName: "keep_typed",
-    argNames: ["id", "text", "color", "size", "wrap", "width", "height"],
-  );
+  TaskConstMeta get kCrateApiKeepStyledTextDraftConstMeta =>
+      const TaskConstMeta(
+        debugName: "keep_styled_text_draft",
+        argNames: [
+          "id",
+          "text",
+          "color",
+          "size",
+          "wrap",
+          "extent",
+          "background",
+        ],
+      );
 
   @override
   void crateApiKeepTypedPage({

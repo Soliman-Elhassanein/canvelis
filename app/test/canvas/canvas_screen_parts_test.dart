@@ -93,12 +93,17 @@ void main() {
       expect(p.addSize(), isFalse);
     });
 
-    test('a late settings refresh preserves the saved Text once choice', () async {
+    test('a late settings refresh preserves independent Auto unselect choices', () async {
       final p = prefs();
-      await p.keep(p.settings.copyWith(textOnce: true));
+      expect(DeviceSettings.fromJson({}).eraserOnce, isFalse);
+      expect(DeviceSettings.fromJson({'eraserOnce': 'true'}).eraserOnce, isFalse);
+      await p.keep(p.settings.copyWith(textOnce: true, eraserOnce: true));
       p.adopt(const DeviceSettings());
       expect(p.settings.textOnce, isTrue);
-      expect(DeviceSettings.fromJson(saved.single.toJson()).textOnce, isTrue);
+      expect(p.settings.eraserOnce, isTrue);
+      final loaded = DeviceSettings.fromJson(saved.single.toJson());
+      expect(loaded.copyWith(eraserOnce: false).textOnce, isTrue);
+      expect(loaded.copyWith(textOnce: false).eraserOnce, isTrue);
     });
 
     test('new settings from outside keep what the canvas changed', () {
@@ -235,6 +240,24 @@ void main() {
         overlapChanged: (_) {},
       );
     }
+
+    test('closing or switching compact Tools discards the captured text target', () {
+      final c = controls();
+      addTearDown(c.dispose);
+      c.toolsText = 42;
+      c.togglePanel(CompactPanel.tools);
+      c.close();
+      c.select(Tool.text);
+      expect(c.recolorBox, isNull);
+      c.close();
+      c.toolsText = 19;
+      c.togglePanel(CompactPanel.tools);
+      c.select(Tool.text);
+      expect(c.recolorBox, isNotNull);
+      c.togglePanel(CompactPanel.map);
+      expect(c.toolsText, isNull);
+      expect(c.recolorBox, isNull);
+    });
 
     test('tapping the tool in use opens and closes its controls; another tool switches', () {
       final c = controls();
@@ -511,6 +534,7 @@ void main() {
       theme: CanvelisTheme.light(),
       home: Scaffold(
         body: DockMoreOptionsPopover(
+          onPage: (size) => tapped.add(size?.name ?? 'continuous'),
           onAddImage: () => tapped.add('image'),
           onAddPdf: () => tapped.add('pdf'),
           onAddWebsite: () => tapped.add('website'),
@@ -538,7 +562,13 @@ void main() {
       await tester.pump();
       expect(tapped.last, name);
     }
-    expect(tapped, const ['image', 'pdf', 'website']);
+    await tester.tap(find.byKey(const ValueKey('dock-page')));
+    await tester.pump();
+    for (final label in ['Continuous', 'A4', 'Letter']) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+    }
+    expect(tapped, const ['image', 'pdf', 'website', 'continuous', 'a4', 'letter']);
     semantics.dispose();
   });
 }

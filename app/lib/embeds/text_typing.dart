@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, listEquals, mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -8,16 +10,274 @@ import '../canvas/app/values.dart' show TextContent;
 import '../canvas/render/text_box.dart';
 import '../canvas/render/text_marks.dart';
 import '../canvas/render/typed_page_layout.dart';
-import '../theme/brand.dart' show BrandTokens;
+import '../theme/brand.dart' show BrandTokens, highlightColor;
+import 'format_toolbar.dart';
+import 'markdown_edit.dart';
 
 const mostTypedLetters = 60000;
 const _caretGap = 1.0;
 const _hint = 'Type here';
 
+class PageImagePaste extends TextEditingValue {
+  PageImagePaste(TextEditingValue value, this._lines)
+      : super(text: value.text, selection: value.selection, composing: value.composing);
+
+  final Map<int, int> _lines;
+
+  @override
+  TextEditingValue copyWith({String? text, TextSelection? selection, TextRange? composing}) {
+    final next = super.copyWith(text: text, selection: selection, composing: composing);
+    return PageImagePaste(next, _lines);
+  }
+
+  Iterable<int> get _images sync* {
+    for (final (index, line) in textLines(text).indexed) {
+      final id = _lines[index];
+      if (id != null && line.kind == TextLineKind.image && parseImageLine(text.substring(line.start, line.end))?.assetId == id) {
+        yield id;
+      }
+    }
+  }
+}
+
+class _PageValue extends TextEditingValue {
+  _PageValue(TextEditingValue value, this.images, [this.repairs = const {}])
+      : super(text: value.text, selection: value.selection, composing: value.composing);
+
+  final List<int> images;
+  final Map<int, int> repairs;
+
+  bool sameReferences(_PageValue other) => listEquals(images, other.images) && mapEquals(repairs, other.repairs);
+
+  @override
+  bool operator ==(Object other) => super == other && (other is! _PageValue || sameReferences(other));
+
+  @override
+  int get hashCode => Object.hash(text.hashCode, selection.hashCode, composing.hashCode);
+
+  @override
+  TextEditingValue copyWith({String? text, TextSelection? selection, TextRange? composing}) {
+    final next = super.copyWith(text: text, selection: selection, composing: composing);
+    return next.text == this.text ? _PageValue(next, images, repairs) : next;
+  }
+}
+
 class MarkdownTyping extends TextEditingController {
-  MarkdownTyping(String text, {required Color color, required this.size, this.imageSize})
+  MarkdownTyping(String text, {required Color color, required this.size, this.imageSize, List<int>? images})
     : _base = textBoxStyle(color, size),
-      super.fromValue(TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length)));
+      super.fromValue(_initial(text, images));
+
+  static TextEditingValue _initial(String text, List<int>? images) {
+    final initial = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    return images == null ? initial : _PageValue(initial, List.unmodifiable(images));
+  }
+
+  List<int> get images => switch (value) {
+    _PageValue(:final images) => images,
+    _ => const [],
+  };
+
+  TextEditingValue formatted(InlineFormat action, {int? color}) {
+    final previous = value;
+    if (previous is! _PageValue || previous.images.isEmpty && previous.repairs.isEmpty) {
+      return formatMarkdown(previous, action, color: color);
+    }
+    final copied = <int, int>{};
+    final next = formatMarkdown(previous, action, color: color, onCopied: (start, end, destination) {
+      if (end - start < 7) return;
+      for (final token in _assetToken.allMatches(previous.text.substring(start, end))) {
+        copied[start + token.start] = destination + token.start;
+      }
+    });
+    if (text == next.text) return next;
+    return withImages(next, const [], copied: copied);
+  }
+
+  static final _assetToken = RegExp(r'asset:(\d+)');
+
+  TextEditingValue withImages(TextEditingValue next, Iterable<int> inserted, {Map<int, int> copied = const {}}) {
+    final previous = value as _PageValue;
+    final owned = {...previous.images, ...inserted};
+    if (previous.images.isEmpty && previous.repairs.isEmpty) {
+      return _PageValue(next, List.unmodifiable(referencedAssetIds(next.text, owned: owned)));
+    }
+
+    final anchors = {...previous.repairs};
+    if (previous.images.isNotEmpty) {
+      final existing = previous.images.toSet();
+      var offset = 0;
+      for (final line in previous.text.split('\n')) {
+        final id = parseImageLine(line)?.assetId;
+        if (id != null && existing.contains(id)) anchors[offset + line.lastIndexOf('asset:')] = id;
+        offset += line.length + 1;
+      }
+    }
+    final old = previous.text;
+    final updated = next.text;
+    final limit = math.min(old.length, updated.length);
+    final range = previous.selection;
+    final replaces = range.isValid && !range.isCollapsed && updated.length >= old.length - (range.end - range.start) &&
+        updated.startsWith(old.substring(0, range.start)) && updated.endsWith(old.substring(range.end));
+    final prefixLimit = replaces ? range.start : limit;
+    var prefix = 0;
+    while (prefix < prefixLimit && old.codeUnitAt(prefix) == updated.codeUnitAt(prefix)) {
+      prefix++;
+    }
+    final suffixLimit = replaces ? old.length - range.end : limit - prefix;
+    var suffix = 0;
+    while (suffix < suffixLimit && old.codeUnitAt(old.length - 1 - suffix) == updated.codeUnitAt(updated.length - 1 - suffix)) {
+      suffix++;
+    }
+    final repairs = <int, int>{};
+    for (final MapEntry(key: start, value: id) in anchors.entries) {
+      final token = _assetToken.matchAsPrefix(old, start);
+      if (token == null || int.tryParse(token[1]!) != id) continue;
+      final int at;
+      if (copied[start] case final mapped?) {
+        at = mapped;
+      } else if (token.end <= prefix) {
+        at = start;
+      } else if (start >= old.length - suffix) {
+        at = start + updated.length - old.length;
+      } else {
+        continue;
+      }
+      final moved = _assetToken.matchAsPrefix(updated, at);
+      if (moved == null || moved[0] != token[0]) continue;
+      final end = moved.end;
+      final lineStart = at == 0 ? 0 : updated.lastIndexOf('\n', at - 1) + 1;
+      final lineEnd = updated.indexOf('\n', end);
+      final line = updated.substring(lineStart, lineEnd < 0 ? updated.length : lineEnd);
+      if (lineStart + line.lastIndexOf('asset:') == at && parseImageLine(line)?.assetId == id) {
+        owned.add(id);
+      } else {
+        repairs[at] = id;
+      }
+    }
+    return _PageValue(next, List.unmodifiable(referencedAssetIds(updated, owned: owned)), Map.unmodifiable(repairs));
+  }
+
+  bool _showMarkdown = false;
+  TextSelection? _sourceSelection;
+  bool get showMarkdown => _showMarkdown;
+
+  TextSelection _visibleSelection(TextSelection raw) {
+    if (!raw.isValid) return raw;
+    int boundary(int offset) {
+      final line = lines.lastWhere((line) => line.start <= offset);
+      var result = offset;
+      textParts(text, line, onPair: (a, b, c, d) {
+        if (offset > a && offset < b) result = b;
+        if (offset > c && offset < d) result = c;
+      });
+      if (line.kind == TextLineKind.heading || line.kind == TextLineKind.quote) {
+        result = math.max(result, line.words);
+      }
+      return result;
+    }
+    return raw.copyWith(baseOffset: boundary(raw.baseOffset), extentOffset: boundary(raw.extentOffset));
+  }
+
+  set showMarkdown(bool next) {
+    if (next == _showMarkdown) return;
+    _showMarkdown = next;
+    _widths.clear();
+    _styles.clear();
+    _lineCache.clear();
+    _shown = null;
+    final target = next ? _sourceSelection ?? selection :
+        value.composing.isCollapsed ? _visibleSelection(selection) : selection;
+    _sourceSelection = !next && target != selection ? selection : null;
+    if (target != selection) {
+      super.value = value.copyWith(selection: target);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  _PageValue? _compositionStart;
+
+  void restore(TextEditingValue snapshot) {
+    _compositionStart = null;
+    _sourceSelection = null;
+    super.value = snapshot;
+  }
+
+  @override
+  set value(TextEditingValue next) {
+    final previous = value;
+    if (previous is _PageValue) {
+      if (previous.composing.isCollapsed && !next.composing.isCollapsed) {
+        _compositionStart = previous;
+      }
+      final start = _compositionStart;
+      if (next.composing.isCollapsed || next is PageImagePaste) _compositionStart = null;
+      if (next is PageImagePaste) {
+        next = withImages(next, next._images);
+      } else if (start != null && next.composing.isCollapsed && next.text == start.text) {
+        next = _PageValue(next, start.images, start.repairs);
+      } else if (next is! _PageValue) {
+        next = next.text == text ? _PageValue(next, previous.images, previous.repairs) : withImages(next, const []);
+      }
+    }
+    if (next == previous) return;
+    _sourceSelection = null;
+    if (!showMarkdown && !value.composing.isCollapsed && next.composing.isCollapsed && next.text == text) {
+      super.value = next.copyWith(selection: _visibleSelection(next.selection));
+      return;
+    }
+    if (showMarkdown || next.text != text || !next.composing.isCollapsed || !next.selection.isValid ||
+        !selection.isValid || next.selection.extentOffset == selection.extentOffset) {
+      super.value = next;
+      return;
+    }
+    final extent = next.selection.extentOffset;
+    final forward = extent > selection.extentOffset;
+    final line = lines.lastWhere((line) => line.start <= extent);
+    for (final part in textParts(text, line)) {
+      if (!_hidden(line, part.marks, part.start) || extent <= part.start || extent >= part.end) continue;
+      final boundary = forward ? part.end : part.start;
+      next = next.copyWith(selection: next.selection.copyWith(
+        baseOffset: next.selection.isCollapsed ? boundary : next.selection.baseOffset,
+        extentOffset: boundary,
+      ));
+      break;
+    }
+    super.value = next;
+  }
+
+  bool get fromRight {
+    if (showMarkdown || !text.contains('<')) return startsFromRight(text);
+    for (final line in lines) {
+      for (final part in textParts(text, line)) {
+        if (_hidden(line, part.marks, part.start)) continue;
+        final words = text.substring(part.start, part.end);
+        if (words.trim().isNotEmpty) return startsFromRight(words);
+      }
+    }
+    return false;
+  }
+
+  String selectedWords({void Function(TextLine, int)? onImage}) {
+    if (showMarkdown) return selection.textInside(text);
+    final result = StringBuffer();
+    for (final line in lines) {
+      if (line.end < selection.start || line.start >= selection.end) continue;
+      if (line.kind == TextLineKind.image) onImage?.call(line, result.length);
+      for (final part in textParts(text, line)) {
+        if (_hidden(line, part.marks, part.start)) continue;
+        final start = math.max(part.start, selection.start);
+        final end = math.min(part.end, selection.end);
+        if (end > start) result.write(text.substring(start, end));
+      }
+      if (line.end < selection.end) result.writeln();
+    }
+    return result.toString();
+  }
+
+  bool _hidden(TextLine line, int marks, int start) => !showMarkdown && marks & greyMark != 0 &&
+      (line.kind == TextLineKind.plain || line.kind == TextLineKind.heading ||
+       line.kind == TextLineKind.quote || line.kind == TextLineKind.item && start >= line.words);
 
   Color get color => _base.color!;
   final double size;
@@ -32,6 +292,7 @@ class MarkdownTyping extends TextEditingController {
   final _styles = <(bool, int, int, bool, double), TextStyle?>{};
 
   TextStyle? _styleOf(TextLine line, int marks, {bool under = false, double? lineHeight}) {
+    if (showMarkdown) return under ? const TextStyle(decoration: TextDecoration.underline) : null;
     final quote = line.kind == TextLineKind.quote;
     final heading = line.kind == TextLineKind.heading ? line.level : 0;
     final h = lineHeight ?? 0;
@@ -46,7 +307,15 @@ class MarkdownTyping extends TextEditingController {
         height: h > 0 ? h : own((style) => style.height),
         fontWeight: own((style) => style.fontWeight),
         fontStyle: own((style) => style.fontStyle),
-        decoration: under ? TextDecoration.underline : null,
+        backgroundColor: switch (markBackground(marks)) {
+          final fill? => Color(fill),
+          null => marks & highlightedText != 0 ? highlightColor : null,
+        },
+        decoration: TextDecoration.combine([
+          if (under || marks & (underlineText | dashedText) != 0) TextDecoration.underline,
+          if (marks & struckText != 0) TextDecoration.lineThrough,
+        ]),
+        decorationStyle: marks & dashedText != 0 ? TextDecorationStyle.dashed : null,
       );
       return change == const TextStyle() ? null : change;
     });
@@ -61,7 +330,7 @@ class MarkdownTyping extends TextEditingController {
   }
 
   double _imageHeightOf(TextLine line) {
-    if (line.kind != TextLineKind.image || imageSize == null) return 0;
+    if (showMarkdown || line.kind != TextLineKind.image || imageSize == null) return 0;
     final parsed = parseImageLine(text.substring(line.start, line.end));
     if (parsed == null) return 0;
     final reserved = imageSize!(parsed.assetId, parsed.target);
@@ -80,7 +349,7 @@ class MarkdownTyping extends TextEditingController {
     var widest = 0.0;
     for (final line in lines) {
       final words = text.substring(line.start, line.end);
-      if (words.length * size * 0.25 > most) return most;
+      if ((showMarkdown || !words.contains('<')) && words.length * size * 0.25 > most) return most;
       final key = (words, line.kind, line.level);
       widest = math.max(widest, widths[key] ??= _widths[key] ?? _measure(line));
     }
@@ -108,12 +377,14 @@ class MarkdownTyping extends TextEditingController {
         if (from < to)
           TextSpan(
             text: text.substring(from, to),
-            style: _styleOf(
-              line,
-              marks,
-              under: from >= composing.start && to <= composing.end,
-              lineHeight: lineHeight > 0 ? lineHeight : null,
-            ),
+            style: _hidden(line, marks, start) && (from >= composing.end || to <= composing.start)
+                ? const TextStyle(fontSize: 0.001, color: Colors.transparent)
+                : _styleOf(
+                  line,
+                  marks,
+                  under: from >= composing.start && to <= composing.end,
+                  lineHeight: lineHeight > 0 ? lineHeight : null,
+                ),
           ),
   ];
 
@@ -179,15 +450,19 @@ class _Lists extends TextInputFormatter {
         newValue.text.length != oldValue.text.length - (before.end - before.start) + 1) {
       return newValue;
     }
-    final line = textLines(oldValue.text).lastWhere((line) => line.start <= before.start);
-    if (line.kind != TextLineKind.item || before.start < line.words) return newValue;
-    if (oldValue.text.substring(line.words, line.end).trim().isEmpty) {
+    final lines = textLines(oldValue.text);
+    final line = lines.lastWhere((line) => line.start <= before.start);
+    final unfinished = line.kind == TextLineKind.code &&
+        !lines.any((other) => other.start > line.start && other.kind == TextLineKind.fence);
+    if (line.kind != TextLineKind.item && !unfinished) return newValue;
+    final mark = listMark.firstMatch(oldValue.text.substring(line.start, line.end));
+    if (mark == null || before.start < line.start + mark.end) return newValue;
+    if (oldValue.text.substring(line.start + mark.end, line.end).trim().isEmpty) {
       return TextEditingValue(
         text: newValue.text.replaceRange(line.start, at, ''),
         selection: TextSelection.collapsed(offset: line.start),
       );
     }
-    final mark = listMark.firstMatch(oldValue.text.substring(line.start, line.end))!;
     final number = mark[3];
     final next = '${mark[1]}${number == null ? mark[2] : '${int.parse(number) + 1}.'} ${mark[4] == null ? '' : '[ ] '}';
     return TextEditingValue(
@@ -210,6 +485,147 @@ class _Room extends TextInputFormatter {
   }
 }
 
+class _PageHistory extends UndoHistoryController with UndoManagerClient {
+  _PageHistory(this.editor, this.focus) : _entries = [editor.value as _PageValue] {
+    editor.addListener(_record);
+    focus.addListener(_focusChanged);
+    if (focus.hasFocus) _focusChanged();
+  }
+
+  final MarkdownTyping editor;
+  final FocusNode focus;
+  final List<_PageValue> _entries;
+  int _index = 0;
+  Timer? _group;
+  bool _restoring = false;
+  bool _composing = false;
+  bool _disposed = false;
+
+  @override
+  bool get canUndo => !_composing && _index > 0;
+
+  @override
+  bool get canRedo => !_composing && _index + 1 < _entries.length;
+
+  void _record() {
+    if (_restoring) return;
+    final current = editor.value as _PageValue;
+    final android = defaultTargetPlatform == TargetPlatform.android;
+    final wasComposing = _composing;
+    final previous = _entries[_index];
+    final sameReferences = previous.sameReferences(current);
+    final replacing = editor._compositionStart?.selection.isCollapsed == false;
+    _composing = !current.composing.isCollapsed && (!android || wasComposing || replacing || !sameReferences);
+    if (_composing) {
+      if (!wasComposing) {
+        _group?.cancel();
+        _publish();
+      }
+      return;
+    }
+    if (!current.selection.isValid || previous.text == current.text && sameReferences) {
+      if (wasComposing) _publish();
+      return;
+    }
+    final next = android ? (current.copyWith(composing: TextRange.empty) as _PageValue) : current;
+    _entries.length = _index + 1;
+    if (!sameReferences) {
+      _group?.cancel();
+    } else if (_group?.isActive ?? false) {
+      final before = _entries[_index - 1];
+      if (before.text == next.text && before.sameReferences(next)) {
+        _group?.cancel();
+        _entries.removeLast();
+        _index--;
+        _publish();
+      } else {
+        _entries[_index] = next;
+      }
+      return;
+    } else {
+      _group = Timer(const Duration(milliseconds: 500), () => _group = null);
+    }
+    _entries.add(next);
+    _index++;
+    _publish();
+  }
+
+  void _focusChanged() {
+    if (!focus.hasFocus) {
+      if (UndoManager.client == this) UndoManager.client = null;
+      return;
+    }
+    scheduleMicrotask(() {
+      if (_disposed || !focus.hasFocus) return;
+      UndoManager.client = this;
+      _publish();
+    });
+  }
+
+  void _publish() {
+    value = UndoHistoryValue(canUndo: canUndo, canRedo: canRedo);
+    if (defaultTargetPlatform == TargetPlatform.iOS && UndoManager.client == this) {
+      UndoManager.setUndoState(canUndo: canUndo, canRedo: canRedo);
+    }
+  }
+
+  void _move(int step) {
+    _group?.cancel();
+    _index += step;
+    _restoring = true;
+    try {
+      editor.restore(_entries[_index]);
+    } finally {
+      _restoring = false;
+    }
+    _publish();
+  }
+
+  @override
+  void undo() {
+    if (canUndo) _move(-1);
+  }
+
+  @override
+  void redo() {
+    if (canRedo) _move(1);
+  }
+
+  @override
+  void handlePlatformUndo(UndoDirection direction) {
+    if (direction == UndoDirection.undo) {
+      undo();
+    } else {
+      redo();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _group?.cancel();
+    if (UndoManager.client == this) UndoManager.client = null;
+    editor.removeListener(_record);
+    focus.removeListener(_focusChanged);
+    super.dispose();
+  }
+}
+
+class _PageFieldUndo extends UndoHistoryController {
+  _PageFieldUndo(this.history);
+
+  final UndoHistoryController history;
+
+  @override
+  UndoHistoryValue get value => history.value;
+
+  @override
+  void undo() => history.undo();
+
+  @override
+  void redo() => history.redo();
+}
+
 class TypedText {
   TypedText({
     this.id,
@@ -221,14 +637,16 @@ class TypedText {
     this.minHeight = 0,
     this.storedWidth,
     this.imageInfo,
+    this.onCopy,
+    this.onImagePaste,
     String text = '',
     required this.color,
     required this.size,
     required this.wrap,
     required this.width,
-  }) : images = List<int>.of(images),
-       typing = MarkdownTyping(
+  }) : typing = MarkdownTyping(
          text,
+         images: isPage ? images : null,
          color: readableTextColor(Color(color), background),
          size: size,
          imageSize: isPage && imageInfo != null
@@ -244,12 +662,16 @@ class TypedText {
                  return typedPageImageSize(info, maxW, maxH);
                }
              : null,
-       );
+       ) {
+    undo = isPage ? _PageHistory(typing, focus) : UndoHistoryController();
+  }
 
   final int? id;
   final Color? background;
   final bool isPage;
-  final List<int> images;
+  List<int> get images => typing.images;
+  final bool Function(String)? onCopy;
+  final Future<bool> Function()? onImagePaste;
   final double? paperWidthMm;
   final double? paperHeightMm;
   final double minHeight;
@@ -260,7 +682,9 @@ class TypedText {
   double wrap;
   double width;
   final MarkdownTyping typing;
-  final undo = UndoHistoryController();
+  bool pickingColor = false;
+  late final UndoHistoryController undo;
+  late final UndoHistoryController _fieldUndo = isPage ? _PageFieldUndo(undo) : undo;
   final focus = FocusNode(debugLabel: 'text box');
 
   bool get paginated => paperWidthMm != null && paperHeightMm != null && paperWidthMm! > 0 && paperHeightMm! > 0;
@@ -276,9 +700,9 @@ class TypedText {
 
   bool get empty => typing.text.trim().isEmpty;
 
-  TextContent get content => (text: typing.text, color: color, size: size, wrap: wrap);
+  TextContent get content => (text: typing.text, color: color, background: background?.toARGB32(), size: size, wrap: wrap);
 
-  List<int> get referencedImages => referencedAssetIds(typing.text);
+  List<int> get referencedImages => referencedAssetIds(typing.text, owned: images);
 
   Size get box {
     final targetWidth = storedWidth ?? (isPage || wrap == 0 ? width : wrap);
@@ -316,9 +740,26 @@ class TypedText {
   }
 
   void dispose() {
-    typing.dispose();
+    if (isPage) _fieldUndo.dispose();
     undo.dispose();
+    typing.dispose();
     focus.dispose();
+  }
+}
+
+class _PageCopy extends Action<CopySelectionTextIntent> {
+  _PageCopy(this.typed);
+
+  final TypedText typed;
+
+  @override
+  Object? invoke(CopySelectionTextIntent intent) {
+    final editor = typed.typing;
+    if (!intent.collapseSelection && editor.selection.isValid && !editor.selection.isCollapsed &&
+        typed.onCopy?.call(editor.selection.textInside(editor.text)) == true) {
+      return null;
+    }
+    return callingAction?.invoke(intent);
   }
 }
 
@@ -352,6 +793,7 @@ class MarkdownField extends StatefulWidget {
 
 class _MarkdownFieldState extends State<MarkdownField> {
   final _paintTick = ValueNotifier<int>(0);
+  final _moreFor = ValueNotifier<TextSelection?>(null);
   final _fieldKey = GlobalKey();
 
   @override
@@ -374,12 +816,22 @@ class _MarkdownFieldState extends State<MarkdownField> {
   @override
   void dispose() {
     widget.typed.typing.removeListener(_bumpOverlay);
+    _moreFor.dispose();
     _paintTick.dispose();
     super.dispose();
   }
 
   void _bumpOverlay() {
-    if (!widget.typed.isPage) return;
+    final typed = widget.typed;
+    final value = typed.typing.value;
+    if (!value.selection.isCollapsed && value.selection.isValid && value.composing.isCollapsed && !typed.pickingColor) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.typed != typed || typed.typing.value != value || !typed.focus.hasFocus) return;
+        final field = typed.focus.context?.findAncestorStateOfType<EditableTextState>();
+        field?.showToolbar();
+      });
+    }
+    if (!typed.isPage) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _paintTick.value++;
     });
@@ -393,40 +845,80 @@ class _MarkdownFieldState extends State<MarkdownField> {
       key: _fieldKey,
       controller: widget.typed.typing,
       focusNode: widget.typed.focus,
-      undoController: widget.typed.undo,
+      undoController: widget.typed._fieldUndo,
       decoration: null,
       maxLines: null,
       keyboardType: TextInputType.multiline,
       textCapitalization: TextCapitalization.sentences,
-      textDirection: startsFromRight(widget.typed.typing.text) ? TextDirection.rtl : TextDirection.ltr,
+      textDirection: widget.typed.typing.fromRight ? TextDirection.rtl : TextDirection.ltr,
       style: widget.style,
       strutStyle: StrutStyle.disabled,
       cursorWidth: widget.caret,
       cursorColor: widget.caretColor,
       scrollPhysics: widget.scrollPhysics,
-      inputFormatters: [const _LineEnds(), const _Lists(), _Room(widget.onFull)],
+      inputFormatters: [
+        const _LineEnds(),
+        if (!widget.typed.typing.showMarkdown) ...[const MarkdownBoundaries(), const _Lists()],
+        _Room(widget.onFull),
+      ],
+      contextMenuBuilder: (context, field) {
+        final typed = widget.typed;
+        Future<void> paste() async {
+          if (await typed.onImagePaste?.call() == true) return;
+          if (field.mounted) await field.pasteText(SelectionChangedCause.toolbar);
+        }
+        if (typed.typing.selection.isCollapsed) {
+          if (!typed.isPage) return AdaptiveTextSelectionToolbar.editableText(editableTextState: field);
+          return AdaptiveTextSelectionToolbar.buttonItems(
+            anchors: field.contextMenuAnchors,
+            buttonItems: [
+              for (final button in field.contextMenuButtonItems)
+                button.type == ContextMenuButtonType.paste ? button.copyWith(onPressed: paste) : button,
+            ],
+          );
+        }
+        return FormatToolbar(
+          field: field,
+          moreFor: _moreFor,
+          ink: typed.typing.color,
+          copyText: () {
+            final words = typed.typing.selectedWords();
+            if (typed.onCopy?.call(words) != true) Clipboard.setData(ClipboardData(text: words));
+          },
+          pasteText: paste,
+          picking: (value) => typed.pickingColor = value,
+          apply: (action, color) {
+            final next = typed.typing.formatted(action, color: color);
+            if (next.text.length > mostTypedLetters) return widget.onFull();
+            if (next == typed.typing.value) return;
+            field.userUpdateTextEditingValue(next, SelectionChangedCause.toolbar);
+          },
+        );
+      },
       onTapOutside: (_) {},
     );
-    final body = !widget.typed.isPage
+    final typed = widget.typed;
+    final body = !typed.isPage
         ? field
         : Stack(children: [
             field,
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _InlineImageOverlay(
-                    typed: widget.typed,
-                    fieldKey: _fieldKey,
-                    tick: _paintTick,
-                    imageOf: widget.imageOf,
-                    ink: t.ink,
-                    subtle: t.graphite,
-                    line: t.line,
-                    fill: paper,
+            if (!typed.typing.showMarkdown)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _InlineImageOverlay(
+                      typed: typed,
+                      fieldKey: _fieldKey,
+                      tick: _paintTick,
+                      imageOf: widget.imageOf,
+                      ink: t.ink,
+                      subtle: t.graphite,
+                      line: t.line,
+                      fill: paper,
+                    ),
                   ),
                 ),
               ),
-            ),
           ]);
     return DefaultTextEditingShortcuts(
       child: CallbackShortcuts(
@@ -435,7 +927,20 @@ class _MarkdownFieldState extends State<MarkdownField> {
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling, boldText: false),
           child: Semantics(
             label: widget.label,
-            child: body,
+            child: !typed.isPage ? body : Actions(
+              actions: {
+                if (typed.onCopy != null) CopySelectionTextIntent: _PageCopy(typed),
+                UndoTextIntent: CallbackAction<UndoTextIntent>(onInvoke: (_) {
+                  typed.undo.undo();
+                  return null;
+                }),
+                RedoTextIntent: CallbackAction<RedoTextIntent>(onInvoke: (_) {
+                  typed.undo.redo();
+                  return null;
+                }),
+              },
+              child: body,
+            ),
           ),
         ),
       ),

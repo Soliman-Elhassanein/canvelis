@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -8,7 +11,7 @@ import 'canvas_layout.dart';
 import 'canvas_overlays.dart';
 import 'tool_controls.dart';
 
-class CompactDock extends StatelessWidget {
+class CompactDock extends StatefulWidget {
   const CompactDock({
     super.key,
     required this.layout,
@@ -33,12 +36,25 @@ class CompactDock extends StatelessWidget {
   final List<(String, IconData, VoidCallback?)> actions;
 
   @override
+  State<CompactDock> createState() => _CompactDockState();
+}
+
+class _CompactDockState extends State<CompactDock> {
+  (int, int)? _press;
+
+  void _discard(PointerEvent event) {
+    if (_press?.$1 == event.pointer) _press = null;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final CompactDock(:layout, :dock, :controls, :focus, :panelKey, :drawing, :onEraser, :onFull, :actions) = widget;
     final tokens = BrandTokens.of(context);
     final size = layout.cell;
     final tools = dock.tools(tokens);
     final active = tools.firstWhere((t) => t.$6);
     final open = controls.panel == CompactPanel.tools;
+    final target = open ? null : controls.selectedText?.call();
     final vertical = layout.vertical;
     final brush = dock.selectedTool == Tool.highlight ? dock.highlighter : dock.pen;
     final width = brush.$2.toStringAsFixed(brush.$2 % 1 == 0 ? 0 : 1);
@@ -67,6 +83,11 @@ class CompactDock extends StatelessWidget {
           focusNode: node,
           autofocus: autofocus,
           onTap: press,
+          onTapUp: node == focus ? (_) {
+            controls.toolsText = _press?.$2;
+            _press = null;
+          } : null,
+          onTapCancel: node == focus ? () => _press = null : null,
           borderRadius: BorderRadius.circular(22),
           child: FocusRing(child: SizedBox(
             width: menu ? 76 : size,
@@ -126,12 +147,19 @@ class CompactDock extends StatelessWidget {
 
     final eraser = tools.firstWhere((t) => t.$1 != null && isEraserTool(t.$1!));
     final buttons = [
-      cell(
-        'Tools, ${active.$3}',
-        tip(active.$2, active.$5, true),
-        () => controls.togglePanel(CompactPanel.tools),
-        node: focus,
-        expanded: open,
+      Listener(
+        onPointerDown: (event) {
+          if (event.buttons == kPrimaryButton && target != null) _press ??= (event.pointer, target);
+        },
+        onPointerUp: (event) => scheduleMicrotask(() => _discard(event)),
+        onPointerCancel: _discard,
+        child: cell(
+          'Tools, ${active.$3}',
+          tip(active.$2, active.$5, true),
+          () => controls.togglePanel(CompactPanel.tools),
+          node: focus,
+          expanded: open,
+        ),
       ),
       cell('Eraser', tip(eraser.$2, eraser.$5, eraser.$6), onEraser, selected: eraser.$6),
       cell(
@@ -227,7 +255,7 @@ class CompactDock extends StatelessWidget {
                                   cell(
                                     name,
                                     tip(kind, color, selected),
-                                    () => choose(dock.actionFor(tool, kind)),
+                                    tool == Tool.text ? dock.actionFor(tool, kind) : () => choose(dock.actionFor(tool, kind)),
                                     selected: selected,
                                     autofocus: selected,
                                     menu: true,

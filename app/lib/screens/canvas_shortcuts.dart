@@ -24,6 +24,7 @@ class CanvasShortcuts extends CallbackShortcuts {
 
 class CanvasKeyActions {
   const CanvasKeyActions({
+    required this.performance,
     required this.delete,
     required this.closeOrClear,
     required this.searchPdf,
@@ -43,6 +44,7 @@ class CanvasKeyActions {
     required this.resize,
   });
 
+  final VoidCallback performance;
   final VoidCallback delete;
 
   final VoidCallback closeOrClear;
@@ -79,6 +81,7 @@ Map<ShortcutActivator, VoidCallback> canvasShortcuts(
 }) {
   Iterable<SingleActivator> keysOf(KeyboardShortcut shortcut) => AppShortcuts.effective(shortcut, overrides).keys;
   return {
+    for (final key in keysOf(AppShortcuts.performance)) key: on.performance,
     for (final key in keysOf(AppShortcuts.text)) key: () => on.tool(Tool.text),
     for (final key in keysOf(AppShortcuts.delete)) key: on.delete,
     for (final key in keysOf(AppShortcuts.closeOrClear)) key: on.closeOrClear,

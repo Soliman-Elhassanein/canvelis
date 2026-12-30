@@ -20,7 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../../integration_test/vello_benchmark_metrics.dart' show summarizeMicros;
 import '../../support/frames.dart';
-import '../../support/render_frames.dart' show f32, square, styled, spread, tile;
+import '../../support/render_frames.dart' show f32, infinite, square, styled, spread, tile;
 
 final _requireGpu = Platform.environment['CANVELIS_REQUIRE_GPU'] != null;
 
@@ -57,6 +57,18 @@ class _Job {
 
   final VelloScene scene;
   final done = Completer<Composed?>();
+}
+
+class _PaperRecorder extends VelloComposer {
+  _PaperRecorder() : super(Frames(), compositor: _FakeCompositor());
+
+  final scenes = <VelloScene>[];
+
+  @override
+  bool show(ui.Canvas canvas, VelloScene scene, double pixelRatio, {Object slot = VelloComposer.screen}) {
+    scenes.add(scene);
+    return false;
+  }
 }
 
 class _FakeCompositor implements VelloCompositor {
@@ -230,6 +242,28 @@ void main() {
     wide = registerImageAsset(bytes: band, widthPx: 16, heightPx: 4, mimeIsJpeg: false);
   });
 
+  test('growing live ink and revision changes reuse identical paper geometry', () {
+    final composer = _PaperRecorder();
+    final presenter = FlutterPresenter(composer: composer)..viewport = const ui.Size(120, 90);
+    addTearDown(presenter.dispose);
+    void draw(double right, int view) {
+      final frame = infinite(const [], paper: _paper(PaperPattern.dotted), pattern: _pattern,
+          live: square(2, 2, right, 12), view: view);
+      presenter.update(frame);
+      final recorder = ui.PictureRecorder();
+      presenter.paint(ui.Canvas(recorder), frame, pixelRatio: 1);
+      recorder.endRecording().dispose();
+    }
+
+    draw(10, 1);
+    presenter.invalidateScreen();
+    draw(20, 1);
+    draw(30, 2);
+    expect(composer.scenes, hasLength(3));
+    expect(composer.scenes[1], same(composer.scenes.first));
+    expect(composer.scenes.last, same(composer.scenes.first));
+  });
+
   group('VelloCanvas', () {
     test('records fills, strokes, lines, dots, clips, layers and images in device pixels', () async {
       final image = await _image(4, 2, (_) {});
@@ -341,7 +375,7 @@ void main() {
       final images = <EmbedFrame>[];
       for (var i = 0; i < count; i++) {
         expect(startText(x: 20, y: i * 60.0), isTrue);
-        final id = addText(text: 'Text $i', color: 0xff000000, size: 18, wrap: 0, width: 120, height: 50)!;
+        final id = addStyledText(text: 'Text $i', color: 0xff000000, size: 18, wrap: 0, width: 120, height: 50)!;
         if (i > 0) images.add(_embed(-i, 0, [10, i * 60.0, 20, 20]));
         images.add(EmbedFrame(id: id, name: '', assetId: 0, textStamp: 1, kind: EmbedKind.text, pageWidth: 120,
             damaged: false, selected: false, fullLength: false, seeThrough: true,

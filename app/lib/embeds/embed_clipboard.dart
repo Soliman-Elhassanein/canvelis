@@ -30,7 +30,35 @@ Future<void> offerSelectedText(String text) async {
   }
 }
 
-class EmbedClipboard {
+abstract interface class PageClipboard {
+  Future<void> writePageText(String text, Uint8List token);
+  Future<(String, Uint8List?)?> readPageText();
+}
+
+class EmbedClipboard implements PageClipboard {
+  static const _pageToken = CustomValueFormat<Uint8List>(applicationId: 'com.canvelis.page-images');
+
+  @override
+  Future<void> writePageText(String text, Uint8List token) {
+    final item = DataWriterItem()..add(Formats.plainText(text))..add(_pageToken(token));
+    return write([item]).timeout(_clipboardTimeout);
+  }
+
+  @override
+  Future<(String, Uint8List?)?> readPageText() async {
+    final reader = await read().timeout(_clipboardTimeout);
+    final item = reader?.items.firstOrNull;
+    if (item == null || !item.canProvide(_pageToken) || !item.canProvide(Formats.plainText)) return null;
+    final token = await item.readValue(_pageToken).timeout(_clipboardTimeout);
+    final text = await item.readValue(Formats.plainText).timeout(_clipboardTimeout);
+    return text == null ? null : (text, token);
+  }
+
+  Future<bool> isEmpty() async {
+    final reader = await read().timeout(_clipboardTimeout);
+    return reader != null && reader.items.isEmpty;
+  }
+
   static const maxImageBytes = 50 << 20;
 
   EmbedClipboard({

@@ -17,7 +17,7 @@ void main() {
     await fixture.openCanvas(tester, size: const Size(375, 812));
     final back = await fixture.addImage(tester, zoom: 1);
     expect(core.startText(x: 150, y: 380), isTrue);
-    final note = core.addText(text: 'Note', color: 0xff112233, size: 20, wrap: 0, width: 100, height: 40)!;
+    final note = core.addStyledText(text: 'Note', color: 0xff112233, size: 20, wrap: 0, width: 100, height: 40)!;
     final front = await fixture.addImage(tester, zoom: 1);
     expect(core.renameEmbed(id: back, name: 'Alpha'), isTrue);
     expect(core.renameEmbed(id: front, name: 'Bravo'), isTrue);

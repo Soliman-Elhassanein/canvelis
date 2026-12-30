@@ -198,7 +198,7 @@ Future<int> _addWeb(WidgetTester tester, Rect at) async {
 int _addText(Offset at, {String text = 'Sample text box', double width = 200}) {
   final layout = TextBoxLayout(text, color: darkTextColor, size: 20, width: width);
   expect(core.startText(x: at.dx, y: at.dy), isTrue);
-  final id = core.addText(
+  final id = core.addStyledText(
     text: text,
     color: darkTextColor.toARGB32(),
     size: 20,
@@ -606,10 +606,11 @@ void main() {
     core.selectEmbeds(ids: [textId]);
     coreChanged(tester);
     await wait(tester, 3);
-    await revealControl(tester, find.byTooltip('Text background'));
-    await tester.tap(find.byTooltip('Text background'));
+    await revealControl(tester, find.byTooltip('Show Markdown'));
+    await tester.tap(find.byTooltip('Show Markdown'));
     await wait(tester, 2);
-    expect(_rowMenu, findsOneWidget);
+    expect(find.byTooltip('Text background'), findsNothing);
+    expect(core.textEmbed(id: textId)!.text, 'Typed words');
     core.zoomAt(x: 200, y: 200, factor: .8);
     coreChanged(tester);
     await wait(tester, 4);

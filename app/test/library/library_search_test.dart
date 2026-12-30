@@ -36,7 +36,7 @@ void main() {
   test('direct substring scan agrees with cold and warm hits across moved copies', () async {
     const value = '🌊 École درس École';
     expect(core.startText(x: 120, y: 100), isTrue);
-    core.addText(text: value, color: 0xff000000, size: 20, wrap: 0, width: 200, height: 40);
+    core.addStyledText(text: value, color: 0xff000000, size: 20, wrap: 0, width: 200, height: 40);
     core.saveBookmark(name: 'École');
     await save();
     final copy = await canvas.copy('${root.path}/Copy.cnvl');
@@ -118,7 +118,7 @@ void main() {
     core.setFloatingEmbedState(id: pdf, state: core.FloatingState.closed);
     core.saveBookmark(name: 'Orbit start');
     core.startText(x: 120, y: 100);
-    final text = core.addText(text: 'Orbit period', color: 0xff000000, size: 20, wrap: 0, width: 200, height: 40)!;
+    final text = core.addStyledText(text: 'Orbit period', color: 0xff000000, size: 20, wrap: 0, width: 200, height: 40)!;
     Future<List<LibraryHit>> local(String q) => search.query(q, canvasOnly: true).expand((batch) => batch).toList();
     final empty = core.addVisual(name: '', code: '', rect: rect);
     final name = core.listEmbeds().singleWhere((e) => e.id == empty).name;
@@ -215,7 +215,7 @@ void main() {
   test('warm text boxes keep only the first substring and drop deleted text', () async {
     const line = 'A long word reappears in the middle of this sentence. Reappear reappears and disappears.';
     core.startText(x: 120, y: 100);
-    final id = core.addText(text: line, color: 0xff000000, size: 20, wrap: 0, width: 200, height: 40)!;
+    final id = core.addStyledText(text: line, color: 0xff000000, size: 20, wrap: 0, width: 200, height: 40)!;
     await save();
     await search.reconcile();
     final matches = await find('appear');

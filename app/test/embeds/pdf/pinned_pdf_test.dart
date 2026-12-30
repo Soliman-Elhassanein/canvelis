@@ -513,7 +513,7 @@ void main() {
     final id = add(link: 'reading.pdf', pages: [(0, 12)]);
     expect(core.pinEmbed(id: id, shown: [300, 150, 540, 500]), isTrue);
     expect(core.startText(x: 410, y: 1200), isTrue);
-    expect(core.addText(text: 'Margin', color: 0xff000000, size: 20, wrap: 0, width: 100, height: 40), isNotNull);
+    expect(core.addStyledText(text: 'Margin', color: 0xff000000, size: 20, wrap: 0, width: 100, height: 40), isNotNull);
     await open(tester);
     await revealControl(tester, find.byTooltip('Show full length'));
     await tester.tap(find.byTooltip('Show full length'));

@@ -2,6 +2,7 @@ import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/theme/brand.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -31,6 +32,59 @@ void main() {
   }
 
   Finder tab(SettingsSection section) => find.byKey(ValueKey('settings-tab-${section.name}'));
+
+  testWidgets('Performance label fits one line in the 720×680 dialog', (tester) async {
+    await tester.runAsync(() async {
+      final font = FontLoader('InstrumentSans');
+      for (final weight in ['Medium', 'Bold']) {
+        font.addFont(rootBundle.load('assets/fonts/InstrumentSans-$weight.ttf'));
+      }
+      await font.load();
+    });
+    await open(tester, const Size(1280, 800), CanvelisTheme.light());
+    expect(tester.getSize(find.byType(SettingsSheetContent)), const Size(720, 680));
+    final performance = tab(SettingsSection.performance);
+    void expectOneLine() {
+      final label = find.descendant(of: performance, matching: find.text('Performance'));
+      final paragraph = tester.renderObject<RenderParagraph>(label);
+      final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: 'Performance'.length));
+      expect(boxes, hasLength(1));
+      expect(boxes.single.right, lessThanOrEqualTo(paragraph.size.width));
+    }
+
+    expectOneLine();
+    await tester.tap(performance);
+    await tester.pumpAndSettle();
+    expectOneLine();
+  });
+
+  for (final width in [375.0, 820.0, 1280.0]) {
+    testWidgets('Performance saves collection independently from visibility at $width', (tester) async {
+      var saved = const DeviceSettings();
+      await open(tester, Size(width, 800), CanvelisTheme.light(), onSaved: (next) => saved = next);
+      await tester.tap(tab(SettingsSection.performance));
+      await tester.pumpAndSettle();
+      expect(find.text('Run benchmark'), findsOneWidget);
+      expect(find.text('View last results'), findsOneWidget);
+      for (final label in ['Collect diagnostics', 'Show overlay', 'FPS', 'Show overlay']) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      expect(saved.performance.collect, isTrue);
+      expect(saved.performance.overlay, isFalse);
+      expect(saved.performance.metrics.length, 3);
+      for (final label in ['Rendering time', 'Dropped frames']) {
+        await tester.ensureVisible(find.text(label));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      expect(saved.performance.metrics.single.name, 'latency');
+      final last = find.ancestor(of: find.text('Input latency'), matching: find.byType(CheckboxListTile));
+      expect(tester.widget<CheckboxListTile>(last).onChanged, isNull);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('About opens Licences', (tester) async {
     for (final width in [375.0, 820.0, 1280.0]) {

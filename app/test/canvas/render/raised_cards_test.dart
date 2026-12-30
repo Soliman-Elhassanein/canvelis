@@ -208,7 +208,7 @@ void main() {
 
   int text() {
     startText(x: 8, y: 8);
-    return addText(text: 'Hi', color: 0xff0020ff, size: 20, wrap: 0, width: 40, height: 40)!;
+    return addStyledText(text: 'Hi', color: 0xff0020ff, size: 20, wrap: 0, width: 40, height: 40)!;
   }
 
   test('a raised PDF repaints between earlier and later ink when the page arrives', () async {

@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/material.dart' show Brightness, Colors, Theme;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
@@ -12,8 +16,9 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
-import '../canvas/render/text_marks.dart' show referencedAssetIds;
+import '../canvas/render/text_marks.dart' show TextLine, TextLineKind, parseImageLine, referencedAssetIds, textLines;
 import '../canvas/render/typed_page_layout.dart';
+import '../embeds/embed_clipboard.dart' show EmbedClipboard, PageClipboard;
 import '../embeds/floating_layer.dart';
 import '../embeds/text_typing.dart';
 import '../src/rust/api.dart' show PageFrameOut, Tool;
@@ -27,9 +32,11 @@ class CanvasTexts {
     required this.restoreAfterText,
     required this.onSignal,
     required this.onTouchpad,
+    required this.textColors,
     required this.isPageMode,
     required this.pagePaperMm,
     required this.isWide,
+    required this.pageClipboard,
     required this.imageInfo,
     required this.imageOf,
   });
@@ -44,17 +51,37 @@ class CanvasTexts {
   final VoidCallback restoreAfterText;
   final void Function(PointerSignalEvent event) onSignal;
   final void Function(PointerEvent event) onTouchpad;
+  final (int?, int?) Function() textColors;
   final bool Function() isPageMode;
   final (double, double)? Function() pagePaperMm;
   final bool Function(int id) isWide;
   final PageImageInfo Function(int assetId) imageInfo;
   final ui.Image? Function(int assetId, double side) imageOf;
 
+  final PageClipboard pageClipboard;
   TypedText? _typed;
+  ({int page, bool Function() current, String text, Uint8List token, Map<int, int> images})? _copiedImage;
+  Future<bool> _writing = Future.value(true);
   bool _placing = false;
   ({int pointer, Offset at, int? on, bool page, bool created})? _press;
   (TextEditingValue, Size)? _followed;
   Rect _area = Rect.zero;
+
+  int? get activeTextId => _typed?.id;
+
+  bool _showsMarkdown(int id) => _host.pictures?.texts.showsMarkdown(id) ?? false;
+
+  void toggleMarkdown(int id) {
+    _host.pictures?.texts.toggleMarkdown(id);
+    _host.feed.invalidatePresentation();
+    final typed = _typed;
+    if (typed != null && typed.id == id) {
+      typed.typing.showMarkdown = _showsMarkdown(id);
+      _followed = null;
+      typed.focus.requestFocus();
+    }
+    _host.frames.changed(FrameReason.text);
+  }
 
   int? get activePageId => _typed?.isPage == true ? _typed?.id : null;
   int? get floatingId => _floating && !typingPage ? _typed?.id : null;
@@ -168,18 +195,19 @@ class CanvasTexts {
     _host.frames.changed(FrameReason.text);
   }
 
-  void paste(Offset at, String value) {
+  void paste(Offset at, String value, {Map<int, int> imageLines = const {}}) {
     final text = plainLines(value);
     if (text.length > mostTypedLetters) return _full();
     if (_typed case final typed?) {
       final field = typed.focus.context?.findAncestorStateOfType<EditableTextState>();
       final old = typed.typing.value;
       if (field == null || !old.selection.isValid) return;
+      final next = old.replaced(old.selection, text).copyWith(
+        selection: TextSelection.collapsed(offset: old.selection.start + text.length),
+        composing: TextRange.empty,
+      );
       field.userUpdateTextEditingValue(
-        old.replaced(old.selection, text).copyWith(
-          selection: TextSelection.collapsed(offset: old.selection.start + text.length),
-          composing: TextRange.empty,
-        ),
+        imageLines.isEmpty ? next : PageImagePaste(next, imageLines),
         SelectionChangedCause.keyboard,
       );
       return;
@@ -202,9 +230,11 @@ class CanvasTexts {
     final page = frame.pages.where((page) => _pageRect(page).contains(at)).firstOrNull;
     final paper = page?.paper.paperColor ?? frame.infinitePaper?.paperColor ?? 0xFFFFFFFF;
     final edge = math.min(_area.right, page == null ? double.infinity : _pageRect(page).right);
+    final (ink, fill) = textColors();
     return TypedText(
       text: text,
-      color: (isDarkPaper(paper) ? lightTextColor : darkTextColor).toARGB32(),
+      background: fill == null ? null : Color(fill),
+      color: ink ?? (isDarkPaper(paper) ? lightTextColor : darkTextColor).toARGB32(),
       size: textBoxSize,
       wrap: math.max(_leastRoom, edge - at.dx - _edgeGap),
       width: 0,
@@ -260,6 +290,23 @@ class CanvasTexts {
         background: content.background == null ? paper : Color(content.background!));
   }
 
+  void recolor(int id, int? color, {required bool background}) {
+    if (_typed?.id == id) finish(restore: false);
+    if (typing) return;
+    final typed = _boxOf(id);
+    if (typed == null) return;
+    if (background) {
+      _host.controller.setTextBackground(id, color);
+    } else if (color != null && color != typed.color) {
+      final Size(:width, :height) = typed.box;
+      _host.controller.changeText(id, (
+        text: typed.typing.text, color: color, background: typed.background?.toARGB32(), size: typed.size, wrap: typed.wrap,
+      ), width: width, height: height);
+    }
+    typed.dispose();
+    _host.frames.changed(FrameReason.text);
+  }
+
   void edit(int id, {TextSelection? selection, Offset? at, Offset? local, Color? paper}) {
     finish();
     final typed = typing ? null : _boxOf(id, paper: paper);
@@ -268,8 +315,9 @@ class CanvasTexts {
     _floating = frame.floatingEmbeds.any((embed) => embed.id == id);
     final shown = frame.pinned.where((embed) => embed.id == id).firstOrNull;
     final point = at == null || shown == null ? local : (at - shown.pictureRect.topLeft) / shown.pageZoom;
+    typed.typing.showMarkdown = _showsMarkdown(id);
     if (point != null) {
-      final layout = TextBoxLayout.fromEmbed(_host.engine.textEmbed(id)!, typed.width);
+      final layout = TextBoxLayout.fromEmbed(_host.engine.textEmbed(id)!, typed.width, showMarkdown: _showsMarkdown(id));
       final place = layout.sourceAt(point);
       layout.dispose();
       if (place != null) typed.typing.selection = TextSelection.collapsed(offset: place);
@@ -281,23 +329,124 @@ class CanvasTexts {
     _typed!.focus.requestFocus();
   }
 
+  void clearCopiedImage() => _copiedImage = null;
+
+  bool _rememberImage(String text) {
+    clearCopiedImage();
+    final typed = _typed;
+    if (typed == null || !typed.isPage || typed.id == null) return false;
+    final editor = typed.typing;
+    final selection = editor.selection;
+    if (!selection.isValid) return false;
+    final images = <int, int>{};
+    void capture(TextLine line, int offset) {
+      if (line.kind != TextLineKind.image || line.start < selection.start || line.end > selection.end) return;
+      final asset = parseImageLine(editor.text.substring(line.start, line.end))?.assetId;
+      if (asset != null && typed.images.contains(asset)) images[offset] = asset;
+    }
+    if (selection.textInside(editor.text) == text) {
+      for (final line in editor.lines) {
+        capture(line, line.start - selection.start);
+      }
+    } else if (editor.selectedWords(onImage: capture) != text) {
+      return false;
+    }
+    if (images.isEmpty) return false;
+    final random = math.Random.secure();
+    final token = Uint8List.fromList(List.generate(16, (_) => random.nextInt(256)));
+    _copiedImage = (page: typed.id!, current: _host.engine.captureImageScope(), text: text, token: token, images: images);
+    final hadText = Clipboard.hasStrings().catchError((Object _) => true);
+    var immediate = true;
+    Timer.run(() => immediate = false);
+    _writing = _writing.then((_) async {
+      bool current() => identical(_copiedImage?.token, token);
+      void failed() {
+        if (_host.mounted() && current()) _host.toasts.show("Canvelis couldn't copy this text.");
+      }
+      if (!current()) return false;
+      try {
+        await pageClipboard.writePageText(text, token);
+        return current();
+      } catch (_) {
+        if (!current()) return false;
+        try {
+          if (!immediate) {
+            final clipboard = pageClipboard;
+            final hasText = await Clipboard.hasStrings();
+            if (hasText || clipboard is EmbedClipboard && !await clipboard.isEmpty()) {
+              failed();
+              return hasText && !await hadText && current();
+            }
+          }
+          if (!current()) return false;
+          await Clipboard.setData(ClipboardData(text: text));
+          return current();
+        } catch (_) {
+          failed();
+          return false;
+        } finally {
+          if (current()) clearCopiedImage();
+        }
+      }
+    });
+    return true;
+  }
+
+  Future<bool> pasteCopiedImages() async {
+    final typed = _typed;
+    final copy = _copiedImage;
+    if (copy == null || typed == null || !typed.isPage) return false;
+    final field = typed.focus.context?.findAncestorStateOfType<EditableTextState>();
+    final before = typed.typing.value;
+    if (field == null || !before.selection.isValid) return false;
+    (String, Uint8List?)? data;
+    try {
+      if (!await _writing) return true;
+      data = await pageClipboard.readPageText();
+    } catch (_) {
+      data = null;
+    }
+    if (!_host.mounted() || !field.mounted || !identical(_typed, typed) || typed.typing.value != before) return true;
+    if (data == null) return false;
+    final text = plainLines(data.$1);
+    final imageLines = <int, int>{};
+    if (identical(_copiedImage?.token, copy.token) && listEquals(copy.token, data.$2) && text == copy.text && copy.current()) {
+      final owned = _host.engine.typedPageImages(copy.page);
+      if (owned != null) {
+        final next = before.text.replaceRange(before.selection.start, before.selection.end, text);
+        for (final (index, line) in textLines(next).indexed) {
+          if (line.kind != TextLineKind.image) continue;
+          final asset = copy.images[line.start - before.selection.start];
+          if (asset != null && owned.contains(asset) && parseImageLine(next.substring(line.start, line.end))?.assetId == asset) {
+            imageLines[index] = asset;
+          }
+        }
+      }
+    }
+    paste(Offset.zero, text, imageLines: imageLines);
+    field.hideToolbar();
+    return true;
+  }
+
   void _open(TypedText typed, {bool placing = false}) {
     _placing = placing;
     _typed = typed;
     _followed = null;
-    var words = typed.typing.text;
+    var previous = typed.typing.text;
+    var images = typed.images;
     void changed() => _host.frames.changed(FrameReason.text);
     changed();
     typed.undo.addListener(changed);
     typed.typing.addListener(() {
       changed();
-      if (typed.typing.text == words) return;
-      words = typed.typing.text;
+      if (previous == typed.typing.text && listEquals(images, typed.images)) return;
+      previous = typed.typing.text;
+      images = typed.images;
       _host.controller.typed();
     });
     typed.focus.addListener(() {
       final state = SchedulerBinding.instance.lifecycleState;
-      if (typed.focus.hasFocus || state != null && state != AppLifecycleState.resumed || !identical(_typed, typed)) return;
+      if (typed.pickingColor || typed.focus.hasFocus || state != null && state != AppLifecycleState.resumed || !identical(_typed, typed)) return;
       finish();
       changed();
     });
@@ -323,6 +472,8 @@ class CanvasTexts {
       id: id,
       isPage: true,
       images: content.images,
+      onCopy: _rememberImage,
+      onImagePaste: pasteCopiedImages,
       paperWidthMm: content.paperWidthMm,
       paperHeightMm: content.paperHeightMm,
       minHeight: typedPageMinHeight,
@@ -335,6 +486,7 @@ class CanvasTexts {
       wrap: 0,
       width: width,
     );
+    typed.typing.showMarkdown = _showsMarkdown(id);
     if (selection != null && selection.isValid && selection.end <= content.text.length) {
       typed.typing.selection = selection;
     } else {
@@ -344,6 +496,7 @@ class CanvasTexts {
         final layout = TypedPageLayout.fromPage(
           content,
           width,
+          showMarkdown: _showsMarkdown(id),
           ink: t.ink,
           paper: paper,
           sheetColor: Theme.of(context).brightness == Brightness.dark ? t.surface : (content.paperWidthMm != null ? t.sheetPlain : paper),
@@ -420,10 +573,11 @@ class CanvasTexts {
         _full();
         return;
       }
-      typed.typing.value = TextEditingValue(
+      final next = TextEditingValue(
         text: '$before$replacement$after',
         selection: TextSelection.collapsed(offset: before.length + replacement.length),
       );
+      typed.typing.value = typed.typing.withImages(next, inserted.map((item) => item.$2));
       typed.typing.clearLineCache();
       _host.frames.changed(FrameReason.text);
       return;
@@ -459,12 +613,14 @@ class CanvasTexts {
       );
     final height = layout.box.height;
     layout.dispose();
-    _host.controller.changeTypedPage(id, nextText, referencedAssetIds(nextText), width: width, height: height);
+    final owned = [...content.images, ...inserted.map((item) => item.$2)];
+    _host.controller.changeTypedPage(id, nextText, referencedAssetIds(nextText, owned: owned), width: width, height: height);
     _host.frames.changed(FrameReason.text);
   }
 
   int? addImportedPage({required String name, required String text, required List<int> images}) {
     finish();
+    if (typing) return null;
     final room = _area.isEmpty ? 720.0 : _area.width;
     final width = math.min(typedPageDefaultWidth, math.max(240.0, room - 28));
     final context = _host.context();
@@ -557,7 +713,7 @@ class CanvasTexts {
 
   void _done() {
     final isPage = typingPage;
-    final stays = _floating || _drawing || isPage || chosen && _host.settings.textOnce;
+    final stays = _floating || _drawing || isPage || chosen;
     final id = finish();
     if (typing) return;
     if (stays) {

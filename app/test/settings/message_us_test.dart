@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/local_store_io.dart' as platform;
 import 'package:canvelis/feedback/feedback_client.dart';
+import 'package:canvelis/performance.dart';
 import 'package:canvelis/screens/message_us.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
@@ -134,7 +135,9 @@ void main() {
     }))!;
     addTearDown(() => server.close(force: true));
     final endpoint = Uri.parse('http://127.0.0.1:${server.port}/feedback');
-    const preview = '2026-01-02T03:04:05Z development linux [redacted-v2]\nSaving failed\n\n';
+    final summary = InkMeter().summary(60, InkRenderer.cpuReadback);
+    final preview = '2026-01-02T03:04:05Z development linux [redacted-v2]\nSaving failed\n'
+        'Live 2026-01-02T03:04:04.000Z\n${summary.description}\n\n';
     final log = File('${data.path}/failures.log')..writeAsStringSync('old entry\nprivate.canvas\n\n$preview');
     final image = File('${data.path}/image.png')..writeAsStringSync('invalid');
     var picks = 0;

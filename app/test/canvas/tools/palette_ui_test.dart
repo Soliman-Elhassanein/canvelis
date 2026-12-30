@@ -1142,15 +1142,26 @@ void main() {
     expect(tabletRight.menu.right, tabletRight.dock.left - 8);
     expect(tabletRight.menu.bottom, closeTo(tabletRight.more.bottom, 1.0));
 
-    const justFits = Size(820, 1084);
+    final justFits = Size(tablet.width, tabletLeft.dock.height + 2 * (8 + tabletLeft.menu.height + 8));
+    final justShort = Size(tablet.width, justFits.height - 1);
     for (final pos in [ToolPosition.left, ToolPosition.right]) {
-      final beside = await openMoreAt(const Size(820, 1040), pos);
-      expect(beside.menu.bottom, closeTo(beside.more.bottom, 1.0));
-      final edge = await openMoreAt(justFits, pos);
-      expect(edge.menu.top, edge.dock.bottom + 8);
-      expect(edge.menu.bottom, lessThanOrEqualTo(justFits.height - 8));
-      expect(pos == ToolPosition.left ? edge.menu.left : edge.menu.right,
-          pos == ToolPosition.left ? edge.dock.left : edge.dock.right);
+      final leftSide = pos == ToolPosition.left;
+      for (final height in [1040.0, 1084.0]) {
+        final beside = await openMoreAt(Size(tablet.width, height), pos);
+        expect(beside.menu.bottom, closeTo(beside.more.bottom, 1.0));
+        expect(leftSide ? beside.menu.left : beside.menu.right, leftSide ? beside.dock.right + 8 : beside.dock.left - 8);
+      }
+      for (final direction in TextDirection.values) {
+        final short = await openMoreAt(justShort, pos, direction: direction);
+        expect(short.dock.bottom + 8 + short.menu.height, greaterThan(justShort.height - 8));
+        expect(short.menu.bottom, short.more.bottom);
+        expect(leftSide ? short.menu.left : short.menu.right, leftSide ? short.dock.right + 8 : short.dock.left - 8);
+
+        final edge = await openMoreAt(justFits, pos, direction: direction);
+        expect(edge.menu.top, edge.dock.bottom + 8);
+        expect(edge.menu.bottom, justFits.height - 8);
+        expect(leftSide ? edge.menu.left : edge.menu.right, leftSide ? edge.dock.left : edge.dock.right);
+      }
     }
 
     const tall = Size(820, 1560);
@@ -1178,5 +1189,9 @@ void main() {
     final topRtl = await openMoreAt(desktop, ToolPosition.top, direction: TextDirection.rtl);
     expect(topRtl.menu.top, greaterThanOrEqualTo(topRtl.dock.bottom));
     expect(topRtl.menu.left, closeTo(topRtl.more.left, 1.0));
+
+    final bottomRtl = await openMoreAt(desktop, ToolPosition.bottom, direction: TextDirection.rtl);
+    expect(bottomRtl.menu.bottom, lessThanOrEqualTo(bottomRtl.dock.top));
+    expect(bottomRtl.menu.left, closeTo(bottomRtl.more.left, 1.0));
   });
 }

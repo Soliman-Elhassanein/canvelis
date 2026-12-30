@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'text_color_rows.dart';
 import '../canvas/adapters/rust_engine.dart' show AppSelectMode, AppShape;
 import '../canvas/app/canvas_controller.dart';
 import '../canvas_prefs.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show SelectMode, ShapeKind, Tool;
 import 'canvas_controls.dart';
+import 'text_colors.dart';
 
 enum CompactPanel { tools, map, gauge }
 
@@ -15,13 +17,15 @@ enum TextInsertKind { box, continuousPage, a4Page, letterPage }
 
 bool isEraserTool(Tool tool) => tool == Tool.erasePart || tool == Tool.eraseStroke;
 
-class ToolControls extends ChangeNotifier {
+class ToolControls extends ChangeNotifier with TextColors {
   ToolControls({
     required this.controller,
     required this.prefs,
     required this.tool,
     required this.handSelected,
     required this.inkSelected,
+    this.selectedText,
+    this.onBoxColor,
     required this.activate,
     required this.brushChanged,
     required this.feelChanged,
@@ -34,6 +38,8 @@ class ToolControls extends ChangeNotifier {
   final bool Function() handSelected;
 
   final bool Function() inkSelected;
+  final int? Function()? selectedText;
+  final void Function(int id, int? color, {required bool background})? onBoxColor;
 
   final void Function(Tool? tool) activate;
   final VoidCallback brushChanged;
@@ -42,10 +48,13 @@ class ToolControls extends ChangeNotifier {
   final void Function(HighlighterOverlap overlap) overlapChanged;
 
   CompactPanel? panel;
+  int? toolsText;
 
   void togglePanel(CompactPanel value) {
     final next = panel == value ? null : value;
+    final target = next == CompactPanel.tools ? toolsText ?? selectedText?.call() : null;
     close();
+    toolsText = target;
     panel = next;
     notifyListeners();
   }
@@ -69,6 +78,8 @@ class ToolControls extends ChangeNotifier {
 
   void clear() {
     panel = null;
+    toolsText = null;
+    recolorBox = null;
     styleOpen = selectModeOpen = shapesOpen = eraserModeOpen = textMenuOpen = moreOpen = addingColor = false;
     moreButton = null;
     dock = null;
@@ -83,16 +94,20 @@ class ToolControls extends ChangeNotifier {
 
   void select(Tool tool) {
     if (tool == Tool.text) {
+      final id = panel == CompactPanel.tools ? toolsText : selectedText?.call();
+      if (panel == CompactPanel.tools) clear();
       if (!handSelected() && this.tool() == Tool.text) {
         moreOpen = false;
         moreButton = null;
         dock = null;
         textMenuOpen = !textMenuOpen;
+        textKind = TextInsertKind.box;
       } else {
         textKind = TextInsertKind.box;
         activate(Tool.text);
         textMenuOpen = true;
       }
+      recolorBox = !textMenuOpen || id == null ? null : (color, {required background}) => onBoxColor?.call(id, color, background: background);
       notifyListeners();
       return;
     }
@@ -177,6 +192,11 @@ class ToolControls extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setEraserOnce(bool enabled) {
+    unawaited(prefs.keep(prefs.settings.copyWith(eraserOnce: enabled)));
+    notifyListeners();
+  }
+
   void setTextOnce(bool enabled) {
     unawaited(prefs.keep(prefs.settings.copyWith(textOnce: enabled)));
     notifyListeners();
@@ -185,6 +205,7 @@ class ToolControls extends ChangeNotifier {
   void setTextKind(TextInsertKind kind) {
     textKind = kind;
     textMenuOpen = false;
+    recolorBox = null;
     notifyListeners();
   }
 
@@ -280,7 +301,6 @@ class ToolControlsPopover extends StatelessWidget {
     required this.tool,
     required this.paperColor,
     required this.onPickColor,
-    this.onOpenMarkdown,
   });
 
   final ToolControls controls;
@@ -289,7 +309,6 @@ class ToolControlsPopover extends StatelessWidget {
   final Tool tool;
   final int paperColor;
   final Future<int?> Function() onPickColor;
-  final VoidCallback? onOpenMarkdown;
 
   @override
   Widget build(BuildContext context) {
@@ -300,29 +319,20 @@ class ToolControlsPopover extends StatelessWidget {
       return ShapePopover(onClose: controls.close, shape: settings.shapeKind, onChanged: controls.setShape,
         dashed: settings.shapeDashed, onDashed: controls.setShapeDashed);
     }
-    if (controls.eraserModeOpen) return EraserModePopover(onClose: controls.close, mode: settings.eraserMode, onChanged: controls.setEraserMode);
+    if (controls.eraserModeOpen) {
+      return EraserModePopover(
+        onClose: controls.close,
+        mode: settings.eraserMode,
+        onChanged: controls.setEraserMode,
+        autoUnselect: (settings.eraserOnce, controls.setEraserOnce),
+      );
+    }
     if (controls.textMenuOpen) {
-      return TextChoicePopover(onClose: controls.close,
-        textOnce: settings.textOnce,
-        onTextOnce: controls.setTextOnce,
-        selectedKind: switch (controls.textKind) {
-          TextInsertKind.box => 0,
-          TextInsertKind.continuousPage => 1,
-          TextInsertKind.a4Page => 2,
-          TextInsertKind.letterPage => 3,
-        },
-        onSelect: (index) => controls.setTextKind(switch (index) {
-          1 => TextInsertKind.continuousPage,
-          2 => TextInsertKind.a4Page,
-          3 => TextInsertKind.letterPage,
-          _ => TextInsertKind.box,
-        }),
-        onOpenMarkdown: onOpenMarkdown == null
-            ? null
-            : () {
-                controls.close();
-                onOpenMarkdown!();
-              },
+      return TextChoicePopover(
+        onClose: controls.close,
+        colorRows: TextColorRows(controls: controls, onPickColor: onPickColor),
+        autoUnselect: (settings.textOnce, controls.setTextOnce),
+        onSelect: () => controls.setTextKind(TextInsertKind.box),
       );
     }
     final restyling = controls.restyleTool != null;

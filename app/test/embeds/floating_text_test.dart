@@ -122,10 +122,10 @@ void main() {
       expect(listedText!.floating, isTrue);
       expect(core.textEmbed(id: id)!.background, isNull);
       await keep(tester, 'floating-$width');
-      await pillAction(tester, id, 'Text background');
-      await frames(tester);
-      await keep(tester, 'dark-dots-$width');
-      await tester.tap(find.byTooltip('Dark'));
+      await pillAction(tester, id, 'Show Markdown');
+      expect(find.byTooltip('Text background'), findsNothing);
+      expect(core.setTextBackground(id: id, background: 0xff202020), isTrue);
+      coreChanged(tester);
       await frames(tester);
       final fill = core.textEmbed(id: id)!.background;
       expect(fill, isNotNull);
