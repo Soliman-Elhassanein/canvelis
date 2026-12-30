@@ -18,6 +18,12 @@ abstract interface class PictureFile implements PictureHolder {
 class PictureMemory {
   PictureMemory({int? limit}) : _limit = limit ?? _limitWithoutCard, _fixed = limit != null;
 
+  static const paperLimit = 8 << 20;
+  static const periodLimit = 64 << 10;
+  static const paperEntries = 16;
+
+  int paperBudget(PictureHolder holder) => hidden ? 0 : math.min(paperLimit, limit - used + holder.bytes);
+
   static const _least = 192 << 20;
   static const _most = 1024 << 20;
 

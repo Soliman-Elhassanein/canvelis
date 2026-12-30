@@ -23,6 +23,7 @@ class _Page extends SealedPage {
   final double end;
   double top = 0;
   final wheels = <Map<String, Object?>>[];
+  int touches = 0;
   bool opened = false;
 
   @override
@@ -38,6 +39,7 @@ class _Page extends SealedPage {
 
   @override
   void tell(String what, [Map<String, Object?> values = const {}]) {
+    if (what == 'touch' && values['phase'] == 'down') touches++;
     if (what == 'wheel') wheels.add(values);
     if (values['top'] case final num value) {
       top = value.toDouble();
@@ -46,11 +48,13 @@ class _Page extends SealedPage {
   }
 }
 
-Future<List<_Page>> _open(WidgetTester tester, double end, {bool fingerToPan = false}) async {
+Future<List<_Page>> _open(WidgetTester tester, double end, {bool fingerToPan = false, double width = 1280, double ratio = 1}) async {
   final pages = <_Page>[];
   await openCanvas(
     tester,
     blank: false,
+    size: Size(width, 800),
+    ratio: ratio,
     settings: DeviceSettings(
       fingerToPan: fingerToPan,
       visualHashes: {sha256.convert(utf8.encode('trusted')).toString()},
@@ -90,7 +94,254 @@ void main() {
     expect(readings, [(0.0, 33554432.0), (20.0, 20.0)]);
   });
 
+  for (final (width, height) in [(610, 280), (720, 452)]) {
+    testWidgets('Done before the resized frame refreshes only the last floating viewport at ${width}x$height', (tester) async {
+      core.newCanvas();
+      core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+      final id = core.addVisual(name: 'Demo', code: 'trusted', rect: [200, 120, 480, 350]);
+      final pages = await _open(tester, 0);
+      final box = find.byType(VisualBox);
+      final windows = tester.widget<VisualBox>(box).windows;
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+        ..drawColor(Colors.black, BlendMode.src)
+        ..drawCircle(const Offset(305, 140), 20, Paint()..color = Colors.red);
+      final picture = recorder.endRecording();
+      addTearDown(picture.dispose);
+      windows.use(id);
+      await frames(tester);
+      final page = pages.single;
+      page.picture.value = picture.toImageSync(480, 301);
+      await settle(tester);
+      final before = core.listEmbeds().single.assetId;
+      expect(before, isNot(0));
+      await openPill(tester, id);
+      await tester.drag(find.byKey(const ValueKey('floating-resize')), Offset(width - 480.0, height - 301.0), kind: PointerDeviceKind.mouse);
+      await frames(tester);
+      expect(tester.getSize(box), Size(width.toDouble(), height.toDouble()));
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      expect(windows.id, isNull);
+      expect(page.disposed, isTrue);
+      await frames(tester);
+      expect(pages, hasLength(2));
+      final refresh = pages.last;
+      expect(core.listEmbeds().single.assetId, before);
+      refresh.picture.value = picture.toImageSync(width, height);
+      await settle(tester);
+      await pumpUntil(tester, () => refresh.disposed);
+      final asset = core.listEmbeds().single.assetId;
+      expect(asset, isNot(before));
+      final png = ByteData.sublistView(core.imageAssetBytes(assetId: asset)!);
+      expect((png.getUint32(16), png.getUint32(20)), (width, height));
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+  }
+
+  testWidgets('a fresh proportional resize at double density needs no refresh', (tester) async {
+    core.newCanvas();
+    core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+    final id = core.addVisual(name: 'Demo', code: 'trusted', rect: [200, 120, 480, 350]);
+    final pages = await _open(tester, 0, ratio: 2);
+    final windows = tester.widget<VisualBox>(find.byType(VisualBox)).windows;
+    windows.use(id);
+    await frames(tester);
+    await openPill(tester, id);
+    await tester.drag(find.byKey(const ValueKey('floating-resize')), const Offset(240, 151), kind: PointerDeviceKind.mouse);
+    await frames(tester);
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.blue, BlendMode.src);
+    final picture = recorder.endRecording();
+    addTearDown(picture.dispose);
+    pages.single.picture.value = picture.toImageSync(1440, 904);
+    await tester.tap(find.text('Done'));
+    await settle(tester);
+    expect(windows.id, isNull);
+    expect(pages, hasLength(1));
+    await pumpUntil(tester, () => core.listEmbeds().single.assetId != 0);
+    final asset = core.listEmbeds().single.assetId;
+    final png = ByteData.sublistView(core.imageAssetBytes(assetId: asset)!);
+    expect((png.getUint32(16), png.getUint32(20)), (1440, 904));
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  for (final width in [375.0, 820.0, 1280.0]) {
+    testWidgets('Escape exits Use directly after floating handle resize at $width', (tester) async {
+      core.newCanvas();
+      core.frame(width: width, height: 800, frameIntervalUs: BigInt.zero);
+      final id = core.addVisual(name: 'Demo', code: 'trusted', rect: [(width - 340) / 2, 150, 340, 350]);
+      final pages = await _open(tester, 0, width: width);
+      final box = find.byType(VisualBox);
+      final windows = tester.widget<VisualBox>(box).windows;
+      windows.use(id);
+      await frames(tester);
+      await openPill(tester, id);
+      await tester.tapAt(tester.getCenter(box), kind: PointerDeviceKind.mouse);
+      await frames(tester);
+      expect(windows.focus.hasFocus, isTrue);
+      final before = tester.getSize(box);
+      await tester.drag(find.byKey(const ValueKey('floating-resize')), const Offset(0, -40), kind: PointerDeviceKind.mouse);
+      await frames(tester);
+      expect(tester.getSize(box).height, lessThan(before.height));
+      expect(windows.focus.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await frames(tester);
+      expect(windows.id, isNull);
+      expect(pages.first.disposed, isTrue);
+      await tester.pumpWidget(const SizedBox());
+      expect(pages.every((page) => page.disposed), isTrue);
+    }, skip: !Platform.isLinux);
+  }
+
+  testWidgets('zooming a pinned visual fully offscreen releases it without an automatic restart', (tester) async {
+    core.newCanvas();
+    core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+    const rect = [200.0, 120.0, 480.0, 350.0];
+    final id = core.addVisual(name: 'Demo', code: 'trusted', rect: rect);
+    expect(core.pinEmbed(id: id, shown: rect), isTrue);
+    final pages = await _open(tester, 0);
+    final windows = tester.widget<VisualBox>(find.byType(VisualBox)).windows;
+    windows.use(id);
+    await frames(tester);
+    for (final factor in [3.0, 1 / 3]) {
+      core.zoomAt(x: 1200, y: 700, factor: factor);
+      coreChanged(tester);
+      await frames(tester);
+      expect(windows.id, isNull);
+      expect(pages.single.disposed, isTrue);
+    }
+    expect(find.byType(VisualBox), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isLinux);
+
+  testWidgets('a second resize and reactivation cancel pending Done pictures', (tester) async {
+    core.newCanvas();
+    core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+    final id = core.addVisual(name: 'Demo', code: 'trusted', rect: [200, 120, 480, 350]);
+    final pages = await _open(tester, 0);
+    final windows = tester.widget<VisualBox>(find.byType(VisualBox)).windows;
+    windows.use(id);
+    await frames(tester);
+    await openPill(tester, id);
+    Future<void> widen() async {
+      await tester.drag(find.byKey(const ValueKey('floating-resize')), const Offset(40, 0), kind: PointerDeviceKind.mouse);
+      await frames(tester);
+    }
+    await widen();
+    await tester.tap(find.text('Done'));
+    await frames(tester);
+    expect(pages, hasLength(2));
+    await openPill(tester, id);
+    await widen();
+    expect(pages[1].disposed, isTrue);
+    expect(pages, hasLength(3));
+    windows.use(id);
+    await frames(tester);
+    expect(pages[2].disposed, isTrue);
+    expect(pages, hasLength(4));
+    expect(windows.page, same(pages.last));
+    expect(core.listEmbeds().single.assetId, 0);
+    await tester.pumpWidget(const SizedBox());
+    expect(pages.every((page) => page.disposed), isTrue);
+  }, skip: !Platform.isLinux);
+
   for (final pinned in [true, false]) {
+    testWidgets('canvas zoom keeps the same interactive visual, pinned $pinned', (tester) async {
+      core.newCanvas();
+      core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+      const rect = [200.0, 120.0, 480.0, 350.0];
+      final id = core.addVisual(name: 'Demo', code: 'trusted', rect: rect);
+      if (pinned) expect(core.pinEmbed(id: id, shown: rect), isTrue);
+      final pages = await _open(tester, 0);
+      final box = find.byType(VisualBox);
+      final windows = tester.widget<VisualBox>(box).windows;
+      windows.use(id);
+      await frames(tester);
+      final page = pages.single;
+      core.zoomAt(x: 400, y: 300, factor: 1.125);
+      coreChanged(tester);
+      await frames(tester);
+      expect(windows.page, same(page));
+      await tester.tapAt(tester.getCenter(box));
+      await frames(tester);
+      expect(page.touches, 1);
+      await tester.pumpWidget(const SizedBox());
+      expect(page.disposed, isTrue);
+    }, skip: !Platform.isLinux);
+
+    testWidgets('outside drawing keeps Use until Done, pinned $pinned', (tester) async {
+      core.newCanvas();
+      core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+      const rect = [200.0, 120.0, 480.0, 350.0];
+      final id = core.addVisual(name: 'Demo', code: 'trusted', rect: rect);
+      if (pinned) expect(core.pinEmbed(id: id, shown: rect), isTrue);
+      final pages = await _open(tester, 0);
+      final box = find.byType(VisualBox);
+      final windows = tester.widget<VisualBox>(box).windows;
+      windows.use(id);
+      await frames(tester);
+      final page = pages.single;
+      await tester.dragFrom(const Offset(850, 350), const Offset(60, 40));
+      await frames(tester);
+      expect(core.debugSessionStats().strokeCount.toInt(), 1);
+      expect(windows.page, same(page));
+      await tester.tapAt(tester.getCenter(box));
+      await frames(tester);
+      expect(page.touches, 1);
+      await openPill(tester, id);
+      await tester.tap(find.text('Done'));
+      await frames(tester);
+      expect(page.disposed, isTrue);
+      expect(windows.id, isNull);
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+
+    testWidgets('fractional zoom preserves rendered bounds across Use and Done, pinned $pinned', (tester) async {
+      core.newCanvas();
+      core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
+      const rect = [200.0, 120.0, 480.4, 349.6];
+      final id = core.addVisual(name: 'Demo', code: 'trusted', rect: rect);
+      const scaled = [200.0, 120.0, 480.4 * .8, 349.6 * .8];
+      expect(core.moveFloatingEmbed(id: id, rect: scaled, width: 480.4, commit: true), isTrue);
+      if (pinned) expect(core.pinEmbed(id: id, shown: scaled), isTrue);
+      final pages = await _open(tester, 0);
+      final box = find.byType(VisualBox);
+      final windows = tester.widget<VisualBox>(box).windows;
+      final bounds = Rect.fromPoints(tester.getTopLeft(box), tester.getBottomRight(box));
+      expect(bounds.width, closeTo(384.32, .01));
+      expect(bounds.height, closeTo(240.48, .01));
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+        ..drawColor(Colors.black, BlendMode.src)
+        ..drawCircle(const Offset(350, 207), 16, Paint()..color = const Color(0xffff0000));
+      final picture = recorder.endRecording();
+      addTearDown(picture.dispose);
+      Future<void> check() async {
+        await settle(tester);
+        expect(Rect.fromPoints(tester.getTopLeft(box), tester.getBottomRight(box)), bounds);
+        final shot = await look(tester);
+        final bytes = (await tester.runAsync(() => shot.toByteData()))!;
+        final center = bounds.topLeft + const Offset(350, 207);
+        int red(int dx, int dy) => bytes.getUint8(((center.dy.round() + dy) * shot.width + center.dx.round() + dx) * 4);
+        for (final direction in [-1, 1]) {
+          expect(red(13 * direction, 0), greaterThan(220));
+          expect(red(0, 13 * direction), greaterThan(220));
+          expect(red(19 * direction, 0), lessThan(30));
+          expect(red(0, 19 * direction), lessThan(30));
+        }
+        shot.dispose();
+      }
+      for (var i = 0; i < 2; i++) {
+        windows.use(id);
+        await frames(tester);
+        pages.last.picture.value = picture.toImageSync(384, 241);
+        await check();
+        await tester.runAsync(windows.rest);
+        await check();
+      }
+      await tester.pumpWidget(const SizedBox());
+    }, skip: !Platform.isLinux);
+
     testWidgets('a resized approved visual refreshes only on release, pinned $pinned', (tester) async {
       core.newCanvas();
       core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.zero);
@@ -118,7 +369,14 @@ void main() {
       final recorder = ui.PictureRecorder();
       Canvas(recorder).drawColor(Colors.blue, BlendMode.src);
       final picture = recorder.endRecording();
+      final stale = picture.toImageSync(480, 301);
+      page.picture.value = stale;
+      await tester.pump(const Duration(milliseconds: 400));
+      await frames(tester);
+      expect(page.disposed, isFalse);
+      expect(core.listEmbeds().single.assetId, 0);
       page.picture.value = picture.toImageSync(size.width.round(), size.height.round());
+      stale.dispose();
       picture.dispose();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.runAsync(() async {

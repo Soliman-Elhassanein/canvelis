@@ -184,6 +184,8 @@ extension _PresentationCases on _TextureCases {
           [(0xff1565c0, null), (light, VelloTint.multiply)], reason: 'a new overlap setting sends the kept ink again');
       expect(await sentAs(tile(1), VelloStyle(overlap: HighlighterOverlap.darken, darkPaper: {BigInt.one})),
           [(0xff1565c0, null), (0x70f5c518, VelloTint.normal)], reason: 'so does dark paper');
+      final white = run(0xffffffff, outlines: 1, start: 1, points: 8, highlighter: true);
+      expect(await sentAs(tileOf([glow.first, white]), const VelloStyle()), [(0xff1565c0, null), (0x60ffffff, VelloTint.normal)]);
     });
 
     test('matching clones share a native fill until the last placement leaves', () async {

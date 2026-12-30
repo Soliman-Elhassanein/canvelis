@@ -4,6 +4,24 @@ import 'package:flutter/widgets.dart';
 
 import '../theme/brand.dart' show laserBeam, laserRim, laserCore;
 
+class _RedStroke {
+  _RedStroke(this.first) : last = first, path = Path()..moveTo(first.dx, first.dy);
+
+  final Offset first;
+  final Path path;
+  Offset last;
+  Duration? released;
+  static const hold = Duration(milliseconds: 300);
+  static const fade = Duration(milliseconds: 700);
+
+  double opacity(Duration now) {
+    final end = released;
+    if (end == null) return 1;
+    final elapsed = (now - end - hold).inMicroseconds;
+    return 1.0 - (elapsed / fade.inMicroseconds).clamp(0.0, 1.0);
+  }
+}
+
 class LaserTrail extends ChangeNotifier {
   LaserTrail({this.onSample});
 
@@ -16,9 +34,18 @@ class LaserTrail extends ChangeNotifier {
   Duration _time = Duration.zero;
   Duration? _released;
 
-  bool get _fading => _tail.isNotEmpty || _released != null;
+  final _red = <_RedStroke>[];
+  _RedStroke? get _active => _red.isNotEmpty && _red.last.released == null ? _red.last : null;
+  bool get _fading => _tail.isNotEmpty || _released != null || _red.firstOrNull?.released != null;
 
-  void start(Offset at) {
+  void start(Offset at, {bool red = false}) {
+    if (_active != null) clear();
+    if (red) {
+      _red.add(_RedStroke(at));
+      onSample?.call(8, at);
+      notifyListeners();
+      return;
+    }
     _tail.clear();
     _head = at;
     _released = null;
@@ -27,6 +54,14 @@ class LaserTrail extends ChangeNotifier {
   }
 
   void move(Offset at) {
+    if (_active case final stroke?) {
+      if (stroke.last == at) return;
+      stroke.last = at;
+      stroke.path.lineTo(at.dx, at.dy);
+      onSample?.call(9, at);
+      notifyListeners();
+      return;
+    }
     final previous = _head;
     if (previous == null || _released != null || previous == at) return;
     final step = at - previous;
@@ -41,6 +76,12 @@ class LaserTrail extends ChangeNotifier {
   }
 
   void release() {
+    if (_active case final stroke?) {
+      stroke.released = _time;
+      onSample?.call(10, Offset.zero);
+      notifyListeners();
+      return;
+    }
     if (_head == null || _released != null) return;
     _released = _time;
     onSample?.call(2, Offset.zero);
@@ -48,6 +89,12 @@ class LaserTrail extends ChangeNotifier {
   }
 
   void clear() {
+    if (_active != null) {
+      _red.removeLast();
+      onSample?.call(11, Offset.zero);
+      notifyListeners();
+      return;
+    }
     if (_head == null) return;
     onSample?.call(3, Offset.zero);
     _reset();
@@ -62,6 +109,7 @@ class LaserTrail extends ChangeNotifier {
 
   void _advance(Duration delta) {
     _time += delta;
+    _red.removeWhere((stroke) => stroke.opacity(_time) == 0);
     while (_tail.isNotEmpty && _time - _tail.first.time >= _lifetime) {
       _tail.removeFirst();
     }
@@ -90,16 +138,21 @@ class LaserOverlay extends StatefulWidget {
       switch (phase) {
         case 0:
           trail.start(Offset(x, y));
+        case 8:
+          trail.start(Offset(x, y), red: true);
         case 1:
+        case 9:
           trail.move(Offset(x, y));
         case 2:
+        case 10:
           trail.release();
         case 3:
+        case 11:
           trail.clear();
       }
     }
     trail._advance(-trail._time);
-    return trail._head == null ? null : _paint(trail);
+    return trail._head == null && trail._red.isEmpty ? null : _paint(trail);
   }
 
   static Widget _paint(LaserTrail trail) => IgnorePointer(
@@ -164,20 +217,38 @@ class _LaserPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 6;
+    for (final stroke in trail._red) {
+      paint.color = laserBeam.withAlpha((255 * stroke.opacity(trail._time)).round());
+      if (stroke.path.getBounds().size == Size.zero) {
+        paint.style = PaintingStyle.fill;
+        canvas.drawCircle(stroke.first, 3, paint);
+      } else {
+        paint.style = PaintingStyle.stroke;
+        canvas.drawPath(stroke.path, paint);
+      }
+    }
     final head = trail._head;
     if (head == null) return;
-    final paint = Paint()..strokeCap = StrokeCap.round;
     final tail = trail._tail;
-    var index = 0;
-    for (final sample in tail) {
-      final next = ++index == tail.length ? head : tail.elementAt(index).at;
-      final taper = index / tail.length;
-      final strength = trail._strength(sample.time) * (0.1 + 0.9 * taper);
+    for (var i = 0; i < tail.length;) {
+      final first = tail.elementAt(i);
+      final path = Path()..moveTo(first.at.dx, first.at.dy);
+      do {
+        final next = ++i == tail.length ? head : tail.elementAt(i).at;
+        path.lineTo(next.dx, next.dy);
+      } while (i < tail.length && tail.elementAt(i).time == first.time);
+      final strength = trail._strength(first.time);
       paint
+        ..style = PaintingStyle.stroke
         ..color = laserBeam.withValues(alpha: 0.9 * strength)
         ..strokeWidth = 0.5 + 5 * strength;
-      canvas.drawLine(sample.at, next, paint);
+      canvas.drawPath(path, paint);
     }
+    paint.style = PaintingStyle.fill;
     final opacity = trail._strength(trail._released ?? trail._time);
     paint.color = laserBeam.withAlpha((68 * opacity).round());
     canvas.drawCircle(head, 11, paint);

@@ -2,11 +2,13 @@ import 'dart:io';
 
 import 'package:canvelis/keyboard_shortcuts.dart';
 import 'package:canvelis/main.dart';
+import 'package:canvelis/performance.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/canvases.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
+import 'package:canvelis/screens/performance_overlay.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -115,6 +117,20 @@ void main() {
     expect(AppShortcuts.display(AppShortcuts.nudge, apple: false), [['Arrow keys']]);
     expect(AppShortcuts.display(AppShortcuts.nudgeFar, apple: false), [['Shift', 'Arrow keys']]);
     expect(AppShortcuts.display(AppShortcuts.nextPage, apple: false), [['Page Down']]);
+  });
+
+  testWidgets('F8 toggles only the overlay and yields to a stored binding', (tester) async {
+    await openCanvas(tester, settings: canvasSettings.copyWith(performance: const PerformanceOptions(metrics: {})));
+    expect(find.byType(InkOverlay), findsNothing);
+    for (final visible in [true, false]) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(InkOverlay), visible ? findsOneWidget : findsNothing);
+      expect(find.textContaining('FPS  '), visible ? findsOneWidget : findsNothing);
+    }
+    final overrides = {'pen': [StoredKey(keyId: LogicalKeyboardKey.f8.keyId)]};
+    expect(AppShortcuts.effective(AppShortcuts.performance, overrides).keys, isEmpty);
   });
 
   test('resize shortcuts are listed with distinct defaults', () {

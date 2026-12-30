@@ -50,7 +50,6 @@ import '../embeds/pdf_troubles.dart';
 import '../embeds/pdf_windows.dart';
 import '../embeds/pinned_embeds.dart';
 import '../embeds/pinned_in_use.dart';
-import '../embeds/text_background.dart';
 import '../embeds/text_typing.dart' show TypedText;
 import '../embeds/typed_page.dart';
 import '../embeds/visual_windows.dart';
@@ -110,6 +109,8 @@ class CanvasEmbeds {
     required this.dropText,
     required this.joinText,
     required this.pickImageFile,
+    required this.activeTextId,
+    required this.toggleMarkdown,
     required this.activePageId,
     required this.insertPageImages,
     required this.onSavePageMarkdown,
@@ -153,6 +154,8 @@ class CanvasEmbeds {
   final void Function(Offset, String) dropText;
   final void Function(int id, String text) joinText;
   final Future<String?> Function()? Function() pickImageFile;
+  final int? Function() activeTextId;
+  final ValueChanged<int> toggleMarkdown;
   final int? Function() activePageId;
   final void Function(int id, List<(String name, int assetId)> images) insertPageImages;
   final ValueChanged<int> onSavePageMarkdown;
@@ -376,9 +379,15 @@ class CanvasEmbeds {
     _windows.closePanels();
     _windows.leaveAll();
     closeSearch();
-    _inUse.release();
+    final visual = _visuals.id;
+    if (visual != null && _visuals.inUse(visual)) {
+      _websites.release();
+      _windows.release();
+    } else {
+      _inUse.release();
+      if (_visuals.id != null) unawaited(_visuals.rest());
+    }
     _visuals.leaveDraft();
-    if (_visuals.id != null) unawaited(_visuals.rest());
     if (actions.focused != null || actions.actionsFor != null || actions.layerMenu != null) actions.clearFocus();
     onCanvasZoom(clearSelection: !newSelection);
     if (!_host.focus.hasFocus && ModalRoute.of(_host.context())?.isCurrent != false) _host.focus.requestFocus();
@@ -1064,7 +1073,7 @@ class CanvasEmbeds {
     if (embed.text || embed.page) {
       if (inks) {
         if (last.draws && !tool.takeBackDot(last.at.dx, last.at.dy) && tool.tool != CanvasTool.shape) return false;
-        _host.feed.invalidatePresentation();
+        _host.feed.invalidatePresentation(inkRemoved: true);
       }
       if (embed.page) {
         editPage(embed.id, at: at);
@@ -1211,7 +1220,7 @@ class CanvasEmbeds {
       layout.dispose();
       height = box.height * rect.width / width;
       if (commit) {
-        _host.controller.changeText(embed.id, (text: content.text, color: content.color, size: content.size, wrap: 0),
+        _host.controller.changeText(embed.id, (text: content.text, color: content.color, background: content.background, size: content.size, wrap: 0),
             width: width, height: box.height);
         _host.frames.changed(FrameReason.text);
         return;
@@ -1246,7 +1255,7 @@ class CanvasEmbeds {
       if (actions.selected == embed.id) _host.controller.clearSelection();
     } else {
       actions.clearFocus();
-      if (activePageId() != embed.id) {
+      if (activeTextId() != embed.id) {
         _host.focus.requestFocus();
         _host.controller.selectImages([embed.id]);
       }
@@ -1314,8 +1323,9 @@ class CanvasEmbeds {
       titleOf: _title,
       recorder: recorder,
       draw: (event) => canvasInput(event, draw: true),
-      textButton: (embed) => _background(embed.id, 96, _host.pictures?.texts.of(embed)?.background?.toARGB32()),
+      textButton: (embed) => _markdownButton(embed.id),
       pageBar: (embed, title) => PageTools(
+        markdown: _markdownButton(embed.id),
         id: embed.id,
         wide: false,
         onToggleWide: () => toggleWide(embed.id),
@@ -1572,7 +1582,11 @@ class CanvasEmbeds {
           selected: selected, pinned: _pinned, hasEmbed: frame.selection?.hasEmbed ?? false);
   }
 
-  Widget panel() => EmbedsList(
+  Widget panel(VoidCallback onOpenMarkdown) => EmbedsList(
+    onOpenMarkdown: () {
+      closeInspector();
+      onOpenMarkdown();
+    },
     items: _host.engine.listEmbeds(),
     images: _host.images,
     onGoTo: actions.goTo,
@@ -1597,14 +1611,10 @@ class CanvasEmbeds {
     ),
   );
 
-  Widget _background(int id, double width, int? current) => TextBackground(
-    width: width,
-    current: current,
-    highlights: _host.settings.highlighterPresets.colors,
-    choose: (color) {
-      if (_host.controller.setTextBackground(id, color)) _host.frames.changed(FrameReason.text);
-    },
-  );
+  Widget _markdownButton(int id) => TextFieldTapRegion(child: PdfHeaderButton(
+    Icons.code, 'Show Markdown', () => toggleMarkdown(id),
+    key: ValueKey('show-markdown-$id'), width: 44, selected: _host.pictures?.texts.showsMarkdown(id) ?? false,
+  ));
 
   Widget floatingLayer({
     required void Function(int id, {required bool cut}) onCopyPage,
@@ -1630,7 +1640,8 @@ class CanvasEmbeds {
       webWindow: _websites.window,
       visuals: _visuals,
       textOf: _host.engine.textEmbed,
-      textButton: _background,
+      markdownButton: _markdownButton,
+      showsMarkdown: _host.pictures?.texts.showsMarkdown,
       onConvert: convertTextToPage,
       textDrop: textDrop,
       editText: (id, local) => editText(id, paper: paper, local: local),

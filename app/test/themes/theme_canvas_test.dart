@@ -28,7 +28,7 @@ void main() {
     core.setTool(tool: core.Tool.highlight);
     core.setHighlighterStyle(color: 0xffffaf00, widthPx: 20);
     inkLine(460, 310, 790, 310);
-    core.addText(text: 'Coastal studies', color: 0xff463361, size: 24, wrap: 0, width: 220, height: 48);
+    core.addStyledText(text: 'Coastal studies', color: 0xff463361, size: 24, wrap: 0, width: 220, height: 48);
     await tester.runAsync(() async => addImages([await quartersPng(0xff2e5c9a)], (720, 510)));
     core.selectEmbeds(ids: []);
     coreChanged(tester);

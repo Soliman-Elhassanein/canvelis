@@ -164,7 +164,20 @@ void main() {
     await canvas.close();
   });
 
-  testWidgets('Laser leaves exported ink unchanged while pointing', (tester) async {
+  Future<void> chooseRed(WidgetTester tester, WebCanvas canvas) async {
+    await canvas.tool('Highlighter');
+    await tester.tap(find.byTooltip('Highlighter'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('tool-settings-button')));
+    await tester.pump();
+    expect(find.text('Highlight'), findsOneWidget);
+    await tester.tap(find.text('Red trail'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close presets'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Laser and Red trail leave exported ink unchanged while pointing and fading', (tester) async {
     final canvas = WebCanvas(tester);
     await canvas.show(settings: settings);
     await canvas.stroke(const [Offset(500, 400), Offset(700, 400)]);
@@ -186,6 +199,15 @@ void main() {
     expect(await exportInk(), before);
     await pointer.up();
     await tester.pumpAndSettle();
+    await chooseRed(tester, canvas);
+    final red = await canvas.down(const Offset(540, 400));
+    await red.moveTo(const Offset(660, 400));
+    await tester.pump();
+    expect(await exportInk(), before);
+    await red.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 650));
+    expect(await exportInk(), before);
     await canvas.close();
   });
 
@@ -198,5 +220,57 @@ void main() {
     expect(core.navigationRevision(), isNot(camera));
     expect(core.canUndo(), isFalse);
     await canvas.close();
+  });
+
+  testWidgets('Red trail holds through pauses, fades independently and leaves no ink', (tester) async {
+    final canvas = WebCanvas(tester);
+    await canvas.show(settings: settings);
+    await chooseRed(tester, canvas);
+    const a = Offset(500, 400);
+    const b = Offset(700, 400);
+    final before = await _document(tester);
+    final blank = await _pixels(tester, a);
+    final other = await _pixels(tester, b);
+    final pointer = await canvas.down(a);
+    await pointer.moveBy(const Offset(100, 60));
+    await tester.pump();
+    final held = await _pixels(tester, a);
+    expect(held, isNot(equals(blank)));
+    await tester.pump(const Duration(seconds: 5));
+    expect(await _pixels(tester, a), held);
+    await pointer.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(await _pixels(tester, a), held);
+    final second = await canvas.down(b);
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(await _pixels(tester, a), isNot(equals(held)));
+    expect(await _pixels(tester, a), isNot(equals(blank)));
+    expect(await _pixels(tester, b), isNot(equals(other)));
+    await second.cancel();
+    await tester.pump();
+    expect(await _pixels(tester, b), other);
+    expect(await _pixels(tester, a), isNot(equals(blank)));
+    await tester.pumpAndSettle();
+    expect(await _pixels(tester, a), blank);
+    expect(await _document(tester), before);
+    expect(core.canUndo(), isFalse);
+    await canvas.close();
+  });
+
+  testWidgets('a fresh canvas session restores ordinary Highlight', (tester) async {
+    final first = WebCanvas(tester);
+    await first.show(settings: settings);
+    await chooseRed(tester, first);
+    await first.press(const Offset(500, 400));
+    expect(core.canUndo(), isFalse);
+    await first.close();
+    final next = WebCanvas(tester);
+    await next.show(settings: settings);
+    await next.tool('Highlighter');
+    await next.stroke(const [Offset(500, 400), Offset(600, 400)]);
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    expect(core.canUndo(), isTrue);
+    await next.close();
   });
 }

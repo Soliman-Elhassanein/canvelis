@@ -290,7 +290,9 @@ class _DockStripState extends State<_DockStrip> {
                       return null;
                     }),
                   },
-                  child: FocusRing(child: tip),
+                  child: FocusRing(child: tip.kind == DockToolKind.text
+                      ? MetaData(metaData: (#textSelectionStrip, _scroll), child: tip)
+                      : tip),
                 ),
             ]),
           ),
@@ -304,7 +306,7 @@ class _DockStripState extends State<_DockStrip> {
         padding: EdgeInsets.symmetric(horizontal: vertical ? 2 : 6, vertical: vertical ? 6 : 2),
         child: Flex(direction: axis, mainAxisSize: MainAxisSize.min, children: [
           Flexible(child: Stack(children: [
-            tools,
+            MetaData(metaData: _before || _after ? (#textSelectionStrip, _scroll) : null, child: tools),
             if (_before || _after)
               Positioned.fill(child: IgnorePointer(child: Stack(children: [
                 if (_before) _fade(vertical ? Alignment.topCenter : AlignmentDirectional.centerStart),

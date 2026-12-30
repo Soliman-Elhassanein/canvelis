@@ -5,7 +5,7 @@ import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/canvas/render/text_box.dart';
 import 'package:canvelis/embeds/floating_layer.dart' show FloatingLayer, FloatingLayerState;
-import 'package:canvelis/embeds/text_typing.dart' show mostTypedLetters;
+import 'package:canvelis/embeds/text_typing.dart' show MarkdownTyping, mostTypedLetters;
 import 'package:canvelis/embeds/typed_page.dart';
 import 'package:canvelis/screens/canvas_controls.dart' show SelectionActionBar, TextChoicePopover;
 import 'package:canvelis/settings.dart';
@@ -75,17 +75,9 @@ void main() {
     await key(tester, LogicalKeyboardKey.keyT);
     expect(find.byType(TextChoicePopover), findsOneWidget);
     expect(find.byKey(const ValueKey('text-choice-box')), findsOneWidget);
-    expect(find.byKey(const ValueKey('text-choice-page')), findsOneWidget);
-    expect(find.byKey(const ValueKey('text-choice-open-md')), findsOneWidget);
-    expect(find.text('A4'), findsNothing);
-    expect(find.text('Letter'), findsNothing);
-    expect(find.text('Save as .md'), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-    await frames(tester);
-    expect(find.byKey(const ValueKey('text-choice-continuous')), findsOneWidget);
-    expect(find.byKey(const ValueKey('text-choice-a4')), findsOneWidget);
-    expect(find.byKey(const ValueKey('text-choice-letter')), findsOneWidget);
+    for (final label in ['Page', 'Open .md', 'Continuous', 'A4', 'Letter', 'Save as .md']) {
+      expect(find.text(label), findsNothing);
+    }
 
     await press(tester, const Offset(320, 260));
     expect(find.byType(TextChoicePopover), findsNothing);
@@ -106,10 +98,7 @@ void main() {
     await frames(tester);
     expect(find.byType(TextChoicePopover), findsNothing);
 
-    await tester.tap(find.byTooltip('Text'));
-    await frames(tester);
-    await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-    await frames(tester);
+    await openPageMenu(tester);
     await tester.tap(find.byKey(const ValueKey('text-choice-continuous')));
     await frames(tester);
     expect(find.byType(TextChoicePopover), findsNothing);
@@ -133,8 +122,8 @@ void main() {
     await tester.tap(find.byTooltip('Text'));
     await frames(tester);
     expect(find.byType(TextChoicePopover), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-    await frames(tester);
+    await key(tester, LogicalKeyboardKey.escape);
+    await openPageMenu(tester);
     expect(find.byKey(const ValueKey('text-choice-continuous')), findsOneWidget);
     await keep(tester, 'step2-compact-menu-375');
     await tester.tap(find.byKey(const ValueKey('text-choice-continuous')));
@@ -149,9 +138,7 @@ void main() {
 
   testWidgets('continuous page continues lists, handles RTL, keeps empty page on Escape and tap outside, and places caret across marks', (tester) async {
     await openCanvas(tester);
-    await key(tester, LogicalKeyboardKey.keyT);
-    await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-    await frames(tester);
+    await openPageMenu(tester);
     await tester.tap(find.byKey(const ValueKey('text-choice-continuous')));
     await frames(tester);
     await press(tester, const Offset(200, 140));
@@ -199,6 +186,184 @@ void main() {
       await key(tester, LogicalKeyboardKey.escape);
     }
     layout.dispose();
+  });
+
+  for (final page in [true, false]) {
+    for (final (link, definition, action, expected, start, end) in [
+      ('[x][]', '[x]: /url', 'Bold', '[**x**][x]', 1, 2),
+      ('[x]', '[x]: /url', 'Bold', '[**x**][x]', 1, 2),
+      ('[x]', '> [x]: /url', 'Bold', '[**x**][x]', 2, 1),
+      ('**[x]**', '[x]: /url', 'Clear formatting', '[x]', 4, 3),
+      ('**[x] y**', '[x]: /url', 'Clear formatting', '[**x**][x] y', 6, 7),
+    ]) {
+      testWidgets('$action keeps $link linked to $definition through history and reopening on page=$page', (tester) async {
+        await openCanvas(tester);
+        final source = '$link\n\n$definition';
+        final result = '$expected\n\n$definition';
+        const at = Offset(200, 180);
+        if (page) {
+          await _addPage(tester, text: source, at: at, width: 420);
+        } else {
+          addText(source, at: at);
+          coreChanged(tester);
+          await frames(tester);
+        }
+        await key(tester, LogicalKeyboardKey.keyT);
+        await press(tester, at + const Offset(42, 25));
+        final field = tester.state<EditableTextState>(find.byType(EditableText));
+        final editor = field.widget.controller;
+        await tester.pump(const Duration(seconds: 1));
+        field.userUpdateTextEditingValue(editor.value.copyWith(
+          selection: TextSelection(baseOffset: start, extentOffset: end),
+        ), SelectionChangedCause.drag);
+        await frames(tester);
+        await tester.tap(find.byTooltip(action));
+        await frames(tester, 12);
+        expect(editor.text, result);
+        field.widget.undoController!.undo();
+        await frames(tester);
+        expect(editor.text, source);
+        field.widget.undoController!.redo();
+        await frames(tester);
+        expect(editor.text, result);
+        await key(tester, LogicalKeyboardKey.escape);
+        final bytes = (await tester.runAsync(() => core.saveDocument(canvasId: List.filled(16, 3))))!;
+        core.newCanvas();
+        await tester.runAsync(() => core.openDocument(bytes: bytes));
+        final id = core.listEmbeds().single.id;
+        expect(page ? core.typedPage(id: id)!.text : core.textEmbed(id: id)!.text, result);
+      });
+    }
+
+    for (final (kind, reference) in [
+      ('inline destination', '[x][id]\n\n[id]: https://host/a*b*c'),
+      ('label', '[x][a*b*c]\n\n[a*b*c]: https://host/path'),
+      ('continued destination', '[x][id]\n\n[id]:\n  https://host/a*b*c'),
+    ]) {
+      testWidgets('clearing around a reference preserves its destination through history and reopen, page=$page $kind', (tester) async {
+        await openCanvas(tester);
+        final before = '**visible**\n$reference';
+        final after = 'visible\n$reference';
+        const at = Offset(200, 180);
+        if (page) {
+          await _addPage(tester, text: before, at: at, width: 420);
+        } else {
+          addText(before, at: at);
+          coreChanged(tester);
+          await frames(tester);
+        }
+        await key(tester, LogicalKeyboardKey.keyT);
+        await press(tester, at + const Offset(42, 25));
+        final state = tester.state<EditableTextState>(find.byType(EditableText));
+        final editor = state.widget.controller;
+        await tester.pump(const Duration(seconds: 1));
+        state.userUpdateTextEditingValue(editor.value.copyWith(
+          selection: TextSelection(baseOffset: 0, extentOffset: before.length),
+        ), SelectionChangedCause.drag);
+        await frames(tester);
+        await tester.tap(find.byTooltip('Clear formatting'));
+        await frames(tester, 12);
+        expect(editor.text, after);
+        state.widget.undoController!.undo();
+        await frames(tester);
+        expect(editor.text, before);
+        state.widget.undoController!.redo();
+        await frames(tester);
+        expect(editor.text, after);
+        await key(tester, LogicalKeyboardKey.escape);
+        final bytes = (await tester.runAsync(() => core.saveDocument(canvasId: List.filled(16, 3))))!;
+        core.newCanvas();
+        await tester.runAsync(() => core.openDocument(bytes: bytes));
+        final id = core.listEmbeds().single.id;
+        expect(page ? core.typedPage(id: id)!.text : core.textEmbed(id: id)!.text, after);
+      });
+    }
+
+    for (final (action, before, start, end, insert, after) in [
+      ('formatted multiline paste', '**abc**', 2, 5, 'X\n📝', '**X**\n**📝**'),
+      ('Enter before space', '**one two**', 5, 5, '\n', '**one**\n **two**'),
+      ('Enter after underline', '**a<u>b</u>c**', 7, 7, '\n', '**a<u>b</u>**\n**c**'),
+    ]) {
+      testWidgets('$action survives undo, autosave and reopening on page=$page', (tester) async {
+        final store = MemoryStore();
+        await openCanvas(tester, autosave: Autosave(store));
+        const suffix = '\n[x](https://host/a*b*c)\n~~~md\n**literal**\n~~~';
+        final source = '$before$suffix';
+        final expected = '$after$suffix';
+        const at = Offset(200, 180);
+        if (page) {
+          await _addPage(tester, text: source, at: at, width: 420);
+        } else {
+          addText(source, at: at);
+          coreChanged(tester);
+          await frames(tester);
+        }
+        await key(tester, LogicalKeyboardKey.keyT);
+        await press(tester, at + const Offset(42, 25));
+        final editor = tester.state<EditableTextState>(find.byType(EditableText));
+        final controller = editor.widget.controller;
+        await tester.pump(const Duration(seconds: 1));
+        final savedBefore = store.saved;
+        controller.selection = TextSelection(baseOffset: start, extentOffset: end);
+        editor.userUpdateTextEditingValue(TextEditingValue(
+          text: source.replaceRange(start, end, insert), selection: TextSelection.collapsed(offset: start + insert.length),
+        ), SelectionChangedCause.toolbar);
+        await frames(tester, 12);
+        expect(controller.text, expected);
+        await key(tester, LogicalKeyboardKey.keyZ, control: true);
+        expect(controller.text, source);
+        await tester.tap(find.byTooltip('Redo'));
+        await frames(tester);
+        expect(controller.text, expected);
+        await tester.pump(Autosave.delay);
+        expect(store.saved, greaterThan(savedBefore));
+        final bytes = (await tester.runAsync(() => core.saveDocument(canvasId: List.filled(16, 1))))!;
+        await key(tester, LogicalKeyboardKey.escape);
+        core.loadScene(seed: BigInt.zero, strokes: 0);
+        await tester.runAsync(() => core.openDocument(bytes: bytes));
+        final id = core.listEmbeds().single.id;
+        expect(page ? core.typedPage(id: id)!.text : core.textEmbed(id: id)!.text, expected);
+      });
+    }
+  }
+
+  testWidgets('Show Markdown stays local to a box or page through edits and reopening', (tester) async {
+    await openCanvas(tester);
+    const boxSource = '**bold** and <u>underlined</u>';
+    const pageSource = '## Heading\n<mark style="background-color: #abcdef">word</mark>';
+    final box = addText(boxSource, at: const Offset(170, 350), width: 360);
+    final page = await _addPage(tester, text: pageSource, at: const Offset(660, 220), width: 360);
+    await pillAction(tester, box, 'Show Markdown');
+    await key(tester, LogicalKeyboardKey.keyT);
+    await press(tester, const Offset(195, 364));
+    MarkdownTyping current() => tester.widget<TextField>(field).controller! as MarkdownTyping;
+    expect(current().showMarkdown, isTrue);
+    await type(tester, '$boxSource!');
+    final editor = current();
+    editor.selection = const TextSelection(baseOffset: 2, extentOffset: 6);
+    final before = editor.value;
+    await frames(tester);
+    expect(find.byTooltip('Font color'), findsOneWidget);
+    await openPill(tester, box);
+    expect(pillButton(box, 'Show Markdown').hitTestable(), findsOneWidget);
+    await pillAction(tester, box, 'Show Markdown');
+    expect(current(), same(editor));
+    expect(current().showMarkdown, isFalse);
+    expect(current().value, before);
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    await key(tester, LogicalKeyboardKey.escape);
+    await key(tester, LogicalKeyboardKey.keyT);
+    await press(tester, const Offset(720, 250));
+    expect(current().showMarkdown, isFalse);
+    await pillAction(tester, page, 'Show Markdown');
+    expect(current().showMarkdown, isTrue);
+    expect(current().text, pageSource);
+    await key(tester, LogicalKeyboardKey.escape);
+    final bytes = (await tester.runAsync(() => core.saveDocument(canvasId: List.filled(16, 1))))!;
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    await tester.runAsync(() => core.openDocument(bytes: bytes));
+    expect(core.textEmbed(id: box)!.text, '$boxSource!');
+    expect(core.typedPage(id: page)!.text, pageSource);
   });
 
   testWidgets('IME composing survives autosave and format 20 round-trips while non-page canvas stays below 19', (tester) async {
@@ -255,7 +420,7 @@ void main() {
     }
     expect(core.addTypedPage(name: '', text: '', images: const [], rect: [20, 20, 220, 200]), isNull);
     expect(core.startText(x: 40, y: 40), isTrue);
-    final extraText = core.addText(text: 'x', color: 0xFF000000, size: 20, wrap: 0, width: 80, height: 40)!;
+    final extraText = core.addStyledText(text: 'x', color: 0xFF000000, size: 20, wrap: 0, width: 80, height: 40)!;
     expect(core.convertTextToPage(id: extraText, width: 340, height: 200), isNull);
   });
 
@@ -427,9 +592,7 @@ void main() {
     core.newCanvas();
     coreChanged(tester);
     await frames(tester);
-    await key(tester, LogicalKeyboardKey.keyT);
-    await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-    await frames(tester);
+    await openPageMenu(tester);
     await tester.tap(find.byKey(const ValueKey('text-choice-continuous')));
     await frames(tester);
     await press(tester, const Offset(200, 140));
@@ -500,9 +663,7 @@ void main() {
     testWidgets('screenshots at ${width.toInt()}px', (tester) async {
       final size = Size(width, 800);
       await openCanvas(tester, size: size, settings: const DeviceSettings(penPopupShown: true));
-      await key(tester, LogicalKeyboardKey.keyT);
-      await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-      await frames(tester);
+      await openPageMenu(tester);
       await keep(tester, 'step2-menu-${width.toInt()}');
       await key(tester, LogicalKeyboardKey.escape);
 

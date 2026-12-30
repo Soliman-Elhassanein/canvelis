@@ -70,7 +70,7 @@ void main() {
     core.pointerMove(id: BigInt.one, x: 1200, y: 300, pressure: 1, tUs: BigInt.from(4000));
     core.pointerUp(id: BigInt.one, tUs: BigInt.from(8000));
     expect(core.startText(x: 1150, y: 400), isTrue);
-    expect(core.addText(text: 'Note', color: 0xFF000000, size: 20, wrap: 0, width: 80, height: 40), isNotNull);
+    expect(core.addStyledText(text: 'Note', color: 0xFF000000, size: 20, wrap: 0, width: 80, height: 40), isNotNull);
     final snapshot = core.exportSnapshot(viewportW: 1280, viewportH: 800);
     final page = (await core.exportGeometry(snapshot: snapshot, range: geo.ExportRange.wholeCanvas,
         unit: geo.ExportUnit.pt)).pages.single;

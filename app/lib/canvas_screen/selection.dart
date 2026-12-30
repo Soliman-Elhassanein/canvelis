@@ -167,7 +167,7 @@ class CanvasSelection {
   void delete() {
     final name = pictureName();
     final before = _host.controller.deleteSelection();
-    if (before > 0) _host.feed.invalidatePresentation();
+    if (before > 0) _host.feed.invalidatePresentation(inkRemoved: true);
     _changed(before > 0);
     if (_hasEmbed && count < before) {
       _host.announce(name == null ? 'Selection deleted.' : '$name deleted.');
@@ -190,7 +190,7 @@ class CanvasSelection {
 
   void cut() {
     final selected = _host.controller.cutSelection();
-    if (selected > 0) _host.feed.invalidatePresentation();
+    if (selected > 0) _host.feed.invalidatePresentation(inkRemoved: true);
     _changed(selected > 0);
     if (count < selected) {
       if (systemClipboard()) EmbedClipboard.system.copied();

@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
 import 'package:canvelis/canvas/render/embed_images.dart';
+import 'package:canvelis/canvas/render/ink_replay.dart';
 import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/canvas/render/raised_cards.dart';
 import 'package:canvelis/canvas/render/retained_ink.dart' show TileInk;
@@ -12,9 +13,11 @@ import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/src/rust/api.dart';
 import 'package:canvelis/src/rust/scene.dart' show VisibleTile;
 import 'package:canvelis/src/rust/stroke.dart' show Mesh;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/widgets.dart' as w;
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../support/render_frames.dart' show tile, styled, square, infinite, white, page, paged;
+import '../../support/render_frames.dart' show tile, styled, square, infinite, white, page, paged, liveColor;
 import '../../support/frames.dart' show Frames;
 import '../../support/text_boxes.dart' show loadTextFonts;
 
@@ -132,6 +135,62 @@ void main() {
     photos.dispose();
   });
 
+  for (final (crossing, gap) in [(false, true), (true, true), (true, false)]) {
+    testWidgets('paused pen stays above replay through lift, crossing=$crossing gap=$gap', (tester) async {
+      final replay = InkReplay();
+      addTearDown(replay.dispose);
+      final key = w.GlobalKey();
+      presenter.deskColor = const ui.Color(0xff000000);
+      final pen = square(48, gap ? 54 : 90, 64, 112);
+      final recorded = crossing ? square(32, 96, 96, 104) : square(8, 8, 16, 16);
+      final photo = card(alpha: false, left: 24, top: 48, side: 80);
+      final samples = <List<int>>[];
+      for (final held in [true, false]) {
+        final sheets = [
+          page(1, [0, 0, 128, 46], []),
+          page(2, [0, 82, 128, 128], [], images: [if (gap) photo], overflow: gap, live: held ? pen : null),
+        ];
+        final frame = FrameOut(pinnedEmbeds: const [], floatingEmbeds: const [], tiles: const [],
+          activeMesh: sheets.first.activeMesh, spaceKind: SpaceKind.pages, pages: sheets, activePageIndex: 1, pageCount: 2,
+          replay: [
+            for (var i = 0; i < (held ? 1 : 2); i++)
+              ReplayGroup(index: i, page: BigInt.from(crossing ? 2 : i + 1), revision: BigInt.from(i + 1), first: 0,
+                  members: BigInt.one, x: 0, y: 0, scale: 1),
+          ]);
+        presenter.update(frame);
+        final recorder = ui.PictureRecorder();
+        presenter.paintScreen(ui.Canvas(recorder), frame, pixelRatio: 1, deviceAligned: true);
+        final picture = recorder.endRecording();
+        final base = picture.toImageSync(128, 128);
+        picture.dispose();
+        addTearDown(base.dispose);
+        final layer = replay.layer(frame, frame, BigInt.from(20000), const ui.Color(0xff000000), HighlighterOverlap.blend,
+            (index, _) => [ReplayStroke(start: BigInt.zero, end: BigInt.one, color: index == 0 ? 0xffc62828 : liveColor,
+              highlight: false, count: index == 0 ? 2 : 0,
+              points: index == 0 ? recorded.outlinePoints : pen.outlinePoints, contours: pen.outlineCounts)],
+            paintCard: presenter.paintReplayCard, paintActive: presenter.paintReplayActive);
+        await tester.pumpWidget(w.Center(child: w.RepaintBoundary(key: key, child: w.SizedBox.fromSize(size: size,
+            child: w.Stack(alignment: w.Alignment.topLeft, children: [w.RawImage(image: base), ?layer])))));
+        final result = (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImageSync();
+        final data = (await tester.runAsync(() => result.toByteData()))!;
+        result.dispose();
+        int pixel(int x, int y) => data.getUint32((y * 128 + x) * 4);
+        if (gap) {
+          for (final (x, rgb) in [(56, [0, 137, 123]), (80, [144, 48, 16])]) {
+            for (final (channel, value) in rgb.indexed) {
+              expect(data.getUint8((64 * 128 + x) * 4 + channel), closeTo(value * .32, 2));
+            }
+          }
+        }
+        if (crossing) expect(pixel(80, 100), 0xc62828ff);
+        expect(pixel(56, 108), 0x00897bff);
+        expect(pixel(56, 100), 0x00897bff);
+        samples.add([pixel(56, 64), pixel(80, 64), pixel(56, 100)]);
+      }
+      expect(samples.first, samples.last);
+    });
+  }
+
   Future<Uint8List> shot(FrameOut frame, {FrameOut? above}) async {
     final r = ui.PictureRecorder();
     final c = ui.Canvas(r);
@@ -149,7 +208,7 @@ void main() {
 
   int text() {
     startText(x: 8, y: 8);
-    return addText(text: 'Hi', color: 0xff0020ff, size: 20, wrap: 0, width: 40, height: 40)!;
+    return addStyledText(text: 'Hi', color: 0xff0020ff, size: 20, wrap: 0, width: 40, height: 40)!;
   }
 
   test('a raised PDF repaints between earlier and later ink when the page arrives', () async {

@@ -40,3 +40,24 @@ fn a_panic_that_kills_the_app_is_in_the_log_without_its_message() {
     }
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn tagged_panic_reports_keep_only_the_hashed_location() {
+    if let Ok(path) = std::env::var(CHILD) {
+        log_panics(path, "1.2.3 linux [redacted-v2]".into());
+        let _ = std::thread::spawn(|| panic!("unreviewed literal")).join();
+        return;
+    }
+    let path = std::env::temp_dir().join(format!("canvelis-tagged-{}.log", std::process::id()));
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tagged_panic_reports_keep_only_the_hashed_location"])
+        .env(CHILD, &path)
+        .output()
+        .unwrap();
+    assert!(child.status.success());
+    let log = fs::read_to_string(&path).unwrap();
+    assert!(log.contains("[redacted-v2]\nRust panic\n#0 (app:"));
+    assert!(!log.contains("unreviewed literal"));
+    assert!(!log.contains("failure_log.rs"));
+    fs::remove_file(path).unwrap();
+}

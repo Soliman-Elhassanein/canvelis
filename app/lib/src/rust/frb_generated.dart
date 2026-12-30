@@ -71,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1133009506;
+  int get rustContentHash => 963348400;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -106,13 +106,14 @@ abstract class RustLibApi extends BaseApi {
 
   int? crateApiAddRecorder();
 
-  int? crateApiAddText({
+  int? crateApiAddStyledText({
     required String text,
     required int color,
     required double size,
     required double wrap,
     required double width,
     required double height,
+    int? background,
   });
 
   int? crateApiAddTypedPage({
@@ -375,14 +376,14 @@ abstract class RustLibApi extends BaseApi {
 
   bool crateApiKeepPdfMarksInCanvas({required int id, required bool stay});
 
-  void crateApiKeepTyped({
+  void crateApiKeepStyledTextDraft({
     int? id,
     required String text,
     required int color,
     required double size,
     required double wrap,
-    required double width,
-    required double height,
+    required (double, double) extent,
+    int? background,
   });
 
   void crateApiKeepTypedPage({
@@ -565,7 +566,7 @@ abstract class RustLibApi extends BaseApi {
     required List<int> newId,
   });
 
-  List<ReplayStroke> crateApiReplayStrokes({
+  List<ReplayStroke> crateApiReplayLayerPaths({
     required int group,
     (int, int)? prefix,
   });
@@ -1053,13 +1054,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "add_recorder", argNames: []);
 
   @override
-  int? crateApiAddText({
+  int? crateApiAddStyledText({
     required String text,
     required int color,
     required double size,
     required double wrap,
     required double width,
     required double height,
+    int? background,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -1071,22 +1073,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_f_64(wrap, serializer);
           sse_encode_f_64(width, serializer);
           sse_encode_f_64(height, serializer);
+          sse_encode_opt_box_autoadd_u_32(background, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_box_autoadd_u_32,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiAddTextConstMeta,
-        argValues: [text, color, size, wrap, width, height],
+        constMeta: kCrateApiAddStyledTextConstMeta,
+        argValues: [text, color, size, wrap, width, height, background],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiAddTextConstMeta => const TaskConstMeta(
-    debugName: "add_text",
-    argNames: ["text", "color", "size", "wrap", "width", "height"],
+  TaskConstMeta get kCrateApiAddStyledTextConstMeta => const TaskConstMeta(
+    debugName: "add_styled_text",
+    argNames: [
+      "text",
+      "color",
+      "size",
+      "wrap",
+      "width",
+      "height",
+      "background",
+    ],
   );
 
   @override
@@ -3116,14 +3127,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  void crateApiKeepTyped({
+  void crateApiKeepStyledTextDraft({
     int? id,
     required String text,
     required int color,
     required double size,
     required double wrap,
-    required double width,
-    required double height,
+    required (double, double) extent,
+    int? background,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -3134,25 +3145,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(color, serializer);
           sse_encode_f_64(size, serializer);
           sse_encode_f_64(wrap, serializer);
-          sse_encode_f_64(width, serializer);
-          sse_encode_f_64(height, serializer);
+          sse_encode_box_autoadd_record_f_64_f_64(extent, serializer);
+          sse_encode_opt_box_autoadd_u_32(background, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 82)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiKeepTypedConstMeta,
-        argValues: [id, text, color, size, wrap, width, height],
+        constMeta: kCrateApiKeepStyledTextDraftConstMeta,
+        argValues: [id, text, color, size, wrap, extent, background],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiKeepTypedConstMeta => const TaskConstMeta(
-    debugName: "keep_typed",
-    argNames: ["id", "text", "color", "size", "wrap", "width", "height"],
-  );
+  TaskConstMeta get kCrateApiKeepStyledTextDraftConstMeta =>
+      const TaskConstMeta(
+        debugName: "keep_styled_text_draft",
+        argNames: [
+          "id",
+          "text",
+          "color",
+          "size",
+          "wrap",
+          "extent",
+          "background",
+        ],
+      );
 
   @override
   void crateApiKeepTypedPage({
@@ -4687,7 +4707,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  List<ReplayStroke> crateApiReplayStrokes({
+  List<ReplayStroke> crateApiReplayLayerPaths({
     required int group,
     (int, int)? prefix,
   }) {
@@ -4707,15 +4727,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_replay_stroke,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiReplayStrokesConstMeta,
+        constMeta: kCrateApiReplayLayerPathsConstMeta,
         argValues: [group, prefix],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiReplayStrokesConstMeta => const TaskConstMeta(
-    debugName: "replay_strokes",
+  TaskConstMeta get kCrateApiReplayLayerPathsConstMeta => const TaskConstMeta(
+    debugName: "replay_layer_paths",
     argNames: ["group", "prefix"],
   );
 
@@ -9049,17 +9069,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReplayGroup dco_decode_replay_group(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return ReplayGroup(
-      index: dco_decode_u_32(arr[0]),
-      page: dco_decode_u_64(arr[1]),
-      revision: dco_decode_u_64(arr[2]),
-      first: dco_decode_u_32(arr[3]),
-      members: dco_decode_u_64(arr[4]),
-      x: dco_decode_f_64(arr[5]),
-      y: dco_decode_f_64(arr[6]),
-      scale: dco_decode_f_64(arr[7]),
+      cardsBelow: dco_decode_opt_box_autoadd_u_32(arr[0]),
+      index: dco_decode_u_32(arr[1]),
+      page: dco_decode_u_64(arr[2]),
+      revision: dco_decode_u_64(arr[3]),
+      first: dco_decode_u_32(arr[4]),
+      members: dco_decode_u_64(arr[5]),
+      x: dco_decode_f_64(arr[6]),
+      y: dco_decode_f_64(arr[7]),
+      scale: dco_decode_f_64(arr[8]),
     );
   }
 
@@ -9067,8 +9088,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReplayStroke dco_decode_replay_stroke(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ReplayStroke(
       start: dco_decode_u_64(arr[0]),
       end: dco_decode_u_64(arr[1]),
@@ -9077,6 +9098,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       count: dco_decode_u_32(arr[4]),
       points: dco_decode_list_prim_f_32_strict(arr[5]),
       contours: dco_decode_list_prim_u_32_strict(arr[6]),
+      sampleOffsets: dco_decode_opt_list_prim_u_32_strict(arr[7]),
     );
   }
 
@@ -12460,6 +12482,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ReplayGroup sse_decode_replay_group(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_cardsBelow = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_index = sse_decode_u_32(deserializer);
     var var_page = sse_decode_u_64(deserializer);
     var var_revision = sse_decode_u_64(deserializer);
@@ -12469,6 +12492,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_y = sse_decode_f_64(deserializer);
     var var_scale = sse_decode_f_64(deserializer);
     return ReplayGroup(
+      cardsBelow: var_cardsBelow,
       index: var_index,
       page: var_page,
       revision: var_revision,
@@ -12490,6 +12514,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_count = sse_decode_u_32(deserializer);
     var var_points = sse_decode_list_prim_f_32_strict(deserializer);
     var var_contours = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_sampleOffsets = sse_decode_opt_list_prim_u_32_strict(deserializer);
     return ReplayStroke(
       start: var_start,
       end: var_end,
@@ -12498,6 +12523,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       count: var_count,
       points: var_points,
       contours: var_contours,
+      sampleOffsets: var_sampleOffsets,
     );
   }
 
@@ -15578,6 +15604,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_replay_group(ReplayGroup self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_u_32(self.cardsBelow, serializer);
     sse_encode_u_32(self.index, serializer);
     sse_encode_u_64(self.page, serializer);
     sse_encode_u_64(self.revision, serializer);
@@ -15598,6 +15625,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.count, serializer);
     sse_encode_list_prim_f_32_strict(self.points, serializer);
     sse_encode_list_prim_u_32_strict(self.contours, serializer);
+    sse_encode_opt_list_prim_u_32_strict(self.sampleOffsets, serializer);
   }
 
   @protected

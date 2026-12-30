@@ -31,15 +31,17 @@ void main() {
     expect(DeviceSettings.fromJson(enabled.copyWith(textOnce: false).toJson()).textOnce, isFalse);
   });
 
-  testWidgets('Use Text once toggles in place and applies to the next box', (tester) async {
+  testWidgets('Text Auto unselect toggles in place and applies to the next box', (tester) async {
     await openCanvas(tester);
     await key(tester, LogicalKeyboardKey.keyT);
-    final toggle = find.byKey(const ValueKey('text-choice-once'));
-    expect(find.descendant(of: toggle, matching: find.byIcon(Icons.check_box_outline_blank)), findsOneWidget);
-    Focus.of(tester.element(find.text('Use Text once')), createDependency: false).requestFocus();
+    await tester.tap(find.byTooltip('Text settings'));
+    await frames(tester);
+    final toggle = find.byType(Switch);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    Focus.of(tester.element(find.text('Auto unselect')), createDependency: false).requestFocus();
     await frames(tester);
     await key(tester, LogicalKeyboardKey.enter);
-    expect(find.descendant(of: toggle, matching: find.byIcon(Icons.check_box)), findsOneWidget);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
     await tester.tap(find.byKey(const ValueKey('text-choice-box')));
     await frames(tester);
     await press(tester, at);
@@ -47,9 +49,11 @@ void main() {
     await press(tester, outside);
     expect(tool(tester), core.Tool.draw);
     await key(tester, LogicalKeyboardKey.keyT);
+    await tester.tap(find.byTooltip('Text settings'));
+    await frames(tester);
     await tester.tap(toggle);
     await frames(tester);
-    expect(find.descendant(of: toggle, matching: find.byIcon(Icons.check_box_outline_blank)), findsOneWidget);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
   });
 
   for (final (size, device) in [
@@ -62,11 +66,12 @@ void main() {
       await frames(tester);
       await tester.tap(find.byTooltip('Text'));
       await frames(tester);
-      final toggle = find.byKey(const ValueKey('text-choice-once'));
+      await press(tester, tester.getCenter(find.byTooltip('Text settings')), kind: device);
+      final toggle = find.byType(Switch);
       await press(tester, tester.getCenter(toggle), kind: device);
-      expect(find.descendant(of: toggle, matching: find.byIcon(Icons.check_box)), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-      await frames(tester);
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      await key(tester, LogicalKeyboardKey.escape);
+      await openPageMenu(tester);
       await tester.tap(find.byKey(const ValueKey('text-choice-continuous')));
       await frames(tester);
       await press(tester, const Offset(100, 160), kind: device);
@@ -81,10 +86,10 @@ void main() {
   for (final kind in ['box', 'continuous', 'a4', 'letter']) {
     testWidgets('Text once keeps editing $kind until Done and restores the pen for the next stroke', (tester) async {
       await openCanvas(tester, settings: enabled);
-      await key(tester, LogicalKeyboardKey.keyT);
-      if (kind != 'box') {
-        await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-        await frames(tester);
+      if (kind == 'box') {
+        await key(tester, LogicalKeyboardKey.keyT);
+      } else {
+        await openPageMenu(tester);
       }
       await tester.tap(find.byKey(ValueKey('text-choice-$kind')));
       await frames(tester);
@@ -176,9 +181,7 @@ void main() {
 
   testWidgets('finishing an existing page edit does not restore the previous tool', (tester) async {
     await openCanvas(tester, settings: enabled);
-    await key(tester, LogicalKeyboardKey.keyT);
-    await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-    await frames(tester);
+    await openPageMenu(tester);
     await tester.tap(find.byKey(const ValueKey('text-choice-continuous')));
     await frames(tester);
     await press(tester, at);
@@ -208,9 +211,7 @@ void main() {
   for (final kind in ['continuous', 'a4', 'letter']) {
     testWidgets('cancelling a new $kind page leaves no saved page or undo action', (tester) async {
       await openCanvas(tester, settings: enabled);
-      await key(tester, LogicalKeyboardKey.keyT);
-      await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-      await frames(tester);
+      await openPageMenu(tester);
       await tester.tap(find.byKey(ValueKey('text-choice-$kind')));
       await frames(tester);
       final gesture = await tester.startGesture(at, kind: PointerDeviceKind.mouse);
@@ -235,9 +236,7 @@ void main() {
 
   testWidgets('switching tools before page release discards the pending placement', (tester) async {
     await openCanvas(tester, settings: enabled);
-    await key(tester, LogicalKeyboardKey.keyT);
-    await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-    await frames(tester);
+    await openPageMenu(tester);
     await tester.tap(find.byKey(const ValueKey('text-choice-continuous')));
     await frames(tester);
     final gesture = await tester.startGesture(at, kind: PointerDeviceKind.mouse);

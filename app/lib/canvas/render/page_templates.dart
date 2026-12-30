@@ -4,6 +4,8 @@ import 'dart:ui';
 import '../../src/rust/api.dart' show PaperPattern;
 import '../../theme/brand.dart' show pageTemplateAccentDark, pageTemplateAccentLight, pageTemplateInkDark, pageTemplateInkLight;
 
+double templateDotDiameter(double scale) => (.55 * scale).clamp(1.2, 5);
+
 void paintPageTemplate(Canvas canvas, Rect page, Rect visible, PaperPattern pattern, double scale, bool dark) {
   if (!scale.isFinite || scale <= 0) return;
   final w = page.width / scale;
@@ -106,7 +108,7 @@ void paintPageTemplate(Canvas canvas, Rect page, Rect visible, PaperPattern patt
         canvas.drawPoints(PointMode.points, points, Paint()
           ..color = ink
           ..strokeCap = StrokeCap.round
-          ..strokeWidth = (.55 * scale).clamp(1.2, 5));
+          ..strokeWidth = templateDotDiameter(scale));
       }
     case PaperPattern.engineeringPaper:
     case PaperPattern.seyes:

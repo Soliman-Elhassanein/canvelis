@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/failure_log.dart';
 
+const _reviewedLog = '2026-01-01T00:00:00Z development linux [redacted-v2]\nUncaught error: StateError\n\n';
+
 Future<Uint8List> _noise(int side) async {
   final random = Random(17);
   final pixels = Uint8List(side * side * 4);
@@ -119,6 +121,14 @@ void main() {
     ]);
   });
 
+  test('encoding rejects unrecognized lines even after a valid header', () async {
+    final malformed = _reviewedLog.replaceFirst('Uncaught error', 'Unexpected value');
+    await expectLater(client.send(FeedbackDraft(type: FeedbackType.bug, message: 'Test', log: malformed)),
+        throwsFormatException);
+    expect(received, isEmpty);
+    expect(data.listSync(), isEmpty);
+  });
+
   test('legacy stack labels stay out of previews, restored drafts and requests', () async {
     const legacy = '2026-01-02T03:04:05Z development linux\nUncaught error in private.canvas\n'
         '#0  /home/private.canvas (package:canvelis/main.dart:1:2)\n\n';
@@ -204,10 +214,10 @@ void main() {
 
   test('an edited retry replaces its saved report and removes withdrawn log consent', () async {
     status = 500;
-    expect(await client.send(FeedbackDraft(type: FeedbackType.bug, message: 'First', log: 'private')), isFalse);
+    expect(await client.send(FeedbackDraft(type: FeedbackType.bug, message: 'First', log: _reviewedLog)), isFalse);
     final editor = FeedbackClient(endpoint: endpoint);
     final original = (await editor.loadDraft())!;
-    expect(original.log, 'private');
+    expect(original.log, _reviewedLog);
     status = 201;
     expect(await editor.send(FeedbackDraft(type: original.type, message: 'Edited', retryOf: original)), isTrue);
     expect(received.last, {'type': 'bug', 'message': 'Edited', 'images': []});
@@ -217,7 +227,7 @@ void main() {
 
   test('a lost acknowledgement reuses the key until the submitted payload changes', () async {
     response = '';
-    final first = FeedbackDraft(type: FeedbackType.bug, message: 'Report', log: 'withdraw later');
+    final first = FeedbackDraft(type: FeedbackType.bug, message: 'Report', log: _reviewedLog);
     expect(await client.send(first), isFalse);
     expect(keys.single, matches(RegExp(r'^[0-9a-f]{32}$')));
     final restarted = FeedbackClient(endpoint: endpoint);
@@ -254,7 +264,7 @@ void main() {
 
   test('a failed publication releases the edited report in the same process', () async {
     status = 500;
-    expect(await client.send(FeedbackDraft(type: FeedbackType.bug, message: 'Old', log: 'private')), isFalse);
+    expect(await client.send(FeedbackDraft(type: FeedbackType.bug, message: 'Old', log: _reviewedLog)), isFalse);
     final original = (await client.loadDraft())!;
     final folder = Directory('${data.path}/feedback-drafts');
     final saved = folder.listSync().whereType<File>().single;
@@ -437,7 +447,7 @@ void main() {
     final image = await FeedbackImage.fromBytes(await _noise(8));
     for (final type in FeedbackType.values) {
       final draft = FeedbackDraft(type: type, message: 'Try again', images: List.filled(4, image),
-          email: 'reply@example.test', log: 'preview');
+          email: 'reply@example.test', log: _reviewedLog);
       expect(await FeedbackClient(endpoint: url).send(draft), isFalse);
       final restored = (await FeedbackClient(endpoint: endpoint).loadDraft())!;
       expect(restored.type, type);

@@ -109,7 +109,8 @@ class FloatingLayer extends StatefulWidget {
     required this.titleOf,
     required this.controls,
     this.textOf,
-    this.textButton,
+    this.markdownButton,
+    this.showsMarkdown,
     this.onConvert,
     this.textDrop,
     this.editText,
@@ -134,7 +135,8 @@ class FloatingLayer extends StatefulWidget {
 
   final List<FloatingEmbedOut> embeds;
   final TextEmbed? Function(int id)? textOf;
-  final Widget Function(int id, double width, int? color)? textButton;
+  final Widget Function(int id)? markdownButton;
+  final bool Function(int id)? showsMarkdown;
   final ValueChanged<int>? onConvert;
   final Widget Function(int id, Size size)? textDrop;
   final void Function(int id, Offset? at)? editText;
@@ -329,7 +331,12 @@ class FloatingLayerState extends State<FloatingLayer> {
       return;
     }
     widget.onFocus(embed.id);
-    if (!_typing(embed.id)) focusPicture(embed.id);
+    final visuals = widget.visuals;
+    if ((pull == _Pull.resize || pull == _Pull.scale) && visuals != null && visuals.inUse(embed.id)) {
+      visuals.focus.requestFocus();
+    } else if (!_typing(embed.id)) {
+      focusPicture(embed.id);
+    }
     final fit = _shown(embed);
     if (embed.kind == EmbedKind.text && (pull == _Pull.words || pull == _Pull.resize || pull == _Pull.scale)) {
       final last = _lastWordPress;
@@ -452,6 +459,7 @@ class FloatingLayerState extends State<FloatingLayer> {
   Widget _pageTools(int id, {bool wide = false}) => PageTools(
     id: id,
     wide: wide,
+    markdown: widget.markdownButton?.call(id),
     onToggleWide: () => widget.onToggleWide?.call(id),
     onInsertPicture: widget.onInsertPagePicture == null ? null : () => widget.onInsertPagePicture!(id),
   );
@@ -460,6 +468,7 @@ class FloatingLayerState extends State<FloatingLayer> {
         key: ValueKey('typed-page-window-$id'),
         id: id,
         page: page,
+        showMarkdown: widget.showsMarkdown?.call(id) ?? false,
         typing: widget.typingPage?.id == id ? widget.typingPage : null,
         onEdit: (at) => widget.editPage?.call(id, at),
         onDone: () => widget.onPageDone?.call(),
@@ -479,7 +488,7 @@ class FloatingLayerState extends State<FloatingLayer> {
             color: widget.paper,
             child: CustomPaint(
               size: Size.infinite,
-              painter: widget.typing == embed.id ? null : _Words(text, embed.pageWidth, widget.paper),
+              painter: widget.typing == embed.id ? null : _Words(text, embed.pageWidth, widget.paper, widget.showsMarkdown?.call(embed.id) ?? false),
             ),
           ),
         ), pull: _Pull.words), ?widget.textDrop?.call(embed.id, fit.rect.size)]),
@@ -578,7 +587,7 @@ class FloatingLayerState extends State<FloatingLayer> {
       EmbedKind.web when window is WebWindow => WebBar(tab: window.tab, title: title),
       EmbedKind.visual => VisualBar(windows: widget.visuals!, id: id, title: title, floating: true),
       EmbedKind.page => _pageTools(id),
-      EmbedKind.text => widget.textButton?.call(id, 96, widget.textOf?.call(id)?.background),
+      EmbedKind.text => widget.markdownButton?.call(id),
       _ => null,
     };
     controls.add(Positioned.fill(
@@ -697,7 +706,9 @@ class FloatingLayerState extends State<FloatingLayer> {
 Object floatingSlot(int id) => (#floating, id);
 
 class _Words extends CustomPainter {
-  const _Words(this.text, this.width, this.paper);
+  const _Words(this.text, this.width, this.paper, this.showMarkdown);
+
+  final bool showMarkdown;
 
   final TextEmbed text;
   final double width;
@@ -705,13 +716,13 @@ class _Words extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final layout = TextBoxLayout.fromEmbed(text, width, paper: paper);
+    final layout = TextBoxLayout.fromEmbed(text, width, paper: paper, showMarkdown: showMarkdown);
     paintTextBox(canvas, layout, Offset.zero & size, size.width / width);
     layout.dispose();
   }
 
   @override
-  bool shouldRepaint(_Words old) => text != old.text || width != old.width || paper != old.paper;
+  bool shouldRepaint(_Words old) => showMarkdown != old.showMarkdown || text != old.text || width != old.width || paper != old.paper;
 }
 
 class _EmbedPainter extends CustomPainter {
@@ -763,12 +774,19 @@ class _EmbedPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    void draw(Canvas target) {
+      if (window) {
+        images.paintVisual(target, Offset.zero & size, assetId, pageWidth: size.width, damaged: damaged, pixelRatio: pixelRatio);
+      } else {
+        images.paint(target, Offset.zero & size, assetId, damaged: damaged, pixelRatio: pixelRatio);
+      }
+    }
     final composer = this.composer;
     if (composer != null && !size.isEmpty && !window && assetId > 0 && !damaged && !images.failed(assetId)) {
       if (_showPicture(canvas, size, composer)) return;
     } else if (composer != null && !size.isEmpty) {
       final recording = VelloCanvas(size, pixelRatio, composer.idOf);
-      images.paint(recording, Offset.zero & size, assetId, pageWidth: window ? size.width : null, damaged: damaged, pixelRatio: pixelRatio);
+      draw(recording);
       final scene = recording.finish();
       if (scene == null || scene.images.isEmpty) {
         composer.refused(recording.refused ?? 'no image yet', slot: slot);
@@ -776,7 +794,7 @@ class _EmbedPainter extends CustomPainter {
         return;
       }
     }
-    images.paint(canvas, Offset.zero & size, assetId, pageWidth: window ? size.width : null, damaged: damaged, pixelRatio: pixelRatio);
+    draw(canvas);
   }
 
   @override

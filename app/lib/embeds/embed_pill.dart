@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderMetaData;
 
 import '../src/rust/api.dart' show EmbedKind;
 import '../theme/brand.dart';
@@ -53,6 +54,36 @@ class EmbedPill extends StatefulWidget {
 class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
   bool _hover = false;
   final _moreKey = GlobalKey();
+  (int, Offset, ScrollController)? _stripDown;
+
+  ScrollController? _toolStrip(PointerDownEvent event) {
+    if (widget.kind != EmbedKind.text) return null;
+    final hits = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hits, event.position, event.viewId);
+    for (final entry in hits.path) {
+      if (entry.target case RenderMetaData(metaData: (#textSelectionStrip, ScrollController strip))) {
+        return strip;
+      }
+    }
+    return null;
+  }
+
+  void _releaseStrip() {
+    final down = _stripDown;
+    if (down == null) return;
+    GestureBinding.instance.pointerRouter.removeRoute(down.$1, _stripEvent);
+    _stripDown = null;
+  }
+
+  void _stripEvent(PointerEvent event) {
+    if (event is PointerCancelEvent || event is PointerUpEvent) _releaseStrip();
+  }
+
+  @override
+  void dispose() {
+    _releaseStrip();
+    super.dispose();
+  }
 
   Widget _grip(Widget child) {
     final name = widget.title.name;
@@ -288,7 +319,21 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
           onTapOutside: open ? (event) {
             if (event.buttons != kPrimaryButton) return;
             final stack = context.findRenderObject() as RenderBox;
-            if (!box.contains(stack.globalToLocal(event.position))) widget.toggle();
+            if (box.contains(stack.globalToLocal(event.position))) return;
+            if (_toolStrip(event) case final strip?) {
+              _releaseStrip();
+              _stripDown = (event.pointer, event.position, strip);
+              GestureBinding.instance.pointerRouter.addRoute(event.pointer, _stripEvent);
+              return;
+            }
+            widget.toggle();
+          } : null,
+          onTapUpOutside: open ? (event) {
+            if (_stripDown case (final pointer, final start, final strip) when pointer == event.pointer) {
+              _releaseStrip();
+              if (!strip.hasClients || strip.position.isScrollingNotifier.value) return;
+              if ((event.position - start).distance <= kTouchSlop) widget.toggle();
+            }
           } : null,
           child: MouseRegion(
             onEnter: (_) => setState(() => _hover = true),

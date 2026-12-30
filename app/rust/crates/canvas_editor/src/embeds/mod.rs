@@ -364,6 +364,55 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_trail_page_restores_the_surviving_laser_fade() {
+        for finish in [10, 11] {
+            let mut s = pages_session();
+            let id = s.add_recorder().unwrap();
+            assert!(s.set_sound(id, 17, 0));
+            let clock = std::sync::Arc::new(crate::Recording::new(17));
+            s.recording = Some(clock.clone());
+            for (page, start, base, end) in [(0, 100, 0, 2), (1, 5000, 8, finish), (0, 11000, 0, 2)] {
+                s.jump_to_page(page, 1);
+                for (dt, phase, x) in [(0, base, 450.), (10, base + 1, 550.), (20, end, 0.)] {
+                    clock.update(start + dt);
+                    s.record_laser(phase, x, H / 2.);
+                }
+            }
+            clock.stop(60000);
+            assert!(s.finish_sound(17, 60000));
+            s.recording = None;
+            assert_eq!(s.delete_page(1), None);
+            let phases = |at| s.laser_replay(17, at).into_iter().map(|e| (e.0, e.1)).collect::<Vec<_>>();
+            for at in [5010, 5020, 9000, 120] {
+                assert_eq!(phases(at), [(0, 100), (1, 110), (2, 120)]);
+            }
+            assert_eq!(phases(11020), [(0, 11000), (1, 11010), (2, 11020)]);
+            assert!(phases(31520).is_empty());
+        }
+    }
+
+    #[test]
+    fn red_trail_tracks_the_whole_gesture_across_page_margins() {
+        for start in [W / 2., -W] {
+            let mut s = pages_session();
+            let clock = std::sync::Arc::new(crate::Recording::new(17));
+            s.recording = Some(clock.clone());
+            for (at, phase, x) in [(0, 8, start), (10, 9, -W - 1.), (20, 9, W / 2. + 10.), (30, 10, 0.)] {
+                clock.update(at);
+                s.record_laser(phase, x, H / 2.);
+            }
+            let events = s.laser_replay(17, 30);
+            assert_eq!(events.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>(), [(8, 0), (9, 10), (9, 20), (10, 30)]);
+            for (event, x) in events.iter().zip([start, -W - 1., W / 2. + 10.]) {
+                assert!((event.2 - x).abs() < 0.01);
+            }
+            assert_eq!(s.laser_replay(17, 15), events[..2]);
+            assert!(s.jump_to_page(1, 1));
+            assert!(s.laser_replay(17, 30).is_empty());
+        }
+    }
+
+    #[test]
     fn laser_resumes_after_crossing_the_page_edge_until_lift_or_cancel() {
         let mut s = pages_session();
         let clock = std::sync::Arc::new(crate::Recording::new(17));
@@ -392,8 +441,57 @@ mod tests {
     }
 
     #[test]
+    fn replay_on_a_visible_neighbor_tracks_the_gesture_without_changing_pages() {
+        for base in [0, 8] {
+            let mut s = pages_session();
+            s.zoom_at(W / 2., H / 2., 0.5);
+            assert!(s.jump_to_page(0, 0));
+            s.track_active_page();
+            assert_eq!(s.view.active_page_idx, 0);
+            assert_eq!(s.hit_page_at(W / 2., 700.).unwrap().0, 1);
+            let clock = std::sync::Arc::new(crate::Recording::new(17));
+            s.recording = Some(clock.clone());
+            s.record_laser(base, 450., 700.);
+            clock.update(100);
+            s.record_laser(base + 1, 550., 700.);
+            clock.update(200);
+            s.record_laser(base + 2, 0., 0.);
+            let replay = s.laser_replay(17, 200);
+            assert_eq!(replay.iter().map(|e| e.0).collect::<Vec<_>>(), [base, base + 1, base + 2]);
+            assert!((replay[0].3 - 700.).abs() < 0.01);
+            assert!((replay[0].2 - 450.).abs() < 0.01);
+            assert!((replay[1].2 - 550.).abs() < 0.01);
+            if base == 8 { assert_eq!(s.laser_replay(17, 31400), replay); }
+            assert_eq!(s.laser_replay(17, 100), replay[..2]);
+            assert_eq!(s.laser_replay(17, 50), replay[..1]);
+            assert_eq!(s.view.active_page_idx, 0);
+            assert!(s.jump_to_page(0, 1));
+            assert!(s.laser_replay(17, 200).is_empty());
+            assert!(s.jump_to_page(1, 1));
+            assert_eq!(s.laser_replay(17, 200).len(), 3);
+        }
+    }
+
+    #[test]
+    fn red_trail_from_an_offscreen_page_does_not_leak_across_the_margin() {
+        let mut s = pages_session();
+        s.pan(0., -200.);
+        s.track_active_page();
+        assert_eq!(s.hit_page_at(W / 2., 700.).unwrap().0, 1);
+        s.recording = Some(std::sync::Arc::new(crate::Recording::new(17)));
+        s.record_laser(8, W / 2., 700.);
+        s.record_laser(9, W / 2., 350.);
+        s.record_laser(10, 0., 0.);
+        assert_eq!(s.laser_replay(17, 0).len(), 3);
+        assert!(s.jump_to_page(0, 2));
+        assert!(s.laser_replay(17, 0).is_empty());
+    }
+
+    #[test]
     fn laser_replay_stays_on_its_page_after_navigation() {
         let mut s = pages_session();
+        let id = s.add_recorder().unwrap();
+        assert!(s.set_sound(id, 17, 0));
         let clock = std::sync::Arc::new(crate::Recording::new(17));
         s.recording = Some(clock.clone());
         s.record_laser(0, W / 2., H / 2.);
@@ -405,9 +503,28 @@ mod tests {
         let replay = s.laser_replay(17, 10);
         assert_eq!(replay.len(), 1);
         assert_eq!((replay[0].0, replay[0].1), (0, 10));
+        clock.update(30);
+        s.record_laser(2, 0., 0.);
+        assert_eq!(s.laser_replay(17, 30).len(), 2);
+        clock.stop(60000);
+        assert!(s.finish_sound(17, 60000));
+        s.recording = None;
         assert!(s.jump_to_page(0, 1));
         assert!(s.laser_replay(17, 10).is_empty());
         assert_eq!(s.laser_replay(17, 0).len(), 1);
+        let mut legacy = (*s.snapshot()).clone();
+        std::sync::Arc::make_mut(&mut legacy.laser).retain(|sample| sample.phase != 3);
+        let mut migrated = session();
+        migrated.load(s.view.camera.clone(), legacy);
+        assert_eq!(migrated.delete_page(1), None);
+        assert_eq!(s.delete_page(1), None);
+        let mut reopened = session();
+        reopened.load(s.view.camera.clone(), (*s.snapshot()).clone());
+        for view in [&s, &reopened, &migrated] {
+            for at in [10, 30, 59000, 9, 59000] {
+                assert_eq!(view.laser_replay(17, at).len(), usize::from(at < 10));
+            }
+        }
     }
 
     #[test]

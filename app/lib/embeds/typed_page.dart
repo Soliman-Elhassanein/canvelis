@@ -12,16 +12,18 @@ import 'pdf_search_bar.dart' show PdfHeaderButton;
 import 'text_typing.dart';
 
 class PageTools extends StatelessWidget {
-  const PageTools({super.key, required this.id, required this.wide, required this.onToggleWide, this.onInsertPicture});
+  const PageTools({super.key, required this.id, required this.wide, required this.onToggleWide, this.onInsertPicture, this.markdown});
 
   final int id;
   final bool wide;
   final VoidCallback? onToggleWide;
   final VoidCallback? onInsertPicture;
+  final Widget? markdown;
 
   @override
   Widget build(BuildContext context) => PillTools.of(context)?.extra == true ? const SizedBox.shrink() :
       Row(mainAxisSize: MainAxisSize.min, children: [
+        ?markdown,
         if (onInsertPicture case final insert?)
           PdfHeaderButton(Icons.add_photo_alternate_outlined, 'Insert picture', insert, key: ValueKey('page-picture-$id'), width: 44),
         if (onToggleWide != null)
@@ -36,6 +38,7 @@ class TypedPageWindow extends StatefulWidget {
     required this.id,
     required this.page,
     required this.typing,
+    this.showMarkdown = false,
     required this.onEdit,
     required this.onDone,
     required this.onFull,
@@ -46,6 +49,7 @@ class TypedPageWindow extends StatefulWidget {
   final int id;
   final TypedPageOut page;
   final TypedText? typing;
+  final bool showMarkdown;
   final ValueChanged<Offset?> onEdit;
   final VoidCallback onDone;
   final VoidCallback onFull;
@@ -97,6 +101,7 @@ class TypedPageWindowState extends State<TypedPageWindow> {
     final layout = kept ?? TypedPageLayout();
     layout.update(
       page.text,
+      showMarkdown: widget.showMarkdown,
       width: width,
       ink: ink,
       paper: paper,
@@ -129,7 +134,7 @@ class TypedPageWindowState extends State<TypedPageWindow> {
       _lastValue = null;
       if (widget.typing != null) _scrollToCaret(force: true);
     }
-    if (widget.typing != null) _clearLayout();
+    if (widget.typing != null || widget.showMarkdown != oldWidget.showMarkdown) _clearLayout();
   }
 
   @override

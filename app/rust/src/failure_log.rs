@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::backtrace::Backtrace;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -15,10 +16,13 @@ const LONGEST_FRAME: usize = 200;
 const LOCK_TRIES: usize = 100;
 const LOCK_PAUSE: Duration = Duration::from_millis(10);
 
-type Recent = BTreeMap<String, Instant>;
+struct Recent {
+    failures: BTreeMap<String, Instant>,
+    history: Vec<(PathBuf, String)>,
+}
 
 fn turn() -> Option<MutexGuard<'static, Recent>> {
-    static RECENT: Mutex<Recent> = Mutex::new(BTreeMap::new());
+    static RECENT: Mutex<Recent> = Mutex::new(Recent { failures: BTreeMap::new(), history: Vec::new() });
     for _ in 0..LOCK_TRIES {
         match RECENT.try_lock() {
             Ok(recent) => return Some(recent),
@@ -31,9 +35,31 @@ fn turn() -> Option<MutexGuard<'static, Recent>> {
 
 pub(crate) fn write(path: &Path, head: &str, body: &str) {
     let Some(mut recent) = turn() else { return };
-    recent.retain(|_, written| written.elapsed() < REPEAT_AFTER);
-    if !recent.contains_key(body) && append(path, &format!("{head}\n{body}\n\n")).is_ok() {
-        recent.insert(body.to_owned(), Instant::now());
+    if body.starts_with("Live ") {
+        if recent.history.len() == 3 {
+            recent.history.remove(0);
+        }
+        recent.history.push((path.to_owned(), body.to_owned()));
+        let _ = append(path, &format!("{head}\n{body}\n\n"));
+        return;
+    }
+    recent.failures.retain(|_, written| written.elapsed() < REPEAT_AFTER);
+    let key = body.split_once("\nLive ").map_or(body, |(failure, _)| failure);
+    if recent.failures.contains_key(key) {
+        return;
+    }
+    let mut entry = format!("{head}\n{body}");
+    if body.starts_with("Rust panic") {
+        for (source, summary) in &recent.history {
+            if source == path {
+                entry.push('\n');
+                entry.push_str(summary);
+            }
+        }
+    }
+    entry.push_str("\n\n");
+    if append(path, &entry).is_ok() {
+        recent.failures.insert(key.to_owned(), Instant::now());
     }
 }
 
@@ -67,7 +93,18 @@ pub(crate) fn log_panics(path: PathBuf, about: String) {
     let before = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        write(&path, &format!("{} {about}", utc(since.as_secs())), &describe(info));
+        let body = if about.ends_with(" [redacted-v2]") {
+            let mut body = String::from("Rust panic");
+            if let Some(at) = info.location() {
+                let digest = Sha256::digest(source_file(at.file()).as_bytes());
+                let id: String = digest[..6].iter().map(|byte| format!("{byte:02x}")).collect();
+                body.push_str(&format!("\n#0 (app:{id}:{}:{})", at.line(), at.column()));
+            }
+            body
+        } else {
+            describe(info)
+        };
+        write(&path, &format!("{} {about}", utc(since.as_secs())), &body);
         before(info);
     }));
 }
@@ -187,6 +224,22 @@ mod tests {
             write(&path, "later", "every frame after it");
         }
         assert_eq!(fs::read_to_string(&path).unwrap(), "first\nthe cause\n\nlater\nevery frame after it\n\n");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn panics_retain_recent_live_entries_without_bypassing_repeat_suppression() {
+        let folder = folder("timings");
+        let path = folder.join("failures.log");
+        for i in 1..=4 {
+            write(&path, "time", &format!("Live {i}"));
+        }
+        write(&path, "panic", "Rust panic at example");
+        write(&path, "time", "Live 5");
+        write(&path, "again", "Rust panic at example");
+        let log = fs::read_to_string(&path).unwrap();
+        assert!(log.contains("panic\nRust panic at example\nLive 2\nLive 3\nLive 4\n\n"));
+        assert!(!log.contains("again"));
         fs::remove_dir_all(folder).unwrap();
     }
 

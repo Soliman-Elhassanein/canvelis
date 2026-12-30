@@ -27,6 +27,7 @@ impl InkTime {
 
 #[derive(Clone, Debug)]
 pub struct TileStroke {
+    pub sample_offsets: Option<Arc<[u32]>>,
     pub time: Option<InkTime>,
     pub style: StrokeStyle,
     pub group: u32,
@@ -311,6 +312,22 @@ impl SharedPoints {
 }
 
 impl TileStroke {
+    pub fn with_sample_offsets(mut self, offsets: Option<Arc<[u32]>>) -> Self {
+        self.sample_offsets = offsets.filter(|v| self.time.is_some() && v.len() == self.point_count());
+        self
+    }
+
+    fn cut_timing(mut self, source: &Self, segment: usize, fraction: f64) -> Self {
+        let (Some(time), Some(offsets)) = (&mut self.time, &source.sample_offsets) else { return self; };
+        let first = segment + usize::from(fraction > 0.);
+        let next = segment + 1 + usize::from(fraction == 1.);
+        let start = offsets[first];
+        time.start = time.start.saturating_add(u64::from(start)).min(time.end);
+        let rest = offsets.iter().skip(next).take(self.point_count() - 1);
+        let samples = std::iter::once(0).chain(rest.map(|&at| at.saturating_sub(start))).collect();
+        self.with_sample_offsets(Some(samples))
+    }
+
     pub fn timed(mut self, time: Option<InkTime>) -> Self {
         self.time = time;
         self
@@ -324,7 +341,7 @@ impl TileStroke {
         drawn_zoom: f32,
     ) -> Self {
         let bounds = crate::shape::curve_bounds(&points, offset);
-        Self { time: None, style, group, points: points.into(), offset, drawn_zoom, bounds }
+        Self { sample_offsets: None, time: None, style, group, points: points.into(), offset, drawn_zoom, bounds }
     }
 
     pub fn shared(
@@ -336,7 +353,7 @@ impl TileStroke {
         scratch: &mut Vec<Point>,
     ) -> Self {
         let bounds = crate::shape::curve_bounds(points.points_in(scratch), offset);
-        Self { time: None, style, group, points, offset, drawn_zoom, bounds }
+        Self { sample_offsets: None, time: None, style, group, points, offset, drawn_zoom, bounds }
     }
 
     pub fn points(&self) -> &Arc<[Point]> { self.points.points() }
@@ -421,6 +438,7 @@ pub struct ScreenStroke {
 
 #[derive(Clone, Debug)]
 pub struct ScreenInstance {
+    pub sample_offsets: Option<Arc<[u32]>>,
     pub time: Option<InkTime>,
     pub tile_index: (usize, usize),
     pub style: StrokeStyle,
@@ -639,7 +657,16 @@ fn collect_backward(
         let mut inserted: Vec<_> = next.into_iter().collect();
         while let Some((previous, next)) = edits.next_if(|(i, _)| *i + 1 == index) {
             index = previous;
-            inserted.extend(next);
+            if let Some(stroke) = next {
+                let len = inserted.len();
+                if len == inserted.capacity() && len >= 4 {
+                    let remaining = edits.size_hint().1.unwrap_or(index).min(index) + 1;
+                    if remaining <= 3 * len {
+                        inserted.reserve_exact(remaining);
+                    }
+                }
+                inserted.push(stroke);
+            }
         }
         inserted.reverse();
         inserted.shrink_to_fit();
@@ -677,15 +704,18 @@ impl Scene {
     }
 
     pub fn add(&mut self, stroke: Stroke) -> Option<Change> {
-        self.add_timed(stroke, None)
+        self.add_timed(stroke, None, Vec::new())
     }
 
-    pub fn add_timed(&mut self, stroke: Stroke, time: Option<InkTime>) -> Option<Change> {
+    pub fn add_timed(&mut self, stroke: Stroke, time: Option<InkTime>, offsets: Vec<u32>) -> Option<Change> {
         if stroke.points().is_empty() { return None; }
         let (anchor, style) = (stroke.anchor.clone(), stroke.style);
         let drawn_zoom = stroke.px_per_unit() as f32;
         let group = self.new_group();
-        Some(self.insert_with(&anchor, |offset| TileStroke::new(style, group, stroke.into_points(), offset, drawn_zoom).timed(time)))
+        let samples = (!offsets.is_empty()).then(|| offsets.into());
+        Some(self.insert_with(&anchor, |offset| {
+            TileStroke::new(style, group, stroke.into_points(), offset, drawn_zoom).timed(time).with_sample_offsets(samples)
+        }))
     }
 
     pub fn new_group(&mut self) -> u32 {
@@ -785,7 +815,7 @@ impl Scene {
                 let next = match f(stroke, scale, pu) {
                     StrokeEdit::Keep => return None,
                     StrokeEdit::Delete => None,
-                    StrokeEdit::Replace(next) => Some(next.timed(stroke.time)),
+                    StrokeEdit::Replace(next) => Some(next.timed(stroke.time).with_sample_offsets(stroke.sample_offsets.clone())),
                 };
                 Some((index, next))
             });
@@ -908,6 +938,7 @@ impl Scene {
                         s.bounds[3] + dy,
                     ];
                     TileStroke {
+                        sample_offsets: s.sample_offsets.clone(),
                         time: s.time,
                         style: s.style,
                         group: s.group,
@@ -949,7 +980,7 @@ impl Scene {
                     if !candidate.bounds.iter().all(|v| v.is_finite()) && s.point_count() > 0 {
                         return None;
                     }
-                    candidate.timed(s.time)
+                    candidate.timed(s.time).with_sample_offsets(s.sample_offsets.clone())
                 };
                 Some(next)
             };
@@ -1152,6 +1183,7 @@ impl Scene {
             let base = [o[0] - origin[0] + f64::from(stroke.offset[0]) * scale, o[1] - origin[1] + f64::from(stroke.offset[1]) * scale];
             if !large_enough(stroke.bounds, scale) || !base.iter().all(|v| v.is_finite() && v.abs() < 1e7) { return None; }
             Some(ScreenInstance {
+                sample_offsets: stroke.sample_offsets.clone(),
                 time: stroke.time,
                 tile_index: (id, index),
                 style: stroke.style,
@@ -1496,7 +1528,9 @@ impl Scene {
                     } else if mode == EraseMode::Stroke {
                         local.hits(points, &local_shields).then(Vec::new)
                     } else {
-                        local.cut_with(points, &local_shields, |piece, _, _| keep(None, piece))
+                        local.cut_with(points, &local_shields, |piece, segment, fraction| {
+                            keep(None, piece).cut_timing(stroke, segment, fraction)
+                        })
                     }
                 };
                 let Some(pieces) = pieces else { index += 1; continue; };
@@ -1689,7 +1723,7 @@ impl Scene {
     pub fn reloaded(&self) -> Self {
         Self::from_tiles(self.tiles.iter().map(|tile| {
             let strokes = tile.strokes.iter()
-                .map(|s| TileStroke::new(s.style, s.group, s.points().clone(), s.offset, s.drawn_zoom).timed(s.time))
+                .map(|s| TileStroke::new(s.style, s.group, s.points().clone(), s.offset, s.drawn_zoom).timed(s.time).with_sample_offsets(s.sample_offsets.clone()))
                 .collect();
             (tile.origin.clone(), tile.order.clone(), strokes)
         }), self.embeds.clone())

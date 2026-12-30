@@ -28,7 +28,7 @@ class PointerSample {
 
 typedef BrushStyle = ({int color, double widthPx});
 
-typedef TextContent = ({String text, int color, double size, double wrap});
+typedef TextContent = ({String text, int color, int? background, double size, double wrap});
 
 enum FloatingImageState { open, minimized, closed }
 

@@ -682,7 +682,8 @@ impl Session {
                     let scene = self.scene_by_id_mut(pid).unwrap();
                     let group = *groups.entry(ink.group).or_insert_with(|| scene.new_group());
                     let change = scene.insert_with(&anchor, |offset| {
-                        TileStroke::shared(ink.style, group, ink.pasted_at(zoom), offset, zoom, &mut scratch).timed(ink.time)
+                        TileStroke::shared(ink.style, group, ink.pasted_at(zoom), offset, zoom, &mut scratch)
+                            .timed(ink.time).with_sample_offsets(ink.sample_offsets.clone())
                     });
                     sel.push(change.tile_index());
                     match (changes.last_mut(), change) {

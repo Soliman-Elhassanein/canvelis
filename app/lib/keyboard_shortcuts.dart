@@ -99,6 +99,9 @@ abstract final class AppShortcuts {
   static const select = KeyboardShortcut('select', 'Select', [SingleActivator(LogicalKeyboardKey.keyS)]);
   static const text = KeyboardShortcut('text', 'Text', [SingleActivator(LogicalKeyboardKey.keyT)]);
   static const hand = KeyboardShortcut('hand', 'Hand', [SingleActivator(LogicalKeyboardKey.keyH)]);
+  static const performance = KeyboardShortcut('performance', 'Show or hide the performance overlay', [
+    SingleActivator(LogicalKeyboardKey.f8, includeRepeats: false),
+  ]);
   static const copyArea = KeyboardShortcut('copyArea', 'Screenshot', [
     SingleActivator(LogicalKeyboardKey.keyC, control: true, shift: true),
     SingleActivator(LogicalKeyboardKey.keyC, meta: true, shift: true),
@@ -160,12 +163,12 @@ abstract final class AppShortcuts {
 
   static KeyboardShortcut effective(KeyboardShortcut shortcut, Map<String, List<StoredKey>> overrides) {
     final stored = overrides[shortcut.id];
-    if (shortcut == hand && stored == null && overrides.isNotEmpty) {
-      for (final other in overlapping(hand.id)) {
+    if ((shortcut == hand || shortcut == performance) && stored == null && overrides.isNotEmpty) {
+      for (final other in overlapping(shortcut.id)) {
         final keys = overrides[other.id];
-        if (keys != null && keys.any((key) => key.keyId == hand.keys.single.trigger.keyId &&
+        if (keys != null && keys.any((key) => key.keyId == shortcut.keys.single.trigger.keyId &&
             !key.control && !key.meta && !key.alt && !key.shift)) {
-          return KeyboardShortcut(hand.id, hand.label, const []);
+          return KeyboardShortcut(shortcut.id, shortcut.label, const []);
         }
       }
     }
@@ -183,7 +186,7 @@ abstract final class AppShortcuts {
   static const groups = <(String, List<KeyboardShortcut>)>[
     ('Anywhere', [commandBar]),
     ('Desk', [search, leaveSearch]),
-    ('Canvas', [closeOrClear, searchPdf, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select, text, hand, copyArea]),
+    ('Canvas', [closeOrClear, searchPdf, previousView, fitAll, previousPage, nextPage, undo, redo, pen, shapes, eraser, select, text, hand, copyArea, performance]),
     ('Selection', [copy, cut, paste, duplicate, delete, nudge, nudgeFar, resize, resizeFar, layerUp, layerDown, layerTop, layerBottom]),
   ];
 

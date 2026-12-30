@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:canvelis/canvas/render/flutter_presenter.dart' show CanvasPainter;
+import 'package:canvelis/canvas/render/flutter_presenter.dart' show CanvasPainter, FlutterPresenter;
 import 'package:canvelis/canvas/render/ink_replay.dart' show InkReplay, replayCount;
 import 'package:canvelis/embeds/recorder_box.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
@@ -66,7 +66,7 @@ Future<void> checkSeekPixels(WidgetTester tester, int id, BigInt key, core.Repla
   Future<List<int>> paint(InkReplay replay, BigInt sample) async {
     final view = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
     final layer = replay.layer(view, view, sample, const Color(0xffdb4000), HighlighterOverlap.blend,
-        (group, prefix) => core.replayStrokes(group: group, prefix: prefix));
+        (group, prefix) => core.replayLayerPaths(group: group, prefix: prefix));
     await tester.pumpWidget(Center(child: RepaintBoundary(key: boundary, child: SizedBox(width: 400, height: 240,
       child: Stack(alignment: Alignment.topLeft, children: [?layer])))));
     final image = (boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImageSync();
@@ -235,7 +235,7 @@ Future<void> _recorderSoak(WidgetTester tester, Duration duration, int count) as
     expect(core.recorderSound(id: id)!.$1, name);
     expect(core.debugSessionStats().strokeCount, BigInt.from(size));
     final frame = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
-    final strokes = [for (final group in frame.replay!) ...core.replayStrokes(group: group.index)];
+    final strokes = [for (final group in frame.replay!) ...core.replayLayerPaths(group: group.index)];
     expect(strokes, hasLength(size));
     for (final (i, stroke) in strokes.indexed) {
       expect(stroke.color, color + i);
@@ -579,6 +579,169 @@ void main() {
     expect(core.debugSessionStats().strokeCount, BigInt.zero);
   });
 
+  testWidgets('reopened ordinary highlight waits for the actual movement sample', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('highlight-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    addTearDown(() => core.stopAudio().timeout(_audioTimeout));
+    Future<T> run<T extends Object>(Future<T> Function() operation) async =>
+        (await tester.runAsync(() => operation().timeout(_audioTimeout)))!;
+    core.newCanvas();
+    final interval = BigInt.from(16667);
+    core.frame(width: 1280, height: 800, frameIntervalUs: interval);
+    final id = core.addRecorder()!;
+    final key = BigInt.one;
+    final ask = await run(() => core.pressRecord(id: id));
+    final state = await run(() => core.answerRecord(request: ask.request, allow: true, folder: folder.path, key: key));
+    expect(state.mode, core.AudioMode.recording);
+    expect(core.setRecorderSound(id: id, key: key, samples: BigInt.zero), isTrue);
+    core.setTool(tool: core.Tool.highlight);
+    core.pointerDown(id: key, x: 120, y: 150, tUs: BigInt.zero);
+    final target = core.audioState().samples + BigInt.from(9600);
+    await pumpUntil(tester, () => core.audioState().samples >= target);
+    for (var i = 1; i <= 10; i++) {
+      core.pointerMove(id: key, x: 120.0 + i * 10, y: 150, tUs: BigInt.from(200000 + i));
+    }
+    core.pointerUp(id: key, tUs: BigInt.from(210000));
+    final undo = core.debugSessionStats().undoLen;
+    Future<List<int>> saveTake() => run(() => core.saveDocument(canvasId: List.filled(16, 7)));
+    expect((await saveTake())[4], 19);
+    core.recordLaser(phase: 8, x: 240, y: 180);
+    expect((await saveTake())[4], 21);
+    final held = core.audioState().samples + BigInt.from(960);
+    await pumpUntil(tester, () => core.audioState().samples > held);
+    core.recordLaser(phase: 9, x: 340, y: 180);
+    core.recordLaser(phase: 10, x: 0, y: 0);
+    final released = core.audioState().samples;
+    final fade = released + BigInt.from(31200);
+    await pumpUntil(tester, () => core.audioState().samples > released + BigInt.from(48000));
+    final end = await run(core.stopAudio);
+    expect(core.debugSessionStats().undoLen, undo);
+    expect(core.finishSound(key: key, samples: end.samples), isTrue);
+    final bytes = await saveTake();
+    expect(bytes[4], 21);
+    core.newCanvas();
+    await run(() => core.openDocument(bytes: bytes));
+    expect((await saveTake())[4], 21);
+    final view = core.frame(width: 1280, height: 800, frameIntervalUs: interval, replay: (id, key));
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+    final ink = core.replayLayerPaths(group: view.replay!.single.index).single;
+    expect(ink.highlight, isTrue);
+    final replay = InkReplay();
+    addTearDown(replay.dispose);
+    final prefixes = <int>[];
+    final layer = replay.layer(view, view, target - BigInt.from(960), const Color(0xffdb4000),
+        HighlighterOverlap.blend, (group, prefix) {
+      if (prefix != null) prefixes.add(prefix.$2);
+      return core.replayLayerPaths(group: group, prefix: prefix);
+    });
+    await tester.pumpWidget(Stack(alignment: Alignment.topLeft, children: [?layer]));
+    expect(prefixes, [1]);
+    final path = '${folder.path}/${core.recorderSound(id: id)!.$1}';
+    await run(() => core.playAudio(id: id, path: path, at: BigInt.zero));
+    expect((await run(core.pauseAudio)).mode, core.AudioMode.paused);
+    for (final (at, phases) in [(fade, [8, 9, 10]), (held, [8]), (fade, [8, 9, 10])]) {
+      final seek = await run(() => core.seekAudio(at: at));
+      expect(seek.samples, at);
+      expect(core.laserReplay(key: key, at: seek.samples).map((e) => e.$1), phases);
+    }
+    await run(() => core.playAudio(id: id, path: path, at: held));
+    await pumpUntil(tester, () => core.audioState().samples > released);
+    expect((await run(core.stopAudio)).mode, core.AudioMode.idle);
+    expect(core.debugSessionStats().strokeCount, BigInt.one);
+  });
+
+  testWidgets('reopened replay preserves white and yellow crossing order across groups and seeks', (tester) async {
+    if (skipCapture()) return;
+    final folder = Directory.systemTemp.createTempSync('crossing-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    addTearDown(() => core.stopAudio().timeout(_audioTimeout));
+    Future<T> run<T extends Object>(Future<T> Function() operation) async =>
+        (await tester.runAsync(() => operation().timeout(_audioTimeout)))!;
+    core.newCanvas();
+    final interval = BigInt.from(16667);
+    core.frame(width: 800, height: 600, frameIntervalUs: interval);
+    final id = core.addRecorder()!;
+    final key = BigInt.one;
+    const yellow = 0xfff5c518, white = 0xffffffff;
+    var time = 0;
+    void line(int color, double x, double y, double dx, double dy) {
+      core.setHighlighterStyle(color: color, widthPx: 12);
+      core.pointerDown(id: key, x: x, y: y, tUs: BigInt.from(time += 10000));
+      for (var n = 1; n <= 10; n++) {
+        core.pointerMove(id: key, x: x + n * dx, y: y + n * dy, tUs: BigInt.from(time += 10000));
+      }
+      core.pointerUp(id: key, tUs: BigInt.from(time += 10000));
+    }
+
+    final ask = await run(() => core.pressRecord(id: id));
+    final state = await run(() => core.answerRecord(request: ask.request, allow: true, folder: folder.path, key: key));
+    expect(state.mode, core.AudioMode.recording);
+    expect(core.setRecorderSound(id: id, key: key, samples: BigInt.zero), isTrue);
+    await pumpUntil(tester, () => core.audioState().samples >= BigInt.from(1920));
+    core.setTool(tool: core.Tool.highlight);
+    line(yellow, 160, 150, 14, 0);
+    line(white, 160, 200, 14, 0);
+    final past = core.audioState().samples + BigInt.from(19200);
+    await pumpUntil(tester, () => core.audioState().samples >= past);
+    final end = await run(core.stopAudio);
+    expect(core.finishSound(key: key, samples: end.samples), isTrue);
+    line(white, 190, 120, 0, 6);
+    for (var i = 0; i < 61; i++) {
+      line(yellow, 180.0 + i, 65, 0, 2);
+    }
+    line(yellow, 250, 120, 0, 11);
+    line(white, 280, 120, 0, 6);
+    final mixed = await run(() => core.saveDocument(canvasId: List.filled(16, 7)));
+    core.newCanvas();
+    await run(() => core.openDocument(bytes: mixed));
+    expect(core.debugSessionStats().strokeCount, BigInt.from(66));
+    final replay = InkReplay();
+    addTearDown(replay.dispose);
+    final presenter = FlutterPresenter();
+    addTearDown(presenter.dispose);
+    final boundary = GlobalKey();
+    var groups = <int>[];
+    Future<List<int>> blues(BigInt? sample) async {
+      final frame = core.frame(width: 800, height: 600, frameIntervalUs: interval, replay: sample == null ? null : (id, key));
+      if (sample != null) groups = frame.replay!.map((group) => group.first).toList();
+      presenter.update(frame);
+      final overlay = replay.layer(frame, frame, sample, const Color(0xffdb4000), HighlighterOverlap.blend,
+          (group, prefix) => core.replayLayerPaths(group: group, prefix: prefix), take: key);
+      await tester.pumpWidget(Center(child: RepaintBoundary(key: boundary, child: SizedBox(width: 800, height: 600,
+        child: Stack(alignment: Alignment.topLeft, fit: StackFit.expand, children: [
+          CustomPaint(painter: CanvasPainter(frame, presenter)), ?overlay,
+        ])))));
+      final image = (boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImageSync();
+      final data = (await tester.runAsync(() => image.toByteData()))!;
+      image.dispose();
+      return [
+        for (final (x, y) in [(190, 150), (220, 150), (250, 150), (280, 150), (250, 200), (210, 75)])
+          data.getUint8((y * 800 + x) * 4 + 2),
+      ];
+    }
+
+    final ordinary = await blues(null);
+    for (final i in [0, 3]) {
+      expect(ordinary[i], greaterThan(ordinary[1] + 20));
+    }
+    expect(ordinary[2], closeTo(ordinary[1], 2));
+    expect(ordinary[4], closeTo(ordinary[1], 2));
+    final before = await blues(BigInt.zero);
+    expect(before[1], greaterThan(ordinary[1] + 20));
+    expect(before[2], closeTo(ordinary[2], 2));
+    expect(before[5], closeTo(ordinary[5], 2));
+    for (final at in [past - BigInt.from(18000), past, BigInt.zero, past]) {
+      final actual = await blues(at);
+      final expected = at == BigInt.zero ? before : ordinary;
+      for (var i = 0; i < actual.length; i++) {
+        expect(actual[i], closeTo(expected[i], 2), reason: 'sample $at pixel $i');
+      }
+    }
+    expect(groups, [0, 64]);
+    expect(await blues(null), ordinary);
+  });
+
   testWidgets('laser follows the saved audio clock across seeks without adding ink or undo steps', (tester) async {
     if (skipCapture()) return;
     final folder = Directory.systemTemp.createTempSync('laser-');
@@ -644,11 +807,12 @@ void main() {
     expect(core.laserReplay(key: other, at: active).single.$3, 100);
     expect(core.laserReplay(key: other, at: cancelled), isEmpty);
     final bytes = await run(() => core.saveDocument(canvasId: List.filled(16, 7)));
+    expect(bytes[4], 19);
     core.newCanvas();
     await run(() => core.openDocument(bytes: bytes));
     final frame = core.frame(width: 1280, height: 800, frameIntervalUs: interval, replay: (id, key));
     expect(core.debugSessionStats().strokeCount, BigInt.one);
-    final ink = core.replayStrokes(group: frame.replay!.single.index).single;
+    final ink = core.replayLayerPaths(group: frame.replay!.single.index).single;
     expect(ink.start, greaterThanOrEqualTo(down));
     expect(ink.end, greaterThan(ink.start));
     expect(ink.end, allOf(greaterThanOrEqualTo(target), lessThanOrEqualTo(trail.first.$2)));
@@ -740,7 +904,7 @@ void main() {
       expect(core.recorderSound(id: id)!.$1, name);
       expect(core.debugSessionStats().strokeCount, BigInt.from(size));
       final frame = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
-      final strokes = [for (final group in frame.replay!) ...core.replayStrokes(group: group.index)];
+      final strokes = [for (final group in frame.replay!) ...core.replayLayerPaths(group: group.index)];
       expect(strokes, hasLength(size));
       for (final (i, stroke) in strokes.indexed) {
         expect(stroke.color, color + i);
@@ -1086,7 +1250,7 @@ void main() {
       await core.openDocument(bytes: bytes);
     });
     final frame = core.frame(width: 1280, height: 800, frameIntervalUs: BigInt.from(16667), replay: (id, key));
-    final stroke = core.replayStrokes(group: frame.replay!.single.index).single;
+    final stroke = core.replayLayerPaths(group: frame.replay!.single.index).single;
     expect(stroke.start, lessThanOrEqualTo(held));
     expect(stroke.end, greaterThanOrEqualTo(beforeClose));
     expect(stroke.end, greaterThan(stroke.start));

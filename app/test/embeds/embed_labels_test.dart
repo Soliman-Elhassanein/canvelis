@@ -114,7 +114,7 @@ void main() {
 
   int addTextBox() {
     expect(core.startText(x: 300, y: 150), isTrue);
-    return core.addText(text: 'Note', color: 0xFF1B2340, size: 20, wrap: 0, width: 120, height: 32)!;
+    return core.addStyledText(text: 'Note', color: 0xFF1B2340, size: 20, wrap: 0, width: 120, height: 32)!;
   }
 
   Future<void> select(WidgetTester tester, List<int> ids) async {

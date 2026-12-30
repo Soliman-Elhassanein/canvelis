@@ -132,14 +132,14 @@ void main() {
   });
 
   test('highlighters match light-paper blend modes and dark-paper alpha', () {
-    ExportGeometry highlight(int paper) => ExportGeometry(
+    ExportGeometry highlight(int paper, {int color = 0xFFF5C518}) => ExportGeometry(
       pages: [
         _page(
           width: 300,
           height: 300,
           sheets: [exportSheet(0, 0, 300, 300, exportPaper(PaperPattern.blank, color: paper))],
           mesh: _squareOutline(10, 10, 100),
-          strokes: [_outlineRun(0xFFF5C518, highlighter: true, sheet: 0)],
+          strokes: [_outlineRun(color, highlighter: true, sheet: 0)],
         ),
       ],
       droppedDeepInk: 0,
@@ -148,6 +148,12 @@ void main() {
       stackHeight: 300,
       images: const [],
     );
+
+    final white = utf8.decode(writeSvg(highlight(0xFFFFFFFF, color: 0xFFFFFFFF), overlap: HighlighterOverlap.blend));
+    expect(white, contains('fill="#ffffff" fill-opacity="0.376"'));
+    expect(white, isNot(contains('mix-blend-mode')));
+    final faded = utf8.decode(writeSvg(highlight(0xFFFFFFFF, color: 0x80FFFFFF), overlap: HighlighterOverlap.darken));
+    expect(faded, contains('fill="#ffffff" fill-opacity="0.22"'));
 
     final lightBlend = utf8.decode(writeSvg(highlight(0xFFFFFFFF), overlap: HighlighterOverlap.blend));
     final lightDarken = utf8.decode(writeSvg(highlight(0xFFFFFFFF), overlap: HighlighterOverlap.darken));
@@ -158,6 +164,8 @@ void main() {
     expect(lightDarken, contains('style="mix-blend-mode:multiply"'));
     expect(darkBlend, contains('fill="#f5c518" fill-opacity="0.376"'));
     expect(darkBlend, isNot(contains('mix-blend-mode')));
+    final stored = utf8.decode(writeSvg(highlight(0xFF1E1E1E, color: 0x80F5C518), overlap: HighlighterOverlap.blend));
+    expect(stored, contains('fill="#f5c518" fill-opacity="0.376"'));
     expect(darkDarken, contains('fill="#f5c518" fill-opacity="0.439"'));
   });
 

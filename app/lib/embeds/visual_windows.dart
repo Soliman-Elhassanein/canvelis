@@ -53,6 +53,7 @@ class VisualWindows {
   int _generation = 0;
   Timer? _first;
   final _snapshots = <(int, String, _View?), ui.Image>{};
+  int? _encoding;
   Future<void>? _saving;
   Future<void>? _stopped;
 
@@ -68,6 +69,7 @@ class VisualWindows {
   Timer? _sleep;
   SealedPage? _probe;
   _View? _playing;
+  Size? _pendingResize;
   int? pad;
   int? touching;
   PointerScrollEvent? canvasWheel;
@@ -91,6 +93,8 @@ class VisualWindows {
     if (id != target || current == null) return;
     if (_playing case (_, _, final width, final height)) {
       if (width == size.width.round() && height == size.height.round()) return;
+      _discardPictures(target);
+      _pendingResize = size;
     }
     final view = _view(target, _code, size);
     _playing = view;
@@ -146,9 +150,20 @@ class VisualWindows {
     });
   }
 
+  void _discardPictures(int target) {
+    if (_encoding == target) _encoding = null;
+    _snapshots.removeWhere((key, image) {
+      if (key.$1 != target) return false;
+      image.dispose();
+      return true;
+    });
+  }
+
   void resized(int target, Size size) {
     if (_disposed || !Platform.isLinux || size.isEmpty) return;
+    _discardPictures(target);
     if (id == target && page != null) {
+      _pendingResize = size;
       _first?.cancel();
       _first = Timer(const Duration(milliseconds: 250), _picture);
       return;
@@ -161,26 +176,34 @@ class VisualWindows {
     _refreshing = view;
     _pause = Timer(Duration.zero, () async {
       await _stopped;
-      if (_refreshing != view || _disposed) return;
+      if (_refreshing != view || _disposed || _probe != null) return;
       if (engine.visual(target)?.$1 != code || !prefs.settings.visualHashes.contains(view.$2)) {
         _stopProbe();
         return;
       }
       final probe = _probe = start(code);
       _finishProbe = Timer(const Duration(seconds: 4), _stopProbe);
-      void ready() {
-        if (probe.loading || probe.picture.value == null || probe != _probe) return;
+      var settled = false;
+      Future<void> ready() async {
+        final image = probe.picture.value;
+        if (probe.loading || probe != _probe || image == null || image.width != view.$3 || image.height != view.$4) return;
+        if (!settled) {
+          if (_pause?.isActive != true) {
+            _pause = Timer(const Duration(milliseconds: 250), () {
+              settled = true;
+              unawaited(ready());
+            });
+          }
+          return;
+        }
         probe.removeListener(ready);
         probe.picture.removeListener(ready);
         _finishProbe?.cancel();
-        _finishProbe = Timer(const Duration(milliseconds: 250), () async {
-          final image = probe.picture.value;
-          if (image != null && probe.trouble == null && probe.error == null) {
-            _save(target, code, image.clone(), refresh: view);
-          }
-          await _saving;
-          if (_probe == probe) _stopProbe();
-        });
+        if (probe.trouble == null && probe.error == null) {
+          _save(target, code, image.clone(), refresh: view);
+        }
+        await _saving;
+        if (_probe == probe) _stopProbe();
       }
       probe.addListener(ready);
       probe.picture.addListener(ready);
@@ -460,10 +483,23 @@ class VisualWindows {
 
   void _picture() {
     final target = id;
-    if (target == null || page?.loading != false) return;
-    final image = page?.picture.value?.clone();
-    if (image == null) return;
-    _save(target, _code, image);
+    if (target == null || page?.loading != false) {
+      _first?.cancel();
+      _first = null;
+      return;
+    }
+    final picture = page!.picture;
+    picture.removeListener(_picture);
+    final image = picture.value;
+    final view = _playing;
+    final size = _pendingResize ?? (view == null ? null : Size(view.$3.toDouble(), view.$4.toDouble()));
+    final scale = _pendingResize == null ? null : page!.viewScale;
+    if (image == null || size != null && !fitsVisualViewport(image, size, scale: scale)) {
+      picture.addListener(_picture);
+      return;
+    }
+    _pendingResize = null;
+    _save(target, _code, image.clone());
   }
 
   void _save(int target, String code, ui.Image image, {_View? refresh}) {
@@ -478,9 +514,10 @@ class VisualWindows {
       final key = _snapshots.keys.first;
       final (target, code, refresh) = key;
       final image = _snapshots.remove(key)!;
+      _encoding = target;
       try {
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        if (!_disposed && !_snapshots.containsKey(key) && (refresh == null || refresh == _refreshing) &&
+        if (!_disposed && _encoding == target && !_snapshots.containsKey(key) && (refresh == null || refresh == _refreshing) &&
             bytes != null && engine.visual(target)?.$1 == code && engine.setVisualPicture(target, bytes.buffer.asUint8List())) {
           edited();
           _changed();
@@ -488,6 +525,7 @@ class VisualWindows {
       } catch (error, stack) {
         log('Saving a visual failed', error: error, stackTrace: stack);
       } finally {
+        _encoding = null;
         image.dispose();
       }
     }
@@ -498,6 +536,7 @@ class VisualWindows {
     _sleep?.cancel();
     _sleep = null;
     _playing = null;
+    _pendingResize = null;
     previous?.dispose();
     previous = null;
     _first?.cancel();
@@ -505,21 +544,27 @@ class VisualWindows {
     final old = page;
     page = null;
     if (old != null) {
+      old.picture.removeListener(_picture);
       old.dispose();
       _stopped = old.stopped;
     }
   }
 
-  Future<void> rest() async {
+  void done() => unawaited(rest(refreshResize: true));
+
+  Future<void> rest({bool refreshResize = false}) async {
     _stopProbe();
-    if (id != null) {
+    final target = id;
+    if (target != null) {
       _generation++;
       _picture();
+      final pending = _pendingResize;
       _close();
       id = null;
       if (pinned != editing) pinned = null;
       asking = false;
       failure = null;
+      if (refreshResize && pending != null && engine.visual(target)?.$1 == _code) resized(target, pending);
       _changed();
     }
     await Future.wait([?_saving, ?_stopped]);
@@ -548,7 +593,7 @@ class VisualWindows {
       final card = cards.where((e) => e.id == target).firstOrNull;
       final rect = window?.rect ?? card?.rect;
       final layout = window?.pageWidth ?? card?.pageWidth;
-      if (rect == null || layout == null || layout.round() != width ||
+      if (window != null && window.state != FloatingState.open || rect == null || layout == null || layout.round() != width ||
           (rect[3] * layout / rect[2] - (window == null ? 0 : embedBarHeight)).round() != height) {
         _stopProbe();
       }

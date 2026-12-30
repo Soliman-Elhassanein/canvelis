@@ -100,7 +100,7 @@ void main() {
     core.frame(width: 800, height: 600, frameIntervalUs: BigInt.zero);
     core.saveBookmark(name: 'Orbit start');
     core.startText(x: 120, y: 100);
-    core.addText(text: 'An orbit', color: 0xff000000, size: 20, wrap: 0, width: 200, height: 40);
+    core.addStyledText(text: 'An orbit', color: 0xff000000, size: 20, wrap: 0, width: 200, height: 40);
     await tester.pumpWidget(MaterialApp(
       theme: CanvelisTheme.light(),
       home: const CanvasScreen(inkLayer: false, settings: DeviceSettings(penPopupShown: true)),

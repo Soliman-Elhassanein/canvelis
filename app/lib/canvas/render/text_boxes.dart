@@ -90,6 +90,21 @@ class TextBoxes implements PictureFile {
   int get debugKeptPageCount => _keptPages.length;
 
   int? typed;
+  final _source = <int>{};
+
+  bool showsMarkdown(int id) => _source.contains(id);
+
+  void toggleMarkdown(int id) {
+    if (!_source.add(id)) _source.remove(id);
+    _kept.remove(id)?.layout.dispose();
+    _keptPages.remove(id)?.layout.dispose();
+    _pagePreviews.remove(id)?.image.dispose();
+    _layers.removeWhere((layer) {
+      if (!layer.drawn.containsKey(id)) return false;
+      layer.image.dispose();
+      return true;
+    });
+  }
 
   bool get sharp => _layers.every((layer) => layer.sharp);
 
@@ -165,6 +180,7 @@ class TextBoxes implements PictureFile {
         subtleInk: resolvedSubtle,
         paperWidthMm: content.paperWidthMm,
         paperHeightMm: content.paperHeightMm,
+        showMarkdown: showsMarkdown(frame.id),
         imageInfo: _readImageInfo,
       );
       _keptPages[frame.id] = (
@@ -191,6 +207,7 @@ class TextBoxes implements PictureFile {
       sheetColor: resolvedSheet,
       lineColor: resolvedLine,
       subtleInk: resolvedSubtle,
+      showMarkdown: showsMarkdown(frame.id),
       imageInfo: _readImageInfo,
     );
     _keptPages[frame.id] = (
@@ -407,7 +424,7 @@ class TextBoxes implements PictureFile {
       final drop = _kept.keys.where((id) => id != typed).firstOrNull;
       if (drop != null) _kept.remove(drop)!.layout.dispose();
     }
-    final layout = TextBoxLayout.fromEmbed(content, frame.pageWidth);
+    final layout = TextBoxLayout.fromEmbed(content, frame.pageWidth, showMarkdown: showsMarkdown(frame.id));
     _kept[frame.id] = (stamp: frame.textStamp, width: frame.pageWidth, layout: layout);
     return layout;
   }

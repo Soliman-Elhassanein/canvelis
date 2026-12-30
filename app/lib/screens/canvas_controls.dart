@@ -201,8 +201,9 @@ class _ToolMenu extends StatelessWidget {
 }
 
 class _ToolHeading extends StatelessWidget {
-  const _ToolHeading(this.title, this.close);
+  const _ToolHeading(this.title, this.close, {this.settings});
 
+  final Widget? settings;
   final String title;
   final VoidCallback? close;
 
@@ -210,6 +211,7 @@ class _ToolHeading extends StatelessWidget {
   Widget build(BuildContext context) => Row(children: [
     const SizedBox(width: 4),
     Expanded(child: Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: BrandTokens.of(context).ink))),
+    ?settings,
     if (close != null)
       IconButton(
         tooltip: title == 'More' ? 'Close more options' : 'Close ${title.toLowerCase()} options',
@@ -233,6 +235,8 @@ class DrawingStylePopover extends StatefulWidget {
     required this.onChanged,
     required this.overlap,
     required this.onOverlapChanged,
+    this.redTrail = false,
+    this.onRedTrail,
     this.smoothing = 0.5,
     this.prediction = false,
     this.onSmoothingChanged,
@@ -274,6 +278,8 @@ class DrawingStylePopover extends StatefulWidget {
   final void Function(int color, double width) onChanged;
   final HighlighterOverlap overlap;
   final ValueChanged<HighlighterOverlap> onOverlapChanged;
+  final bool redTrail;
+  final ValueChanged<bool>? onRedTrail;
   final double smoothing;
   final bool prediction;
   final ValueChanged<double>? onSmoothingChanged;
@@ -600,6 +606,16 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                   crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
                                     Text('$toolName settings', style: _popoverLabelStyle(context)),
+                                    if (presets.isHighlighter && widget.onRedTrail != null)
+                                      SegmentedButton<bool>(
+                                        showSelectedIcon: false,
+                                        segments: const [
+                                          ButtonSegment(value: false, label: Text('Highlight')),
+                                          ButtonSegment(value: true, label: Text('Red trail')),
+                                        ],
+                                        selected: {widget.redTrail},
+                                        onSelectionChanged: (value) => widget.onRedTrail!(value.single),
+                                      ),
                                     const SizedBox(height: 6),
                                     Row(children: [
                                       Expanded(
@@ -1393,18 +1409,70 @@ class ShapePopover extends StatelessWidget {
   );
 }
 
+class _AutoUnselectHeading extends StatefulWidget {
+  const _AutoUnselectHeading(this.title, this.close, this.setting);
+
+  final String title;
+  final VoidCallback close;
+  final (bool, ValueChanged<bool>) setting;
+
+  @override
+  State<_AutoUnselectHeading> createState() => _AutoUnselectHeadingState();
+}
+
+class _AutoUnselectHeadingState extends State<_AutoUnselectHeading> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    final label = '${widget.title} settings';
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _ToolHeading(widget.title, widget.close, settings: IconButton(
+        key: const ValueKey('tool-settings-button'),
+        tooltip: label,
+        isSelected: _open,
+        icon: const Icon(Icons.tune, size: 19),
+        onPressed: () => setState(() => _open = !_open),
+      )),
+      if (_open)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Material(
+            key: const ValueKey('tool-settings-panel'),
+            color: t.desk,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: t.line)),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(label, style: _popoverLabelStyle(context)),
+                CompactSwitchTile(
+                  title: Text('Auto unselect', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink)),
+                  value: widget.setting.$1,
+                  onChanged: widget.setting.$2,
+                ),
+              ]),
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
 class EraserModePopover extends StatelessWidget {
+  const EraserModePopover({super.key, required this.onClose, required this.mode, required this.onChanged,
+    required this.autoUnselect});
+
   final VoidCallback onClose;
-
-  const EraserModePopover({super.key, required this.onClose, required this.mode, required this.onChanged});
-
   final EraserMode mode;
   final ValueChanged<EraserMode> onChanged;
+  final (bool, ValueChanged<bool>) autoUnselect;
 
   @override
   Widget build(BuildContext context) => _ModePopover(
     onClose: onClose,
     title: 'Eraser',
+    autoUnselect: autoUnselect,
     selected: mode,
     onChanged: onChanged,
     options: const [
@@ -1414,184 +1482,54 @@ class EraserModePopover extends StatelessWidget {
   );
 }
 
-class TextChoicePopover extends StatefulWidget {
+class TextChoicePopover extends StatelessWidget {
+  const TextChoicePopover({super.key, required this.onClose, required this.onSelect,
+    required this.colorRows, required this.autoUnselect});
+
   final VoidCallback onClose;
-
-  const TextChoicePopover({super.key, required this.onClose, required this.selectedKind, required this.onSelect,
-    required this.textOnce, required this.onTextOnce, this.onOpenMarkdown});
-
-  final bool textOnce;
-  final ValueChanged<bool> onTextOnce;
-
-  final int selectedKind;
-  final ValueChanged<int> onSelect;
-  final VoidCallback? onOpenMarkdown;
-
-  @override
-  State<TextChoicePopover> createState() => _TextChoicePopoverState();
-}
-
-class _TextChoicePopoverState extends State<TextChoicePopover> {
-  bool _pageOpen = false;
-
-  Widget _row(BuildContext context, {
-    required Key key,
-    required IconData icon,
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-    bool trailing = false,
-    bool checkbox = false,
-  }) {
-    final t = BrandTokens.of(context);
-    return Semantics(
-      button: !checkbox,
-      checked: checkbox ? selected : null,
-      selected: checkbox ? null : selected,
-      label: label,
-      excludeSemantics: true,
-      onTap: onTap,
-      child: InkWell(
-        key: key,
-        onTap: onTap,
-        child: ColoredBox(
-          color: selected ? t.selected : Colors.transparent,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 32),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Row(children: [
-                Icon(icon, size: 18, color: t.ink),
-                const SizedBox(width: 8),
-                Expanded(child: Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.ink))),
-                if (trailing) Icon(Icons.chevron_right, size: 18, color: t.ink),
-              ]),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  final VoidCallback onSelect;
+  final Widget colorRows;
+  final (bool, ValueChanged<bool>) autoUnselect;
 
   @override
   Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < 400;
-    final menu = _ToolMenu(
+    final t = BrandTokens.of(context);
+    return _ToolMenu(
       child: SizedBox(
-        width: 152,
-        child: Padding(
+        width: 300,
+        child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: _ToolHeading('Text', widget.onClose)),
-              _row(
-                context,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: _AutoUnselectHeading('Text', onClose, autoUnselect),
+            ),
+            Semantics(
+              button: true,
+              selected: true,
+              child: InkWell(
                 key: const ValueKey('text-choice-box'),
-                icon: Icons.text_fields,
-                label: 'Text box',
-                selected: widget.selectedKind == 0,
-                onTap: () => widget.onSelect(0),
-              ),
-              MouseRegion(
-                onEnter: (_) => setState(() => _pageOpen = true),
-                child: _row(
-                  context,
-                  key: const ValueKey('text-choice-page'),
-                  icon: Icons.article_outlined,
-                  label: 'Page',
-                  selected: widget.selectedKind > 0 || _pageOpen,
-                  trailing: true,
-                  onTap: () => setState(() => _pageOpen = !_pageOpen),
+                onTap: onSelect,
+                child: Ink(
+                  color: t.selected,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  child: Row(children: [
+                    Icon(Icons.text_fields, size: 18, color: t.ink),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text('Text box', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.ink))),
+                  ]),
                 ),
               ),
-              if (widget.onOpenMarkdown case final open?)
-                _row(
-                  context,
-                  key: const ValueKey('text-choice-open-md'),
-                  icon: Icons.folder_open_outlined,
-                  label: 'Open .md',
-                  selected: false,
-                  onTap: open,
-                ),
-              _row(
-                context,
-                key: const ValueKey('text-choice-once'),
-                icon: widget.textOnce ? Icons.check_box : Icons.check_box_outline_blank,
-                label: 'Use Text once',
-                selected: widget.textOnce,
-                checkbox: true,
-                onTap: () => widget.onTextOnce(!widget.textOnce),
-              ),
-            ],
-          ),
+            ),
+            colorRows,
+          ]),
         ),
       ),
-    );
-    if (!_pageOpen) return menu;
-    final submenu = _ToolMenu(
-      child: SizedBox(
-        width: 146,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _row(
-                context,
-                key: const ValueKey('text-choice-continuous'),
-                icon: Icons.notes,
-                label: 'Continuous',
-                selected: widget.selectedKind == 1,
-                onTap: () => widget.onSelect(1),
-              ),
-              _row(
-                context,
-                key: const ValueKey('text-choice-a4'),
-                icon: Icons.description_outlined,
-                label: PageSizePreset.a4.label,
-                selected: widget.selectedKind == 2,
-                onTap: () => widget.onSelect(2),
-              ),
-              _row(
-                context,
-                key: const ValueKey('text-choice-letter'),
-                icon: Icons.description_outlined,
-                label: PageSizePreset.letter.label,
-                selected: widget.selectedKind == 3,
-                onTap: () => widget.onSelect(3),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (narrow) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          menu,
-          const SizedBox(height: 6),
-          submenu,
-        ],
-      );
-    }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        menu,
-        const SizedBox(width: 6),
-        submenu,
-      ],
     );
   }
 }
 
-class DockMoreOptionsPopover extends StatelessWidget {
+class DockMoreOptionsPopover extends StatefulWidget {
   const DockMoreOptionsPopover({
     super.key,
     this.onClose,
@@ -1599,6 +1537,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
     this.onAddPdf,
     this.onAddWebsite,
     this.onAddVisual,
+    required this.onPage,
     this.onAddRecorder,
     this.onCopyArea,
     this.copyAreaKeys,
@@ -1615,6 +1554,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
   final VoidCallback? onAddPdf;
   final VoidCallback? onAddWebsite;
   final VoidCallback? onAddVisual;
+  final ValueChanged<PageSizePreset?> onPage;
   final VoidCallback? onAddRecorder;
   final VoidCallback? onCopyArea;
   final String? copyAreaKeys;
@@ -1626,13 +1566,21 @@ class DockMoreOptionsPopover extends StatelessWidget {
   final ValueChanged<bool> onFloatingPaletteChanged;
 
   @override
+  State<DockMoreOptionsPopover> createState() => _DockMoreOptionsPopoverState();
+}
+
+class _DockMoreOptionsPopoverState extends State<DockMoreOptionsPopover> {
+  bool _pageOpen = false;
+
+  @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
     final style = TextStyle(fontSize: 14, color: t.ink);
-    Widget addRow(String key, String label, VoidCallback? onTap, [String? keys]) => onTap == null
+    Widget addRow(String key, String label, VoidCallback? onTap, {String? keys, bool? expanded}) => onTap == null
         ? const SizedBox.shrink()
         : Semantics(
             button: true,
+            expanded: expanded,
             child: InkWell(
               key: ValueKey(key),
               borderRadius: BorderRadius.circular(9),
@@ -1643,6 +1591,7 @@ class DockMoreOptionsPopover extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                     Expanded(child: Text(label, style: style)),
+                    if (expanded != null) Icon(expanded ? Icons.expand_less : Icons.expand_more, size: 18, color: t.ink),
                     if (keys != null) Flexible(child: Text(keys, textAlign: TextAlign.end,
                         style: TextStyle(fontSize: 12, color: t.graphite))),
                   ]),
@@ -1656,19 +1605,29 @@ class DockMoreOptionsPopover extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            _ToolHeading('More', onClose),
-            addRow('dock-add-image', 'Add image', onAddImage),
-            addRow('dock-add-pdf', 'Add PDF', onAddPdf),
-            addRow('dock-add-website', 'Add website', onAddWebsite),
-            addRow('dock-add-visual', 'Add visual', onAddVisual),
-            addRow('dock-add-recorder', 'Audio recorder', onAddRecorder),
-            addRow('dock-copy-area', 'Screenshot', onCopyArea, copyAreaKeys),
-            addRow('dock-search-canvas', 'Search this canvas', onSearch),
-            addRow('dock-embeds', 'Embeds', onEmbeds),
+            _ToolHeading('More', widget.onClose),
+            addRow('dock-add-image', 'Add image', widget.onAddImage),
+            addRow('dock-add-pdf', 'Add PDF', widget.onAddPdf),
+            addRow('dock-add-website', 'Add website', widget.onAddWebsite),
+            addRow('dock-add-visual', 'Add visual', widget.onAddVisual),
+            addRow('dock-page', 'Page', () => setState(() => _pageOpen = !_pageOpen), expanded: _pageOpen),
+            if (_pageOpen)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 16),
+                child: Column(children: [
+                  addRow('text-choice-continuous', 'Continuous', () => widget.onPage(null)),
+                  for (final size in [PageSizePreset.a4, PageSizePreset.letter])
+                    addRow('text-choice-${size.name}', size.label, () => widget.onPage(size)),
+                ]),
+              ),
+            addRow('dock-add-recorder', 'Audio recorder', widget.onAddRecorder),
+            addRow('dock-copy-area', 'Screenshot', widget.onCopyArea, keys: widget.copyAreaKeys),
+            addRow('dock-search-canvas', 'Search this canvas', widget.onSearch),
+            addRow('dock-embeds', 'Embeds', widget.onEmbeds),
             Divider(height: 16, thickness: 1, color: t.line),
-            _menuSwitch('Floating palette', floatingPaletteVisible, onFloatingPaletteChanged, style,
+            _menuSwitch('Floating palette', widget.floatingPaletteVisible, widget.onFloatingPaletteChanged, style,
                 key: const ValueKey('floating-palette-switch')),
-            _menuSwitch('Embeds over toolbar & zoom', embedsOverTools, onEmbedsOverToolsChanged, style),
+            _menuSwitch('Embeds over toolbar & zoom', widget.embedsOverTools, widget.onEmbedsOverToolsChanged, style),
           ]),
         ),
       ),
@@ -1677,11 +1636,12 @@ class DockMoreOptionsPopover extends StatelessWidget {
 }
 
 class _ModePopover<T> extends StatelessWidget {
-  const _ModePopover({this.footer, required this.title, required this.selected, required this.onChanged,
+  const _ModePopover({this.footer, this.autoUnselect, required this.title, required this.selected, required this.onChanged,
     required this.onClose, required this.options});
 
   final String title;
   final Widget? footer;
+  final (bool, ValueChanged<bool>)? autoUnselect;
   final T selected;
   final ValueChanged<T> onChanged;
   final VoidCallback onClose;
@@ -1695,7 +1655,10 @@ class _ModePopover<T> extends StatelessWidget {
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _ToolHeading(title, onClose),
+          if (autoUnselect case final setting?)
+            _AutoUnselectHeading(title, onClose, setting)
+          else
+            _ToolHeading(title, onClose),
           LayoutBuilder(builder: (context, constraints) => Wrap(spacing: 6, runSpacing: 3, children: [
             for (final (option, label, semantics) in options)
               SizedBox(

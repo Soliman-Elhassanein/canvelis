@@ -67,9 +67,20 @@ void main() {
 
     final mdPath = '${dir.path}/Wave notes.md';
     final pageText = '# Wave notes\n\n![wave](asset:$assetId)\n\n```\n![code](asset:$assetId)\n```\n\n![wave again](asset:$assetId)';
+    expect(pageHasExportableImages(pageText), isFalse);
+    final literal = File('${dir.path}/literal.md');
+    final plain = (await tester.runAsync(() => saveMarkdownPage(
+      pageName: 'literal',
+      text: pageText,
+      target: MarkdownSaveFile(literal.path),
+    )))!;
+    expect(plain.fail, isNull);
+    expect(plain.saved!.imagesFolder, isNull);
+    expect(literal.readAsStringSync(), pageText);
     final first = (await tester.runAsync(() => saveMarkdownPage(
       pageName: 'Wave notes',
       text: pageText,
+      readAsset: (id) => id == assetId ? core.imageAssetBytes(assetId: id) : null,
       target: MarkdownSaveFile(mdPath),
     )))!;
     expect(first.fail, isNull);
@@ -102,6 +113,7 @@ void main() {
     final folderSave = (await tester.runAsync(() => saveMarkdownPage(
       pageName: 'Wave notes',
       text: imported.text,
+      readAsset: (id) => imported.images.contains(id) ? core.imageAssetBytes(assetId: id) : null,
       target: MarkdownSaveFolder(dir.path),
     )))!;
     expect(folderSave.fail, isNull);
@@ -227,8 +239,9 @@ void main() {
     ));
     await frames(tester);
 
-    await key(tester, LogicalKeyboardKey.keyT);
-    await tester.tap(find.byKey(const ValueKey('text-choice-open-md')));
+    await tester.tap(find.byTooltip('Embeds'));
+    await frames(tester);
+    await tester.tap(find.text('Open .md'));
     for (var i = 0; i < 40 && core.listEmbeds().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump();
@@ -261,64 +274,84 @@ void main() {
     expect(launchCanvasPath(const []), isNull);
   });
 
-  testWidgets('Page menu Save as .md exports the page through the picker callback', (tester) async {
-    final dir = Directory.systemTemp.createTempSync('canvelis_md_ui_save_');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    final outPath = '${dir.path}/Exported.md';
-    bool? sawHasPictures;
+  for (final kind in ['plain', 'foreign', 'owned']) {
+    testWidgets('Page menu Save as .md exports only owned pictures, $kind', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('canvelis_md_ui_save_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final outPath = '${dir.path}/Exported.md';
+      bool? sawHasPictures;
 
-    core.newCanvas();
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
-    tester.view
-      ..physicalSize = const Size(1280, 800)
-      ..devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: CanvelisTheme.light(),
-      home: CanvasScreen(
-        inkLayer: false,
-        settings: const DeviceSettings(penPopupShown: true),
-        pickMarkdownSaveTarget: (suggestedName, {required hasPictures, initialDirectory}) async {
-          sawHasPictures = hasPictures;
-          expect(suggestedName, 'Wave notes.md');
-          return MarkdownSaveFile(outPath);
-        },
-      ),
-    ));
-    await frames(tester);
+      core.newCanvas();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
+      tester.view
+        ..physicalSize = const Size(1280, 800)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: CanvelisTheme.light(),
+        home: CanvasScreen(
+          inkLayer: false,
+          settings: const DeviceSettings(penPopupShown: true),
+          pickMarkdownSaveTarget: (suggestedName, {required hasPictures, initialDirectory}) async {
+            sawHasPictures = hasPictures;
+            expect(suggestedName, 'Wave notes.md');
+            return MarkdownSaveFile(outPath);
+          },
+        ),
+      ));
+      await frames(tester);
 
-    final id = core.addTypedPage(
-      name: 'Wave notes',
-      text: '# Wave notes\n\nSaved from menu.',
-      images: const [],
-      rect: [80, 90, 480, 360],
-    )!;
-    coreChanged(tester);
-    await frames(tester);
+      var content = '# Wave notes\n\nSaved from menu.';
+      final ids = <int>[];
+      if (kind != 'plain') {
+        final asset = await registerPng(tester, await makePng(tester, 93, 57, const Color(0xff26617b)));
+        final picture = '![photo](asset:$asset)';
+        if (kind == 'owned') {
+          ids.add(asset);
+        } else {
+          core.addTypedPage(name: 'Owner', text: picture, images: [asset], rect: [700, 90, 400, 300]);
+        }
+        content += '\n$picture';
+      }
+      final id = core.addTypedPage(
+        name: 'Wave notes',
+        text: content,
+        images: ids,
+        rect: [80, 90, 480, 360],
+      )!;
+      coreChanged(tester);
+      await frames(tester);
 
-    await openSettings(tester, id);
-    await frames(tester);
-    expect(find.text('Save as .md'), findsOneWidget);
-    await tester.tap(find.text('Save as .md'));
-    for (var i = 0; i < 40 && find.text('Saved Exported.md.').evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-      await tester.pump();
-    }
-    await frames(tester);
+      await openSettings(tester, id);
+      await frames(tester);
+      expect(find.text('Save as .md'), findsOneWidget);
+      await tester.tap(find.text('Save as .md'));
+      for (var i = 0; i < 40 && find.text('Saved Exported.md.').evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+      await frames(tester);
 
-    expect(sawHasPictures, isFalse);
-    expect(File(outPath).readAsStringSync(), '# Wave notes\n\nSaved from menu.');
-    expect(find.text('Saved Exported.md.'), findsOneWidget);
-  });
+      if (kind == 'owned') {
+        expect(sawHasPictures, isTrue);
+        final png = dir.listSync(recursive: true).whereType<File>().singleWhere((file) => file.path.endsWith('.png'));
+        expect(png.readAsBytesSync(), orderedEquals(core.imageAssetBytes(assetId: ids.single)!));
+        expect(File(outPath).readAsStringSync(), contains('photo.png'));
+      } else {
+        expect(sawHasPictures, isFalse);
+        expect(File(outPath).readAsStringSync(), content);
+        expect(dir.listSync(), hasLength(1));
+      }
+      expect(find.text('Saved Exported.md.'), findsOneWidget);
+    });
+  }
 
   for (final width in [375.0, 820.0, 1280.0]) {
     testWidgets('step4 screenshots at ${width.toInt()}px', (tester) async {
       final view = Size(width, 800);
       await openCanvas(tester, size: view, settings: const DeviceSettings(penPopupShown: true));
-      await key(tester, LogicalKeyboardKey.keyT);
-      await tester.tap(find.byKey(const ValueKey('text-choice-page')));
-      await frames(tester);
+      await openPageMenu(tester);
       await keep(tester, 'step4-menu-${width.toInt()}');
       await key(tester, LogicalKeyboardKey.escape);
 

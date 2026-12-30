@@ -9,7 +9,7 @@ use canvas_editor::Session;
 use canvas_model::coords::{Camera, CanvasPos};
 use canvas_model::scene::{InkTime, TileStroke};
 use canvas_model::stroke::{Point, StrokeStyle};
-use canvelis_core::api::{frame, open_document, pan, replay_strokes};
+use canvelis_core::api::{frame, open_document, pan, replay_layer_paths};
 
 struct Counting;
 
@@ -72,7 +72,7 @@ fn dense_replay_cost() {
         held = output.tile_list;
         let groups = black_box(output.replay.unwrap());
         assert!(groups.len() >= 128);
-        5 + 56 * groups.len()
+        5 + 57 * groups.len()
     };
     measure("stationary_cold", 1, &mut tick);
     measure("stationary_warm", 1000, &mut tick);
@@ -81,7 +81,7 @@ fn dense_replay_cost() {
         tick(i)
     });
     let prefix = |n| {
-        let paths = black_box(replay_strokes(0, Some((0, n as u32))));
+        let paths = black_box(replay_layer_paths(0, Some((0, n as u32))));
         let path = &paths[0];
         assert_eq!(path.count, 2048);
         4 + 33 + 4 * (path.points.len() + path.contours.len())

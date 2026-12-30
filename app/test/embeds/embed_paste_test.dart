@@ -217,6 +217,36 @@ void main() {
     expect(attempts, 2);
   });
 
+  test('page Markdown and transfer token must come from the same clipboard item', () async {
+    const words = 'Caption\n![photo](asset:1)';
+    final token = Uint8List.fromList([1, 2, 3]);
+    var current = ClipboardReader([_ClipboardItem(text: words, token: token)]);
+    final clipboard = EmbedClipboard(
+      findFormats: () async => [],
+      read: () async => current,
+      write: (items) async {
+        final data = items.single.data;
+        expect(data, hasLength(2));
+        final marker = (await data.last).representations.single as DataRepresentationSimple;
+        expect(marker.format, 'application/x-private;appId=com.canvelis.page-images');
+        expect(marker.data, orderedEquals(token));
+      },
+    );
+    expect(await clipboard.isEmpty(), isFalse);
+    await clipboard.writePageText(words, token);
+    final copied = (await clipboard.readPageText())!;
+    expect(copied.$1, words);
+    expect(copied.$2, orderedEquals(token));
+    current = ClipboardReader([_ClipboardItem(text: words), _ClipboardItem(token: token)]);
+    expect(await clipboard.readPageText(), isNull);
+    current = ClipboardReader([_ClipboardItem(token: token), _ClipboardItem(text: words)]);
+    expect(await clipboard.readPageText(), isNull);
+    current = ClipboardReader([_ClipboardItem(image: _ImageFile(Uint8List(1)))]);
+    expect(await clipboard.isEmpty(), isFalse);
+    current = ClipboardReader([]);
+    expect(await clipboard.isEmpty(), isTrue);
+  });
+
   test('Copy writes only a random token and the latest copy wins', () async {
     Uint8List? token;
     final previousImage = _ImageFile(Uint8List.fromList([1]));

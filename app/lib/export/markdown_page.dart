@@ -10,7 +10,6 @@ import '../canvas/render/text_marks.dart';
 import '../canvas_folder.dart';
 import '../embeds/add_images.dart';
 import '../embeds/text_typing.dart' show mostTypedLetters, plainLines;
-import '../src/rust/api.dart' as core;
 import 'export_runner.dart' show existingDirectory;
 import 'save_target.dart';
 
@@ -102,12 +101,11 @@ String _ensureMarkdownExtension(String filePath) {
 }
 
 bool pageHasExportableImages(String text, {Uint8List? Function(int assetId)? readAsset}) {
-  final reader = readAsset ?? ((id) => core.imageAssetBytes(assetId: id));
   for (final line in textLines(text)) {
     if (line.kind != TextLineKind.image) continue;
     final parsed = parseImageLine(text.substring(line.start, line.end));
     final id = parsed?.assetId;
-    if (id != null && reader(id) != null) return true;
+    if (id != null && readAsset?.call(id) != null) return true;
   }
   return false;
 }
@@ -369,7 +367,6 @@ Future<({bool cancelled, SavedMarkdown? saved, ExportFailReason? fail})> saveMar
   Future<void> Function(File file, Uint8List bytes)? writeImageFile,
   bool Function()? isCancelled,
 }) async {
-  final reader = readAsset ?? ((id) => core.imageAssetBytes(assetId: id));
   final writeImage = writeImageFile ?? _defaultWriteImage;
   final lines = textLines(text);
   final exportable = <int, ({String alt, Uint8List bytes})>{};
@@ -378,7 +375,7 @@ Future<({bool cancelled, SavedMarkdown? saved, ExportFailReason? fail})> saveMar
     final parsed = parseImageLine(text.substring(line.start, line.end));
     final id = parsed?.assetId;
     if (parsed == null || id == null || exportable.containsKey(id)) continue;
-    final bytes = reader(id);
+    final bytes = readAsset?.call(id);
     if (bytes != null) exportable[id] = (alt: parsed.alt, bytes: bytes);
   }
 

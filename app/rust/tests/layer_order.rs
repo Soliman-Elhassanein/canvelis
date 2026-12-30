@@ -262,7 +262,7 @@ fn add_named_image(file: &str, rect: [f64; 4]) -> u32 {
 
 fn add_text_box(rect: [f64; 4]) -> u32 {
     assert!(start_text(rect[0], rect[1]));
-    let id = add_text("note".into(), 0xFF00_0000, 18.0, 0.0, rect[2], rect[3]).unwrap();
+    let id = add_styled_text("note".into(), 0xFF00_0000, 18.0, 0.0, rect[2], rect[3], None).unwrap();
     frame(W, H, 8_333, None, None);
     id
 }

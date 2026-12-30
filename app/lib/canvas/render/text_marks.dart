@@ -6,6 +6,22 @@ typedef TextPart = ({int start, int end, int marks});
 
 const boldText = 1, slantedText = 2, struckText = 4, highlightedText = 8, codeText = 16, greyMark = 32;
 
+const underlineText = 64, dashedText = 128;
+const _inkShift = 8, _fillShift = 33;
+const _colorBits = 0x1ffffff;
+const inkMask = _colorBits << _inkShift, fillMask = _colorBits << _fillShift;
+const groundMarks = highlightedText | struckText | codeText | underlineText | dashedText | fillMask;
+
+int colorMark(int color, {required bool fill}) => (0x1000000 | (color & 0xffffff)) << (fill ? _fillShift : _inkShift);
+
+int? _color(int marks, int shift) {
+  final bits = (marks >> shift) & _colorBits;
+  return bits == 0 ? null : 0xff000000 | bits;
+}
+
+int? markInk(int marks) => _color(marks, _inkShift);
+int? markBackground(int marks) => _color(marks, _fillShift);
+
 const textFamily = 'InstrumentSans';
 const arabicFamily = 'IBMPlexSansArabic';
 const codeFamily = 'IBMPlexMono';
@@ -17,10 +33,10 @@ const codeScale = 0.88;
 final listMark = RegExp(r'^([ \t]*)([-*]|(\d{1,9})\.) (?:\[([ xX])\] )?');
 final imageLine = RegExp(r'^!\[([^\]]*)\]\(([^)\n]+)\)\s*$');
 final assetImageRef = RegExp(r'^asset:(\d+)$');
+final _referenceDefinition = RegExp(r'^ {0,3}(?:>[ \t]{0,4})*\[((?:[^\[\]\\]|\\.)+)\]:', unicode: true);
 final _heading = RegExp(r'^(#{1,3}) +(?=\S)');
 final _quote = RegExp('^> ?');
-final _fence = RegExp(r'^```[\w+#-]*\s*$');
-final _fenceEnd = RegExp(r'^```\s*$');
+final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
 final _rule = RegExp(r'^---+\s*$');
 final _inline = RegExp(r'(`[^`\n]+`)'
     r'|(\$\$[^$\n]+\$\$|\$[^$\n]+\$)'
@@ -28,7 +44,29 @@ final _inline = RegExp(r'(`[^`\n]+`)'
     r'|(\*\*(?=\S)(?:[^*\n]|\*(?!\*))+(?<!\s)\*\*)'
     r'|(\*(?=\S)[^*\n]+(?<!\s)\*)'
     r'|(==(?=\S)[^=\n]+(?<!\s)==)'
-    r'|(~~(?=\S)[^~\n]+(?<!\s)~~)');
+    r'|(~~(?=\S)[^~\n]+(?<!\s)~~)'
+    r'|(<u(?: style="text-decoration: underline dashed")?>).+?</u>'
+    r'|(<span style="color: #([a-fA-F0-9]{6})">).+?</span>'
+    r'|(<mark style="background-color: #([a-fA-F0-9]{6})">).+?</mark>'
+    r'|(<strong>).+?</strong>|(<em>).+?</em>|(<s>).+?</s>'
+    r'|(!?\[[^\]\n]*\]\()|\\[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]'
+    r'|(!?\[)((?:[^\[\]\\]|\\.)+)\](\[(?:[^\[\]\\]|\\.)*\])?'
+    r'''|<(?:[^<>"']|"[^"]*"|'[^']*')*>''', unicode: true);
+
+int _destinationEnd(String line, int start) {
+  var depth = 1;
+  for (var i = start; i < line.length; i++) {
+    final char = line[i];
+    if (line.codeUnitAt(i) == 0x5c) {
+      i++;
+    } else if (char == '(') {
+      depth++;
+    } else if (char == ')' && --depth == 0) {
+      return i + 1;
+    }
+  }
+  return line.length;
+}
 
 ({String alt, String target, int? assetId})? parseImageLine(String line) {
   final match = imageLine.firstMatch(line);
@@ -39,41 +77,60 @@ final _inline = RegExp(r'(`[^`\n]+`)'
   return (alt: match[1]!, target: target, assetId: id != null && id > 0 ? id : null);
 }
 
-List<int> referencedAssetIds(String text) {
-  final ids = <int>[];
-  for (final line in textLines(text)) {
-    if (line.kind != TextLineKind.image) continue;
-    final id = parseImageLine(text.substring(line.start, line.end))?.assetId;
-    if (id != null && !ids.contains(id) && ids.length < 200) ids.add(id);
+List<int> referencedAssetIds(String text, {Iterable<int>? owned}) {
+  final existing = owned?.toSet();
+  if (existing != null && existing.isEmpty) return [];
+  final lines = existing == null
+      ? textLines(text).where((line) => line.kind == TextLineKind.image).map((line) => text.substring(line.start, line.end))
+      : text.split('\n');
+  final ids = <int>{};
+  for (final line in lines) {
+    final id = parseImageLine(line)?.assetId;
+    if (id == null || existing != null && !existing.contains(id)) continue;
+    ids.add(id);
+    if (ids.length == 200) break;
   }
-  return ids;
+  return ids.toList();
 }
 
 List<TextLine> textLines(String text) {
   final source = text.split('\n');
-  bool fences(String line) => _fenceEnd.hasMatch(line);
+  String? fence;
   bool formula(String line) => line.trim() == r'$$';
-  final lastFence = source.lastIndexWhere(fences);
   final lastFormula = source.lastIndexWhere(formula);
   final lines = <TextLine>[];
-  bool Function(String)? closes;
+  var inFormula = false;
+  var destination = false;
   var at = 0;
   for (final (index, line) in source.indexed) {
     final start = at;
     at += line.length + 1;
     TextLine as(TextLineKind kind, {int level = 0, int words = 0, String mark = ''}) =>
         (kind: kind, level: level, start: start, words: start + words, end: start + line.length, mark: mark);
-    if (closes case final closing?) {
-      final code = closing == fences;
-      final last = closing(line);
-      if (last) closes = null;
-      lines.add(as(!code ? TextLineKind.raw : last ? TextLineKind.fence : TextLineKind.code));
-    } else if (index < lastFence && _fence.hasMatch(line)) {
-      closes = fences;
+    final marker = _fence.firstMatch(line);
+    if (destination) {
+      destination = false;
+      if (line.trim().isNotEmpty && marker == null && !formula(line) && !imageLine.hasMatch(line)) {
+        lines.add(as(TextLineKind.raw));
+        continue;
+      }
+    }
+    if (fence case final opening?) {
+      final closing = marker != null && marker[1]!.startsWith(opening) && marker[2]!.trim().isEmpty;
+      if (closing) fence = null;
+      lines.add(as(closing ? TextLineKind.fence : TextLineKind.code));
+    } else if (inFormula) {
+      if (formula(line)) inFormula = false;
+      lines.add(as(TextLineKind.raw));
+    } else if (marker != null && (marker[1]![0] == '~' || !marker[2]!.contains('`'))) {
+      fence = marker[1];
       lines.add(as(TextLineKind.fence));
     } else if (formula(line) && index < lastFormula) {
-      closes = formula;
+      inFormula = true;
       lines.add(as(TextLineKind.raw));
+    } else if (_referenceDefinition.firstMatch(line) case final definition?) {
+      destination = line.substring(definition.end).trim().isEmpty;
+      lines.add(as(TextLineKind.raw, mark: definition[1]!));
     } else if (_heading.firstMatch(line) case final match?) {
       lines.add(as(TextLineKind.heading, level: match[1]!.length, words: match.end));
     } else if (_rule.hasMatch(line)) {
@@ -95,16 +152,42 @@ List<TextLine> textLines(String text) {
 TextLine asWritten(TextLine line) =>
     (kind: TextLineKind.raw, level: 0, start: line.start, words: line.start, end: line.end, mark: '');
 
-List<TextPart> textParts(String text, TextLine line) {
+List<TextPart> textParts(String text, TextLine line, {
+  void Function(int, int)? onGroup,
+  void Function(int, int, int)? onImplicitReference,
+  void Function(int, int, int, int)? onPair,
+  bool editing = false,
+}) {
   final parts = <TextPart>[];
   void add(int start, int end, int marks) {
     if (end > start) parts.add((start: start, end: end, marks: marks));
   }
 
-  void read(int from, int to, int marks) {
+  void read(int from, int to, int marks, [int depth = 0]) {
     var at = from;
-    for (final match in _inline.allMatches(text.substring(from, to))) {
-      final (start, end) = (from + match.start, from + match.end);
+    final source = text.substring(from, to);
+    var matches = _inline.allMatches(source).iterator;
+    while (matches.moveNext()) {
+      final match = matches.current;
+      final start = from + match.start;
+      var end = from + match.end;
+      if (match[16] != null) {
+        end = from + _destinationEnd(source, match.end);
+        matches = _inline.allMatches(source, end - from).iterator;
+      }
+      if (depth == 0) onGroup?.call(start, end);
+      if (match[17] case final opening?) {
+        final label = start + opening.length;
+        final suffix = label + match[18]!.length;
+        if (match[19] == null || match[19] == '[]') onImplicitReference?.call(label, suffix, end);
+        final literal = editing ? codeText : marks;
+        add(at, start, marks);
+        add(start, label, literal);
+        read(label, suffix, marks, depth + 1);
+        add(suffix, end, literal);
+        at = end;
+        continue;
+      }
       final (sides, inner) = switch (match) {
         _ when match[1] != null => (1, codeText),
         _ when match[2] != null => (0, 0),
@@ -112,16 +195,31 @@ List<TextPart> textParts(String text, TextLine line) {
         _ when match[4] != null => (2, boldText),
         _ when match[5] != null => (1, slantedText),
         _ when match[6] != null => (2, highlightedText),
-        _ => (2, struckText),
+        _ when match[7] != null => (2, struckText),
+        _ when match[8] != null => (match[8]!.length, match[8] == '<u>' ? underlineText : dashedText),
+        _ when match[9] != null => (match[9]!.length, colorMark(int.parse(match[10]!, radix: 16), fill: false)),
+        _ when match[11] != null => (match[11]!.length, colorMark(int.parse(match[12]!, radix: 16), fill: true)),
+        _ when match[13] != null => (8, boldText),
+        _ when match[14] != null => (4, slantedText),
+        _ when match[15] != null => (3, struckText),
+        _ => (0, 0),
       };
+      final closing = match[8] != null ? 4 : match[9] != null || match[11] != null ? 7 :
+          match[13] != null || match[14] != null || match[15] != null ? sides + 1 : sides;
+      if (sides > 0) onPair?.call(start, start + sides, end - closing, end);
       add(at, start, marks);
+      if (editing && (inner == codeText || inner == 0)) {
+        add(start, end, marks | codeText);
+        at = end;
+        continue;
+      }
       add(start, start + sides, greyMark);
       if (inner == 0 || inner == codeText) {
-        add(start + sides, end - sides, marks | inner);
+        add(start + sides, end - closing, marks | inner);
       } else {
-        read(start + sides, end - sides, marks | inner);
+        read(start + sides, end - closing, marks | inner, depth + 1);
       }
-      add(end - sides, end, greyMark);
+      add(end - closing, end, greyMark);
       at = end;
     }
     add(at, to, marks);
@@ -136,7 +234,7 @@ List<TextPart> textParts(String text, TextLine line) {
       add(line.start, line.end, 0);
     case TextLineKind.heading:
       add(line.start, line.words, greyMark);
-      read(line.words, line.end, boldText);
+      read(line.words, line.end, editing ? 0 : boldText);
     case TextLineKind.plain || TextLineKind.item || TextLineKind.quote:
       add(line.start, line.words, greyMark);
       read(line.words, line.end, 0);

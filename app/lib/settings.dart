@@ -5,6 +5,7 @@ import 'ai/service.dart';
 import 'canvas/app/values.dart' show PenKind;
 import 'export/export_choice.dart';
 import 'canvas/adapters/failure_log.dart';
+import 'performance.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'keyboard_shortcuts.dart';
 import 'theme/palette.dart';
@@ -646,7 +647,9 @@ class DeviceSettings {
     this.fingerToPan = false,
     this.holdToStraighten = true,
     this.textOnce = false,
+    this.eraserOnce = false,
     this.holdToErase = true,
+    this.performance = const PerformanceOptions(),
     this.penPopupShown = false,
     this.perCanvasPositions = const {},
     this.defaultPdfTool = PdfTool.select,
@@ -713,7 +716,9 @@ class DeviceSettings {
   final bool fingerToPan;
   final bool holdToStraighten;
   final bool textOnce;
+  final bool eraserOnce;
   final bool holdToErase;
+  final PerformanceOptions performance;
   final bool penPopupShown;
   final Map<String, ToolPosition> perCanvasPositions;
   final PdfTool defaultPdfTool;
@@ -828,7 +833,9 @@ class DeviceSettings {
     bool? fingerToPan,
     bool? holdToStraighten,
     bool? textOnce,
+    bool? eraserOnce,
     bool? holdToErase,
+    PerformanceOptions? performance,
     bool? penPopupShown,
     Map<String, ToolPosition>? perCanvasPositions,
     PdfTool? defaultPdfTool,
@@ -891,7 +898,9 @@ class DeviceSettings {
     fingerToPan: fingerToPan ?? this.fingerToPan,
     holdToStraighten: holdToStraighten ?? this.holdToStraighten,
     textOnce: textOnce ?? this.textOnce,
+    eraserOnce: eraserOnce ?? this.eraserOnce,
     holdToErase: holdToErase ?? this.holdToErase,
+    performance: performance ?? this.performance,
     penPopupShown: penPopupShown ?? this.penPopupShown,
     perCanvasPositions: perCanvasPositions ?? this.perCanvasPositions,
     defaultPdfTool: defaultPdfTool ?? this.defaultPdfTool,
@@ -956,7 +965,9 @@ class DeviceSettings {
     'oneFingerChoice': true,
     'holdToStraighten': holdToStraighten,
     'textOnce': textOnce,
+    'eraserOnce': eraserOnce,
     'holdToErase': holdToErase,
+    'performance': performance.toJson(),
     'penPopupShown': penPopupShown,
     'perCanvasPositions': {
       for (final entry in perCanvasPositions.entries) entry.key: entry.value.name,
@@ -1072,7 +1083,9 @@ class DeviceSettings {
       fingerToPan: json['fingerToPan'] == true && (json['oneFingerChoice'] == true || json['penPopupShown'] == true),
       holdToStraighten: json['holdToStraighten'] is bool ? json['holdToStraighten'] as bool : true,
       textOnce: json['textOnce'] == true,
+      eraserOnce: json['eraserOnce'] == true,
       holdToErase: json['holdToErase'] is bool ? json['holdToErase'] as bool : true,
+      performance: PerformanceOptions.fromJson(json['performance']),
       penPopupShown: json['penPopupShown'] is bool ? json['penPopupShown'] as bool : false,
       perCanvasPositions: Map.unmodifiable(positions),
       defaultPdfTool: PdfTool.values.asNameMap()[json['defaultPdfTool']] ?? PdfTool.select,

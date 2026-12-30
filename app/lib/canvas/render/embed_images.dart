@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show Listenable, mapEquals;
 import 'package:flutter/material.dart' show IconData, Icons;
 import 'package:flutter/painting.dart';
 
@@ -11,6 +11,7 @@ import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, Floa
 import '../../theme/brand.dart';
 import 'frame_owner.dart';
 import 'picture_memory.dart';
+import 'pinned_card.dart' show fitsVisualViewport, paintVisualFrame;
 import 'vello_scheduler.dart';
 
 extension PinnedPicture on EmbedFrame {
@@ -54,7 +55,7 @@ extension FloatingPicture on FloatingEmbedOut {
   int get picture => pdf ? ~id : assetId;
 }
 
-class EmbedImages implements PictureHolder {
+class EmbedImages implements PictureHolder, Listenable {
   EmbedImages(this._read, {this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
     this.memory.join(this, onResume: _startWaiting, onWarning: _onWarning);
   }
@@ -101,8 +102,10 @@ class EmbedImages implements PictureHolder {
 
   void pdfPageChanged() => _tell(FrameReason.pdfPage);
 
+  @override
   void addListener(void Function() listener) => _listeners.add(listener);
 
+  @override
   void removeListener(void Function() listener) => _listeners.remove(listener);
 
   bool failed(int id) => _failed.contains(id);
@@ -282,6 +285,23 @@ class EmbedImages implements PictureHolder {
   }
 
   final _pageWidths = Expando<double>();
+
+  void paintVisual(ui.Canvas canvas, ui.Rect rect, int id, {required bool damaged, required double pageWidth, required double pixelRatio}) {
+    if (rect.isEmpty) return;
+    if (damaged || id == 0 || failed(id)) {
+      paint(canvas, rect, id, damaged: damaged, pixelRatio: pixelRatio);
+      return;
+    }
+    final image = lookup(id, rect.longestSide, pixelRatio);
+    if (image == null) return;
+    final viewport = ui.Size(pageWidth, rect.height * pageWidth / rect.width);
+    if (!fitsVisualViewport(image, viewport)) {
+      paint(canvas, rect, id, damaged: damaged, pageWidth: pageWidth, pixelRatio: pixelRatio);
+      return;
+    }
+    _pageWidths[image] = pageWidth;
+    paintVisualFrame(canvas, image, rect);
+  }
 
   void paint(
     ui.Canvas canvas,

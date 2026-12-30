@@ -1250,3 +1250,9 @@ fn sound_length_after_reopening_uses_the_file() {
     std::fs::remove_file(path).unwrap();
     assert!(sound_samples(file).is_err());
 }
+
+#[test]
+fn timed_highlight_bridge_rejects_the_previous_replay_layout() {
+    assert_ne!(crate::frb_generated::FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH, -1133009506);
+    assert_ne!(crate::frb_generated::FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH, 1574676191);
+}

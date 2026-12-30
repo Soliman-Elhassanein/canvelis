@@ -74,6 +74,8 @@ final class _RecordedScene extends VelloScene {
 
 const _fill = 0, _image = 1, _clip = 2, _opacity = 3, _darken = 4, _multiply = 5, _pop = 6, _roundClip = 8, _shadow = 9;
 
+typedef _PaperPart = ({VelloScene scene, int words, int values, int points, int counts});
+
 class VelloCanvas implements ui.Canvas {
   VelloCanvas(ui.Size size, this.pixelRatio, this._idOf, {this.completeFrame = false})
       : width = (size.width * pixelRatio).ceil(),
@@ -98,17 +100,69 @@ class VelloCanvas implements ui.Canvas {
 
   void _refuse(String what) => refused ??= what;
 
-  VelloScene? finish() {
+  bool get canAppendPaper => refused == null && _matrix[0] == pixelRatio && _matrix[3] == pixelRatio &&
+      _axisAligned && _matrix[4] == 0 && _matrix[5] == 0;
+
+  List<_PaperPart>? _papers;
+  bool get hasPackedPaper => _papers != null;
+
+  void appendPaper(VelloScene paper) {
+    assert(canAppendPaper && paper.width == width && paper.height == height && paper.images.isEmpty);
+    (_papers ??= []).add((scene: paper, words: _words.length, values: _values.length,
+        points: _points.length, counts: _counts.length));
+  }
+
+  VelloScene? finish({VelloScene? paper}) {
     if (refused != null || _saves.isNotEmpty) return null;
+    if (paper == null && _papers == null) {
+      return _RecordedScene(
+        width,
+        height,
+        Uint32List.fromList(_words).asUnmodifiableView(),
+        Float64List.fromList(_values).asUnmodifiableView(),
+        Float32List.fromList(_points).asUnmodifiableView(),
+        Uint32List.fromList(_counts).asUnmodifiableView(),
+        Map.unmodifiable(_images),
+      );
+    }
+    if (paper != null) {
+      assert(paper.width == width && paper.height == height && paper.images.isEmpty);
+      if (_words.isEmpty && _papers == null) return paper;
+    }
+    final parts = <_PaperPart>[
+      if (paper != null) (scene: paper, words: 0, values: 0, points: 0, counts: 0),
+      ...?_papers,
+    ];
     return _RecordedScene(
       width,
       height,
-      Uint32List.fromList(_words).asUnmodifiableView(),
-      Float64List.fromList(_values).asUnmodifiableView(),
-      Float32List.fromList(_points).asUnmodifiableView(),
-      Uint32List.fromList(_counts).asUnmodifiableView(),
+      _pack(_words, parts, (p) => p.words, (s) => s.words, Uint32List.new).asUnmodifiableView(),
+      _pack(_values, parts, (p) => p.values, (s) => s.values, Float64List.new).asUnmodifiableView(),
+      _pack(_points, parts, (p) => p.points, (s) => s.points, Float32List.new).asUnmodifiableView(),
+      _pack(_counts, parts, (p) => p.counts, (s) => s.counts, Uint32List.new).asUnmodifiableView(),
       Map.unmodifiable(_images),
     );
+  }
+
+  static L _pack<T, L extends List<T>>(List<T> data, List<_PaperPart> parts, int Function(_PaperPart) offset,
+      L Function(VelloScene) buffer, L Function(int) allocate) {
+    var length = data.length;
+    for (final part in parts) {
+      length += buffer(part.scene).length;
+    }
+    final result = allocate(length);
+    var read = 0, written = 0;
+    for (final part in parts) {
+      final end = offset(part);
+      final chunk = buffer(part.scene);
+      result.setRange(written, written + end - read, data, read);
+      written += end - read;
+      read = end;
+      result.setRange(written, written + chunk.length, chunk);
+      written += chunk.length;
+    }
+    result.setRange(written, length, data, read);
+    return result;
   }
 
   bool get _axisAligned => _matrix[1] == 0 && _matrix[2] == 0;
@@ -153,9 +207,16 @@ class VelloCanvas implements ui.Canvas {
       ? [r.left, r.top, r.left, r.bottom, r.right, r.bottom, r.right, r.top]
       : [r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom];
 
+  static int _circleSides(double device) =>
+      device <= 0.05 ? 4 : (math.pi / math.acos(1 - 0.05 / device)).ceil().clamp(8, 256);
+
+  static int dotBytes(double diameter, double ratio) {
+    final width = Float32List(1)..[0] = diameter;
+    return 4 + 8 * _circleSides(width[0] / 2 * math.sqrt(ratio * ratio));
+  }
+
   List<double> _circle(ui.Offset c, double radius) {
-    final device = radius * _unit;
-    final sides = device <= 0.05 ? 4 : math.max(8, (math.pi / math.acos(1 - 0.05 / device)).ceil()).clamp(8, 256);
+    final sides = _circleSides(radius * _unit);
     return [
       for (var i = 0; i < sides; i++) ...[
         c.dx + radius * math.cos(2 * math.pi * i / sides),
@@ -358,7 +419,17 @@ class VelloCanvas implements ui.Canvas {
     if (pointMode != ui.PointMode.points || paint.strokeCap != ui.StrokeCap.round || radius <= 0) {
       return _refuse('points other than round dots');
     }
-    _contours(color, [for (final p in points) _circle(p, radius)]);
+    if (points.isEmpty || color >>> 24 == 0 || refused != null) return;
+    final ring = _circle(ui.Offset.zero, radius);
+    _words.addAll([_fill, color, points.length]);
+    _values.addAll(_matrix);
+    for (final point in points) {
+      _counts.add(ring.length ~/ 2);
+      for (var i = 0; i < ring.length; i += 2) {
+        _points.add(point.dx + ring[i]);
+        _points.add(point.dy + ring[i + 1]);
+      }
+    }
   }
 
   @override

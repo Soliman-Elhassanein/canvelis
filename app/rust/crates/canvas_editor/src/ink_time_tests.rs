@@ -198,3 +198,57 @@ fn laser_replay_bounds_a_burst_at_a_single_clock_tick() {
     assert_eq!(replay[0].0, 0);
     assert_eq!(replay.last(), Some(&(1, 0, 15999., 300.)));
 }
+
+#[test]
+fn red_trail_keeps_a_stationary_shape_and_independent_releases_across_seeks() {
+    let (mut s, _, clock) = setup();
+    let undo = s.history.undo.len();
+    for (at, phase, x) in [(100, 8, 100.), (400, 9, 200.), (96000, 10, 0.),
+        (99000, 8, 300.), (110000, 10, 0.), (111000, 8, 400.), (112000, 11, 0.)] {
+        clock.update(at);
+        s.record_laser(phase, x, 150.);
+    }
+    clock.stop(200000);
+    assert!(s.finish_sound(17, 200000));
+    assert_eq!(s.history.undo.len(), undo);
+    assert!(times(&s).is_empty());
+    let mut loaded = Session::default();
+    loaded.set_viewport(800., 600.);
+    loaded.load(s.view.camera.clone(), (*s.snapshot()).clone());
+    let phases = |at| loaded.laser_replay(17, at).into_iter().map(|e| e.0).collect::<Vec<_>>();
+    assert_eq!(phases(112000), [8, 9, 10, 8, 10]);
+    assert_eq!(phases(144000), [8, 10]);
+    assert!(phases(158000).is_empty());
+    assert_eq!(loaded.laser_replay(17, 95000), [(8, 100, 100., 150.), (9, 400, 200., 150.)]);
+    assert_eq!(phases(399), [8]);
+    assert!(phases(99).is_empty());
+}
+
+#[test]
+fn partial_highlight_cuts_keep_the_sample_that_revealed_each_segment() {
+    let (mut s, _, clock) = setup();
+    s.set_smoothing(0.);
+    s.set_tool(Tool::Highlight);
+    clock.update(100);
+    s.pointer_down(1, 100., 100., None, 1);
+    for (x, at) in [(150., 200), (250., 50000), (300., 51000)] {
+        clock.update(at);
+        s.pointer_move(1, x, 100., None, at);
+    }
+    clock.stop(52000);
+    s.pointer_up(1, 52000);
+    let camera = s.view.camera.clone();
+    s.infinite_scene_mut().erase(&camera, [800., 600.], [[200., 100.]; 2], 5.,
+        canvas_model::scene::EraseMode::Part, &mut Vec::new());
+    let pieces: Vec<_> = s.infinite_scene().drawing_tiles().flat_map(|tile| &tile.strokes).collect();
+    assert_eq!(pieces.len(), 2);
+    let samples = |piece: &canvas_model::scene::TileStroke| {
+        let time = piece.time.unwrap();
+        let offsets = piece.sample_offsets.as_ref().unwrap();
+        assert_eq!(offsets.len(), piece.point_count());
+        assert_eq!(offsets[0], 0);
+        offsets.iter().map(|&v| time.start + u64::from(v)).collect::<Vec<_>>()
+    };
+    assert_eq!(samples(pieces[0]), [100, 200, 50000]);
+    assert_eq!(samples(pieces[1]), [50000, 50000, 51000]);
+}

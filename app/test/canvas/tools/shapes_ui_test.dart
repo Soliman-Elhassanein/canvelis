@@ -129,8 +129,8 @@ void main() {
   const delay = Duration(milliseconds: 500);
 
   testWidgets('holding a stylus erases only after moving and restores each brush in one undo', (tester) async {
-    for (final brush in [core.Tool.draw, core.Tool.highlight]) {
-      await open(tester, settings: _settings.copyWith(eraserMode: EraserMode.stroke));
+    for (final (brush, once) in [(core.Tool.draw, false), (core.Tool.highlight, false), (core.Tool.highlight, true)]) {
+      await open(tester, settings: _settings.copyWith(eraserMode: EraserMode.stroke, eraserOnce: once));
       for (final x in [500.0, 580.0]) {
         await lift(tester, await press(tester, [Offset(x, 260), Offset(x, 340)]));
       }

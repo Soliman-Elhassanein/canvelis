@@ -1,6 +1,9 @@
 import 'package:canvelis/canvas/app/autosave.dart';
+import 'package:canvelis/screens/compact_dock.dart';
+import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton, kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +41,284 @@ void main() {
     await RustLib.init();
     await loadTextFonts();
   });
+
+  for (final (label, expected) in [
+    ('Font color', '<span style="color: #123456">River</span> stream'),
+    ('Highlight color', '<mark style="background-color: #123456">River</mark> stream'),
+  ]) {
+    testWidgets('phone selection overflow keeps $label available', (tester) async {
+      await openCanvas(tester, size: const Size(375, 800));
+      final id = addText('River stream', at: const Offset(87, 350), width: 200);
+      await key(tester, LogicalKeyboardKey.keyS);
+      await press(tester, const Offset(127, 366), times: 2);
+      final state = tester.state<EditableTextState>(find.byType(EditableText));
+      final editor = state.widget.controller;
+      state.userUpdateTextEditingValue(editor.value.copyWith(
+        selection: const TextSelection(baseOffset: 0, extentOffset: 5),
+      ), SelectionChangedCause.drag);
+      await frames(tester);
+      await tester.tap(find.descendant(of: find.byType(TextSelectionToolbar), matching: find.byIcon(Icons.more_vert)));
+      await frames(tester);
+      expect(editor.selection, const TextSelection(baseOffset: 0, extentOffset: 5));
+      expect(state.widget.focusNode.hasFocus, isTrue);
+      expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip(label));
+      await frames(tester);
+      await tester.enterText(find.byKey(const ValueKey('color-picker-hex')), '#123456');
+      await tester.pump();
+      await tester.tap(find.text('Use'));
+      await frames(tester);
+      expect(state.widget.focusNode.hasFocus, isTrue);
+      expect(editor.text, expected);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(core.textEmbed(id: id)!.text, expected);
+    });
+  }
+
+  for (final width in [375.0, 820.0, 1280.0]) {
+    for (final (delay, clear) in [(16, false), (80, false), (16, true), (80, true)]) {
+      testWidgets('expanded Text at $width retains selection during a ${delay}ms touch, clear=$clear', (tester) async {
+        await openCanvas(tester, size: Size(width, 800), settings: const DeviceSettings(compact: false));
+        final id = addText('River stream', at: Offset(width / 2 - 100, 350), width: 200);
+        final before = clear ? DrawingPresets.yellow : null;
+        final after = clear ? null : DrawingPresets.yellow;
+        if (clear) expect(core.setTextBackground(id: id, background: before), isTrue);
+        final select = find.byTooltip('Select');
+        if (select.hitTestable().evaluate().isEmpty) {
+          final strip = find.ancestor(of: select, matching: find.byType(SingleChildScrollView)).first;
+          await tester.timedDragFrom(tester.getCenter(strip) + const Offset(65, 0),
+              const Offset(-130, 0), const Duration(milliseconds: 500));
+          await frames(tester, 8);
+        }
+        final duration = Duration(milliseconds: delay);
+        Future<void> touch(Finder target, {bool selected = false, bool cancel = false}) async {
+          final gesture = await tester.startGesture(tester.getCenter(target.hitTestable()), kind: PointerDeviceKind.touch);
+          await tester.pump(duration);
+          if (selected) expect(onlyText(tester).selected, isTrue);
+          if (cancel) {
+            await gesture.cancel(timeStamp: duration);
+          } else {
+            await gesture.up(timeStamp: duration);
+          }
+          await frames(tester);
+        }
+        await touch(select);
+        final box = Offset(width / 2 - 60, 366);
+        await press(tester, box, kind: PointerDeviceKind.touch);
+        expect(field, findsNothing);
+        final text = find.byTooltip('Text');
+        await touch(text, selected: true, cancel: true);
+        expect(onlyText(tester).selected, isTrue);
+        expect(find.byTooltip('Background: Yellow'), findsNothing);
+        await press(tester, Offset(width / 2, 540), kind: PointerDeviceKind.touch);
+        expect(onlyText(tester).selected, isFalse);
+        await press(tester, box, kind: PointerDeviceKind.touch);
+        await touch(text, selected: true);
+        await touch(find.byTooltip(clear ? 'Background: None' : 'Background: Yellow'));
+        expect(core.textEmbed(id: id)!.background, after);
+        await touch(find.byTooltip('Undo'));
+        expect(core.textEmbed(id: id)!.background, before);
+        await touch(find.byTooltip('Redo'));
+        expect(core.textEmbed(id: id)!.background, after);
+      });
+    }
+  }
+
+  for (final (active, clear, outside) in [
+    (false, false, false), (false, true, false), (true, false, false), (true, true, false), (false, false, true),
+  ]) {
+    testWidgets('scrolling the expanded dock keeps the Text target, editing=$active clear=$clear outside=$outside', (tester) async {
+      await openCanvas(tester, size: const Size(375, 800), settings: const DeviceSettings(compact: false));
+      const original = 'River stream';
+      final id = addText(original, at: const Offset(87.5, 350), width: 200);
+      final before = clear ? DrawingPresets.yellow : null;
+      final after = clear ? null : DrawingPresets.yellow;
+      if (clear) expect(core.setTextBackground(id: id, background: before), isTrue);
+      final text = find.byTooltip('Text');
+      final strip = find.ancestor(of: text, matching: find.byType(SingleChildScrollView)).first;
+      Future<void> tap(String label) async {
+        await tester.tap(find.byTooltip(label).hitTestable(), kind: PointerDeviceKind.touch);
+        await frames(tester);
+      }
+      Future<void> swipe(double dx) async {
+        final center = tester.getCenter(strip);
+        await tester.timedDragFrom(center - Offset(dx / 2, 0), Offset(dx, 0), const Duration(milliseconds: 500));
+        await frames(tester, 8);
+      }
+      if (find.byTooltip('Select').hitTestable().evaluate().isEmpty) await swipe(-130);
+      await tap('Select');
+      await swipe(105);
+      await press(tester, const Offset(127.5, 366), kind: PointerDeviceKind.touch, times: active ? 2 : 1);
+      if (active) {
+        await type(tester, 'River bank');
+      } else {
+        expect(onlyText(tester).selected, isTrue);
+        expect(field, findsNothing);
+      }
+      expect(text.hitTestable(), findsNothing);
+      await swipe(-130);
+      if (active) {
+        expect(_typing(tester).controller!.text, 'River bank');
+      } else {
+        expect(onlyText(tester).selected, isTrue);
+        if (outside) {
+          await press(tester, const Offset(280, 540), kind: PointerDeviceKind.touch);
+          expect(onlyText(tester).selected, isFalse);
+        }
+      }
+      await tap('Text');
+      await tap(clear ? 'Background: None' : 'Background: Yellow');
+      final words = active ? 'River bank' : original;
+      void verify(String expected, int? background) {
+        final box = core.textEmbed(id: id)!;
+        expect((box.text, box.background), (expected, background));
+      }
+      if (outside) {
+        verify(original, before);
+        return;
+      }
+      verify(words, after);
+      await tap('Undo');
+      verify(words, before);
+      if (active) {
+        await tap('Undo');
+        verify(original, before);
+        await tap('Redo');
+        verify(words, before);
+      }
+      await tap('Redo');
+      verify(words, after);
+    });
+  }
+
+  for (final route in ['secondary', 'secondary Space', 'cancel mouse', 'cancel touch', 'drag', 'keyboard', 'touch', 'mouse']) {
+    testWidgets('compact Tools uses only the current target after $route', (tester) async {
+      await openCanvas(tester, size: const Size(375, 800), settings: const DeviceSettings(compact: true));
+      final id = addText('River', at: const Offset(87.5, 350), width: 200);
+      final tools = find.byTooltip(RegExp('^Tools,')).hitTestable();
+      CompactDock dock() => tester.widget<CompactDock>(find.byType(CompactDock));
+      await tester.tap(tools);
+      await frames(tester);
+      await tester.tap(find.byTooltip('Select').hitTestable());
+      await frames(tester);
+      await press(tester, const Offset(127.5, 366), kind: PointerDeviceKind.touch);
+      expect(onlyText(tester).selected, isTrue);
+      final validTap = route == 'mouse' || route == 'touch';
+      if (route != 'keyboard') {
+        final gesture = await tester.startGesture(tester.getCenter(tools),
+            kind: route.endsWith('touch') ? PointerDeviceKind.touch : PointerDeviceKind.mouse,
+            buttons: route.startsWith('secondary') ? kSecondaryButton : kPrimaryButton);
+        await tester.pump(const Duration(milliseconds: 80));
+        if (route.startsWith('cancel')) {
+          await gesture.cancel();
+        } else {
+          if (route == 'drag') await gesture.moveBy(const Offset(80, -100));
+          await gesture.up();
+        }
+        await frames(tester);
+      }
+      if (!validTap) {
+        expect(find.byTooltip('Text'), findsNothing);
+        expect(dock().controls.toolsText, isNull);
+        if (route != 'keyboard') {
+          await key(tester, LogicalKeyboardKey.escape);
+          expect(onlyText(tester).selected, isFalse);
+        }
+        for (var i = 0; i < 40 && !dock().focus.hasPrimaryFocus; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(dock().focus.hasPrimaryFocus, isTrue);
+        expect(onlyText(tester).selected, route == 'keyboard');
+        await key(tester, route.endsWith('Space') ? LogicalKeyboardKey.space : LogicalKeyboardKey.enter);
+      }
+      await tester.tap(find.byTooltip('Text').hitTestable());
+      await frames(tester);
+      await tester.tap(find.byTooltip('Background: Yellow').hitTestable());
+      await frames(tester);
+      expect(core.textEmbed(id: id)!.background, validTap || route == 'keyboard' ? DrawingPresets.yellow : null);
+    });
+  }
+
+  for (final clear in [false, true]) {
+    for (final width in [375.0, 820.0]) {
+      for (final active in [true, false]) {
+        testWidgets('compact Tools at $width keeps the box for Text colors, editing=$active clear=$clear', (tester) async {
+          await openCanvas(tester, size: Size(width, 800), settings: const DeviceSettings(compact: true));
+          final id = addText('River', at: Offset(width / 2 - 100, 350), width: 200);
+          if (clear) expect(core.setTextBackground(id: id, background: DrawingPresets.yellow), isTrue);
+          await key(tester, LogicalKeyboardKey.keyS);
+          await press(tester, Offset(width / 2 - 60, 366), times: active ? 2 : 1);
+          if (active) {
+            await type(tester, 'River bank');
+          } else {
+            expect(onlyText(tester).selected, isTrue);
+          }
+          await tester.tap(find.byTooltip(RegExp('^Tools,')));
+          await frames(tester);
+          await tester.tap(find.byTooltip('Text'));
+          await frames(tester);
+          await tester.tap(find.byTooltip(clear ? 'Background: None' : 'Background: Yellow'));
+          await frames(tester);
+          final words = active ? 'River bank' : 'River';
+          void verify(int? background) {
+            final box = core.textEmbed(id: id)!;
+            expect((box.text, box.background), (words, background));
+          }
+          verify(clear ? null : DrawingPresets.yellow);
+          core.undo();
+          verify(clear ? DrawingPresets.yellow : null);
+          core.redo();
+          verify(clear ? null : DrawingPresets.yellow);
+        });
+      }
+    }
+
+    testWidgets('Text menu changes an existing background through history and saving, clear=$clear', (tester) async {
+      final store = MemoryStore();
+      await openCanvas(tester, autosave: Autosave(store));
+      const original = '**River**';
+      const edited = '**River** bank';
+      final id = addText(original, at: const Offset(200, 200));
+      final initial = clear ? DrawingPresets.yellow : null;
+      final chosen = clear ? null : DrawingPresets.yellow;
+      if (clear) expect(core.setTextBackground(id: id, background: initial), isTrue);
+      await key(tester, LogicalKeyboardKey.keyS);
+      await press(tester, _box, times: 2);
+      await type(tester, edited);
+      await tester.pump(Autosave.delay);
+      expect(store.saved, greaterThan(0));
+      final draft = (await tester.runAsync(() => core.saveDocument(canvasId: List.filled(16, 1))))!;
+      final preview = (await tester.runAsync(() => core.previewStrokes(bytes: draft, maxPoints: 10)))!;
+      expect(preview.embeds.single.text!.text, edited);
+      expect(preview.embeds.single.text!.background, initial);
+
+      await tester.tap(find.byTooltip('Text'));
+      await frames(tester);
+      await tester.tap(find.byTooltip(clear ? 'Background: None' : 'Background: Yellow'));
+      await frames(tester);
+      final count = store.saved;
+      await tester.pump(Autosave.delay);
+      expect(store.saved, greaterThan(count));
+      expect(core.textEmbed(id: id)!.background, chosen);
+      expect(core.textEmbed(id: id)!.text, edited);
+      core.undo();
+      expect(core.textEmbed(id: id)!.background, initial);
+      expect(core.textEmbed(id: id)!.text, edited);
+      core.redo();
+      expect(core.textEmbed(id: id)!.background, chosen);
+      final saved = (await tester.runAsync(() => core.saveDocument(canvasId: List.filled(16, 1))))!;
+      final committed = (await tester.runAsync(() => core.previewStrokes(bytes: saved, maxPoints: 10)))!.embeds.single;
+      final box = preview.embeds.single;
+      expect((box.pageWidth, box.right - box.left, box.bottom - box.top),
+          (committed.pageWidth, committed.right - committed.left, committed.bottom - committed.top));
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      await tester.runAsync(() => core.openDocument(bytes: saved));
+      final reopened = core.textEmbed(id: core.listEmbeds().single.id)!;
+      expect(reopened.text, edited);
+      expect(reopened.background, chosen);
+    });
+  }
 
   testWidgets('a pause in typing saves the words of a new box, and nothing on the screen or in the history notices', (tester) async {
     final store = MemoryStore();

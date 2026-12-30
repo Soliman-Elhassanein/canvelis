@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -310,17 +311,22 @@ void _drawDotGrid(
   canvas.drawPoints(ui.PointMode.points, points, _dotPaint(_fadeColor(color, vis), pxPerMm, minDiameter: minDiameter));
 }
 
+double paperDotDiameter(double pxPerMm, {double minDiameter = 1.2}) => (1.3 * pxPerMm).clamp(minDiameter, 3.6);
+
+bool showFineDots(double alpha) => alpha > .02;
+
 ui.Paint _dotPaint(ui.Color color, double pxPerMm, {double minDiameter = 1.2}) => ui.Paint()
   ..color = color
   ..strokeCap = ui.StrokeCap.round
-  ..strokeWidth = (1.3 * pxPerMm).clamp(minDiameter, 3.6);
+  ..strokeWidth = paperDotDiameter(pxPerMm, minDiameter: minDiameter);
 
 void paintInfinitePaper(
   ui.Canvas canvas,
   ui.Size viewport,
   core.PaperSpecOut spec,
-  InfinitePatternFrame? patternFrame,
-) {
+  InfinitePatternFrame? patternFrame, {
+  DotPeriod? period,
+}) {
   final rect = Offset.zero & viewport;
   canvas.drawRect(rect, ui.Paint()..color = ui.Color(spec.paperColor));
   if (spec.pattern == core.PaperPattern.blank || patternFrame == null || rect.isEmpty) {
@@ -355,6 +361,7 @@ void paintInfinitePaper(
         phaseY,
         fineAlpha,
         baseColor,
+        period,
       );
     case core.PaperPattern.grid:
     case core.PaperPattern.customPattern:
@@ -429,6 +436,32 @@ void _paintInfiniteVertical(
   }
 }
 
+class DotPeriod {
+  DotPeriod(this.width, this.step, this.origin) {
+    final end = origin + ((width + 4) / step).ceil() + 16;
+    allColumns = Float64List(end - origin + 1);
+    final coarse = <double>[], fine = <double>[];
+    for (var i = origin; i <= end; i++) {
+      allColumns[i - origin] = i * step;
+      (i % 4 == 0 ? coarse : fine).add(i * step);
+    }
+    coarseColumns = Float64List.fromList(coarse);
+    fineColumns = Float64List.fromList(fine);
+  }
+
+  final double width;
+  final double step;
+  final int origin;
+  late final Float64List coarseColumns;
+  late final Float64List fineColumns;
+  late final Float64List allColumns;
+
+  int get bytes => allColumns.lengthInBytes * 2;
+
+  bool covers(double width, double step, int start) =>
+      this.width == width && this.step == step && start >= origin && start <= origin + 15;
+}
+
 void _paintInfiniteDots(
   ui.Canvas canvas,
   ui.Size viewport,
@@ -438,24 +471,44 @@ void _paintInfiniteDots(
   double phaseY,
   double fineAlpha,
   ui.Color baseColor,
+  DotPeriod? period,
 ) {
   final coarsePts = <ui.Offset>[];
   final finePts = <ui.Offset>[];
   final startX = -((phaseX + 2) / fine).floor();
   final startY = -((phaseY + 2) / fine).floor();
 
+  List<double> shifted(Float64List columns) => [
+    for (final dx in columns)
+      if (dx >= startX * fine && phaseX + dx >= -2 && phaseX + dx <= viewport.width + 2) phaseX + dx,
+  ];
+  final repeat = period != null && period.covers(viewport.width, fine, startX);
+  final coarse = repeat ? shifted(period.coarseColumns) : const <double>[];
+  final other = repeat && showFineDots(fineAlpha) ? shifted(period.fineColumns) : const <double>[];
+  final all = repeat && showFineDots(fineAlpha) ? shifted(period.allColumns) : const <double>[];
   for (var iy = startY;; iy++) {
     final y = phaseY + iy * fine;
     if (y > viewport.height + 2.0) break;
     if (y < -2.0) continue;
     final rowCoarse = iy % 4 == 0;
+    if (repeat) {
+      if (rowCoarse) {
+        for (final x in coarse) {
+          coarsePts.add(ui.Offset(x, y));
+        }
+      }
+      for (final x in rowCoarse ? other : all) {
+        finePts.add(ui.Offset(x, y));
+      }
+      continue;
+    }
     for (var ix = startX;; ix++) {
       final x = phaseX + ix * fine;
       if (x > viewport.width + 2.0) break;
       if (x < -2.0) continue;
       if (rowCoarse && ix % 4 == 0) {
         coarsePts.add(ui.Offset(x, y));
-      } else if (fineAlpha > 0.02) {
+      } else if (showFineDots(fineAlpha)) {
         finePts.add(ui.Offset(x, y));
       }
     }

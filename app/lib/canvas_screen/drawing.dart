@@ -21,10 +21,12 @@ import '../src/rust/api.dart' show Tool;
 import 'canvas_host.dart';
 
 class CanvasDrawing {
-  CanvasDrawing(this._host, {required this.inkSelected, required this.toolChanging});
+  CanvasDrawing(this._host, {required this.inkSelected, required this.selectedText, required this.onBoxColor, required this.toolChanging});
 
   final CanvasHost _host;
   final bool Function() inkSelected;
+  final int? Function() selectedText;
+  final void Function(int id, int? color, {required bool background}) onBoxColor;
   final VoidCallback toolChanging;
 
   final toolsFocus = FocusNode(debugLabel: 'Compact tools');
@@ -55,6 +57,8 @@ class CanvasDrawing {
     tool: () => tool,
     handSelected: () => handSelected,
     inkSelected: inkSelected,
+    selectedText: selectedText,
+    onBoxColor: onBoxColor,
     activate: activate,
     brushChanged: () {
       _applyBrushes();
@@ -72,6 +76,7 @@ class CanvasDrawing {
   )..addListener(() => _host.frames.changed(FrameReason.tools));
 
   Tool get tool => _host.controller.tool.bridge;
+  (int?, int?) get textColors => (_tools.fontColor, _tools.backgroundColor);
   TextInsertKind get textKind => _tools.textKind;
   bool get handSelected => _host.controller.handSelected;
   bool get popoverOpen => _tools.anyOpen;
@@ -160,11 +165,7 @@ class CanvasDrawing {
     if (!handSelected || _host.laserSelected) activate(null);
   }
 
-  void restoreAfterText() {
-    final previous = _previous;
-    activate(_beforeText.tool, laser: _beforeText.laser);
-    _previous = previous;
-  }
+  void restoreAfterText() => switchTool(_beforeText.tool, laser: _beforeText.laser);
 
   void activate(Tool? tool, {bool laser = false}) {
     if (tool == Tool.text && (handSelected || this.tool != Tool.text)) {
@@ -173,7 +174,21 @@ class CanvasDrawing {
     if (tool != null && isEraserTool(tool) && (handSelected || !isEraserTool(this.tool))) {
       _previous = _current;
     }
+    switchTool(tool, laser: laser);
+  }
+
+  void switchTool(Tool? tool, {bool laser = false}) {
     toolChanging();
+    _applyTool(tool, laser: laser);
+  }
+
+  void eraseReleased() {
+    if (!handSelected && isEraserTool(tool) && _host.settings.eraserOnce) {
+      _applyTool(_previous.tool, laser: _previous.laser);
+    }
+  }
+
+  void _applyTool(Tool? tool, {required bool laser}) {
     _host.laserSelected = laser;
     if (laser) ring = null;
     if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app, dashed: _host.settings.shapeDashed);
@@ -296,7 +311,7 @@ class CanvasDrawing {
       panelKey: _host.compactPanelKey, drawing: _host.input.drawing,
       onFull: () { closePopovers(); onFull(); },
       onEraser: () => !handSelected && isEraserTool(tool)
-          ? activate(_previous.tool, laser: _previous.laser)
+          ? switchTool(_previous.tool, laser: _previous.laser)
           : activate(settings.eraserMode.tool),
       actions: [
         if (onBack != null) ('Back', Icons.arrow_back, onBack),
@@ -317,7 +332,7 @@ class CanvasDrawing {
     required bool grabbing,
     required bool quickSelecting,
   }) => canvasCursorFor(
-    overlayOpen: overlayOpen || popoverOpen || _host.laserSelected && !grabbing,
+    overlayOpen: overlayOpen || popoverOpen || _host.pointing && !grabbing,
     grabbing: grabbing,
     hand: handSelected,
     selecting: quickSelecting || tool == Tool.select,
@@ -362,7 +377,7 @@ class CanvasDrawing {
   Widget? popover(CanvasChromeLayout layout, {required Future<int?> Function() onPickColor, required bool picking,
       required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
       required VoidCallback onCopyArea, required VoidCallback onAddWebsite, required VoidCallback? onAddVisual, required VoidCallback? onAddRecorder,
-      required VoidCallback onSearch, required VoidCallback onEmbeds, VoidCallback? onOpenMarkdown}) {
+      required VoidCallback onSearch, required VoidCallback onEmbeds}) {
     if (panel != null) return null;
     if (_tools.moreOpen) {
       final inMore = !layout.headerShortcuts || _host.settings.keepHeaderHidden;
@@ -377,6 +392,14 @@ class CanvasDrawing {
           copyAreaKeys: keys.map((parts) => parts.join(' ')).join(' / '),
           onAddImage: onAddImage,
           onAddRecorder: onAddRecorder,
+          onPage: (size) {
+            activate(Tool.text);
+            _tools.setTextKind(switch (size) {
+              PageSizePreset.a4 => TextInsertKind.a4Page,
+              PageSizePreset.letter => TextInsertKind.letterPage,
+              _ => TextInsertKind.continuousPage,
+            });
+          },
           onAddPdf: onAddPdf,
           onAddWebsite: onAddWebsite,
           onAddVisual: onAddVisual == null ? null : () {
@@ -399,9 +422,15 @@ class CanvasDrawing {
       child: _styleRegion(ToolControlsPopover(
         onPickColor: onPickColor,
         controls: _tools,
+        redTrail: _host.redTrail,
+        onRedTrail: (value) {
+          if (value == _host.redTrail) return;
+          toolChanging();
+          _host.redTrail = value;
+          _host.frames.changed(FrameReason.tools);
+        },
         tool: tool,
         paperColor: paperColor,
-        onOpenMarkdown: onOpenMarkdown,
       ), enabled: !picking),
     ));
   }

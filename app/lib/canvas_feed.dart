@@ -14,7 +14,9 @@ import 'canvas/render/same_frame.dart';
 import 'input.dart';
 import 'ink_layer.dart';
 import 'records.dart';
-import 'src/rust/api.dart' show FrameOut, ScreenPoint;
+import 'live_performance.dart';
+import 'performance.dart';
+import 'src/rust/api.dart' show FrameOut, ScreenPoint, SpaceKind;
 
 typedef FrameInput = ({List<InputSample> samples, Map<int, String> gestures, Map<int, int>? finished, int cutoffUs, int vsyncUs,
     int intervalUs, int inputUs});
@@ -46,6 +48,7 @@ class CanvasFeed {
 
   final VoidCallback onStrokeStart;
 
+  LivePerformance? performance;
   final _queue = InputQueue();
   final _interrupted = <InputSample>{};
   final _finishAfter = <InputSample>{};
@@ -104,7 +107,7 @@ class CanvasFeed {
       }, arrivalUs: arrivalUs, osEventUs: event.timeStamp.inMicroseconds,
       phase: kind.name, pointer: event.pointer,
       x: event.localPosition.dx, y: event.localPosition.dy);
-    _queue.add(InputSample(
+    final sample = InputSample(
       id: id, kind: kind, pointer: event.pointer, device: device, holdAction: holdAction,
       x: event.localPosition.dx, y: event.localPosition.dy,
       pressure: penPressure(device, event.pressure, event.pressureMin, event.pressureMax),
@@ -113,7 +116,9 @@ class CanvasFeed {
       handPan: hand && !middleButton,
       scrollDy: event is PointerScrollEvent ? event.scrollDelta.dy : 0,
       panX: pan.dx, panY: pan.dy, scale: scale,
-    ));
+    );
+    if (performance case final monitor?) monitor.arrivals[sample] = arrivalUs;
+    _queue.add(sample);
   }
 
   void inkTimings(List<ui.FrameTiming> timings) {
@@ -153,12 +158,30 @@ class CanvasFeed {
     if (_quietPointer == pointer) endQuiet();
   }
 
-  int? _consume(InputSample sample) {
+  int? _consume(InputSample sample, {SpaceKind? initialSpace}) {
     final previous = input.drawingPointer;
+    final monitor = performance;
+    final arrival = monitor?.arrivals[sample];
+    final pageRevision = monitor != null && sample.kind == InputKind.down && (initialSpace ?? lastFrame?.spaceKind) == SpaceKind.pages
+        ? controller.navigationRevision
+        : null;
+    final start = arrival == null ? null : nowUs();
+    monitor?.applied = false;
     input.consume(sample);
     if (_finishAfter.isNotEmpty && _finishAfter.remove(sample)) {
       input.endPen(sample.pointer, finish: true);
     }
+    if (monitor != null && monitor.applied) {
+      final elapsed = start == null ? null : nowUs() - start;
+      if (sample.kind == InputKind.down) {
+        final accepted = pageRevision == null || controller.navigationRevision != pageRevision;
+        monitor.inkPointer = accepted ? sample.pointer : null;
+      }
+      if (monitor.inkPointer == sample.pointer && arrival != null && elapsed != null) {
+        monitor.meter.input(sample.device, arrival, elapsed);
+      }
+    }
+    if (monitor != null && monitor.inkPointer != input.drawingPointer) monitor.inkPointer = null;
     return previous == input.drawingPointer ? null : previous;
   }
 
@@ -234,8 +257,10 @@ class CanvasFeed {
     this.pixelRatio = pixelRatio;
     _coreWatch.reset();
     _drawWatch.reset();
+    SpaceKind? initialSpace;
     if (viewport != size) {
       final initial = core(() => frameOf(size.width, size.height, intervalUs));
+      initialSpace = initial.spaceKind;
       ingest(initial);
       viewport = size;
     }
@@ -248,7 +273,7 @@ class CanvasFeed {
         continue;
       }
       var gesture = input.gestureFor(sample);
-      if (_consume(sample) case final owner?) (finished ??= <int, int>{})[sample.id] = owner;
+      if (_consume(sample, initialSpace: initialSpace) case final owner?) (finished ??= <int, int>{})[sample.id] = owner;
       if (sample.kind == InputKind.down) {
         if (input.drawingPointer == sample.pointer) {
           gesture = 'draw';
@@ -313,6 +338,7 @@ class CanvasFeed {
     _drawWatch.start();
     if (size != _recordingSize || pixelRatio != _recordingRatio ||
         frame.presentationEpoch != _presentationEpoch) {
+      if (frame.presentationEpoch != _presentationEpoch) performance?.meter.discardSubmitted();
       invalidatePresentation();
       _recordingSize = size;
       _recordingRatio = pixelRatio;
@@ -382,7 +408,8 @@ class CanvasFeed {
     _drawWatch.stop();
   }
 
-  void invalidatePresentation() {
+  void invalidatePresentation({bool inkRemoved = false}) {
+    if (inkRemoved) performance?.meter.discardUnpainted();
     if (presenter case final ScreenFramePresenter screen) screen.invalidateScreen();
     visibleFrame = null;
   }
@@ -398,8 +425,16 @@ class CanvasFeed {
     final firstStroke = firstStrokePointer != null;
     if (finished?.containsValue(firstStrokePointer) == true) firstStrokePointer = null;
     final records = this.records;
-    if (records == null) return;
+    if (records == null && performance == null) return;
     final inkPath = presenter is InkPathReporter ? (presenter as InkPathReporter).lastInkPathName : null;
+    if (performance case final monitor?) {
+      monitor.refresh = refreshHz;
+      monitor.drawUs = _drawWatch.elapsedMicroseconds;
+      monitor.renderer = InkRenderer.byPath[inkPath] ?? InkRenderer.unavailable;
+      monitor.meter.submitted(frame, containsInk: frame.activeTransform != null || frame.tiles.isNotEmpty ||
+          frame.pages.any((page) => page.activeTransform != null || page.tiles.isNotEmpty));
+    }
+    if (records == null) return;
     records.frame(common: records.metadata(refreshHz: refreshHz, prediction: prediction, inkLayer: ink.enabled),
       source: _source, vsyncUs: taken.vsyncUs, cutoffUs: taken.cutoffUs, inputs: gestures, finished: finished,
       inputUs: taken.inputUs, coreUs: _coreWatch.elapsedMicroseconds,
@@ -413,6 +448,8 @@ class CanvasFeed {
   }
 
   void dispose() {
+    performance?.dispose(drain: true);
+    performance = null;
     _disposed = true;
     _discardPending();
     _quietTimer?.cancel();
