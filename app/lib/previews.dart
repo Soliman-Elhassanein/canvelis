@@ -253,7 +253,7 @@ class PreviewCache {
     final ctx = LibraryPaths.context;
     final resolvedTitle = title ?? CanvasFolder.titleFromPath(canvasPath);
     final key =
-        'v5_${overlap.name}_${_fnv64('$canvasPath\n$resolvedTitle')}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
+        'v6_${overlap.name}_${_fnv64('$canvasPath\n$resolvedTitle')}_${stat.modified.microsecondsSinceEpoch}_${stat.size}';
     final cacheDir = _cacheDirectory;
     final cacheFile = cacheDir == null ? null : File(ctx.join(cacheDir, '$key.png'));
     final metaFile = cacheDir == null ? null : File(ctx.join(cacheDir, '$key.meta'));
