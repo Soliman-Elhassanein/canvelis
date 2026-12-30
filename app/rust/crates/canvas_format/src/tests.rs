@@ -24,14 +24,14 @@ fn sample() -> (Vec<DocumentTile>, Camera) {
         order: OrderKey::default(),
         strokes: vec![
             DocumentStroke {
-                time: None,
+                sample_offsets: None, time: None,
                 style: StrokeStyle::DEFAULT_PEN,
                 group: 7,
                 offset: [0.25, -0.5],
                 drawn_zoom: 1.0,
                 points: points.clone(),
             },
-            DocumentStroke { time: None, style: highlight, group: 9, offset: [1.0, 2.0], drawn_zoom: 2.0, points },
+            DocumentStroke { sample_offsets: None, time: None, style: highlight, group: 9, offset: [1.0, 2.0], drawn_zoom: 2.0, points },
         ],
     }];
     (tiles, Camera::default())
@@ -1754,5 +1754,114 @@ fn malformed_laser_with_valid_digest_does_not_damage_ink() {
         let opened = parse(&bad).unwrap();
         assert!(opened.meta.laser.is_empty());
         assert_eq!(opened.tiles[0].strokes[0].time, Some(time));
+    }
+}
+
+#[test]
+fn red_trail_round_trips_alongside_laser_without_extra_ink() {
+    let mut meta = DocumentMeta::infinite_default();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 100 };
+    meta.embeds.push(sound);
+    meta.laser = Arc::new([0, 1, 2, 8, 9, 10, 8, 11].into_iter().enumerate()
+        .map(|(at, phase)| laser_sample(17, at as u64, phase)).collect());
+    let opened = parse(&encoded(&meta).unwrap()).unwrap();
+    assert_eq!(opened.meta.laser, meta.laser);
+    assert!(opened.tiles.is_empty());
+}
+
+#[test]
+fn red_trail_requires_a_reader_that_preserves_mixed_recordings() {
+    let mut meta = DocumentMeta::infinite_default();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 100 };
+    meta.embeds.push(sound);
+    meta.laser = Arc::new(vec![laser_sample(17, 10, 0), laser_sample(17, 20, 2)]);
+    let old = encoded(&meta).unwrap();
+    assert_eq!(old[4], 19);
+    assert_eq!(parse(&old).unwrap().meta.laser, meta.laser);
+    Arc::make_mut(&mut meta.laser).extend([laser_sample(17, 30, 8), laser_sample(17, 40, 10)]);
+    let mixed = encoded(&meta).unwrap();
+    assert_eq!(u16::from_le_bytes([mixed[4], mixed[5]]), 21);
+    assert_eq!(classify(&mixed), DocumentClass::Readable);
+    let opened = parse(&mixed).unwrap();
+    assert_eq!(opened.meta.laser, meta.laser);
+    assert_eq!(encoded(&opened.meta).unwrap(), mixed);
+}
+
+#[test]
+fn reopening_an_orphaned_trail_end_preserves_the_preceding_laser() {
+    let (_, _, mut meta) = v4_pages_sample();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 60000 };
+    meta.pages[0].embeds.push(sound);
+    let start = encoded(&meta).unwrap().len();
+    let event = |at, phase| LaserSample { page: 10, ..laser_sample(17, at, phase) };
+    meta.laser = Arc::new(vec![event(100, 0), event(120, 2)]);
+    let expected = encoded(&meta).unwrap();
+    let terminal = expected.len() - 32;
+    for finish in [2, 3, 10, 11] {
+        meta.laser = Arc::new(vec![event(100, 0), event(120, 2), event(5020, finish)]);
+        let mut bytes = encoded(&meta).unwrap();
+        bytes[terminal + 21..terminal + 29].copy_from_slice(&99u64.to_le_bytes());
+        let end = bytes.len() - 32;
+        let digest = canvas_model::asset::sha256(&bytes[start..end]);
+        bytes[end..].copy_from_slice(&digest);
+        let reopened = parse(&bytes).unwrap().meta;
+        assert_eq!(encoded(&reopened).unwrap(), expected);
+    }
+}
+
+#[test]
+fn deleted_page_trails_leave_no_release_or_cancel_in_the_recording() {
+    let (_, _, mut meta) = v4_pages_sample();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 60000 };
+    meta.pages[0].embeds.push(sound);
+    meta.pages.pop();
+    let event = |page, at, phase| LaserSample { page, ..laser_sample(17, at, phase) };
+    for (keep, version) in [(None, 19), (Some(0), 19), (Some(8), 21)] {
+        let retained: Vec<_> = keep.into_iter().flat_map(|base| {
+            [event(10, 100, base), event(10, 110, base + 1), event(10, 120, base + 2)]
+        }).collect();
+        meta.laser = Arc::new(retained.clone());
+        let expected = encoded(&meta).unwrap();
+        assert_eq!(expected[4], version);
+        for finish in [10, 11] {
+            meta.laser = Arc::new(retained.clone());
+            Arc::make_mut(&mut meta.laser).extend([event(25, 5000, 8), event(25, 5010, 9), event(25, 5020, finish)]);
+            let bytes = encoded(&meta).unwrap();
+            assert_eq!(bytes[4], version);
+            let reopened = parse(&bytes).unwrap().meta;
+            assert_eq!(*reopened.laser, retained);
+            assert_eq!(bytes, expected);
+            assert_eq!(encoded(&reopened).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn red_trail_only_raises_the_version_for_samples_that_are_saved() {
+    let mut meta = DocumentMeta::infinite_default();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 100 };
+    meta.embeds.push(sound);
+    for version in [19, 20] {
+        if version == 20 {
+            meta.embeds.push(typed_page_embed(2, "Notes", vec![], None, 540., 200.));
+        }
+        meta.laser = Arc::default();
+        let ordinary = encoded(&meta).unwrap();
+        assert_eq!(ordinary[4], version);
+        meta.laser = Arc::new(vec![laser_sample(18, 0, 8), laser_sample(17, 101, 9)]);
+        assert_eq!(encoded(&meta).unwrap(), ordinary);
+        meta.laser = Arc::new(vec![laser_sample(17, 1, 8), laser_sample(17, 50, 10)]);
+        let red = encoded(&meta).unwrap();
+        assert_eq!(red[4], 21);
+        let mut reopened = parse(&red).unwrap().meta;
+        assert_eq!(reopened.laser, meta.laser);
+        assert_eq!(encoded(&reopened).unwrap(), red);
+        reopened.laser = Arc::default();
+        assert_eq!(encoded(&reopened).unwrap(), ordinary);
     }
 }

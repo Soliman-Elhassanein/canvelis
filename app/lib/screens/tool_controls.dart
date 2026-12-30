@@ -275,6 +275,8 @@ class ToolControlsPopover extends StatelessWidget {
   const ToolControlsPopover({
     super.key,
     required this.controls,
+    required this.redTrail,
+    required this.onRedTrail,
     required this.tool,
     required this.paperColor,
     required this.onPickColor,
@@ -282,6 +284,8 @@ class ToolControlsPopover extends StatelessWidget {
   });
 
   final ToolControls controls;
+  final bool redTrail;
+  final ValueChanged<bool> onRedTrail;
   final Tool tool;
   final int paperColor;
   final Future<int?> Function() onPickColor;
@@ -337,6 +341,8 @@ class ToolControlsPopover extends StatelessWidget {
       onWidth: restyling ? (width) => controls.restyle(width: width) : null,
       overlap: settings.highlighterOverlap,
       onOverlapChanged: controls.setOverlap,
+      redTrail: redTrail,
+      onRedTrail: onRedTrail,
       smoothing: highlighting ? settings.highlighterSmoothing : settings.penSmoothing,
       prediction: highlighting ? settings.highlighterPrediction : settings.penPrediction,
       onSmoothingChanged: restyling ? null : controls.setSmoothing,

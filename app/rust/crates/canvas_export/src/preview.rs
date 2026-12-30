@@ -367,7 +367,7 @@ mod tests {
         let style = StrokeStyle { dash: Some(Default::default()), ..StrokeStyle::DEFAULT_PEN };
         let points = |group| [0., if group == 0 { 60. } else { 196_608. }].map(|x| Point { x, y: 0., width: 1. });
         let strokes = (0..8).map(|group| DocumentStroke {
-            time: None,
+            sample_offsets: None, time: None,
             style, group, offset: [0.; 2], drawn_zoom: 1., points: points(group).into(),
         }).collect();
         let tiles = [DocumentTile { origin: Default::default(), order: Default::default(), strokes }];

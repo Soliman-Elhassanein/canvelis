@@ -275,6 +275,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   final EmbedImages embeds;
   final bool _ownsEmbeds;
   FrameOut? _frame;
+  ReplayCards? _replayCards;
   late final texts = TextBoxes(memory: embeds.memory, round: roundEmbeds, visible: () => _frame?.pinned);
   @override
   double pixelRatio = 1;
@@ -740,6 +741,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     bool selectionChrome = true,
   }) {
     _frame = frame;
+    _replayCards = frame.replay == null ? null : ReplayCards(frame);
     _above.clear();
     _between.clear();
     _cardsPastEdges = const [];
@@ -753,7 +755,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     if (v case DirectVelloTiles(:final texture?)) texture.openings = _liveCards(frame, raisedOnly: true);
     final infinite = frame.spaceKind == SpaceKind.infinite;
     final floating = _hasFloatingInk(frame);
-    final live = _ink.liveOf(frame);
+    final live = _replayCards?.activePage == null ? _ink.liveOf(frame) : null;
     final committed = _tilesOf(frame);
     final covers = committed.isNotEmpty && v?.coversCommittedWithTexture == true;
     final hasRaised = RaisedCards.hasRaised(frame);
@@ -1271,6 +1273,8 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         void paintActive(ui.Canvas canvas) => _paintActive(canvas, live, ratio, true, null);
         if (tiles.leftToTexture) {
           _above.add((canvas) => _keepToPage(canvas, frame, live.page, past: _livePast(live), (canvas, _) => paintActive(canvas)));
+        } else if (_replayCards?.activeDesk != null) {
+          _keepToPage(ink, frame, live.page, past: false, (canvas, _) => paintActive(canvas));
         } else {
           paintActive(ink);
         }
@@ -1328,7 +1332,8 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         box.right * scale + translateX, box.bottom * scale + translateY);
   }
 
-  static bool _livePast(LiveInk live) => live.page != null && !_within(_placedBox((live.tile.transform, live.ink)), live.page!);
+  bool _livePast(LiveInk live) =>
+      live.page != null && _replayCards?.activeDesk == null && !_within(_placedBox((live.tile.transform, live.ink)), live.page!);
 
   void _keepToPage(ui.Canvas canvas, FrameOut frame, ui.Rect? page, void Function(ui.Canvas, bool faint) paint, {required bool past}) {
     if (page == null) return paint(canvas, false);
@@ -1828,6 +1833,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   void _paintDesk(ui.Canvas canvas, FrameOut frame, {required _OnInk? onInk, ui.Canvas? over}) {
     if (!viewport.isEmpty) canvas.drawRect(ui.Offset.zero & viewport, ui.Paint()..color = deskColor);
     for (final page in frame.pages) {
+      if (identical(page, _replayCards?.activeDesk)) continue;
       final rect = pageRect(page);
       final embeds = _embedsPast(page);
       final raisedPast = onInk == null ? const <EmbedFrame>[] : _raisedPast(page);
@@ -1879,13 +1885,13 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       RaisedCards.hasRaisedIn(embeds) ? [for (final embed in embeds) if (!_isPatched(embed, onDesk: onDesk)) embed] : embeds;
 
   List<EmbedFrame> _embedsPast(PageFrameOut page) => [
-    if (page.hasOverflow)
+    if (page.hasOverflow && _replayCards?.desk.containsKey(page.pageId) != true)
       for (final embed in page.pinnedEmbeds)
         if (!_isPatched(embed, onDesk: true) && !_within(embed.card.outerRect, pageRect(page))) embed,
   ];
 
   List<EmbedFrame> _raisedPast(PageFrameOut page) => [
-    if (page.hasOverflow)
+    if (page.hasOverflow && _replayCards?.desk.containsKey(page.pageId) != true)
       for (final embed in page.pinnedEmbeds)
         if (embed.inkFrom != null && !_within(embed.card.outerRect, pageRect(page))) embed,
   ];
@@ -1911,7 +1917,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }) => _raised.paintSheet(
     canvas,
     pageId: pageId,
-    embeds: embeds,
+    embeds: _replayCards == null ? embeds : [for (final card in embeds) if (!_replayCards!.raised.contains(card.id)) card],
     tiles: tiles,
     livePages: pageId < 0 ? {for (final embed in embeds) if (_liveInPass(embed, onDesk: true)) embed.id} : livePages,
     viewport: viewport,
@@ -2060,6 +2066,20 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     }
     _handle(canvas, center, 16, Icons.open_with);
     canvas.restore();
+  }
+
+  void paintReplayActive(ui.Canvas canvas, PageFrameOut page, bool desk) {
+    final ink = (page.activeTransform!, _ink.activeInk(page.activeMesh, page.activeStyle));
+    final bounds = _placedBox(ink);
+    final sheet = pageRect(page);
+    if (desk && _within(bounds, sheet)) return;
+    final view = ui.Offset.zero & viewport;
+    final part = bounds.inflate(1).intersect(desk ? view : sheet.intersect(view));
+    if (!part.isEmpty) _paintPart(canvas, part, [ink], isDarkPaper(page.paper.paperColor), pixelRatio);
+  }
+
+  void paintReplayCard(ui.Canvas canvas, EmbedFrame frame, bool desk) {
+    if (!_liveInPass(frame, onDesk: desk)) _paintCard(canvas, frame, shadows: !desk, onDesk: desk);
   }
 
   void _paintCard(ui.Canvas canvas, EmbedFrame frame, {required bool shadows, bool onDesk = false}) {

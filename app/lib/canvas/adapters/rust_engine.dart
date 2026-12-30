@@ -27,7 +27,7 @@ class RustEngine implements CanvasEngine {
     replay = null;
   }
 
-  List<core.ReplayStroke> replayStrokes(int group, (int, int)? prefix) => core.replayStrokes(group: group, prefix: prefix);
+  List<core.ReplayStroke> replayStrokes(int group, (int, int)? prefix) => core.replayLayerPaths(group: group, prefix: prefix);
   void recordLaser(int phase, double x, double y) => core.recordLaser(phase: phase, x: x, y: y);
   List<(int, BigInt, double, double)> laserReplay(BigInt key, BigInt at) => core.laserReplay(key: key, at: at);
   final _sheets = <BigInt, List<VisibleTile>>{};

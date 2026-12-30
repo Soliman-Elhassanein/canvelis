@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, FrameOut;
+import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, FrameOut, PageFrameOut;
 import '../../theme/brand.dart' show BrandTokens, pillRadius;
 import 'vello_compose.dart' show VelloCanvas;
 
@@ -66,6 +66,46 @@ void clipOutCards(Canvas canvas, List<RRect> cards, Size viewport) {
 }
 
 const _beyondScreen = 100.0;
+
+class ReplayCards {
+  PageFrameOut? activeDesk, activePage;
+  final above = <int, List<EmbedFrame>>{};
+  final raised = <int>{};
+  final desk = <BigInt, List<(int, EmbedFrame)>>{};
+
+  ReplayCards(FrameOut frame) {
+    final groups = frame.replay;
+    if (groups == null || groups.isEmpty) return;
+    void collect(BigInt page, List<EmbedFrame> cards, Rect? sheet) {
+      if (cards.isEmpty) return;
+      for (final (index, card) in cards.indexed) {
+        if (sheet != null && sheet.expandToInclude(card.pictureRect) != sheet) {
+          (desk[page] ??= []).add((index, card));
+        }
+        if (card.inkFrom == null || !(card.text || card.kind == EmbedKind.image && card.seeThrough)) continue;
+        for (final group in groups.reversed) {
+          if (group.page != page || (group.cardsBelow ?? cards.length) > index) continue;
+          (above[group.index] ??= []).add(card);
+          raised.add(card.id);
+          break;
+        }
+      }
+    }
+    collect(BigInt.zero, frame.pinnedEmbeds, null);
+    var replayDesk = false;
+    for (final page in frame.pages) {
+      replayDesk = replayDesk || groups.any((group) => group.page == page.pageId);
+      if (!replayDesk) continue;
+      if (page.activeTransform != null) {
+        if (page.hasOverflow) activeDesk = page;
+        if (groups.any((group) => group.page == page.pageId)) activePage = page;
+      }
+      if (page.pinnedEmbeds.isEmpty) continue;
+      final [left, top, right, bottom] = page.rectScreen;
+      collect(page.pageId, page.pinnedEmbeds, page.hasOverflow ? Rect.fromLTRB(left, top, right, bottom) : null);
+    }
+  }
+}
 
 extension PinnedInFrame on FrameOut {
   List<EmbedFrame> get pinned => [...pinnedEmbeds, for (final page in pages) ...page.pinnedEmbeds];

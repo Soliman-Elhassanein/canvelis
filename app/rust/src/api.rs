@@ -642,6 +642,7 @@ pub enum AudioMode {
 
 #[derive(Clone, Debug)]
 pub struct ReplayGroup {
+    pub cards_below: Option<u32>,
     pub index: u32,
     pub page: u64,
     pub revision: u64,
@@ -661,13 +662,14 @@ pub struct ReplayStroke {
     pub count: u32,
     pub points: Vec<f32>,
     pub contours: Vec<u32>,
+    pub sample_offsets: Option<Vec<u32>>,
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn clear_replay() { frames().clear_replay(); }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn replay_strokes(group: u32, prefix: Option<(u32, u32)>) -> Vec<ReplayStroke> {
+pub fn replay_layer_paths(group: u32, prefix: Option<(u32, u32)>) -> Vec<ReplayStroke> {
     frames().replay.paths(group, prefix)
 }
 

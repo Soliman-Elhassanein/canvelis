@@ -29,6 +29,80 @@ fn a4_pages_core(infinite_zoom: bool) -> Canvas {
     core
 }
 
+#[test]
+fn legacy_deleted_page_laser_ends_at_the_surviving_terminal_sample() {
+    use canvas_model::document::LaserSample;
+    let mut core = a4_pages_core(false);
+    let id = core.add_recorder().unwrap();
+    assert!(core.set_sound(id, 17, 60000));
+    let mut document = (*core.snapshot()).clone();
+    let page = document.pages[0].id;
+    let down = LaserSample { key: 17, at: 100, phase: 0, page, pos: CanvasPos::default() };
+    let encode = |doc: &canvas_model::document::DocumentSnapshot| {
+        canvas_format::serialize(doc, &core.view.camera, &[5; 16]).unwrap()
+    };
+    let start = encode(&document).len();
+    document.laser = vec![down.clone()].into();
+    let terminal = encode(&document).len() - 32;
+    for phase in [2, 3] {
+        document.laser = vec![down.clone(), LaserSample { phase, at: 5020, ..down.clone() }].into();
+        let mut bytes = encode(&document);
+        bytes[terminal + 21..terminal + 29].copy_from_slice(&99u64.to_le_bytes());
+        let end = bytes.len() - 32;
+        let digest = Sha256::digest(&bytes[start..end]);
+        bytes[end..].copy_from_slice(&digest);
+        for _ in 0..2 {
+            assert_eq!(bytes[4], 19);
+            let mut reopened = Canvas::default();
+            reopened.frame(1000., 1200., 0);
+            reopened.open_document(&bytes).unwrap();
+            for at in [100, 5000, 5019, 5020, 59000, 100, 59000] {
+                assert_eq!(reopened.laser_replay(17, at).len(), usize::from(at < 5020));
+            }
+            assert_eq!(*reopened.snapshot().laser, [down.clone(), LaserSample { phase: 3, at: 5020, ..down.clone() }]);
+            bytes = reopened.save_document(&[5; 16]).unwrap();
+        }
+    }
+}
+
+#[test]
+fn laser_crossing_without_a_margin_sample_ends_on_the_original_page_after_reopen() {
+    let mut core = a4_pages_core(false);
+    core.frame(1000., 800., 0);
+    core.add_page(true);
+    core.jump_to_page(0, 1);
+    let id = core.add_recorder().unwrap();
+    assert!(core.set_sound(id, 17, 0));
+    let clock = std::sync::Arc::new(canvas_editor::Recording::new(17));
+    core.recording = Some(clock.clone());
+    core.zoom_at(500., 400., 0.5);
+    core.jump_to_page(0, 0);
+    core.track_active_page();
+    for (at, phase, y) in [(100, 0, 450.), (5000, 1, 700.), (5020, 2, 0.)] {
+        clock.update(at);
+        core.record_laser(phase, 500., y);
+    }
+    clock.stop(60000);
+    assert!(core.finish_sound(17, 60000));
+    core.recording = None;
+    assert_eq!(core.laser_replay(17, 5020).len(), 2);
+    for delete in [false, true] {
+        if delete { assert_eq!(core.delete_page(1), None); }
+        core.jump_to_page(0, 1);
+        let bytes = core.save_document(&[5; 16]).unwrap();
+        assert_eq!(bytes[4], 19);
+        let mut reopened = Canvas::default();
+        reopened.frame(1000., 800., 0);
+        reopened.open_document(&bytes).unwrap();
+        reopened.jump_to_page(0, 1);
+        for view in [&core, &reopened] {
+            for at in [100, 4999, 5000, 5020, 21000, 59000, 100, 59000] {
+                assert_eq!(view.laser_replay(17, at).len(), usize::from(at < 5000));
+            }
+        }
+    }
+}
+
 fn stroke_points(core: &mut Canvas, id: u64, pts: &[[f64; 2]]) {
     core.pointer_down(id, pts[0][0], pts[0][1], None, 0);
     for (i, p) in pts.iter().enumerate().skip(1) {

@@ -112,6 +112,8 @@ class CanvasRecorder {
 
   Widget? layer(FrameOut? visible, FrameOut frame, Color accent) => _ink.layer(
     visible, frame, _cue?.$3 ?? _state?.samples, accent, host.settings.highlighterOverlap, host.engine.replayStrokes,
+    take: host.engine.replay?.$2, paintCard: host.pictures?.paintReplayCard,
+    paintActive: host.pictures?.paintReplayActive, repaint: host.pictures?.embeds,
   );
 
   void add() {

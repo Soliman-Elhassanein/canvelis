@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/frames.dart';
 
 class _Engine extends RustEngine {
+  bool red = false;
   final reads = <(BigInt, BigInt)>[];
   @override
   void clearReplay() {}
@@ -17,6 +18,7 @@ class _Engine extends RustEngine {
   @override
   List<(int, BigInt, double, double)> laserReplay(BigInt key, BigInt at) {
     reads.add((key, at));
+    if (red) return [(8, BigInt.zero, 30.0, 40.0), (10, BigInt.zero, 0.0, 0.0)];
     return [(0, BigInt.zero, 30.0, 40.0), (2, BigInt.zero, 0.0, 0.0)];
   }
 }
@@ -69,6 +71,25 @@ void main() {
     expect(host.engine.reads, [(BigInt.from(42), BigInt.from(7680))]);
   });
 
+  testWidgets('stopping a paused red fade removes the painted overlay', (tester) async {
+    final host = _Host();
+    host.engine.red = true;
+    final recorder = CanvasRecorder(host, () => null);
+    addTearDown(recorder.dispose);
+    final frame = _Frame();
+    Future<void> render() async {
+      recorder.prepare();
+      await tester.pumpWidget(recorder.laserLayer(frame, LaserOverlay.replay) ?? const SizedBox());
+    }
+
+    (recorder.box(_Embed()) as RecorderBox).onSeek(BigInt.from(31200));
+    await render();
+    expect(find.byType(CustomPaint), paints..circle(x: 30, color: const Color(0x80FF1639)));
+    await recorder.stop();
+    await render();
+    expect(find.byType(CustomPaint), findsNothing);
+  });
+
   testWidgets('paused laser seeks rebuild the tail and release from the audio clock', (tester) async {
     Future<void> seek(int at) => tester.pumpWidget(
       LaserOverlay.replay(samples, BigInt.from(at)) ?? const SizedBox(),
@@ -83,7 +104,13 @@ void main() {
     await seek(29760);
     expect(paint, findsNothing);
     await seek(20159);
-    expect(paint, paints..line(p1: const Offset(30, 40)));
+    expect(paint, paints..something((method, args) {
+      if (method != #drawPath) return false;
+      final paint = args[1] as Paint;
+      final metric = (args.first as Path).computeMetrics().single;
+      return paint.strokeCap == StrokeCap.round && paint.strokeJoin == StrokeJoin.round &&
+          metric.getTangentForOffset(0)!.position == const Offset(30, 40);
+    }));
     await seek(20160);
     expect(paint, paints..circle(x: 34, y: 40));
     await seek(4799);
@@ -118,5 +145,29 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 320));
     expect(events, [(0, start), (1, end), (3, Offset.zero), (0, end), (2, Offset.zero)]);
+  });
+
+  testWidgets('red replay freezes on pause and seeks across a hold and two fades', (tester) async {
+    final events = [
+      (8, BigInt.zero, 30.0, 40.0),
+      (9, BigInt.from(4800), 34.0, 40.0),
+      (10, BigInt.from(96000), 0.0, 0.0),
+      (8, BigInt.from(110000), 80.0, 40.0),
+      (10, BigInt.from(115200), 0.0, 0.0),
+    ];
+    Future<void> seek(int at) => tester.pumpWidget(LaserOverlay.replay(events, BigInt.from(at)) ?? const SizedBox());
+    final paint = find.byType(CustomPaint);
+    await seek(127200);
+    expect(paint, paints..path(color: const Color(0x80FF1639))..circle(x: 80, color: const Color(0xFFFF1639)));
+    await tester.pump(const Duration(seconds: 3));
+    expect(paint, paints..path(color: const Color(0x80FF1639)));
+    await seek(144000);
+    expect(paint, paints..circle(x: 80));
+    await seek(163200);
+    expect(paint, findsNothing);
+    await seek(95999);
+    expect(paint, paints..path(color: const Color(0xFFFF1639)));
+    await seek(4799);
+    expect(paint, paints..circle(x: 30));
   });
 }

@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show Listenable, mapEquals;
 import 'package:flutter/material.dart' show IconData, Icons;
 import 'package:flutter/painting.dart';
 
@@ -55,7 +55,7 @@ extension FloatingPicture on FloatingEmbedOut {
   int get picture => pdf ? ~id : assetId;
 }
 
-class EmbedImages implements PictureHolder {
+class EmbedImages implements PictureHolder, Listenable {
   EmbedImages(this._read, {this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
     this.memory.join(this, onResume: _startWaiting, onWarning: _onWarning);
   }
@@ -102,8 +102,10 @@ class EmbedImages implements PictureHolder {
 
   void pdfPageChanged() => _tell(FrameReason.pdfPage);
 
+  @override
   void addListener(void Function() listener) => _listeners.add(listener);
 
+  @override
   void removeListener(void Function() listener) => _listeners.remove(listener);
 
   bool failed(int id) => _failed.contains(id);

@@ -111,8 +111,8 @@ Future<PdfCopyOut> copyPdf({required String source, required String folder}) =>
 
 void clearReplay() => RustLib.instance.api.crateApiClearReplay();
 
-List<ReplayStroke> replayStrokes({required int group, (int, int)? prefix}) =>
-    RustLib.instance.api.crateApiReplayStrokes(group: group, prefix: prefix);
+List<ReplayStroke> replayLayerPaths({required int group, (int, int)? prefix}) =>
+    RustLib.instance.api.crateApiReplayLayerPaths(group: group, prefix: prefix);
 
 bool silentAudio() => RustLib.instance.api.crateApiSilentAudio();
 
@@ -2484,6 +2484,7 @@ class RenameFileOut {
 enum RenameStatus { ok, taken, invalid, unsupported, failed }
 
 class ReplayGroup {
+  final int? cardsBelow;
   final int index;
   final BigInt page;
   final BigInt revision;
@@ -2494,6 +2495,7 @@ class ReplayGroup {
   final double scale;
 
   const ReplayGroup({
+    this.cardsBelow,
     required this.index,
     required this.page,
     required this.revision,
@@ -2506,6 +2508,7 @@ class ReplayGroup {
 
   @override
   int get hashCode =>
+      cardsBelow.hashCode ^
       index.hashCode ^
       page.hashCode ^
       revision.hashCode ^
@@ -2520,6 +2523,7 @@ class ReplayGroup {
       identical(this, other) ||
       other is ReplayGroup &&
           runtimeType == other.runtimeType &&
+          cardsBelow == other.cardsBelow &&
           index == other.index &&
           page == other.page &&
           revision == other.revision &&
@@ -2538,6 +2542,7 @@ class ReplayStroke {
   final int count;
   final Float32List points;
   final Uint32List contours;
+  final Uint32List? sampleOffsets;
 
   const ReplayStroke({
     required this.start,
@@ -2547,6 +2552,7 @@ class ReplayStroke {
     required this.count,
     required this.points,
     required this.contours,
+    this.sampleOffsets,
   });
 
   @override
@@ -2557,7 +2563,8 @@ class ReplayStroke {
       highlight.hashCode ^
       count.hashCode ^
       points.hashCode ^
-      contours.hashCode;
+      contours.hashCode ^
+      sampleOffsets.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2570,7 +2577,8 @@ class ReplayStroke {
           highlight == other.highlight &&
           count == other.count &&
           points == other.points &&
-          contours == other.contours;
+          contours == other.contours &&
+          sampleOffsets == other.sampleOffsets;
 }
 
 class RestedInk {

@@ -511,6 +511,12 @@ impl Frames {
         { self.planned_tiles += plan.scenes.iter().map(|s| s.tiles.len()).sum::<usize>(); }
         let mut frame = self.compose(&read, frame_interval_us, &mut plan, reuse);
         frame.replay = self.replay.visible(&plan.scenes, read.view.viewport);
+        if let Some(shown) = &mut frame.replay {
+            self.replay.order_cards(shown, 0, &read.document.scene, &frame.pinned_embeds);
+            for (page, layout) in frame.pages.iter().zip(&plan.scenes) {
+                self.replay.order_cards(shown, page.page_id, &read.document.pages[layout.index].scene, &page.pinned_embeds);
+            }
+        }
         self.layout = plan.scenes;
         let partial = held.is_some() && held == self.list;
         self.list = Some(NEXT.fetch_add(1, Ordering::Relaxed));
@@ -1305,6 +1311,51 @@ mod tests {
 
     fn ink_from(embeds: &[EmbedFrame], id: u32) -> Option<u32> {
         embeds.iter().find(|e| e.id == id).unwrap().ink_from
+    }
+
+    #[test]
+    fn replay_keeps_opaque_card_between_earlier_and_later_ink() {
+        let mut canvas = endless();
+        let clock = Arc::new(canvas_editor::Recording::new(17));
+        canvas.recording = Some(clock.clone());
+        draw_line(&mut canvas, 1, 530., 450., 570., 450.);
+        clock.stop(100);
+        draw_line(&mut canvas, 2, 550., 430., 550., 470.);
+        let card = add_image(&mut canvas, 550., 450.);
+        draw_line(&mut canvas, 3, 530., 450., 570., 450.);
+        let mut read = FrameRead::for_frame(&mut canvas.session, W, H);
+        read.replay = Some(17);
+        let frame = canvas.frames.frame(read, 8333, None);
+        assert_eq!(frame.pinned_embeds[0].id, card);
+        let groups = frame.replay.unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].cards_below, Some(0));
+        assert_eq!(groups[1].cards_below, None);
+        assert_eq!(canvas.frames.replay.paths(groups[0].index, None)[1].count, 0);
+    }
+
+    #[test]
+    fn replay_keeps_later_ink_over_filled_text_even_away_from_the_recorded_stroke() {
+        let mut canvas = endless();
+        let clock = Arc::new(canvas_editor::Recording::new(17));
+        canvas.recording = Some(clock.clone());
+        draw_line(&mut canvas, 1, 530., 450., 570., 450.);
+        clock.stop(100);
+        draw_line(&mut canvas, 2, 550., 430., 550., 470.);
+        assert!(canvas.start_text(520., 420.));
+        let text = canvas_model::embed::TextEmbed::new("Title".into(), 0xff000000, 16., 0.)
+            .with_background(Some(0xffffffff));
+        let id = canvas.add_text(text, 120., 80.).unwrap();
+        draw_line(&mut canvas, 3, 600., 480., 620., 480.);
+        let mut read = FrameRead::for_frame(&mut canvas.session, W, H);
+        read.replay = Some(17);
+        let frame = canvas.frames.frame(read, 8333, None);
+        assert_eq!(ink_from(&frame.pinned_embeds, id), Some(0));
+        let groups = frame.replay.unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].cards_below, Some(0));
+        assert_eq!(groups[1].cards_below, None);
+        assert_eq!(canvas.frames.replay.paths(groups[1].index, None)[0].count, 0);
     }
 
     #[test]

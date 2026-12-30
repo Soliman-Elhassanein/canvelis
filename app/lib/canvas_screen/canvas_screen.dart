@@ -441,7 +441,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _selection,
         frames: _frames,
         drawing: _drawing,
-        laser: () => _host.laserSelected ? _laser : null,
+        laser: () => _host.pointing ? _laser : null,
+        redTrail: () => _host.redTrail && !_host.laserSelected,
         pixelRatio: () => _feed.pixelRatio,
         onZoom: _pages.resetPull,
         onPan: _pages.pan,
@@ -1004,7 +1005,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void didChangeViewFocus(ui.ViewFocusEvent event) {
     if (event.viewId == View.of(context).viewId && event.state == ui.ViewFocusState.unfocused) {
-      if (_host.laserSelected) _pointers.drain();
+      if (_host.pointing) _pointers.drain();
       _recorder.background(inactive: true);
       _embeds.actions.cancelWindowDrag();
       _cancelArea();
@@ -1310,7 +1311,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (!_picking) ?_embeds.pinnedPrompt(keyboardShown: keyboardShown),
           ?_texts.field(viewport, layout.floatingArea),
           if (_texts.typing) ?dropRegion,
-          if (!layout.embedsOverTools || _host.laserSelected) ...floating,
+          if (!layout.embedsOverTools || _host.pointing) ...floating,
           ?_pointers.laserSurface(cursor.cursor),
           if (!_picking) ...[
           if (!compact) _view.topBar(
@@ -1343,7 +1344,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             ),
           if (dockBehindEmbeds) compactDock,
           ],
-          if (layout.embedsOverTools && !_host.laserSelected) ...floating,
+          if (layout.embedsOverTools && !_host.pointing) ...floating,
           if (!_picking) ...[
           ..._navigation.pinchExit(context, layout, atMin: gauge.atMin),
           if (map != null)
@@ -1401,8 +1402,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             )),
           ))),
           if (!_picking && _copyArea == null) ?_recorder.laserLayer(frame, LaserOverlay.replay),
-          if (_host.laserSelected && !_picking && _copyArea == null)
-            Positioned.fill(child: LaserOverlay(trail: _laser)),
+          Positioned.fill(child: Offstage(
+            offstage: _picking || _copyArea != null,
+            child: LaserOverlay(trail: _laser),
+          )),
           if (_copyArea != null) CopyArea(key: ObjectKey(_copyArea), cancel: _cancelArea, copy: _copyPicture),
           if (_picking) CanvasPicker(boundary: _content, prepared: _prepared,
               canvasChanged: reasons.any((reason) => !reason.leavesCanvas),
@@ -1415,7 +1418,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         ]);
         return Stack(fit: StackFit.expand, children: [
           canvasView,
-          ?_recorder.indicator(layout, covered: _picking || _host.laserSelected),
+          ?_recorder.indicator(layout, covered: _picking || _host.pointing),
         ]);
       }),
     ))));
@@ -1433,7 +1436,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
 class _CanvasInputSink implements InputSink {
   _CanvasInputSink(this._controller, this._ink, this._texts, this._embeds, this._selection,
-      {required this.frames, required this.drawing, required this.laser, required this.pixelRatio, this.onZoom, required this.onPan});
+      {required this.frames, required this.drawing, required this.laser, required this.redTrail, required this.pixelRatio, this.onZoom, required this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
@@ -1443,6 +1446,7 @@ class _CanvasInputSink implements InputSink {
   final FrameOwner frames;
   final CanvasDrawing drawing;
   final LaserTrail? Function() laser;
+  final bool Function() redTrail;
   final double Function() pixelRatio;
   final VoidCallback? onZoom;
   final void Function(double dx, double dy) onPan;
@@ -1478,7 +1482,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void down(InputSample sample) {
-    if (laser() case final trail?) return trail.start(Offset(sample.x, sample.y));
+    if (laser() case final trail?) return trail.start(Offset(sample.x, sample.y), red: redTrail());
     LibrarySearch.drawing = true;
     if (sample.device == InputDevice.pen) _lastPen = sample;
     if (_embeds.beginInk(_point(sample))) return;

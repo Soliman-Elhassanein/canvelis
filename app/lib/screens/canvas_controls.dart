@@ -233,6 +233,8 @@ class DrawingStylePopover extends StatefulWidget {
     required this.onChanged,
     required this.overlap,
     required this.onOverlapChanged,
+    this.redTrail = false,
+    this.onRedTrail,
     this.smoothing = 0.5,
     this.prediction = false,
     this.onSmoothingChanged,
@@ -274,6 +276,8 @@ class DrawingStylePopover extends StatefulWidget {
   final void Function(int color, double width) onChanged;
   final HighlighterOverlap overlap;
   final ValueChanged<HighlighterOverlap> onOverlapChanged;
+  final bool redTrail;
+  final ValueChanged<bool>? onRedTrail;
   final double smoothing;
   final bool prediction;
   final ValueChanged<double>? onSmoothingChanged;
@@ -600,6 +604,16 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                   crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
                                     Text('$toolName settings', style: _popoverLabelStyle(context)),
+                                    if (presets.isHighlighter && widget.onRedTrail != null)
+                                      SegmentedButton<bool>(
+                                        showSelectedIcon: false,
+                                        segments: const [
+                                          ButtonSegment(value: false, label: Text('Highlight')),
+                                          ButtonSegment(value: true, label: Text('Red trail')),
+                                        ],
+                                        selected: {widget.redTrail},
+                                        onSelectionChanged: (value) => widget.onRedTrail!(value.single),
+                                      ),
                                     const SizedBox(height: 6),
                                     Row(children: [
                                       Expanded(

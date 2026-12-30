@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
+import '../canvas/app/values.dart' show CanvasTool;
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/flutter_presenter.dart';
 import '../canvas/render/frame_owner.dart';
@@ -89,6 +90,8 @@ class CanvasHost {
   DeviceSettings get settings => prefs.settings;
   bool compact = false;
   bool laserSelected = false;
+  bool redTrail = false;
+  bool get pointing => laserSelected || redTrail && !controller.handSelected && controller.tool == CanvasTool.highlight;
 
   FlutterPresenter? get pictures => switch (presenter) {
     final FlutterPresenter pictures => pictures,

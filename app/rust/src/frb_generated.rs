@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1133009506;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 123277915;
 
 // Section: executor
 
@@ -4490,14 +4490,14 @@ fn wire__crate__api__replace_canvas_id_impl(
         },
     )
 }
-fn wire__crate__api__replay_strokes_impl(
+fn wire__crate__api__replay_layer_paths_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "replay_strokes",
+            debug_name: "replay_layer_paths",
             port: None,
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
@@ -4515,7 +4515,7 @@ fn wire__crate__api__replay_strokes_impl(
             let api_prefix = <Option<(u32, u32)>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
-                let output_ok = Ok::<_, ()>(crate::api::replay_strokes(api_group, api_prefix))?;
+                let output_ok = Ok::<_, ()>(crate::api::replay_layer_paths(api_group, api_prefix))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -9724,6 +9724,7 @@ impl SseDecode for crate::api::RenameStatus {
 impl SseDecode for crate::api::ReplayGroup {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_cardsBelow = <Option<u32>>::sse_decode(deserializer);
         let mut var_index = <u32>::sse_decode(deserializer);
         let mut var_page = <u64>::sse_decode(deserializer);
         let mut var_revision = <u64>::sse_decode(deserializer);
@@ -9733,6 +9734,7 @@ impl SseDecode for crate::api::ReplayGroup {
         let mut var_y = <f64>::sse_decode(deserializer);
         let mut var_scale = <f64>::sse_decode(deserializer);
         return crate::api::ReplayGroup {
+            cards_below: var_cardsBelow,
             index: var_index,
             page: var_page,
             revision: var_revision,
@@ -9755,6 +9757,7 @@ impl SseDecode for crate::api::ReplayStroke {
         let mut var_count = <u32>::sse_decode(deserializer);
         let mut var_points = <Vec<f32>>::sse_decode(deserializer);
         let mut var_contours = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_sampleOffsets = <Option<Vec<u32>>>::sse_decode(deserializer);
         return crate::api::ReplayStroke {
             start: var_start,
             end: var_end,
@@ -9763,6 +9766,7 @@ impl SseDecode for crate::api::ReplayStroke {
             count: var_count,
             points: var_points,
             contours: var_contours,
+            sample_offsets: var_sampleOffsets,
         };
     }
 }
@@ -10577,7 +10581,7 @@ fn pde_ffi_dispatcher_sync_impl(
         131 => wire__crate__api__renew_web_impl(ptr, rust_vec_len, data_len),
         132 => wire__crate__api__reorder_embed_impl(ptr, rust_vec_len, data_len),
         133 => wire__crate__api__reorder_selection_impl(ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__replay_strokes_impl(ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__replay_layer_paths_impl(ptr, rust_vec_len, data_len),
         136 => wire__crate__api__resize_pinned_embed_impl(ptr, rust_vec_len, data_len),
         137 => wire__crate__api__resize_selection_step_impl(ptr, rust_vec_len, data_len),
         138 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
@@ -12245,6 +12249,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::RenameStatus> for crate::api:
 impl flutter_rust_bridge::IntoDart for crate::api::ReplayGroup {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.cards_below.into_into_dart().into_dart(),
             self.index.into_into_dart().into_dart(),
             self.page.into_into_dart().into_dart(),
             self.revision.into_into_dart().into_dart(),
@@ -12274,6 +12279,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ReplayStroke {
             self.count.into_into_dart().into_dart(),
             self.points.into_into_dart().into_dart(),
             self.contours.into_into_dart().into_dart(),
+            self.sample_offsets.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -15105,6 +15111,7 @@ impl SseEncode for crate::api::RenameStatus {
 impl SseEncode for crate::api::ReplayGroup {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<u32>>::sse_encode(self.cards_below, serializer);
         <u32>::sse_encode(self.index, serializer);
         <u64>::sse_encode(self.page, serializer);
         <u64>::sse_encode(self.revision, serializer);
@@ -15126,6 +15133,7 @@ impl SseEncode for crate::api::ReplayStroke {
         <u32>::sse_encode(self.count, serializer);
         <Vec<f32>>::sse_encode(self.points, serializer);
         <Vec<u32>>::sse_encode(self.contours, serializer);
+        <Option<Vec<u32>>>::sse_encode(self.sample_offsets, serializer);
     }
 }
 

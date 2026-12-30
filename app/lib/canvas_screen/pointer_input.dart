@@ -73,7 +73,7 @@ class CanvasPointerInput {
     },
   );
 
-  bool get _hand => _host.controller.handSelected && !_host.laserSelected;
+  bool get _hand => _host.controller.handSelected && !_host.pointing;
   Tool get _tool => _host.controller.tool.bridge;
   bool get _selecting => !_hand && _tool == Tool.select;
 
@@ -147,7 +147,7 @@ class CanvasPointerInput {
   }
 
   bool dropShape() {
-    if (_host.laserSelected || _hand || _tool != Tool.shape || !held) return false;
+    if (_host.pointing || _hand || _tool != Tool.shape || !held) return false;
     _cancelInput();
     return true;
   }
@@ -175,7 +175,7 @@ class CanvasPointerInput {
 
   void touchpad(PointerEvent event) {
     if (event is PointerPanZoomStartEvent) _pinched = 1;
-    if (event is! PointerPanZoomEndEvent) _touchpadOnPage = !_host.laserSelected && pages.owns(event);
+    if (event is! PointerPanZoomEndEvent) _touchpadOnPage = !_host.pointing && pages.owns(event);
     if (_touchpadOnPage) return;
     switch (event) {
       case PointerPanZoomUpdateEvent():
@@ -192,14 +192,14 @@ class CanvasPointerInput {
     cancelHold();
     if (_pendingStroke != null || event.penSideButton && !CanvasPointers.isSecondary(event)) return;
     if (_host.compact && event.isPen && dismissCompact()) {
-      if (!held && !pages.owns(event) && !event.penSideButton && !_hand && !_host.laserSelected &&
+      if (!held && !pages.owns(event) && !event.penSideButton && !_hand && !_host.pointing &&
           (_tool == Tool.draw || _tool == Tool.highlight || _tool == Tool.shape)) {
         _pendingStroke = event;
       }
       return;
     }
     if (_host.compact && !event.isPen) _host.closePopovers();
-    if (_host.laserSelected) {
+    if (_host.pointing) {
       if (CanvasPointers.isSecondary(event)) return;
       _laserPointers.add(event.pointer);
     } else {
@@ -220,7 +220,7 @@ class CanvasPointerInput {
     final mayHold = alone || _host.settings.palmRejection && _pointers.onlyTouchesHeld;
     if (_pointers.hold(event, hand: _hand)) _host.frames.changed(FrameReason.tools);
     _enqueue(event, InputKind.down, nowUs());
-    if (_host.laserSelected || press == CanvasPress.quickSelect) return;
+    if (_host.pointing || press == CanvasPress.quickSelect) return;
     if (mayHold) _startEraseHold(event);
     if (alone) _startLongPress(event);
   }
@@ -369,9 +369,9 @@ class CanvasPointerInput {
 
   Widget surface({required MouseCursor cursor, required Widget child}) => Positioned.fill(child: _surface(cursor, child));
 
-  Widget? laserSurface(MouseCursor cursor) => !_host.laserSelected && _laserPointers.isEmpty ? null : Positioned.fill(
+  Widget? laserSurface(MouseCursor cursor) => !_host.pointing && _laserPointers.isEmpty ? null : Positioned.fill(
     key: const ValueKey('laser-surface'),
-    child: IgnorePointer(ignoring: !_host.laserSelected, child: _surface(cursor, const SizedBox.expand())),
+    child: IgnorePointer(ignoring: !_host.pointing, child: _surface(cursor, const SizedBox.expand())),
   );
 
   Widget _surface(MouseCursor cursor, Widget child) => CanvasPointerSurface(

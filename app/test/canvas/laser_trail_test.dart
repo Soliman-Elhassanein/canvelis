@@ -40,7 +40,13 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
     trail.move(end);
     await tester.pump();
-    expect(paint(), paints..line(p1: start));
+    expect(paint(), paints..something((method, args) {
+      if (method != #drawPath) return false;
+      final paint = args[1] as Paint;
+      final metric = (args.first as Path).computeMetrics().single;
+      return paint.strokeCap == StrokeCap.round && paint.strokeJoin == StrokeJoin.round &&
+          metric.getTangentForOffset(0)!.position == start;
+    }));
     await tester.pump(lifetime);
     expect(paint(), paints..circle(x: 160, y: 90, color: const Color(0x44FF1639)));
     expect(tester.binding.hasScheduledFrame, isFalse);
@@ -74,7 +80,14 @@ void main() {
       trail.move(Offset(i.toDouble(), 40));
     }
     await tester.pump();
-    expect(paint(), paints..line(p1: const Offset(904, 40), p2: const Offset(905, 40)));
+    expect(paint(), paints..something((method, args) {
+      if (method != #drawPath) return false;
+      final paint = args[1] as Paint;
+      final metric = (args.first as Path).computeMetrics().single;
+      return paint.strokeCap == StrokeCap.round && paint.strokeJoin == StrokeJoin.round &&
+          metric.getTangentForOffset(0)!.position == const Offset(904, 40) &&
+          metric.getTangentForOffset(1)!.position == const Offset(905, 40);
+    }));
     trail.release();
     await tester.pump(const Duration(milliseconds: 100));
     trail.start(end);
@@ -106,5 +119,15 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('a fast diagonal and tight turn use a connected laser path', (tester) async {
+    await mount(tester);
+    trail
+      ..start(start)
+      ..move(const Offset(300, 210))
+      ..move(const Offset(295, 200));
+    await tester.pump();
+    expect(paint(), paints..path(style: PaintingStyle.stroke)..circle(x: 295, y: 200));
   });
 }

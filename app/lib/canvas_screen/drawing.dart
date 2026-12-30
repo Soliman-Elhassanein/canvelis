@@ -317,7 +317,7 @@ class CanvasDrawing {
     required bool grabbing,
     required bool quickSelecting,
   }) => canvasCursorFor(
-    overlayOpen: overlayOpen || popoverOpen || _host.laserSelected && !grabbing,
+    overlayOpen: overlayOpen || popoverOpen || _host.pointing && !grabbing,
     grabbing: grabbing,
     hand: handSelected,
     selecting: quickSelecting || tool == Tool.select,
@@ -399,6 +399,13 @@ class CanvasDrawing {
       child: _styleRegion(ToolControlsPopover(
         onPickColor: onPickColor,
         controls: _tools,
+        redTrail: _host.redTrail,
+        onRedTrail: (value) {
+          if (value == _host.redTrail) return;
+          toolChanging();
+          _host.redTrail = value;
+          _host.frames.changed(FrameReason.tools);
+        },
         tool: tool,
         paperColor: paperColor,
         onOpenMarkdown: onOpenMarkdown,
