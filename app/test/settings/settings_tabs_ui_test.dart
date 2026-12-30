@@ -73,7 +73,7 @@ void main() {
       expect(saved.performance.collect, isTrue);
       expect(saved.performance.overlay, isFalse);
       expect(saved.performance.metrics.length, 3);
-      for (final label in ['Rendering time', 'Dropped frames']) {
+      for (final label in ['Rendering time', 'Missed ink slots']) {
         await tester.ensureVisible(find.text(label));
         await tester.pumpAndSettle();
         await tester.tap(find.text(label));

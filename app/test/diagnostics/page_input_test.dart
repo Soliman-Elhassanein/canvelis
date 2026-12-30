@@ -11,6 +11,7 @@ import 'package:canvelis/ink_layer.dart';
 import 'package:canvelis/input.dart';
 import 'package:canvelis/live_performance.dart';
 import 'package:canvelis/performance.dart';
+import 'package:canvelis/records.dart' show nowUs;
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -71,8 +72,9 @@ void main() {
       final page = ui.Offset((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2);
       final desk = ui.Offset(rect[0] - 20, page.dy);
 
+      final latencies = <double>[];
       Future<void> contact(int number, ui.Offset position, {bool draw = false}) async {
-        final start = number * 1000000;
+        final start = nowUs();
         const mouse = ui.PointerDeviceKind.mouse;
         void send(PointerEvent event, InputKind kind) =>
             feed.enqueue(event, kind, start, refreshHz: 60, prediction: false, hand: false);
@@ -85,11 +87,13 @@ void main() {
           final frame = read();
           feed.lastFrame = frame;
           feed.record(frame, taken, reasons: {FrameReason.ink}, refreshHz: 60, prediction: false);
+          final built = nowUs();
+          if (draw) latencies.add((built + 4000 - start) / 1000);
           monitor.meter
             ..painted(frame, number)
             ..timings([ui.FrameTiming(
-              frameNumber: number, vsyncStart: start, buildStart: start + 100, buildFinish: start + 2000,
-              rasterStart: start + 3000, rasterFinish: start + 6000, rasterFinishWallTime: start + 6000,
+              frameNumber: number, vsyncStart: start, buildStart: start, buildFinish: built,
+              rasterStart: built + 1000, rasterFinish: built + 4000, rasterFinishWallTime: built + 4000,
             )]);
         });
         await tester.pump();
@@ -102,7 +106,7 @@ void main() {
       expect(summary().samples, seeded ? 3 : 0);
       await contact(3, page, draw: true);
       expect(summary().samples, seeded ? 6 : 3);
-      expect(summary().worst, 6);
+      expect(summary().worst, latencies.reduce((a, b) => a > b ? a : b));
     });
   }
 }

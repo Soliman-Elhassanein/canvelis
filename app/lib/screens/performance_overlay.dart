@@ -30,13 +30,13 @@ class InkOverlay extends StatelessWidget {
               builder: (context, report, _) {
                 String ms(double? n) => n == null ? '—' : reading(n, ' ms');
                 return Text([
-                  if (metrics.contains(PerformanceMetric.fps)) 'FPS  ${report?.fps?.round() ?? "—"}',
-                  if (metrics.contains(PerformanceMetric.latency)) 'Input  ${ms(report?.median)}',
+                  if (metrics.contains(PerformanceMetric.fps)) 'Ink FPS  ${report?.fps?.round() ?? "—"}',
+                  if (metrics.contains(PerformanceMetric.latency)) 'App to raster  ${ms(report?.median)}',
                   if (metrics.contains(PerformanceMetric.rendering)) ...[
                     'Draw  ${ms(report?.draw)}',
                     'Raster  ${ms(report?.raster)}',
                   ],
-                  if (metrics.contains(PerformanceMetric.dropped)) 'Est. drops  ${report?.dropped ?? "—"}',
+                  if (metrics.contains(PerformanceMetric.dropped)) 'Est. missed ink slots  ${report?.dropped ?? "—"}',
                 ].join('\n'), style: TextStyle(color: tokens.ink, fontSize: 12, fontFeatures: const [FontFeature.tabularFigures()]));
               },
             ),

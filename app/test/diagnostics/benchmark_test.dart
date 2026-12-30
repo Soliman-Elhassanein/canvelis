@@ -40,7 +40,7 @@ void main() {
     expect(folder.listSync(), isEmpty);
     final previous = benchmarkReport({
       for (final workload in Workload.values) workload: InkSummary(
-        devices: {workload.device}, samples: 62, median: 10, p95: 12, worst: 15,
+        devices: {workload.device}, samples: 62, activeFrames: 62, intervals: 61, engineFps: 60, median: 10, p95: 12, worst: 15,
         processing: 1, draw: 2, queue: 1, raster: 3, fps: 60, dropped: 0, hz: 60, renderer: InkRenderer.velloPreview,
       ),
     });

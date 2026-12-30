@@ -16,8 +16,11 @@ import '../settings.dart' show HighlighterOverlap;
 
 Offset dragStep(Offset by, double t) => Offset(by.dx * t, by.dy * t + math.sin(t * 12) * 20);
 
-const timingNote = 'Input runs from app arrival to Flutter raster finish. It excludes native pen previews, physical input and display delay. '
-    'Estimated drops count frames whose build or raster stage exceeded one refresh interval.';
+const timingNote = 'Latency runs from app enqueue to Flutter raster finish for the matched paint. '
+    'Input wait ends at processing start. Raster wait runs from build finish to raster start. '
+    'Ink FPS counts paints with new input. Flutter FPS counts reported engine frames over the same active intervals. '
+    'Live intervals require new input on the same stroke by one refresh period after build finish. '
+    'Missed ink slots estimate gaps against reported Hz. Physical input, native previews and display presentation are unmeasured.';
 
 Future<void> showBenchmark(BuildContext context, {required bool run}) async {
   String? result;
@@ -56,7 +59,10 @@ Future<void> showBenchmark(BuildContext context, {required bool run}) async {
           else
             Text(line),
         const SizedBox(height: 16),
-        const Text('Simulated input uses a temporary Vello preview canvas. $timingNote'),
+        if (lines.any((line) => line.contains('estimated drops')))
+          const Text('Older results include idle gaps in FPS and count over-budget build or raster stages as drops.')
+        else
+          const Text('Simulated input advances once per Flutter frame on a temporary Vello preview canvas. $timingNote'),
       ],
     ])),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
@@ -101,7 +107,7 @@ class _BenchmarkState extends State<_Benchmark> {
       if (workload.dense) strokes.seed();
       final input = CanvasInput(strokes);
       final meter = InkMeter();
-      final hz = View.of(context).display.refreshRate;
+      final view = View.of(context);
       _meter = meter;
       for (var i = 0; i < benchmarkSamples; i++) {
         if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
@@ -115,8 +121,8 @@ class _BenchmarkState extends State<_Benchmark> {
         );
         final start = nowUs();
         input.consume(sample);
-        meter.input(workload.device, arrival, nowUs() - start);
-        meter.submitted(strokes);
+        meter.input(workload.device, arrival, nowUs() - start, started: start);
+        meter.submitted(strokes, refresh: view.display.refreshRate);
         setState(() {
           _workload = workload;
           _strokes = strokes;
@@ -133,7 +139,7 @@ class _BenchmarkState extends State<_Benchmark> {
       for (var wait = 0; mounted && meter.pending && wait < 80; wait++) {
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
-      _results[workload] = meter.summary(hz, InkRenderer.velloPreview);
+      _results[workload] = meter.summary(view.display.refreshRate, InkRenderer.velloPreview);
     }
     if (mounted && ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context, benchmarkReport(_results));
   }

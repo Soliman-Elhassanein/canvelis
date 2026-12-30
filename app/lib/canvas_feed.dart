@@ -134,6 +134,10 @@ class CanvasFeed {
   bool get drawingReleasePending => _queue.pending.any((sample) =>
       sample.pointer == input.drawingPointer && (sample.kind == InputKind.up || sample.kind == InputKind.cancel));
 
+  bool drawingMovedBeyond(Offset rest, double slop) => _queue.pending.any((sample) =>
+      sample.pointer == input.drawingPointer && sample.kind == InputKind.move &&
+      (sample.holdAction == PenHoldAction.erase || (Offset(sample.x, sample.y) - rest).distanceSquared > slop * slop));
+
   bool pendingPenDown(int pointer) => _queue.pending.any((sample) =>
       sample.pointer == pointer && sample.device == InputDevice.pen &&
       sample.kind == InputKind.down && !_interrupted.contains(sample));
@@ -178,7 +182,7 @@ class CanvasFeed {
         monitor.inkPointer = accepted ? sample.pointer : null;
       }
       if (monitor.inkPointer == sample.pointer && arrival != null && elapsed != null) {
-        monitor.meter.input(sample.device, arrival, elapsed);
+        monitor.meter.input(sample.device, arrival, elapsed, started: start);
       }
     }
     if (monitor != null && monitor.inkPointer != input.drawingPointer) monitor.inkPointer = null;
@@ -428,10 +432,10 @@ class CanvasFeed {
     if (records == null && performance == null) return;
     final inkPath = presenter is InkPathReporter ? (presenter as InkPathReporter).lastInkPathName : null;
     if (performance case final monitor?) {
-      monitor.refresh = refreshHz;
-      monitor.drawUs = _drawWatch.elapsedMicroseconds;
-      monitor.renderer = InkRenderer.byPath[inkPath] ?? InkRenderer.unavailable;
-      monitor.meter.submitted(frame, containsInk: frame.activeTransform != null || frame.tiles.isNotEmpty ||
+      monitor.meter.submitted(frame,
+          refresh: refreshHz, drawUs: _drawWatch.elapsedMicroseconds,
+          renderer: InkRenderer.byPath[inkPath] ?? InkRenderer.unavailable,
+          containsInk: frame.activeTransform != null || frame.tiles.isNotEmpty ||
           frame.pages.any((page) => page.activeTransform != null || page.tiles.isNotEmpty));
     }
     if (records == null) return;

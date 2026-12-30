@@ -55,29 +55,38 @@ class InkSummary {
     required this.devices, required this.samples, required this.median, required this.p95, required this.worst,
     required this.processing, required this.draw, required this.queue, required this.raster, required this.fps,
     required this.dropped, required this.hz, required this.renderer,
+    this.engineFps, this.inputWait, this.activeFrames = 0, this.intervals = 0,
   });
 
   final Set<InputDevice> devices;
   final int samples;
   final double? median, p95, worst, processing, draw, queue, raster, fps, hz;
   final int? dropped;
+  final double? engineFps, inputWait;
+  final int activeFrames, intervals;
   final InkRenderer renderer;
 
   String get description => [
     sampleLine(devices, samples),
-    'Input to raster finish (ms) · median ${reading(median)} · P95 ${reading(p95)} · worst ${reading(worst)}',
-    'Mean (ms) · processing ${reading(processing)} · draw ${reading(draw)} · queue ${reading(queue)} · raster ${reading(raster)}',
-    'FPS ${reading(fps)} · estimated drops ${dropped ?? "unavailable"} · ${reading(hz, " Hz")} · ${renderer.name}',
+    'Enqueue to Flutter raster finish (ms) · median ${reading(median)} · P95 ${reading(p95)} · worst ${reading(worst)}',
+    'Mean (ms) · input wait ${reading(inputWait)} · processing ${reading(processing)} · '
+    'draw ${reading(draw)} · raster wait ${reading(queue)} · raster ${reading(raster)}',
+    'Active ink FPS ${reading(fps)} · Flutter FPS ${reading(engineFps)} · $activeFrames ink frames · $intervals active intervals · '
+    'estimated missed ink slots ${dropped ?? "unavailable"} · ${reading(hz, " Hz")} · ${renderer.name}',
   ].join('\n');
 }
 
-typedef _Event = ({int sequence, int arrival, int processing, InputDevice device});
-typedef _Frame = ({int vsync, int build, int? draw, int raster, int queue});
+typedef _Event = ({int sequence, int arrival, int processing, int? started, int stroke, InputDevice device});
+typedef _Submission = ({int through, int? draw, double? refresh, InkRenderer? renderer});
+typedef _Frame = ({
+  int vsync, int built, int arrival, int firstStroke, int lastStroke, int firstSequence, int lastSequence,
+  int raster, int queue, _Submission submission,
+});
 
 class InkMeter {
-  final _versions = Expando<int>();
+  final _versions = Expando<_Submission>();
   final _events = Queue<_Event>();
-  final _pending = <int, ({List<_Event> events, int? draw})>{};
+  final _pending = <int, ({List<_Event> events, _Submission submission, int session})>{};
   final window = InkWindow();
 
   InkSummary summary(double refresh, InkRenderer renderer, {bool reset = false}) =>
@@ -89,6 +98,12 @@ class InkMeter {
   int _submitted = 0;
   int _waiting = 0;
   int _stroke = 0;
+  int _displaySession = 0;
+
+  InkWindow openDisplay() {
+    _displaySession++;
+    return InkWindow();
+  }
 
   void beginStroke() => _stroke = _sequence;
 
@@ -101,14 +116,16 @@ class InkMeter {
   bool get pending => _pending.isNotEmpty;
   bool get measured => window.measured;
 
-  void input(InputDevice device, int arrival, int processing) {
+  void input(InputDevice device, int arrival, int processing, {int? started}) {
     if (_events.length == 2048) _events.removeFirst();
-    _events.add((sequence: ++_sequence, arrival: arrival, processing: processing, device: device));
+    _events.add((sequence: ++_sequence, arrival: arrival, processing: processing, started: started, stroke: _stroke, device: device));
   }
 
-  void submitted(Object picture, {bool? containsInk}) {
+  void submitted(Object picture, {bool? containsInk, int? drawUs, double? refresh, InkRenderer? renderer}) {
     if (_events.isEmpty) return;
-    if (containsInk ?? (_sequence > _submitted)) _versions[picture] = _sequence;
+    if (containsInk ?? (_sequence > _submitted)) {
+      _versions[picture] = (through: _sequence, draw: drawUs, refresh: refresh, renderer: renderer);
+    }
     _submitted = _sequence;
   }
 
@@ -119,9 +136,15 @@ class InkMeter {
   }
 
   void painted(Object picture, int number, {int? drawUs}) {
-    if (number < 0) return;
-    final through = _versions[picture] ?? 0;
-    final batch = _pending.putIfAbsent(number, () => (events: <_Event>[], draw: drawUs));
+    if (number < 0 || _events.isEmpty) return;
+    final version = _versions[picture];
+    if (version == null || _events.first.sequence > version.through) return;
+    final through = version.through;
+    final batch = _pending.putIfAbsent(number, () => (
+      events: <_Event>[],
+      session: _displaySession,
+      submission: (through: through, draw: drawUs ?? version.draw, refresh: version.refresh, renderer: version.renderer),
+    ));
     while (_events.isNotEmpty && _events.first.sequence <= through) {
       batch.events.add(_events.removeFirst());
       _waiting++;
@@ -135,34 +158,61 @@ class InkMeter {
     var changed = false;
     for (final timing in timings) {
       final batch = _pending.remove(timing.frameNumber);
-      if (batch == null) continue;
-      _waiting -= batch.events.length;
       final stamp = timing.timestampInMicroseconds;
-      final end = stamp(FramePhase.rasterFinish);
       final start = stamp(FramePhase.vsyncStart);
-      final build = stamp(FramePhase.buildFinish) - stamp(FramePhase.buildStart);
+      final built = stamp(FramePhase.buildFinish);
+      final end = stamp(FramePhase.rasterFinish);
       final raster = end - stamp(FramePhase.rasterStart);
-      final queue = stamp(FramePhase.rasterStart) - stamp(FramePhase.buildFinish);
-      if (end <= start || build < 0 || raster < 0 || queue < 0) continue;
-      changed = true;
-      final frame = (vsync: start, build: build, draw: batch.draw, raster: raster, queue: queue);
-      window._frame(frame);
-      display?._frame(frame);
-      for (final event in batch.events) {
-        if (event.arrival > stamp(FramePhase.buildFinish)) continue;
-        final sample = (device: event.device, latency: end - event.arrival, processing: event.processing);
-        window._sample(sample);
-        display?._sample(sample);
+      final queue = stamp(FramePhase.rasterStart) - built;
+      if (batch != null) _waiting -= batch.events.length;
+      if (start < 0 || end <= start || stamp(FramePhase.buildStart) < start ||
+          built < stamp(FramePhase.buildStart) || raster < 0 || queue < 0) {
+        continue;
       }
+      window._engine(start);
+      final visible = batch == null || batch.session == _displaySession ? display : null;
+      visible?._engine(start);
+      if (batch == null) continue;
+      changed = true;
+      _Event? first;
+      _Event? last;
+      for (final event in batch.events) {
+        final started = event.started ?? event.arrival;
+        if (event.arrival < 0 || started < event.arrival || event.processing < 0 || started + event.processing > built) continue;
+        first ??= event;
+        last = event;
+        final sample = (
+          device: event.device, latency: end - event.arrival, processing: event.processing,
+          wait: event.started == null ? null : started - event.arrival,
+        );
+        window._sample(sample);
+        visible?._sample(sample);
+      }
+      if (first == null || last == null) continue;
+      final frame = (
+        vsync: start, built: built, arrival: first.arrival, firstStroke: first.stroke, lastStroke: last.stroke,
+        firstSequence: first.sequence, lastSequence: last.sequence,
+        submission: batch.submission, raster: raster, queue: queue,
+      );
+      window._frame(frame);
+      visible?._frame(frame);
     }
     return changed;
   }
 }
 
-typedef _Sample = ({InputDevice device, int latency, int processing});
+typedef _Sample = ({InputDevice device, int latency, int processing, int? wait});
 
 class InkWindow {
   final _frames = Queue<_Frame>();
+  final _starts = Queue<int>();
+  _Frame? _previous;
+
+  void _engine(int start) {
+    if (_starts.length == 2400) _starts.removeFirst();
+    _starts.add(start);
+  }
+
   final _samples = Queue<_Sample>();
 
   bool get measured => _frames.isNotEmpty;
@@ -181,21 +231,64 @@ class InkWindow {
     final values = [for (final sample in _samples) sample.latency]..sort();
     double? percentile(double p) => values.isEmpty ? null : values[(values.length * p).ceil() - 1] / 1000;
     double? mean(Iterable<int> items) => items.isEmpty ? null : items.reduce((a, b) => a + b) / items.length / 1000;
-    final starts = [for (final frame in _frames) frame.vsync]..sort();
-    final hz = refresh.isFinite && refresh > 0 ? refresh : null;
+    final frames = _frames.toList()..sort((a, b) => a.vsync.compareTo(b.vsync));
+    final rates = {for (final frame in frames) frame.submission.refresh ?? refresh};
+    final paths = {for (final frame in frames) frame.submission.renderer ?? renderer};
+    final rate = rates.length == 1 ? rates.single : 0.0;
+    final hz = rate.isFinite && rate > 0 && rate < 100000 ? rate : null;
+    final starts = _starts.toSet().toList()..sort();
+    var previous = _previous;
+    var elapsed = 0;
+    var intervals = 0;
+    var engineIntervals = 0;
+    var missed = 0;
+    var cursor = 0;
+    var complete = true;
+    var stable = hz != null;
+    for (final frame in frames) {
+      final prior = previous;
+      if (prior != null && frame.vsync <= prior.vsync) continue;
+      previous = frame;
+      if (prior == null || frame.firstStroke != prior.lastStroke || frame.firstSequence != prior.lastSequence + 1) continue;
+      final budget = 1000000 / (prior.submission.refresh ?? refresh);
+      final idle = frame.arrival > prior.built + (budget.isFinite && budget > 0 ? budget : 16667);
+      if (renderer != InkRenderer.velloPreview && idle) continue;
+      final gap = frame.vsync - prior.vsync;
+      elapsed += gap;
+      intervals++;
+      if (hz != null && (prior.submission.refresh ?? refresh) == hz) {
+        final slots = (gap * hz / 1000000).round();
+        if (slots > 1) missed += slots - 1;
+      } else {
+        stable = false;
+      }
+      while (cursor < starts.length && starts[cursor] < prior.vsync) {
+        cursor++;
+      }
+      if (cursor == starts.length || starts[cursor] != prior.vsync) complete = false;
+      while (cursor < starts.length && starts[cursor] < frame.vsync) {
+        engineIntervals++;
+        cursor++;
+      }
+      if (cursor == starts.length || starts[cursor] != frame.vsync) complete = false;
+    }
     final report = InkSummary(
       devices: {for (final sample in _samples) sample.device},
       samples: values.length, median: percentile(.5), p95: percentile(.95), worst: percentile(1),
       processing: mean(_samples.map((s) => s.processing)),
-      draw: mean(_frames.map((f) => f.draw).nonNulls),
-      queue: mean(_frames.map((f) => f.queue)), raster: mean(_frames.map((f) => f.raster)),
-      fps: starts.length < 2 || starts.last == starts.first ? null :
-          (starts.length - 1) * 1000000 / (starts.last - starts.first),
-      dropped: hz == null || _frames.isEmpty ? null :
-          _frames.where((f) => f.build * hz > 1000000 || f.raster * hz > 1000000).length,
-      hz: hz, renderer: renderer,
+      inputWait: mean(_samples.map((s) => s.wait).nonNulls),
+      draw: mean(frames.map((f) => f.submission.draw).nonNulls),
+      queue: mean(frames.map((f) => f.queue)), raster: mean(frames.map((f) => f.raster)),
+      activeFrames: frames.length, intervals: intervals,
+      fps: elapsed == 0 ? null : intervals * 1000000 / elapsed,
+      engineFps: elapsed == 0 || !complete ? null : engineIntervals * 1000000 / elapsed,
+      dropped: !stable || intervals == 0 ? null : missed,
+      hz: hz, renderer: paths.isEmpty ? renderer : paths.length == 1 ? paths.single : InkRenderer.mixed,
     );
     if (reset) {
+      _previous = previous;
+      final boundary = previous?.vsync;
+      if (boundary != null) _starts.removeWhere((start) => start < boundary);
       _samples.clear();
       _frames.clear();
     }

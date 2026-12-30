@@ -944,6 +944,59 @@ void main() {
     expect(ink()!.height, closeTo(108, .1));
   }));
 
+  for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.stylus]) {
+    testWidgets('queued $kind motion prevents straightening the previous tip', (tester) => on(TargetPlatform.linux, () async {
+      await open(tester);
+      final pen = await press(tester, roughBox(const Rect.fromLTRB(500, 300, 760, 480)), kind: kind);
+      await tester.pump(_hold - const Duration(milliseconds: 50));
+      await pen.moveTo(const Offset(900, 600), timeStamp: const Duration(milliseconds: 880));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(ring(), findsNothing);
+      await lift(tester, pen);
+      expect(ink()!.right, greaterThan(850));
+      core.undo();
+      expect(core.canUndo(), isFalse);
+    }));
+  }
+
+  testWidgets('a warm-up move gets the full hold even with a repeated frame timestamp', (tester) async {
+    final held = <Offset>[];
+    final hold = HoldToStraighten(held.add)..down(Offset.zero);
+    final tip = ValueNotifier(const Offset(20, 0));
+    addTearDown(tip.dispose);
+    await tester.pumpWidget(ValueListenableBuilder<Offset>(
+      valueListenable: tip,
+      builder: (context, value, child) {
+        hold.move(value);
+        return const SizedBox.shrink();
+      },
+    ));
+    await tester.pump(const Duration(milliseconds: 400));
+    tip.value = const Offset(60, 0);
+    tester.binding.scheduleWarmUpFrame();
+    const tick = Duration(milliseconds: 1);
+    await tester.pump(_hold - tick);
+    expect(held, isEmpty);
+    await tester.pump(tick);
+    expect(held, const [Offset(60, 0)]);
+  });
+
+  testWidgets('continuing after a warm-up move keeps the entire stroke in one undo', (tester) async {
+    await open(tester);
+    final mouse = await press(tester, const [Offset(400, 400), Offset(600, 400)]);
+    await mouse.moveTo(const Offset(800, 400), timeStamp: const Duration(milliseconds: 404));
+    Timer(const Duration(milliseconds: 400), () => tester.binding.scheduleWarmUpFrame());
+    await tester.pump(const Duration(milliseconds: 460));
+    expect(ring(), findsNothing);
+    await mouse.moveTo(const Offset(950, 560), timeStamp: const Duration(milliseconds: 464));
+    await tester.pump(const Duration(milliseconds: 4));
+    await lift(tester, mouse);
+    expect(ink()!.bottom, greaterThan(530));
+    core.undo();
+    expect(ink(), isNull);
+    expect(core.canUndo(), isFalse);
+  });
+
   testWidgets('holding the pen still at the end straightens a stroke and undo goes back in two steps', (tester) => on(TargetPlatform.linux, () async {
     const box = Rect.fromLTRB(500, 300, 760, 480);
     for (final kind in const [PointerDeviceKind.stylus, PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
@@ -959,6 +1012,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 11));
       }
       expect(ring(), findsNothing, reason: 'not before ${_hold.inMilliseconds} ms');
+      await pen.moveTo(box.topLeft + const Offset(1, 2), timeStamp: const Duration(milliseconds: 1440));
       await tester.pump(const Duration(milliseconds: 30));
       await tester.pump(const Duration(milliseconds: 60));
       expect(ring(), findsOneWidget, reason: 'a trembling hand is still, $kind');

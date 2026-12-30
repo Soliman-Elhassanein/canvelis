@@ -77,9 +77,143 @@ void main() {
     expect(report.processing, .1);
     expect(report.raster, 3);
     expect(report.draw, 1);
-    expect(report.fps, 100);
-    expect(report.dropped, 0);
+    expect(report.fps, 50);
+    expect(report.engineFps, 100);
+    expect(report.dropped, 1);
     expect(report.queue, 1);
+  });
+
+  test('active intervals exclude pauses, new strokes and event-free repaints', () {
+    final meter = InkMeter();
+    final picture = Object();
+    void ink(int number, int arrival, int vsync) {
+      meter
+        ..input(InputDevice.pen, arrival, 100)
+        ..submitted(picture)
+        ..painted(picture, number, drawUs: 1000)
+        ..timings([timing(number, vsync)]);
+    }
+
+    ink(1, 1000, 10000);
+    meter..painted(picture, 2, drawUs: 50000)..timings([timing(2, 20000), timing(3, 30000)]);
+    ink(4, 11000, 40000);
+    ink(5, 1000000, 1010000);
+    meter.beginStroke();
+    ink(6, 1011000, 1020000);
+    ink(7, 1021000, 1030000);
+    final report = meter.summary(100, InkRenderer.flutter, reset: true);
+    expect(report.fps, 50);
+    expect(report.engineFps, 100);
+    expect(report.intervals, 2);
+    expect(report.activeFrames, 5);
+    expect(report.dropped, 2);
+    expect(report.draw, 1);
+    ink(8, 1031000, 1040000);
+    expect(meter.summary(100, InkRenderer.flutter, reset: true).fps, 100);
+    meter..painted(picture, 9)..timings([timing(9, 1050000)]);
+    final idle = meter.summary(100, InkRenderer.flutter);
+    expect(idle.fps, isNull);
+    expect(idle.dropped, isNull);
+    expect(idle.raster, isNull);
+  });
+
+  test('draw, rate and input wait belong to the picture actually painted', () {
+    final first = Object();
+    final meter = InkMeter()
+      ..input(InputDevice.mouse, 1000, 100, started: 3000)
+      ..submitted(first, drawUs: 500, refresh: 120, renderer: InkRenderer.cpuReadback)
+      ..input(InputDevice.mouse, 4000, 100)
+      ..submitted(Object(), drawUs: 9000, refresh: 60, renderer: InkRenderer.gpuDirect)
+      ..painted(first, 1)
+      ..timings([timing(1, 10000)]);
+    final report = meter.summary(60, InkRenderer.gpuDirect);
+    expect(report.draw, .5);
+    expect(report.renderer, InkRenderer.cpuReadback);
+    expect(report.hz, 120);
+    expect(report.inputWait, 2);
+    expect(report.median, 15);
+    expect(report.dropped, isNull);
+  });
+
+  test('impossible processing and mixed refresh cannot produce a slot estimate', () {
+    final meter = InkMeter();
+    for (var i = 1; i <= 3; i++) {
+      final picture = Object();
+      meter
+        ..input(InputDevice.pen, i * 10000, i == 3 ? 3000 : 10)
+        ..submitted(picture, refresh: i == 1 ? 60 : 120)
+        ..painted(picture, i)
+        ..timings([timing(i, i * 10000)]);
+    }
+    final report = meter.summary(120, InkRenderer.flutter);
+    expect(report.samples, 2);
+    expect(report.hz, isNull);
+    expect(report.dropped, isNull);
+  });
+
+  testWidgets('a silent canvas expires the last overlay reading', (tester) async {
+    final monitor = LivePerformance(false)..show(true);
+    try {
+      final picture = Object();
+      monitor.meter..input(InputDevice.pen, 1000, 10)..submitted(picture)..painted(picture, 1);
+      tester.platformDispatcher.onReportTimings!([timing(1, 10000)]);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(monitor.display.value?.samples, 1);
+      await tester.pump(const Duration(seconds: 2));
+      expect(monitor.display.value, isNull);
+    } finally {
+      monitor.dispose();
+    }
+  });
+
+  test('a missing paint timing cannot manufacture a long active interval', () {
+    final meter = InkMeter();
+    final picture = Object();
+    for (var i = 1; i <= 3; i++) {
+      meter
+        ..input(InputDevice.pen, i * 1000, 10)
+        ..submitted(picture)
+        ..painted(picture, i);
+    }
+    meter.timings([timing(1, 10000), timing(3, 40000)]);
+    final report = meter.summary(100, InkRenderer.flutter);
+    expect(report.samples, 2);
+    expect(report.fps, isNull);
+    expect(report.dropped, isNull);
+  });
+
+  test('legacy reports remain readable without accepting arbitrary metric names', () {
+    const live = [
+      'Live 2026-01-01T00:00:00.000Z',
+      'mouse · 2 samples',
+      'Input to raster finish (ms) · median 1.0 · P95 2.0 · worst 2.0',
+      'Mean (ms) · processing 0.1 · draw 0.2 · queue 0.3 · raster 0.4',
+      'FPS 60.0 · estimated drops 0 · 60.0 Hz · flutter',
+    ];
+    expect(validLive(live, 0), isTrue);
+    final report = fullReport();
+    expect(completeBenchmark(report), isTrue);
+    expect(completeBenchmark(report.replaceFirst('Flutter FPS', 'private.canvas')), isFalse);
+    expect(completeBenchmark(report.replaceFirst('62 ink frames', '61 ink frames')), isFalse);
+    expect(completeBenchmark(report.replaceFirst('61 active intervals', '60 active intervals')), isFalse);
+  });
+
+  test('continuous preview includes delayed injection and skips no engine gaps', () {
+    final meter = InkMeter();
+    final picture = Object();
+    meter
+      ..input(InputDevice.mouse, 1000, 100)
+      ..submitted(picture)
+      ..painted(picture, 1)
+      ..input(InputDevice.mouse, 39000, 100)
+      ..submitted(picture)
+      ..painted(picture, 2)
+      ..timings([timing(1, 10000), timing(2, 40000)]);
+    final preview = meter.summary(100, InkRenderer.velloPreview);
+    expect(preview.fps, closeTo(100 / 3, .001));
+    expect(preview.engineFps, preview.fps);
+    expect(preview.dropped, 2);
+    expect(meter.summary(100, InkRenderer.flutter).fps, isNull);
   });
 
   test('superseded submissions join the newer picture once and absent timing stays unavailable', () {
@@ -195,7 +329,10 @@ void main() {
     expect(report.worst, 13.048);
     expect(meter.measured, isFalse);
     for (var i = 2; i < 500; i++) {
-      meter.painted(picture, i);
+      meter
+        ..input(InputDevice.touch, i, 30)
+        ..submitted(picture)
+        ..painted(picture, i);
     }
     meter.timings([timing(2, 12000)]);
     expect(meter.measured, isFalse);
@@ -341,6 +478,80 @@ void main() {
       final folder = Directory.systemTemp.createTempSync('window-');
       addTearDown(() => folder.deleteSync(recursive: true));
       startTestLog(folder.path);
+    });
+
+    for (final (scenario, visibleFrom, reopen, samples) in [
+      ('both hidden', 3, false, 0),
+      ('hidden then visible', 2, false, 1),
+      ('both visible', 1, false, 2),
+      ('previous visible session', 1, true, 0),
+    ]) {
+      testWidgets('late paint timings with $scenario only display current samples', (tester) async {
+        final monitor = LivePerformance(true);
+        try {
+          final picture = Object();
+          for (var frame = 1; frame <= 2; frame++) {
+            if (frame == visibleFrom) monitor.show(true);
+            monitor.meter
+              ..input(InputDevice.pen, frame * 16667, 10)
+              ..submitted(picture, refresh: 60)
+              ..painted(picture, frame);
+          }
+          if (reopen) monitor.show(false);
+          monitor.show(true);
+          tester.platformDispatcher.onReportTimings!([timing(1, 16667), timing(2, 33334)]);
+          await tester.pump(const Duration(milliseconds: 250));
+          final shown = monitor.display.value;
+          if (samples == 0) {
+            expect(shown, isNull);
+          } else {
+            expect(shown?.samples, samples);
+            expect(shown?.intervals, samples - 1);
+            expect(shown?.fps, samples == 2 ? closeTo(60, .01) : isNull);
+            expect(shown?.engineFps, samples == 2 ? closeTo(60, .01) : isNull);
+          }
+          final history = monitor.meter.summary(60, InkRenderer.flutter);
+          expect(history.samples, 2);
+          expect(history.fps, closeTo(60, .01));
+        } finally {
+          await tester.runAsync(() async {
+            monitor.dispose();
+            await pendingFailureWrites;
+          });
+        }
+      });
+    }
+
+    testWidgets('reopening after a minute of hidden collection starts with no stale reading', (tester) async {
+      final monitor = LivePerformance(true)..show(true);
+      try {
+        final picture = Object();
+        monitor.meter..input(InputDevice.pen, 1000, 10)..submitted(picture)..painted(picture, 1);
+        tester.platformDispatcher.onReportTimings!([timing(1, 10000)]);
+        await tester.pump(const Duration(milliseconds: 250));
+        final shown = monitor.display.value;
+        expect(shown?.samples, 1);
+        monitor.show(true);
+        expect(monitor.display.value, same(shown));
+        monitor.show(false);
+        await tester.runAsync(() async {
+          monitor.flush();
+          await pendingFailureWrites;
+        });
+        await tester.pump(const Duration(minutes: 1));
+        monitor.show(true);
+        expect(monitor.display.value, isNull);
+        monitor.meter..input(InputDevice.pen, 60001000, 10)..submitted(picture)..painted(picture, 2);
+        tester.platformDispatcher.onReportTimings!([timing(2, 60003000)]);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(monitor.display.value?.median, 8);
+        expect(monitor.meter.summary(60, InkRenderer.flutter).samples, 1);
+      } finally {
+        await tester.runAsync(() async {
+          monitor.dispose();
+          await pendingFailureWrites;
+        });
+      }
     });
 
     testWidgets('display windows are independent of collection and manual flushing', (tester) async {

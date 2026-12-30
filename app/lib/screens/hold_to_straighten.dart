@@ -24,7 +24,7 @@ class HoldToStraighten {
 
   void move(Offset at) {
     final rest = _rest;
-    if (rest == null || (at - rest).distance <= slopPx) return;
+    if (rest == null || (at - rest).distanceSquared <= slopPx * slopPx) return;
     _rest = at;
     _timer?.cancel();
     _timer = Timer(holdTime, () => straighten(at));

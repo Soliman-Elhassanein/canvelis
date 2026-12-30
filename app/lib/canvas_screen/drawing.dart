@@ -45,7 +45,10 @@ class CanvasDrawing {
   StraightenedRing? ring;
 
   late final hold = HoldToStraighten((at) {
-    if (!_host.mounted() || _host.feed.drawingReleasePending || !_host.controller.straightenStroke()) return;
+    if (!_host.mounted() || _host.feed.drawingReleasePending ||
+        _host.feed.drawingMovedBeyond(at, HoldToStraighten.slopPx) || !_host.controller.straightenStroke()) {
+      return;
+    }
     ring = StraightenedRing(key: UniqueKey(), at: at);
     if (_host.ink.enabled) unawaited(_host.ink.setEnabled(false));
     _host.frames.changed(FrameReason.ink);
