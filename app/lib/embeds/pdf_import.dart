@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
+import '../pdf_links.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
 import '../src/rust/api.dart' show PdfCopyProblem, SkipReason;
 import '../storage_access.dart';
@@ -45,6 +46,7 @@ class PdfImport {
     required this.phone,
     required this.remember,
     required this.added,
+    required this.links,
   });
 
   final RustEngine engine;
@@ -56,6 +58,7 @@ class PdfImport {
   final bool Function() phone;
   final void Function(String path, String? password) remember;
   final VoidCallback added;
+  final PdfLinks links;
 
   bool _busy = false;
 
@@ -74,6 +77,8 @@ class PdfImport {
   }
 
   Future<void> _import(String folder) async {
+    final revision = links.revision;
+    bool current() => alive() && links.revision == revision;
     final PickedPdf? picked;
     try {
       picked = await pickPdf();
@@ -82,19 +87,19 @@ class PdfImport {
       if (alive()) toast("Canvelis couldn't get a PDF from the file picker.");
       return;
     }
-    if (picked == null || !alive()) return;
+    if (picked == null || !current()) return;
     final (:path, :original) = picked;
     final UnlockedPdf? read;
     final int bytes;
     try {
       bytes = await File(path).length();
-      read = await readPdfAskingPassword(context, alive, path);
+      read = await readPdfAskingPassword(context, current, path);
     } catch (error, stack) {
       logFailure('Reading the PDF failed', error, stack);
       if (alive()) toast("Canvelis couldn't open that PDF. It may be damaged.");
       return;
     }
-    if (read == null || !alive()) return;
+    if (read == null || !current()) return;
     final (:book, :password) = read;
     await showPdfSheet(
       context: context(),
@@ -102,16 +107,17 @@ class PdfImport {
       bytes: bytes,
       book: book,
       mayEdit: original != null,
-      onAdd: (choice) => _add((path: path, original: original), folder, choice, password),
+      onAdd: (choice) => _add((path: path, original: original), folder, choice, password, current),
     );
   }
 
-  Future<void> _add(PickedPdf picked, String folder, PdfChoice choice, String? password) async {
+  Future<void> _add(PickedPdf picked, String folder, PdfChoice choice, String? password, bool Function() current) async {
+    if (!current()) return;
     final path = picked.path;
     var link = picked.original ?? path;
     if (!choice.original) {
       final copied = await engine.copyPdf(path, folder: folder);
-      if (!alive()) return;
+      if (!current()) return;
       if (copied.fileName case final fileName?) {
         link = fileName;
       } else {
@@ -120,6 +126,7 @@ class PdfImport {
       }
     }
     remember(choice.original ? link : '$folder/$link', password);
+    if (choice.original) link = links.picked(link);
     final name = File(path).uri.pathSegments.last.replaceFirst(RegExp(r'\.pdf$', caseSensitive: false), '');
     final rect = pdfWindowRect(area(), phone: phone());
     final id = controller.addPdf(name, link: link, original: choice.original, pages: choice.pages,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../pdf_links.dart';
 import '../theme/brand.dart';
 import 'open_pdf.dart';
 import 'pdf_password.dart';
@@ -22,16 +23,20 @@ class PdfTroubleView extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(
               switch (trouble) {
-                PdfTrouble.missing => "Canvelis can't find this PDF. It may have been moved or renamed.",
+                PdfTrouble.missing => 'Canvelis can’t find “${pdfFileName(pdf.path)}”. It may have been moved or renamed.',
                 PdfTrouble.locked => 'This PDF is locked with a password. Canvelis never saves it, so it asks each time.',
                 PdfTrouble.damaged => "Canvelis can't open this PDF. It may be damaged.",
               },
+              softWrap: true,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 14, height: 1.4, color: t.ink),
             ),
             if (trouble == PdfTrouble.locked) ...[
               const SizedBox(height: 16),
-              PdfPasswordField(wrong: pdf.wrongPassword, onTyped: pdf.unlock),
+              PdfPasswordField(wrong: pdf.wrongPassword, onTyped: (password) {
+                Focus.of(context).requestFocus();
+                pdf.unlock(password);
+              }),
             ] else ...[
               const SizedBox(height: 16),
               FilledButton(

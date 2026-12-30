@@ -9,15 +9,17 @@ import '../canvas/app/pdf_pages.dart';
 import '../canvas/app/pdf_text.dart';
 import '../canvas/render/picture_memory.dart';
 import '../canvas/render/vello_scheduler.dart';
+import '../pdf_links.dart';
 import 'pdf_rasters.dart';
 
 enum PdfTrouble { missing, locked, damaged }
 
 class PdfShelf {
-  PdfShelf(this.work, {required this.saveFailed, required this.opened, PictureMemory? memory})
+  PdfShelf(this.work, {required this.saveFailed, required this.opened, this.links, PictureMemory? memory})
       : memory = memory ?? PictureMemory();
 
   final PictureMemory memory;
+  final PdfLinks? links;
 
   final WorkOrder work;
 
@@ -26,6 +28,17 @@ class PdfShelf {
 
   final _open = <String, OpenPdf>{};
   final _passwords = <String, String>{};
+  final _versions = <String, PdfStamp>{};
+
+  void acceptVersion(String path, PdfStamp? version) {
+    if (version == null) {
+      _versions.remove(path);
+    } else {
+      _versions[path] = version;
+    }
+  }
+
+  void clearVersions() => _versions.clear();
 
   OpenPdf take(String path) => (_open[path] ??= OpenPdf._(path, this))
     .._users += 1
@@ -34,7 +47,12 @@ class PdfShelf {
   void giveBack(OpenPdf pdf) {
     pdf._users -= 1;
     if (pdf._users > 0 || pdf._disposed) return;
-    pdf._idle = Timer(const Duration(seconds: 2), () => _close(pdf));
+    pdf._idle = Timer(const Duration(seconds: 2), () => _closeIfIdle(pdf));
+  }
+
+  void _closeIfIdle(OpenPdf pdf) {
+    if (pdf._users != 0 || pdf._disposed || pdf._idle?.isActive == true) return;
+    if (pdf._saving == null && pdf._unsaved.isEmpty) _close(pdf);
   }
 
   void forget(String path) {
@@ -61,9 +79,12 @@ class PdfShelf {
 
   void _saveLater(OpenPdf pdf) => _saves.want(const [], save: _unsaved..add(pdf));
 
-  Future<void> save() => Future.wait([for (final pdf in _open.values) pdf.save()]);
+  final _writing = <OpenPdf>{};
+  Set<OpenPdf> get _active => {..._open.values, ..._writing};
 
-  bool get unsaved => _open.values.any((pdf) => pdf._unsaved.isNotEmpty);
+  Future<void> save() => Future.wait([for (final pdf in _active) pdf.save()]);
+
+  bool get unsaved => _writing.isNotEmpty || _open.values.any((pdf) => pdf._unsaved.isNotEmpty);
 
   void askAgain() {
     for (final pdf in _open.values) {
@@ -71,9 +92,23 @@ class PdfShelf {
     }
   }
 
+  void retire(void Function(String, List<PdfChange>) keep) {
+    for (final pdf in _active) {
+      if (pdf.retired) continue;
+      pdf._retired = keep;
+      if (pdf._saving == null) keep(pdf.path, pdf.takeUnsaved());
+    }
+    clear();
+  }
+
+  void clear() {
+    _passwords.clear();
+    _open.values.toList().forEach(_close);
+  }
+
   void dispose() {
     _saves.close();
-    _open.values.toList().forEach(_close);
+    clear();
   }
 }
 
@@ -86,6 +121,7 @@ class OpenPdf extends ChangeNotifier {
 
   final String path;
   final PdfShelf _shelf;
+  final _owner = Object();
   bool askedToSave = false;
   bool wrongPassword = false;
   late Future<void> ready;
@@ -96,17 +132,23 @@ class OpenPdf extends ChangeNotifier {
   bool get closed => _disposed;
 
   PdfContents? contents;
+  late PdfStamp _stamp;
+  PdfStamp get stamp => _stamp;
+
+  bool get _replaced => _shelf._versions[path] != _stamp;
   PdfTrouble? trouble;
   PdfRasters? rasters;
 
   Future<void> _read({String? typed}) async {
     trouble = null;
     try {
+      if (PdfLinks.blocked(path)) throw const PdfMissing();
       final password = typed ?? _shelf._passwords[path];
-      final read = await openPdf(path, password: password);
-      _shelf.remember(path, password);
+      final read = await openPdf(path, owner: _owner, password: password, portable: _shelf.links?.isPortable(path) ?? false);
       if (_disposed) return;
+      _shelf.remember(path, password);
       if (read.book.pageCount < 1) throw const FormatException('no pages');
+      _stamp = read.stamp;
       contents = read;
       rasters = PdfRasters((area, {wanted}) => renderPdf(path, area, wanted: wanted, overlayNotes: true), read.sizes, _shelf.work,
           memory: _shelf.memory)..addListener(_drawn);
@@ -183,6 +225,12 @@ class OpenPdf extends ChangeNotifier {
   }
 
   void change(List<PdfChange> changes) {
+    _shelf._versions.putIfAbsent(path, () => _stamp);
+    if (_replaced) {
+      _unsaved.addAll(changes);
+      _shelf.saveFailed(this, PdfSaveFailed.changed(_stamp));
+      return;
+    }
     for (final PdfChange(:page, :mark) in changes) {
       _undrawn.removeWhere((fresh, _) => fresh.mark.key == mark.key);
       marks[page]?.removeWhere((other) => other.key == mark.key ||
@@ -234,17 +282,46 @@ class OpenPdf extends ChangeNotifier {
     return changes;
   }
 
-  Future<void> save() async {
+  Future<void>? _saving;
+  void Function(String, List<PdfChange>)? _retired;
+  bool get retired => _retired != null;
+
+  Future<void> save() {
     _pause?.cancel();
-    final changes = takeUnsaved();
-    if (changes.isEmpty) return;
-    try {
-      await savePdf(path, changes);
-      askedToSave = false;
-    } catch (error, stack) {
-      logFailure('Saving marks into a PDF failed', error, stack);
-      _unsaved.insertAll(0, changes);
-      _shelf.saveFailed(this, error);
+    if (_saving case final pending?) return pending;
+    if (retired || _unsaved.isEmpty) return Future.value();
+    if (_replaced) {
+      _shelf.saveFailed(this, PdfSaveFailed.changed(_stamp));
+      return Future.value();
+    }
+    _shelf._writing.add(this);
+    return _saving = _drain().whenComplete(() {
+      _shelf._writing.remove(this);
+      _saving = null;
+      _retired?.call(path, takeUnsaved());
+      _shelf._closeIfIdle(this);
+    });
+  }
+
+  void _updateStamp(PdfStamp stamp) {
+    if (!_replaced) _shelf._versions[path] = stamp;
+    _stamp = stamp;
+  }
+
+  Future<void> _drain() async {
+    while (!retired && _unsaved.isNotEmpty) {
+      final changes = takeUnsaved();
+      if (changes.isEmpty) return;
+      try {
+        _updateStamp(await savePdf(path, changes, owner: _owner));
+        askedToSave = false;
+      } catch (error, stack) {
+        logFailure('Saving marks into a PDF failed', error, stack);
+        if (error is PdfSaveFailed && error.restored != null) _updateStamp(error.restored!);
+        _unsaved.insertAll(0, changes);
+        if (!retired) _shelf.saveFailed(this, error);
+        return;
+      }
     }
   }
 
@@ -252,11 +329,12 @@ class OpenPdf extends ChangeNotifier {
 
   @override
   void dispose() {
-    unawaited(save());
+    final saving = save();
     _disposed = true;
     _idle?.cancel();
     rasters?.dispose();
-    unawaited(path.startsWith('content://') ? ready.then((_) => closePdf(path)) : closePdf(path));
+    Future<void> close() => closePdf(path, owner: _owner);
+    unawaited(path.startsWith('content://') && _saving != null ? saving.whenComplete(close) : close());
     super.dispose();
   }
 }

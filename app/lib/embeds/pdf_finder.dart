@@ -10,7 +10,7 @@ import '../canvas/app/pdf_text.dart';
 class PdfFinder extends ChangeNotifier {
   PdfFinder({required this.path, required this.pages, required this.startPage, required this.show});
 
-  static Stream<String> libraryPages(String path) => libraryPdfPages(path);
+  static Stream<String> libraryPages(String path, {required bool portable}) => libraryPdfPages(path, portable: portable);
 
   Future<void> locate(String query, int page) async {
     if (!pages.contains(page)) return;

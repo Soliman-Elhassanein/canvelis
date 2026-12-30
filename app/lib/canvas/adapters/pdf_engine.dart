@@ -17,9 +17,19 @@ pdf.FPDF_DOCUMENT openDocument(String path, String? password) => using((arena) {
     path.toNativeUtf8(allocator: arena).cast(),
     password == null ? nullptr : password.toNativeUtf8(allocator: arena).cast(),
   );
+  return _loadedDocument(document);
+});
+
+pdf.FPDF_DOCUMENT openCustomDocument(Pointer<pdf.FPDF_FILEACCESS> access, String? password) => using((arena) {
+  final document = pdfium.FPDF_LoadCustomDocument(access,
+      password == null ? nullptr : password.toNativeUtf8(allocator: arena).cast());
+  return _loadedDocument(document);
+});
+
+pdf.FPDF_DOCUMENT _loadedDocument(pdf.FPDF_DOCUMENT document) {
   if (document == nullptr) throw PdfSaveFailed(PdfSaveProblem.cannotOpen, pdfium.FPDF_GetLastError());
   return document;
-});
+}
 
 T withDocument<T>(String path, String? password, T Function(pdf.FPDF_DOCUMENT) use) {
   final document = openDocument(path, password);

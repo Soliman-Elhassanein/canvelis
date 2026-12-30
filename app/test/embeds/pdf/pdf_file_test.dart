@@ -1,14 +1,20 @@
+import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:canvelis/canvas/adapters/pdf_digest.dart';
 import 'package:canvelis/canvas/adapters/pdf_engine.dart';
 import 'package:canvelis/canvas/adapters/pdf_marks_file.dart';
 import 'package:canvelis/canvas/adapters/pdf_reader.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';
+import 'package:crypto/crypto.dart';
+import 'package:ffi/ffi.dart' show Arena;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/pdf_short_write.dart';
 import '../../support/pdfium.dart';
 
 const _line = (left: 0.1, top: 0.1, right: 0.6, bottom: 0.15);
@@ -38,6 +44,14 @@ const _saved = {
   'locked_aes': 'open',
 };
 
+class _MissingContext extends Arena {
+  @override
+  T using<T>(T resource, void Function(T) releaseCallback) {
+    super.using(resource, releaseCallback);
+    return nullptr.cast<Void>() as T;
+  }
+}
+
 void main() {
   late Directory folder;
 
@@ -47,6 +61,19 @@ void main() {
 
   String copy(String name) =>
       File('test/fixtures/pdf/$name.pdf').copySync('${folder.path}/$name.pdf').path;
+
+  test('publishing recovery leaves a competing destination intact', () {
+    final staged = File(copy('reading'));
+    final bytes = staged.readAsBytesSync();
+    final target = File('${folder.path}/Book 2.pdf')..writeAsStringSync('another file');
+    expect(publishPdfCopy(staged.path, target.path), isFalse);
+    expect(target.readAsStringSync(), 'another file');
+    expect(staged.readAsBytesSync(), bytes);
+    final next = '${folder.path}/Book 3.pdf';
+    expect(publishPdfCopy(staged.path, next), isTrue);
+    expect(staged.existsSync(), isFalse);
+    expect(File(next).readAsBytesSync(), bytes);
+  });
 
   PdfSaveProblem? problemOf(void Function() save) {
     try {
@@ -77,8 +104,234 @@ void main() {
       expect((await readPdfMarks(uri, [2])).single.single.id, 'note');
       await closePdf(uri);
     });
-    expect(calls, ['openPdf', 'closePdf', 'openPdf', 'closePdf']);
+    expect(calls, ['openPdf', 'openPdf', 'closePdf', 'closePdf', 'openPdf', 'closePdf']);
   });
+
+  testWidgets('revoking a provider before autosave leaves the original untouched', (tester) async {
+    const uri = 'content://provider/document/revoked.pdf';
+    const channel = MethodChannel('canvelis/storage');
+    final path = copy('reading');
+    final before = File(path).readAsBytesSync();
+    var granted = true;
+    var open = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'closePdf') {
+        open--;
+        return null;
+      }
+      if (!granted) return null;
+      open++;
+      return path;
+    });
+    await tester.runAsync(() async {
+      await openPdf(uri);
+      try {
+        final change = AddPdfMark(2, _marks.last);
+        await changePdf(uri, [change]);
+        granted = false;
+        await expectLater(savePdf(uri, [change]), throwsA(isA<PdfSaveFailed>()));
+      } finally {
+        await closePdf(uri);
+      }
+    });
+    expect(File(path).readAsBytesSync(), before);
+    expect(open, 0);
+  });
+
+  test('native initialization failure still produces the same streamed SHA-256', () {
+    final arena = _MissingContext();
+    addTearDown(arena.releaseAll);
+    final bytes = File(copy('reading')).readAsBytesSync();
+    final digest = pdfDigest(arena);
+    digest.add(bytes.sublist(0, 61));
+    digest.add(bytes.sublist(61));
+    expect(digest.finish(), sha256.convert(bytes).toString());
+  });
+
+  for (final edit in ['none', 'original', 'tail', 'append', 'matching prefix']) {
+    test('a short write removes only our own partial PDF revision (outside edit $edit)', () {
+      final path = copy('reading');
+      final file = File(path);
+      final before = file.readAsBytesSync();
+      final stamp = pdfStamp(path);
+      Uint8List? observed;
+      final faulty = ShortWriteFile(file, (remaining) {
+        final partial = file.readAsBytesSync();
+        expect(partial.length, greaterThan(before.length));
+        expect(remaining, isNotEmpty);
+        switch (edit) {
+          case 'original':
+            partial[10] ^= 1;
+            file.writeAsBytesSync(partial);
+          case 'tail':
+            partial.last ^= 1;
+            file.writeAsBytesSync(partial);
+          case 'append':
+            file.writeAsBytesSync([1, 2, 3], mode: FileMode.append);
+          case 'matching prefix':
+            file.writeAsBytesSync(remaining, mode: FileMode.append);
+        }
+        observed = file.readAsBytesSync();
+      });
+      final problem = IOOverrides.runZoned(
+        () => problemOf(() => savePdfMarks(path, _all, expected: stamp)),
+        createFile: (name) => name == path ? faulty : Zone.root.run(() => File(name)),
+      );
+      expect(observed, isNotNull);
+      expect(problem, PdfSaveProblem.cannotWrite);
+      expect(file.readAsBytesSync(), edit == 'none' ? before : observed);
+    }, skip: !Platform.isLinux);
+  }
+
+  for (final complete in [false, true]) {
+    test('a late save cannot commit inside rollback and can retry afterwards (complete $complete)', () {
+      final path = copy('reading');
+      final file = File(path);
+      final original = file.readAsBytesSync();
+      final stamp = pdfStamp(path);
+      const note = PdfNoteMark(id: 'canvelis-late', color: 0xffc98a42, at: (x: .5, y: .4), text: 'Late');
+      const lateChanges = [AddPdfMark(2, note)];
+      PdfSaveProblem? blocked;
+      Uint8List? committed;
+      final faulty = ShortWriteFile(file, (_) {}, complete: complete, beforeTruncate: () {
+        blocked = Zone.root.run(() => problemOf(() {
+          final saved = savePdfMarks(path, lateChanges, expected: pdfStamp(path));
+          committed = file.readAsBytesSync();
+          if (saved != pdfStamp(path)) throw StateError('Invalid second revision');
+        }));
+      });
+      final problem = IOOverrides.runZoned(
+        () => problemOf(() => savePdfMarks(path, _all, expected: stamp)),
+        createFile: (name) => name == path ? faulty : Zone.root.run(() => File(name)),
+      );
+      expect(problem, PdfSaveProblem.cannotWrite);
+      expect(file.readAsBytesSync(), committed ?? original);
+      expect(blocked, PdfSaveProblem.cannotWrite);
+      expect(committed, isNull);
+      final saved = savePdfMarks(path, lateChanges, expected: pdfStamp(path));
+      expect(saved, pdfStamp(path));
+      expect(saved.length, greaterThan(original.length));
+    }, skip: !Platform.isLinux);
+  }
+
+  test('a failed truncate releases recovery ownership for a later save', () {
+    final path = copy('reading');
+    final file = File(path);
+    final stamp = pdfStamp(path);
+    Uint8List? written;
+    final faulty = ShortWriteFile(file, (_) {}, complete: true, beforeTruncate: () {
+      written = file.readAsBytesSync();
+      throw const FileSystemException('Simulated truncate failure');
+    });
+    final problem = IOOverrides.runZoned(
+      () => problemOf(() => savePdfMarks(path, _all, expected: stamp)),
+      createFile: (name) => name == path ? faulty : Zone.root.run(() => File(name)),
+    );
+    expect(problem, PdfSaveProblem.cannotWrite);
+    expect(written, isNotNull);
+    expect(file.readAsBytesSync(), written);
+    final saved = savePdfMarks(path, [_ink], expected: pdfStamp(path));
+    expect(saved, pdfStamp(path));
+  }, skip: !Platform.isLinux);
+
+  test('a PDF stamp covers every byte across chunk boundaries and saved revisions', () {
+    final file = File(copy('reading'));
+    file.writeAsBytesSync(List.filled(320 * 1024, 32), mode: FileMode.append);
+    expect(pdfStamp(file.path).digest, sha256.convert(file.readAsBytesSync()).toString());
+    final path = copy('table');
+    final saved = savePdfMarks(path, _all, expected: pdfStamp(path));
+    expect(saved.digest, sha256.convert(File(path).readAsBytesSync()).toString());
+  });
+
+  test('a reader and its stamp stay on one handle across a path replacement', () {
+    final path = copy('reading');
+    final expected = pdfStamp(path);
+    final source = File(path).openSync();
+    addTearDown(source.closeSync);
+    final replacement = File(copy('outline'));
+    replacement.writeAsBytesSync(List.filled(expected.length - replacement.lengthSync(), 32), mode: FileMode.append);
+    expect(Process.runSync('touch', ['-r', path, replacement.path]).exitCode, 0);
+    replacement.renameSync(path);
+    final view = PdfFileView(source, expected.length, null);
+    addTearDown(view.close);
+    expect(pdfium.FPDF_GetPageCount(view.document), 12);
+    expect(pdfHandleStamp(path, source), expected);
+    expect(pdfStamp(path), isNot(expected));
+    final before = File(path).readAsBytesSync();
+    expect(problemOf(() => savePdfMarks(path, _all, expected: expected)), PdfSaveProblem.changedElsewhere);
+    expect(File(path).readAsBytesSync(), before);
+  }, skip: !Platform.isLinux);
+
+  for (final redirect in [true, false]) {
+    test('a portable save rechecks access after opening the writable file (redirect $redirect)', () {
+      final path = copy('reading');
+      final expected = pdfStamp(path);
+      final before = File(path).readAsBytesSync();
+      final moved = '${folder.path}/private.pdf';
+      var checks = 0;
+      final problem = IOOverrides.runZoned(
+        () => problemOf(() => savePdfMarks(path, _all, expected: expected, portable: true)),
+        statSync: (name) {
+          final stat = Zone.root.run(() => FileStat.statSync(name));
+          if (name == path && ++checks == 4) {
+            if (redirect) {
+              File(path).renameSync(moved);
+              Link(path).createSync(moved);
+            } else {
+              expect(Process.runSync('chmod', ['444', path]).exitCode, 0);
+            }
+          }
+          return stat;
+        },
+      );
+      expect(checks, greaterThanOrEqualTo(4));
+      expect(problem, isNotNull);
+      expect(File(redirect ? moved : path).readAsBytesSync(), before);
+    }, skip: !Platform.isLinux);
+  }
+
+  for (final concurrent in [false, true]) {
+    test('a failed post-write check only rolls back its own revision (concurrent $concurrent)', () {
+      final path = copy('reading');
+      final file = File(path);
+      final before = file.readAsBytesSync();
+      final stamp = pdfStamp(path);
+      Uint8List? edited;
+      var injected = false;
+      final problem = IOOverrides.runZoned(
+        () => problemOf(() => savePdfMarks(path, _all, expected: stamp)),
+        statSync: (name) {
+          if (name == path && !injected && file.lengthSync() > stamp.length) {
+            injected = true;
+            if (concurrent) {
+              const note = PdfNoteMark(id: 'other', color: 0xffc98a42, at: (x: .3, y: .4), text: 'Other writer');
+              savePdfMarks(path, const [AddPdfMark(2, note)], expected: pdfStamp(path));
+              edited = file.readAsBytesSync();
+            }
+            throw const FileSystemException('verification failed');
+          }
+          return Zone.root.run(() => FileStat.statSync(name));
+        },
+      );
+      expect(injected, isTrue);
+      expect(edited != null, concurrent);
+      expect(problem, isNotNull);
+      expect(file.readAsBytesSync(), edited ?? before);
+    }, skip: !Platform.isLinux);
+  }
+
+  test('replacing a relative original with a symlink cannot redirect saved marks', () async {
+    final path = copy('reading');
+    await openPdf(path, portable: true);
+    addTearDown(() => closePdf(path));
+    final change = AddPdfMark(2, _marks.last);
+    await changePdf(path, [change]);
+    final moved = File(path).renameSync('${folder.path}/moved.pdf');
+    final before = moved.readAsBytesSync();
+    Link(path).createSync(moved.path);
+    await expectLater(savePdf(path, [change]), throwsA(isA<PdfSaveFailed>()));
+    expect(moved.readAsBytesSync(), before);
+  }, skip: !Platform.isLinux);
 
   test('saving our ink with a foreign removal leaves a shared annotation array alone', () async {
     final path = copy('thread');
@@ -259,6 +512,22 @@ void main() {
         savePdfMarks(path, [AddPdfMark(1, _marks.first)], expected: pdfStamp(path));
       }
     }
+  });
+
+  test('an equal-size edit with the original timestamp cannot receive a stale write', () {
+    final path = copy('reading');
+    final file = File(path)..setLastModifiedSync(DateTime.utc(2025));
+    final stamp = pdfStamp(path);
+    final changed = file.readAsBytesSync();
+    final offset = String.fromCharCodes(changed).indexOf('reading book');
+    expect(offset, greaterThan(0));
+    changed[offset] = 'B'.codeUnitAt(0);
+    file.writeAsBytesSync(changed);
+    file.setLastModifiedSync(stamp.modified);
+    expect(file.lengthSync(), stamp.length);
+    expect(file.lastModifiedSync(), stamp.modified);
+    expect(problemOf(() => savePdfMarks(path, _all, expected: stamp)), PdfSaveProblem.changedElsewhere);
+    expect(file.readAsBytesSync(), changed);
   });
 
   test('a file another app changed is left alone', () {

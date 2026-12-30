@@ -65,12 +65,12 @@ Future<void> main(List<String> args) async {
   if (failUpdateTestStart) exit(1);
   await RustLib.init();
   logRustPanics();
+  final store = SettingsStore();
   final path = launchCanvasPath(args);
   if (path != null) {
-    await openCanvasAtPath(path);
+    await openCanvasAtPath(File(path).absolute.path, settingsStore: store);
     return;
   }
-  final store = SettingsStore();
   final settings = await store.load();
   updates?.autoUpdate = settings.autoUpdate;
   runApp(CanvelisApp(
@@ -89,9 +89,12 @@ const _openNotFoundMessage =
 Future<FileStore> openCanvasAtPath(
   String path, {
   String? journalDirectory,
+  SettingsStore? settingsStore,
   void Function(core.SaveStatus status)? onSaveOutcome,
 }) async {
   final toasts = CanvasToasts();
+  final selected = (await settingsStore?.load())?.canvasFolder;
+  final pdfRoot = selected != null && LibraryPaths.isInsideOrSame(selected, path) ? selected : null;
   late final FileStore session;
   session = FileStore(
     journalDirectory: journalDirectory,
@@ -101,6 +104,7 @@ Future<FileStore> openCanvasAtPath(
       title: CanvasFolder.titleFromPath(session.path!),
       canvasIdHex: canvasIdToHex(session.canvasId!),
       canvasPath: session.path,
+      pdfRoot: pdfRoot,
     ),
     onSaveOutcome: (status) {
       if (status == core.SaveStatus.saved) toasts.clearSaveFailure();
@@ -125,6 +129,7 @@ Future<FileStore> openCanvasAtPath(
     title: title,
     canvasIdHex: canvasIdHex,
     canvasPath: session.path ?? path,
+    pdfRoot: pdfRoot,
   );
   return session;
 }
@@ -154,6 +159,7 @@ void _runCanvasApp({
   String title = 'Canvas',
   String? canvasIdHex,
   String? canvasPath,
+  String? pdfRoot,
 }) {
   runApp(SpikeApp(
     autosave: autosave,
@@ -161,6 +167,7 @@ void _runCanvasApp({
     title: title,
     canvasIdHex: canvasIdHex,
     canvasPath: canvasPath,
+    pdfRoot: pdfRoot,
   ));
   if (openFailureMessage != null) toasts.show(openFailureMessage);
 }
@@ -781,6 +788,7 @@ class SpikeApp extends StatelessWidget {
     this.title = 'Canvas',
     this.canvasIdHex,
     this.canvasPath,
+    this.pdfRoot,
   });
 
   final Autosave? autosave;
@@ -788,6 +796,7 @@ class SpikeApp extends StatelessWidget {
   final String title;
   final String? canvasIdHex;
   final String? canvasPath;
+  final String? pdfRoot;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -800,6 +809,7 @@ class SpikeApp extends StatelessWidget {
       title: title,
       canvasIdHex: canvasIdHex,
       canvasPath: canvasPath,
+      pdfRoot: pdfRoot,
     ),
   );
 }

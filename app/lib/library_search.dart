@@ -28,7 +28,7 @@ class LibraryHit {
   final String source;
   final int start;
   final int end;
-  final ({String name, int page, String path, String revision})? pdf;
+  final ({String name, int page, String path, String revision, bool portable})? pdf;
   final String? canvasId;
   final String? revision;
   final int? id;
@@ -45,9 +45,11 @@ class LibraryHit {
 
   Future<bool> currentPdf() async {
     final page = pdf!;
+    if (page.portable && !PdfLinks.regularFile(page.path)) return false;
     try {
       await for (final file in _pdfFile(page.path)) {
-        return await _revision(page.path, file, verify: true) == page.revision;
+        final revision = await _revision(page.path, file, verify: true, portable: page.portable);
+        return revision == page.revision && (!page.portable || PdfLinks.regularFile(page.path));
       }
       return false;
     } on FileSystemException {
@@ -138,7 +140,7 @@ class _Source {
     String? canvasId,
     String? revision, {
     int? embedId,
-    ({String name, int page, String path, String revision})? page,
+    ({String name, int page, String path, String revision, bool portable})? page,
   }) sync* {
     final at = folded.indexOf(needle);
     if (at >= 0) {
@@ -168,9 +170,7 @@ class _Source {
         revision: revision,
         id: embedId ?? id,
         position: position,
-        pdf: page == null
-            ? null
-            : (name: page.name, page: page.page, path: page.path, revision: page.revision),
+        pdf: page,
       );
     }
   }
@@ -196,16 +196,18 @@ class _Shard {
 
   static Future<void> _pending = Future.value();
 
-  Future<void> write(File file, String revision, bool Function() wanted) async {
+  Future<void> write(File file, String revision, bool Function() wanted, String path) async {
     final previous = _pending;
     final done = Completer<void>();
     _pending = done.future;
     try {
       await previous;
+      if (wanted()) await LibrarySearch._checkProvider(path);
       if (!wanted()) throw const _Cancelled();
       final stage = File('${file.path}.${CanvasFolder.randomToken()}.part');
       if (!await _stage(file, stage, revision)) return;
       try {
+        if (wanted()) await LibrarySearch._checkProvider(path);
         if (!wanted()) throw const _Cancelled();
         stage.renameSync(file.path);
       } catch (_) {
@@ -260,13 +262,13 @@ Future<List<SearchMatch>> _listLibrary(String root, String scope) =>
 typedef _Stamp = (int, DateTime, DateTime);
 final _known = <String, (_Stamp, Future<String>)>{};
 
-Future<String> _revision(String path, String local, {bool verify = false}) async {
+Future<String> _revision(String path, String local, {bool verify = false, bool portable = false}) async {
   final stat = await FileStat.stat(local);
   if (stat.type != FileSystemEntityType.file) throw FileSystemException('Missing file', path);
   final stamp = (stat.size, stat.modified, stat.changed);
   final known = _known[path];
   if (!verify && known != null && known.$1 == stamp) return known.$2;
-  final hash = _fileRevision(local);
+  final hash = _fileRevision(local, portable);
   _known[path] = (stamp, hash);
   try {
     return await hash;
@@ -283,11 +285,12 @@ class _Cancelled implements Exception {
 }
 
 class LibrarySearch {
-  LibrarySearch(this.root, {String? cache})
-    : directory = (cache ?? platform.cacheDirectory()) == null
+  LibrarySearch(this.root, {String? cache, this.activeLinks})
+    : directory = root.isEmpty || (cache ?? platform.cacheDirectory()) == null
           ? null
           : Directory('${cache ?? platform.cacheDirectory()}/library-v5/${_digest(root)}');
   final String root;
+  final PdfLinks? activeLinks;
   final Directory? directory;
 
   final _loaded = <String, (String, Future<_Shard>)>{};
@@ -312,18 +315,18 @@ class LibrarySearch {
     _resume = null;
   }
 
-  Future<_Shard> _load(String path, String local, String revision, File? file, bool pdf, bool Function() wanted) async {
+  Future<_Shard> _load(String path, String local, String revision, File? file, bool pdf, bool Function() wanted, bool portable) async {
     if (file != null) {
       final cached = await _readShard(file, revision);
       if (cached != null) return cached;
     }
-    await _ready(wanted);
+    await _ready(wanted, path: path);
     final _Shard shard;
     if (pdf) {
       final pages = <_Source>[];
-      await for (final text in PdfFinder.libraryPages(local)) {
+      await for (final text in PdfFinder.libraryPages(local, portable: portable)) {
         pages.add(_Source(pages.length, text, []));
-        await _ready(wanted);
+        await _ready(wanted, path: path);
       }
       shard = _Shard('', pages);
     } else {
@@ -332,21 +335,30 @@ class LibrarySearch {
         for (final source in doc.sources) _Source(source.id, source.text, source.position, source.pdf, source.page),
       ]);
     }
-    if (await _revision(path, local) != revision) throw FileSystemException('File changed', path);
     if (!wanted()) throw const _Cancelled();
-    if (file != null) await shard.write(file, revision, wanted);
+    if (await _revision(path, local, portable: portable) != revision) throw FileSystemException('File changed', path);
+    if (!wanted()) throw const _Cancelled();
+    if (file != null) await shard.write(file, revision, wanted, path);
     return shard;
   }
 
-  static Future<void> _ready(bool Function() wanted) async {
+  static Future<void> _ready(bool Function() wanted, {String? path}) async {
     while (drawing && wanted()) {
       await (_resume ??= Completer<void>()).future;
+      if (wanted() && path != null) await _checkProvider(path);
     }
     if (!wanted()) throw const _Cancelled();
   }
 
-  Future<(String, _Shard)> _read(String path, String local, String name, bool pdf, bool Function() wanted) async {
-    final revision = await _revision(path, local);
+  static Future<void> _checkProvider(String path) async {
+    if (path.startsWith('content://') && await _pdfFile(path).isEmpty) throw const _Cancelled();
+  }
+
+  Future<(String, _Shard)> _read(String path, String local, String name, bool pdf, bool Function() wanted,
+      {bool portable = false}) async {
+    if (!wanted()) throw const _Cancelled();
+    final revision = await _revision(path, local, portable: portable);
+    if (!wanted()) throw const _Cancelled();
     final existing = _loaded[name];
     if (existing != null && existing.$1 == revision) {
       try {
@@ -356,7 +368,7 @@ class LibrarySearch {
       }
     }
     final file = directory == null ? null : File('${directory!.path}/$name');
-    final load = _load(path, local, revision, file, pdf, wanted);
+    final load = _load(path, local, revision, file, pdf, wanted, portable);
     _loaded[name] = (revision, load);
     try {
       return (revision, await load);
@@ -441,7 +453,9 @@ class LibrarySearch {
     final trimmed = query.trim();
     final needle = trimmed.toLowerCase();
     if (!background && needle.isEmpty) return;
-    bool current() => !_closed && (wanted?.call() ?? true);
+    if (activeLinks != null && (activeLinks!.root ?? '') != root) return;
+    final revisionAtStart = activeLinks?.revision;
+    bool current() => !_closed && revisionAtStart == activeLinks?.revision && (wanted?.call() ?? true);
     if (!background && wanted != null) await Future<void>.delayed(PdfFinder.typingPause);
     if (!current()) return;
     final kinds = (include ?? SearchKind.values).toSet();
@@ -473,7 +487,8 @@ class LibrarySearch {
       if (entry.isFolder) continue;
       try {
         final _Shard shard;
-        if (canvasOnly || activePath != null && LibraryPaths.equals(activePath, entry.path)) {
+        final activeCanvas = canvasOnly || activePath != null && LibraryPaths.equals(activePath, entry.path);
+        if (activeCanvas) {
           final sources = await core.activeSearchSources();
           shard = _Shard(activeId, [for (final s in sources) _Source(s.id, s.text, s.position, s.pdf, s.page)]);
           final hits = shard.find(entry, needle, 'active', kinds);
@@ -505,17 +520,27 @@ class LibrarySearch {
           }
         }
         if (!kinds.contains(SearchKind.pdf)) continue;
+        final links = switch (activeLinks) {
+          final active? when activeCanvas && active.canvas == activePath => active,
+          _ => PdfLinks(root, entry.path),
+        };
         for (final source in shard.sources) {
           final pdf = source.pdf;
-          if (pdf == null) continue;
+          if (pdf == null || !pdf.original && root.isEmpty) continue;
           try {
-            final path = pdf.original ? pdf.link : '${CanvasFolder.pdfFolder(root)}/${pdf.link}';
+            final path = pdf.original ? links.resolve(pdf.link) : '${CanvasFolder.pdfFolder(root)}/${pdf.link}';
+            if (path == null) continue;
+            final portable = links.isPortable(path);
+            bool permitted() => current() && (!portable || PdfLinks.regularFile(path));
             if (!current()) return;
+            await _ready(permitted);
             final name = 'pdf-${_digest(path)}';
             if (!live.add(name) && background) continue;
             await for (final local in _pdfFile(path)) {
-              await _ready(current);
-              final (revision, book) = await _read(path, local, name, true, current);
+              if (permitted() && !drawing) await _checkProvider(path);
+              await _ready(permitted, path: path);
+              final (revision, book) = await _read(path, local, name, true, permitted, portable: portable);
+              if (!permitted()) continue;
               if (background) {
                 _loaded.remove(name);
                 continue;
@@ -533,15 +558,21 @@ class LibrarySearch {
                     shard.canvasId,
                     revision,
                     embedId: source.id,
-                    page: (name: source.text, page: page, path: path, revision: revision),
+                    page: (name: source.text, page: page, path: path, revision: revision, portable: portable),
                   ),
                 );
                 if (hits.length == 32) {
+                  await _checkProvider(path);
+                  await _ready(permitted, path: path);
                   yield hits.toList();
                   hits.clear();
                 }
               }
-              if (hits.isNotEmpty) yield hits;
+              if (hits.isNotEmpty) {
+                await _checkProvider(path);
+                await _ready(permitted, path: path);
+                yield hits;
+              }
             }
           } catch (_) {
             continue;
@@ -575,4 +606,7 @@ Stream<String> _pdfFile(String path) async* {
   }
 }
 
-Future<String> _fileRevision(String path) => Isolate.run(() => _fingerprint(path));
+Future<String> _fileRevision(String path, bool portable) => Isolate.run(() {
+  if (portable && !PdfLinks.regularFile(path)) throw FileSystemException('Missing file', path);
+  return _fingerprint(path);
+});

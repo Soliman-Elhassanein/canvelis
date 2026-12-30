@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:pdfium_flutter/pdfium_flutter.dart' as pdf;
 
+import '../../pdf_links.dart';
 import '../../storage_access.dart' show storageAccessChannel;
 import '../app/pdf_appendix.dart';
 import '../app/pdf_layout.dart';
@@ -26,13 +27,82 @@ int _pageRenders = 0;
 
 Future<int> pdfPageRenderCount() => PdfWorker.shared.run(() => _pageRenders);
 
+Future<void> snapshotPdf(String path, String target, PdfStamp expected, {required bool Function() wanted}) => PdfWorker.shared.run(() {
+  if (!PdfLinks.regularFile(path)) throw const PdfMissing();
+  final source = File(path).openSync();
+  try {
+    if (!PdfLinks.regularFile(path)) throw const PdfMissing();
+    final stat = File(path).statSync();
+    if (stat.size != expected.length || stat.modified != expected.modified) throw const PdfMissing();
+    final output = File(target).openSync(mode: FileMode.write);
+    try {
+      if (pdfHandleStamp(path, source, snapshot: output) != expected || !PdfLinks.regularFile(path)) {
+        throw const PdfMissing();
+      }
+    } finally {
+      output.closeSync();
+    }
+  } finally {
+    source.closeSync();
+  }
+}, wanted: wanted);
+
+Future<PdfStamp?> recoveryStamp(String path) => PdfWorker.shared.run(() {
+  if (!PdfLinks.regularFile(path)) throw const PdfMissing();
+  final RandomAccessFile file;
+  try {
+    file = File(path).openSync(mode: FileMode.append);
+  } on FileSystemException {
+    return null;
+  }
+  try {
+    final stamp = pdfHandleStamp(path, file);
+    if (!PdfLinks.regularFile(path)) throw const PdfMissing();
+    return stamp;
+  } finally {
+    file.closeSync();
+  }
+});
+
+bool publishPdfCopy(String staged, String target) => using((arena) {
+  if (Platform.isWindows) {
+    final move = DynamicLibrary.open('kernel32.dll').lookupFunction<Int32 Function(Pointer<Utf16>, Pointer<Utf16>),
+        int Function(Pointer<Utf16>, Pointer<Utf16>)>('MoveFileW');
+    return move(staged.toNativeUtf16(allocator: arena), target.toNativeUtf16(allocator: arena)) != 0;
+  }
+  final system = DynamicLibrary.process();
+  final from = staged.toNativeUtf8(allocator: arena);
+  final to = target.toNativeUtf8(allocator: arena);
+  if (Platform.isMacOS || Platform.isIOS) {
+    const exclusive = 4;
+    final rename = system.lookupFunction<Int Function(Pointer<Utf8>, Pointer<Utf8>, Uint32),
+        int Function(Pointer<Utf8>, Pointer<Utf8>, int)>('renamex_np');
+    return rename(from, to, exclusive) == 0;
+  }
+  if (system.providesSymbol('renameat2')) {
+    const currentDirectory = -100;
+    const noReplace = 1;
+    final rename = system.lookupFunction<Int Function(Int, Pointer<Utf8>, Int, Pointer<Utf8>, Uint32),
+        int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)>('renameat2');
+    if (rename(currentDirectory, from, currentDirectory, to, noReplace) == 0) return true;
+  }
+  final link = system.lookupFunction<Int Function(Pointer<Utf8>, Pointer<Utf8>), int Function(Pointer<Utf8>, Pointer<Utf8>)>('link');
+  if (link(from, to) != 0) return false;
+  if (FileSystemEntity.identicalSync(staged, target)) File(staged).deleteSync();
+  return true;
+});
+
 class _OpenDocument {
-  _OpenDocument(this.file, this.document, this.password, this.stamp) : length = stamp.length;
+  _OpenDocument(this.file, this.source, this.view, this.password, this.stamp, this.portable) : length = stamp.length;
 
   final String file;
-  pdf.FPDF_DOCUMENT document;
+  final RandomAccessFile source;
+  PdfFileView view;
+  pdf.FPDF_DOCUMENT get document => view.document;
   final String? password;
+  final bool portable;
   PdfStamp stamp;
+
   int length;
   final _pages = <int, pdf.FPDF_PAGE>{};
   final _folded = <int, String>{};
@@ -45,53 +115,31 @@ class _OpenDocument {
   }
 
   var pending = <PdfChange>[];
-  void Function()? _release;
+
+  void checkFile() {
+    if (portable && !PdfLinks.regularFile(file)) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
+  }
 
   void refresh() {
-    if (pdfStamp(file) != stamp) throw const PdfSaveFailed(PdfSaveProblem.changedElsewhere);
-    final (tail, _) = pdfRevision(file, pending, stamp.length, password);
-    final source = File(file).openSync();
-    final length = stamp.length;
+    checkFile();
+    final current = pdfHandleStamp(file, source);
+    if (current != stamp) throw PdfSaveFailed.changed(current);
+    final (tail, _) = pdfRevision(source, pending, stamp.length, password);
+    final next = PdfFileView(source, stamp.length, password, tail);
+    _closeView();
+    length = stamp.length + tail.length;
+    view = next;
+  }
 
-    int read(Pointer<Void> _, int start, Pointer<UnsignedChar> buffer, int count) {
-      final target = buffer.cast<Uint8>().asTypedList(count);
-      final original = (length - start).clamp(0, count);
-      if (original > 0) {
-        source.setPositionSync(start);
-        if (source.readIntoSync(target, 0, original) != original) return 0;
-      }
-      if (original < count) target.setRange(original, count, tail, start + original - length);
-      return 1;
-    }
-
-    final callback = NativeCallable<Int Function(Pointer<Void>, UnsignedLong, Pointer<UnsignedChar>, UnsignedLong)>
-        .isolateLocal(read, exceptionalReturn: 0);
-    final access = calloc<pdf.FPDF_FILEACCESS>();
-    access.ref
-      ..m_FileLen = length + tail.length
-      ..m_GetBlock = callback.nativeFunction;
-    void release() {
-      callback.close();
-      calloc.free(access);
-      source.closeSync();
-    }
-    final next = using((arena) => pdfium.FPDF_LoadCustomDocument(access,
-        password == null ? nullptr : password!.toNativeUtf8(allocator: arena).cast()));
-    if (next == nullptr) {
-      release();
-      throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
-    }
-    close();
-    this.length = length + tail.length;
-    document = next;
-    _release = release;
+  void _closeView() {
+    _pages.values.forEach(pdfium.FPDF_ClosePage);
+    _pages.clear();
+    view.close();
   }
 
   void close() {
-    _pages.values.forEach(pdfium.FPDF_ClosePage);
-    _pages.clear();
-    pdfium.FPDF_CloseDocument(document);
-    _release?.call();
+    _closeView();
+    source.closeSync();
   }
 }
 
@@ -113,27 +161,67 @@ T _asked<T>(T Function() work) {
 Future<PdfBook> readPdfBook(String path, {String? password}) =>
     PdfWorker.shared.run(() => _asked(() => withDocument(path, password, _bookOf)));
 
+final _owners = <String, ({Object? owner, Object request})>{};
 
-Future<PdfContents> openPdf(String path, {String? password}) async {
+Future<PdfContents> openPdf(String path, {String? password, bool portable = false, Object? owner}) async {
+  final request = Object();
+  final previous = _owners[path];
+  _owners[path] = (owner: owner, request: request);
   final uri = path.startsWith('content://');
-  final file = uri ? await storageAccessChannel.invokeMethod<String>('openPdf', path) : path;
-  if (file == null) throw const PdfMissing();
+  String? descriptor;
   try {
-    return await PdfWorker.shared.run(() => _asked(() {
-      _open.remove(path)?.close();
-      final document = openDocument(file, password);
-      final stamp = pdfStamp(file);
-      _open[path] = _OpenDocument(file, document, password, stamp);
-      final readOnly = !uri && File(file).statSync().mode & 0x92 == 0 || pdfium.FPDF_GetDocPermissions(document) & 32 == 0;
-      return (book: _bookOf(document), sizes: _sizesOf(document), readOnly: readOnly);
-    }));
+    if (previous != null) await _closeDocument(path);
+    if (_owners[path]?.request != request) throw const PdfMissing();
+    if (uri) {
+      descriptor = await storageAccessChannel.invokeMethod<String>('openPdf', path);
+      if (descriptor == null || _owners[path]?.request != request) throw const PdfMissing();
+    }
+    return await _loadDocument(path, descriptor ?? path, password, portable, uri);
   } catch (_) {
-    if (uri) await storageAccessChannel.invokeMethod<void>('closePdf', file);
+    if (_owners[path]?.request == request) _owners.remove(path);
+    if (descriptor != null) await storageAccessChannel.invokeMethod<void>('closePdf', descriptor);
     rethrow;
   }
 }
 
-Future<void> closePdf(String path) async {
+Future<PdfContents> _loadDocument(String path, String file, String? password, bool portable, bool uri) =>
+    PdfWorker.shared.run(() => _asked(() {
+      if (portable && !PdfLinks.regularFile(file)) throw const PdfMissing();
+      final before = FileStat.statSync(file);
+      if (before.type != FileSystemEntityType.file) throw const PdfMissing();
+      final RandomAccessFile source;
+      try {
+        source = File(file).openSync();
+      } on FileSystemException {
+        throw const PdfMissing();
+      }
+      PdfFileView? view;
+      try {
+        if (portable && !PdfLinks.regularFile(file)) throw const PdfMissing();
+        final stamp = pdfHandleStamp(file, source);
+        if (stamp.length != before.size || stamp.modified != before.modified || FileStat.statSync(file).changed != before.changed) {
+          throw const PdfMissing();
+        }
+        view = PdfFileView(source, stamp.length, password);
+        final document = view.document;
+        final readOnly = !uri && File(file).statSync().mode & 0x92 == 0 || pdfium.FPDF_GetDocPermissions(document) & 32 == 0;
+        final contents = (book: _bookOf(document), sizes: _sizesOf(document), readOnly: readOnly, stamp: stamp);
+        _open[path] = _OpenDocument(file, source, view, password, stamp, portable);
+        return contents;
+      } catch (_) {
+        view?.close();
+        source.closeSync();
+        rethrow;
+      }
+    }));
+
+Future<void> closePdf(String path, {Object? owner}) {
+  if (owner != null && _owners[path]?.owner != owner) return Future.value();
+  _owners.remove(path);
+  return _closeDocument(path);
+}
+
+Future<void> _closeDocument(String path) async {
   final file = await PdfWorker.shared.run(() {
     final open = _open.remove(path);
     open?.close();
@@ -226,10 +314,31 @@ Future<void> changePdf(String path, List<PdfChange> changes) => PdfWorker.shared
   }
 });
 
-Future<void> savePdf(String path, List<PdfChange> changes) => PdfWorker.shared.run(() {
+Future<PdfStamp> savePdf(String path, List<PdfChange> changes, {Object? owner}) async {
+  final lease = _owners[path];
+  if (lease == null || owner != null && lease.owner != owner) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
+  if (!path.startsWith('content://')) return _saveDocument(path, changes, null);
+  final file = await storageAccessChannel.invokeMethod<String>('openPdf', path);
+  if (file == null) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
+  try {
+    if (_owners[path]?.request != lease.request) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
+    return await _saveDocument(path, changes, file);
+  } finally {
+    await storageAccessChannel.invokeMethod<void>('closePdf', file);
+  }
+}
+
+Future<PdfStamp> _saveDocument(String path, List<PdfChange> changes, String? file) => PdfWorker.shared.run(() {
   final open = _documentAt(path);
-  open.stamp = savePdfMarks(open.file, changes, expected: open.stamp, password: open.password);
+  open.checkFile();
+  try {
+    open.stamp = savePdfMarks(file ?? open.file, changes, expected: open.stamp, password: open.password, portable: open.portable);
+  } on PdfSaveFailed catch (failure) {
+    if (failure.restored case final stamp?) open.stamp = stamp;
+    rethrow;
+  }
   open.pending.removeRange(0, math.min(open.pending.length, changes.length));
+  return open.stamp;
 });
 
 PdfBook _bookOf(pdf.FPDF_DOCUMENT document) => (
@@ -367,7 +476,8 @@ String _titleOf(pdf.FPDF_BOOKMARK bookmark) => using((arena) {
 final _libraryBooks = <int, pdf.FPDF_DOCUMENT>{};
 int _nextBook = 0;
 
-Future<(int, int)> _startBook(String path) => PdfWorker.shared.run(() {
+Future<(int, int)> _startBook(String path, bool portable) => PdfWorker.shared.run(() {
+  if (portable && !PdfLinks.regularFile(path)) throw FileSystemException('Missing file', path);
   final doc = openDocument(path, null);
   final id = _nextBook++;
   _libraryBooks[id] = doc;
@@ -386,12 +496,12 @@ Future<String> _readPage(int id, int page) => PdfWorker.shared.run(() {
 
 Future<void> _endBook(int id) => PdfWorker.shared.run(() => pdfium.FPDF_CloseDocument(_libraryBooks.remove(id)!));
 
-Stream<String> libraryPdfPages(String path) async* {
+Stream<String> libraryPdfPages(String path, {bool portable = false}) async* {
   const batchSize = 16;
   var page = 0;
   int? total;
   while (total == null || page < total) {
-    final (id, count) = await _startBook(path);
+    final (id, count) = await _startBook(path, portable);
     try {
       total ??= count;
       if (count != total) throw FileSystemException('File changed', path);

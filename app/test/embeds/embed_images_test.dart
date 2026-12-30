@@ -115,6 +115,8 @@ void main() {
     expect(images.has(~7), isTrue);
     expect(images.lookup(~7, 100, 1), isNot(same(old)));
     expect(drawn, [(7, 128), (7, 128)]);
+    images.forgetPdf(7, discard: true);
+    expect(images.lookup(~7, 100, 1), isNull);
   });
 
   test('an old PDF picture stays until the largest size asked for is there', () async {

@@ -41,6 +41,7 @@ import '../export/open_export.dart';
 import '../export/save_target.dart' show ExportFailReason, showExportInFolder;
 import '../ink_layer.dart';
 import '../keyboard_shortcuts.dart';
+import '../pdf_links.dart';
 import '../input.dart';
 import '../records.dart';
 import '../live_performance.dart';
@@ -93,6 +94,7 @@ class CanvasScreen extends StatefulWidget {
     this.title = 'Canvas',
     this.canvasIdHex,
     this.canvasPath,
+    this.pdfRoot,
     this.settings,
     this.onBack,
     this.onRename,
@@ -126,6 +128,7 @@ class CanvasScreen extends StatefulWidget {
   final String? canvasIdHex;
 
   final String? canvasPath;
+  final String? pdfRoot;
   final DeviceSettings? settings;
   final VoidCallback? onBack;
   final VoidCallback? onRename;
@@ -201,15 +204,39 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     onPickFolder: widget.onPickFolder ?? () async => null,
     pickImagePath: widget.pickImageFile,
     onSettingsChanged: (next) async {
+      if (next.canvasFolder != _settings.canvasFolder) {
+        _embeds.settlePdfs();
+        await _embeds.savePdfs();
+        if (!mounted) return _settings;
+        if (_embeds.pdfWindows.unsaved) throw const SettingsSaveException("Your PDF marks aren't saved yet.");
+      }
       final write = widget.onEnqueueSettings ?? widget.onUpdateSettings;
       final saved = write == null ? next : await write(next);
       if (mounted) {
-        _prefs.adopt(saved);
+        _adoptSettings(saved);
         _frames.changed(FrameReason.tools);
       }
       return saved;
     },
   );
+
+  void _adoptSettings(DeviceSettings settings) {
+    _prefs.adopt(settings);
+    _updatePdfLinks();
+  }
+
+  void _updatePdfLinks({bool sameCanvas = true}) {
+    if (_pdfLinks.update(_settings.canvasFolder ?? widget.pdfRoot, widget.canvasPath, sameCanvas: sameCanvas)) {
+      _embeds.closeSearch();
+      _embeds.pdfWindows.libraryChanged(sameCanvas: sameCanvas);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+        if (FocusScope.of(context).hasPrimaryFocus) _host.focus.requestFocus();
+      });
+    }
+  }
+
+  late final _pdfLinks = PdfLinks(_settings.canvasFolder ?? widget.pdfRoot, widget.canvasPath);
 
   late final CanvasEmbeds _embeds = CanvasEmbeds(
     _host,
@@ -247,6 +274,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     canvasIdHex: () => widget.canvasIdHex,
     activeTextId: () => _texts.activeTextId,
     toggleMarkdown: _texts.toggleMarkdown,
+    pdfLinks: _pdfLinks,
     editText: _texts.edit,
     editPage: _texts.editPage,
     reopenPage: _texts.reopenIfTyping,
@@ -552,6 +580,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _host.input.palmRejection = _settings.palmRejection;
       _host.input.fingerToPan = _settings.fingerToPan;
     }
+    _updatePdfLinks(sameCanvas: oldWidget.canvasIdHex == widget.canvasIdHex &&
+        (widget.canvasIdHex != null || oldWidget.canvasPath == widget.canvasPath));
     _frames.changed(FrameReason.tools);
   }
 
@@ -868,14 +898,14 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     final next = _settings.copyWith(excludedSearchKinds: excluded);
     final write = widget.onEnqueueSettings ?? widget.onUpdateSettings;
     final saved = write == null ? next : await write(next);
-    if (mounted) _prefs.adopt(saved);
+    if (mounted) _adoptSettings(saved);
   }
 
   void _searchCanvas() {
     _embeds.closeSearch();
     _texts.finish();
     _drawing.closePopovers();
-    final library = LibrarySearch(_settings.canvasFolder ?? '');
+    final library = LibrarySearch(_pdfLinks.root ?? '', activeLinks: _pdfLinks);
     unawaited(showCommandBar(
       context: context,
       canvasOnly: true,
@@ -898,7 +928,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     final pages = _host.space.pages;
     final folder = _settings.canvasFolder;
     final open = widget.onHit;
-    final library = folder == null ? null : LibrarySearch(folder);
+    final library = folder == null ? null : LibrarySearch(folder, activeLinks: _pdfLinks);
     unawaited(showCommandBar(
       context: context,
       items: canvasCommands(

@@ -82,6 +82,47 @@ Future<List<int>> _pixels(WidgetTester tester, PdfReading reading) async {
 void main() {
   setUpPdfWindows();
 
+  for (final ordered in [true, false]) {
+    testWidgets('a retired provider response cannot close a newer reader of the same URI (ordered $ordered)', (tester) async {
+      const uri = 'content://provider/document/current.pdf';
+      const channel = MethodChannel('canvelis/storage');
+      final first = Completer<String>();
+      final pending = Completer<void>();
+      final closed = <String>[];
+      final old = file('outline').path;
+      final current = file().path;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'closePdf') {
+          closed.add(call.arguments as String);
+          return null;
+        }
+        if (pending.isCompleted) return current;
+        pending.complete();
+        return first.future;
+      });
+      final shelf = PdfShelf(WorkOrder(), opened: (_) {}, saveFailed: (_, error) => fail('$error'));
+      final retired = shelf.take(uri);
+      await pending.future;
+      shelf.retire((_, _) {});
+      if (ordered) {
+        first.complete(old);
+        await tester.pump();
+      }
+      final active = shelf.take(uri);
+      await wait(tester);
+      expect(active.contents!.book.pageCount, 12);
+      if (!ordered) first.complete(old);
+      await wait(tester);
+      expect(retired.closed, isTrue);
+      expect(closed, [old]);
+      unawaited(active.wantMarks([2]));
+      await pumpWork(tester, () => active.marks.containsKey(2));
+      shelf.dispose();
+      await wait(tester);
+      expect(closed, [old, current]);
+    });
+  }
+
   testWidgets('a released raster finishing after overlay retirement cannot become an unmarked fallback', (tester) async {
     final shelf = PdfShelf(WorkOrder(), opened: (_) {}, saveFailed: (_, error) => fail('$error'));
     final pdf = shelf.take(file().path);
@@ -1012,7 +1053,7 @@ void main() {
     final sheet = reading.spotOf(0)!;
     final ink = Offset(sheet.left + sheet.width * 45 / 300, sheet.top + sheet.height * 245 / 300);
     final contents = reading.pdf.contents!;
-    reading.pdf.contents = (book: contents.book, sizes: contents.sizes, readOnly: true);
+    reading.pdf.contents = (book: contents.book, sizes: contents.sizes, readOnly: true, stamp: contents.stamp);
     await click(tester, onScreen(tester, 0, 140 / 300, 140 / 300));
     expect(tester.widget<TextField>(field).readOnly, isTrue);
     expect(find.byTooltip('Remove'), findsNothing);

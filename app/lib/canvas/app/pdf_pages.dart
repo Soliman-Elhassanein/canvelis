@@ -9,7 +9,14 @@ typedef PdfPages = ({int first, int count});
 enum PdfSaveProblem { cannotOpen, changedElsewhere, cannotAppend, markRefused, cannotWrite }
 
 class PdfSaveFailed implements Exception {
-  const PdfSaveFailed(this.problem, [this.cause]);
+  const PdfSaveFailed(this.problem, [this.cause]) : replacement = null, restored = null;
+  const PdfSaveFailed.changed(PdfStamp stamp)
+      : problem = PdfSaveProblem.changedElsewhere, replacement = stamp, restored = null, cause = null;
+  const PdfSaveFailed.rolledBack(PdfStamp stamp, this.cause)
+      : problem = PdfSaveProblem.cannotWrite, replacement = null, restored = stamp;
+
+  final PdfStamp? replacement;
+  final PdfStamp? restored;
 
   final PdfSaveProblem problem;
   final Object? cause;
@@ -22,7 +29,8 @@ class PdfNeedsPassword implements Exception {
   const PdfNeedsPassword();
 }
 
-typedef PdfContents = ({PdfBook book, List<PdfPageSize> sizes, bool readOnly});
+typedef PdfStamp = ({int length, DateTime modified, String digest});
+typedef PdfContents = ({PdfBook book, List<PdfPageSize> sizes, bool readOnly, PdfStamp stamp});
 
 class PdfMissing implements Exception {
   const PdfMissing();
