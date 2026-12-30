@@ -144,7 +144,7 @@ fn preview_doc_tile(order: canvas_model::order::OrderKey, color: u32, y: f32) ->
         order,
         strokes: vec![DocumentStroke {
             sample_offsets: None, time: None,
-            style: StrokeStyle { dash: None, color, kind: BrushKind::Pen },
+            style: StrokeStyle { fill_opacity: 0, dash: None, color, kind: BrushKind::Pen },
             group: 1,
             offset: [0.0, 0.0],
             drawn_zoom: 1.0,

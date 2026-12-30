@@ -258,6 +258,7 @@ pub struct PageFrameOut {
     pub tiles: Vec<VisibleTile>,
     pub active_mesh: Mesh,
     pub active_style: Option<StyleRun>,
+    pub active_fill: Option<StyleRun>,
     pub active_transform: Option<Transform>,
     pub selection: Option<SelectionOut>,
     pub has_overflow: bool,
@@ -369,6 +370,7 @@ pub struct FrameOut {
     pub tiles: Vec<VisibleTile>,
     pub active_mesh: Mesh,
     pub active_style: Option<StyleRun>,
+    pub active_fill: Option<StyleRun>,
     pub active_transform: Option<Transform>,
     pub active_tip: Option<ScreenPoint>,
     pub active_last: Option<ScreenPoint>,
@@ -1332,9 +1334,10 @@ pub fn can_redo() -> bool { session().can_redo() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_select_mode(mode: SelectMode) { session().set_select_mode(mode); }
 #[flutter_rust_bridge::frb(sync)]
-pub fn set_shape_kind(kind: ShapeKind, dashed: bool) {
+pub fn set_shape_style(kind: ShapeKind, dashed: bool, fill_opacity: u8) {
     let mut session = session();
     session.tools.shape_dashed = dashed;
+    session.tools.shape_fill = fill_opacity.min(100);
     session.set_shape_kind(kind);
 }
 #[flutter_rust_bridge::frb(sync)]

@@ -32,7 +32,7 @@ fn scene(count: usize, color: u32, shift: f32) -> (Arc<DocumentSnapshot>, ViewSt
     for i in 0..count {
         let anchor = origin.shifted([(i % 400) as f64 * 4.0 - 800.0, (i / 400) as f64 * 3.0 - 400.0]);
         let kind = if i % 3 == 0 { BrushKind::Highlight } else { BrushKind::Pen };
-        let style = StrokeStyle { kind, color, dash: None };
+        let style = StrokeStyle { fill_opacity: 0, kind, color, dash: None };
         let points = (0..2 + i % 7).map(|j| Point {
             x: j as f32 * 1.25 + shift,
             y: (j % 3) as f32 * 2.75,

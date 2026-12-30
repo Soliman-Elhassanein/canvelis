@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 963348400;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 187978942;
 
 // Section: executor
 
@@ -5349,14 +5349,14 @@ fn wire__crate__api__set_shape_exact_impl(
         },
     )
 }
-fn wire__crate__api__set_shape_kind_impl(
+fn wire__crate__api__set_shape_style_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "set_shape_kind",
+            debug_name: "set_shape_style",
             port: None,
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
@@ -5372,10 +5372,11 @@ fn wire__crate__api__set_shape_kind_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_kind = <crate::api::ShapeKind>::sse_decode(&mut deserializer);
             let api_dashed = <bool>::sse_decode(&mut deserializer);
+            let api_fill_opacity = <u8>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>({
-                    crate::api::set_shape_kind(api_kind, api_dashed);
+                    crate::api::set_shape_style(api_kind, api_dashed, api_fill_opacity);
                 })?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -7018,6 +7019,7 @@ const _: fn() = || {
         let _: u32 = MinimapStroke.color;
         let _: bool = MinimapStroke.is_highlighter;
         let _: f32 = MinimapStroke.width_norm;
+        let _: bool = MinimapStroke.is_fill;
         let _: u32 = MinimapStroke.group;
     }
     {
@@ -7040,6 +7042,7 @@ const _: fn() = || {
         let _: u32 = PreviewStroke.color;
         let _: bool = PreviewStroke.is_highlighter;
         let _: f32 = PreviewStroke.width_norm;
+        let _: bool = PreviewStroke.is_fill;
         let _: u32 = PreviewStroke.group;
     }
     {
@@ -7884,6 +7887,7 @@ impl SseDecode for crate::api::FrameOut {
         let mut var_tiles = <Vec<crate::scene::VisibleTile>>::sse_decode(deserializer);
         let mut var_activeMesh = <crate::stroke::Mesh>::sse_decode(deserializer);
         let mut var_activeStyle = <Option<crate::scene::StyleRun>>::sse_decode(deserializer);
+        let mut var_activeFill = <Option<crate::scene::StyleRun>>::sse_decode(deserializer);
         let mut var_activeTransform = <Option<crate::scene::Transform>>::sse_decode(deserializer);
         let mut var_activeTip = <Option<crate::api::ScreenPoint>>::sse_decode(deserializer);
         let mut var_activeLast = <Option<crate::api::ScreenPoint>>::sse_decode(deserializer);
@@ -7910,6 +7914,7 @@ impl SseDecode for crate::api::FrameOut {
             tiles: var_tiles,
             active_mesh: var_activeMesh,
             active_style: var_activeStyle,
+            active_fill: var_activeFill,
             active_transform: var_activeTransform,
             active_tip: var_activeTip,
             active_last: var_activeLast,
@@ -8676,12 +8681,14 @@ impl SseDecode for crate::scene::MinimapStroke {
         let mut var_color = <u32>::sse_decode(deserializer);
         let mut var_isHighlighter = <bool>::sse_decode(deserializer);
         let mut var_widthNorm = <f32>::sse_decode(deserializer);
+        let mut var_isFill = <bool>::sse_decode(deserializer);
         let mut var_group = <u32>::sse_decode(deserializer);
         return crate::scene::MinimapStroke {
             points: var_points,
             color: var_color,
             is_highlighter: var_isHighlighter,
             width_norm: var_widthNorm,
+            is_fill: var_isFill,
             group: var_group,
         };
     }
@@ -9318,6 +9325,7 @@ impl SseDecode for crate::api::PageFrameOut {
         let mut var_tiles = <Vec<crate::scene::VisibleTile>>::sse_decode(deserializer);
         let mut var_activeMesh = <crate::stroke::Mesh>::sse_decode(deserializer);
         let mut var_activeStyle = <Option<crate::scene::StyleRun>>::sse_decode(deserializer);
+        let mut var_activeFill = <Option<crate::scene::StyleRun>>::sse_decode(deserializer);
         let mut var_activeTransform = <Option<crate::scene::Transform>>::sse_decode(deserializer);
         let mut var_selection = <Option<crate::api::SelectionOut>>::sse_decode(deserializer);
         let mut var_hasOverflow = <bool>::sse_decode(deserializer);
@@ -9330,6 +9338,7 @@ impl SseDecode for crate::api::PageFrameOut {
             tiles: var_tiles,
             active_mesh: var_activeMesh,
             active_style: var_activeStyle,
+            active_fill: var_activeFill,
             active_transform: var_activeTransform,
             selection: var_selection,
             has_overflow: var_hasOverflow,
@@ -9581,12 +9590,14 @@ impl SseDecode for crate::preview::PreviewStroke {
         let mut var_color = <u32>::sse_decode(deserializer);
         let mut var_isHighlighter = <bool>::sse_decode(deserializer);
         let mut var_widthNorm = <f32>::sse_decode(deserializer);
+        let mut var_isFill = <bool>::sse_decode(deserializer);
         let mut var_group = <u32>::sse_decode(deserializer);
         return crate::preview::PreviewStroke {
             points: var_points,
             color: var_color,
             is_highlighter: var_isHighlighter,
             width_norm: var_widthNorm,
+            is_fill: var_isFill,
             group: var_group,
         };
     }
@@ -10615,7 +10626,7 @@ fn pde_ffi_dispatcher_sync_impl(
         158 => wire__crate__api__set_recorder_sound_impl(ptr, rust_vec_len, data_len),
         159 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
         160 => wire__crate__api__set_shape_exact_impl(ptr, rust_vec_len, data_len),
-        161 => wire__crate__api__set_shape_kind_impl(ptr, rust_vec_len, data_len),
+        161 => wire__crate__api__set_shape_style_impl(ptr, rust_vec_len, data_len),
         162 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
         163 => wire__crate__api__set_text_background_impl(ptr, rust_vec_len, data_len),
         164 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
@@ -11504,6 +11515,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::FrameOut {
             self.tiles.into_into_dart().into_dart(),
             self.active_mesh.into_into_dart().into_dart(),
             self.active_style.into_into_dart().into_dart(),
+            self.active_fill.into_into_dart().into_dart(),
             self.active_transform.into_into_dart().into_dart(),
             self.active_tip.into_into_dart().into_dart(),
             self.active_last.into_into_dart().into_dart(),
@@ -11777,6 +11789,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::scene::MinimapStroke> {
             self.0.color.into_into_dart().into_dart(),
             self.0.is_highlighter.into_into_dart().into_dart(),
             self.0.width_norm.into_into_dart().into_dart(),
+            self.0.is_fill.into_into_dart().into_dart(),
             self.0.group.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -11945,6 +11958,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::PageFrameOut {
             self.tiles.into_into_dart().into_dart(),
             self.active_mesh.into_into_dart().into_dart(),
             self.active_style.into_into_dart().into_dart(),
+            self.active_fill.into_into_dart().into_dart(),
             self.active_transform.into_into_dart().into_dart(),
             self.selection.into_into_dart().into_dart(),
             self.has_overflow.into_into_dart().into_dart(),
@@ -12206,6 +12220,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::preview::PreviewStroke>
             self.0.color.into_into_dart().into_dart(),
             self.0.is_highlighter.into_into_dart().into_dart(),
             self.0.width_norm.into_into_dart().into_dart(),
+            self.0.is_fill.into_into_dart().into_dart(),
             self.0.group.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -13629,6 +13644,7 @@ impl SseEncode for crate::api::FrameOut {
         <Vec<crate::scene::VisibleTile>>::sse_encode(self.tiles, serializer);
         <crate::stroke::Mesh>::sse_encode(self.active_mesh, serializer);
         <Option<crate::scene::StyleRun>>::sse_encode(self.active_style, serializer);
+        <Option<crate::scene::StyleRun>>::sse_encode(self.active_fill, serializer);
         <Option<crate::scene::Transform>>::sse_encode(self.active_transform, serializer);
         <Option<crate::api::ScreenPoint>>::sse_encode(self.active_tip, serializer);
         <Option<crate::api::ScreenPoint>>::sse_encode(self.active_last, serializer);
@@ -14240,6 +14256,7 @@ impl SseEncode for crate::scene::MinimapStroke {
         <u32>::sse_encode(self.color, serializer);
         <bool>::sse_encode(self.is_highlighter, serializer);
         <f32>::sse_encode(self.width_norm, serializer);
+        <bool>::sse_encode(self.is_fill, serializer);
         <u32>::sse_encode(self.group, serializer);
     }
 }
@@ -14798,6 +14815,7 @@ impl SseEncode for crate::api::PageFrameOut {
         <Vec<crate::scene::VisibleTile>>::sse_encode(self.tiles, serializer);
         <crate::stroke::Mesh>::sse_encode(self.active_mesh, serializer);
         <Option<crate::scene::StyleRun>>::sse_encode(self.active_style, serializer);
+        <Option<crate::scene::StyleRun>>::sse_encode(self.active_fill, serializer);
         <Option<crate::scene::Transform>>::sse_encode(self.active_transform, serializer);
         <Option<crate::api::SelectionOut>>::sse_encode(self.selection, serializer);
         <bool>::sse_encode(self.has_overflow, serializer);
@@ -14988,6 +15006,7 @@ impl SseEncode for crate::preview::PreviewStroke {
         <u32>::sse_encode(self.color, serializer);
         <bool>::sse_encode(self.is_highlighter, serializer);
         <f32>::sse_encode(self.width_norm, serializer);
+        <bool>::sse_encode(self.is_fill, serializer);
         <u32>::sse_encode(self.group, serializer);
     }
 }

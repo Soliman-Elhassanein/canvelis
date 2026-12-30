@@ -21,9 +21,6 @@ class LivePerformance {
   bool applied = false;
   int? inkPointer;
   final display = ValueNotifier<InkSummary?>(null);
-  double refresh = 0;
-  int? drawUs;
-  InkRenderer renderer = InkRenderer.unavailable;
   Timer? _history;
   Timer? _overlay;
   InkWindow? _visible;
@@ -36,19 +33,27 @@ class LivePerformance {
       _visible = null;
       return;
     }
-    final visible = _visible ??= collect ? InkWindow() : meter.window;
-    _overlay ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (visible.measured) display.value = visible.summary(refresh, renderer, reset: true);
+    if (_overlay != null) return;
+    display.value = null;
+    final visible = collect ? meter.openDisplay() : meter.window;
+    _visible = visible;
+    var quietTicks = 0;
+    _overlay = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (visible.measured) {
+        quietTicks = 0;
+        display.value = visible.summary(0, InkRenderer.unavailable, reset: true);
+      } else if (++quietTicks == 6) {
+        display.value = null;
+      }
     });
   }
 
   void painted(Object picture) {
-    if (!_closed) meter.painted(picture, PlatformDispatcher.instance.frameData.frameNumber, drawUs: drawUs);
-    drawUs = null;
+    if (!_closed) meter.painted(picture, PlatformDispatcher.instance.frameData.frameNumber);
   }
 
   void _timings(List<FrameTiming> timings) {
-    if (!meter.pending || !meter.timings(timings, display: collect ? _visible : null)) return;
+    if (!meter.timings(timings, display: collect ? _visible : null)) return;
     if (_closed) {
       flush();
       if (!meter.pending) _detach();
@@ -57,7 +62,7 @@ class LivePerformance {
 
   void flush() {
     if (collect && meter.measured) {
-      final report = meter.summary(refresh, renderer, reset: true);
+      final report = meter.summary(0, InkRenderer.unavailable, reset: true);
       logPerformance(report);
     }
   }

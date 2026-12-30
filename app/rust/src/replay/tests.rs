@@ -21,6 +21,26 @@ fn recording() -> Arc<DocumentSnapshot> {
 }
 
 #[test]
+fn a_filled_shape_preserves_timing_and_the_following_prefix_index() {
+    let mut document = canvas_editor::Session::default().snapshot();
+    let scene = &mut Arc::make_mut(&mut document).scene;
+    for fill_opacity in [25, 0] {
+        let points = [[0., 0.], [40., 0.], [40., 20.], [0., 20.], [0., 0.]].map(|[x, y]| Point { x, y, width: 2. });
+        scene.insert_with(&CanvasPos::default(), |offset| {
+            TileStroke::new(StrokeStyle { fill_opacity, ..StrokeStyle::DEFAULT_PEN }, 0, points.into(), offset, 1.)
+                .timed(Some(InkTime { key: 17, start: 10, end: 100 }))
+        });
+    }
+    let mut replay = Replay::default();
+    replay.update(Some(17), &document, &InteractionSnapshot::default());
+    let paths = replay.paths(0, None);
+    assert_eq!(paths.len(), 3);
+    assert_eq!((paths[0].color >> 24, paths[0].start, paths[0].end), (64, 100, 100));
+    assert_eq!((paths[1].start, paths[1].end), (10, 100));
+    assert_eq!(replay.paths(0, Some((2, 5)))[0].points, paths[2].points);
+}
+
+#[test]
 fn prefix_matches_whole_rebuild_at_every_seek() {
     let document = recording();
     let mut replay = Replay::default();

@@ -911,7 +911,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
             PerformanceMetric.fps => 'FPS',
             PerformanceMetric.latency => 'Input latency',
             PerformanceMetric.rendering => 'Rendering time',
-            PerformanceMetric.dropped => 'Dropped frames',
+            PerformanceMetric.dropped => 'Missed ink slots',
           }),
           value: options.metrics.contains(metric),
           onChanged: options.metrics.length == 1 && options.metrics.contains(metric) ? null : (value) {

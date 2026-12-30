@@ -728,8 +728,15 @@ bool canRedo() => RustLib.instance.api.crateApiCanRedo();
 void setSelectMode({required SelectMode mode}) =>
     RustLib.instance.api.crateApiSetSelectMode(mode: mode);
 
-void setShapeKind({required ShapeKind kind, required bool dashed}) =>
-    RustLib.instance.api.crateApiSetShapeKind(kind: kind, dashed: dashed);
+void setShapeStyle({
+  required ShapeKind kind,
+  required bool dashed,
+  required int fillOpacity,
+}) => RustLib.instance.api.crateApiSetShapeStyle(
+  kind: kind,
+  dashed: dashed,
+  fillOpacity: fillOpacity,
+);
 
 void setShapeExact({required bool exact}) =>
     RustLib.instance.api.crateApiSetShapeExact(exact: exact);
@@ -1633,6 +1640,7 @@ class FrameOut {
   final List<VisibleTile> tiles;
   final Mesh activeMesh;
   final StyleRun? activeStyle;
+  final StyleRun? activeFill;
   final Transform? activeTransform;
   final ScreenPoint? activeTip;
   final ScreenPoint? activeLast;
@@ -1659,6 +1667,7 @@ class FrameOut {
     required this.tiles,
     required this.activeMesh,
     this.activeStyle,
+    this.activeFill,
     this.activeTransform,
     this.activeTip,
     this.activeLast,
@@ -1687,6 +1696,7 @@ class FrameOut {
       tiles.hashCode ^
       activeMesh.hashCode ^
       activeStyle.hashCode ^
+      activeFill.hashCode ^
       activeTransform.hashCode ^
       activeTip.hashCode ^
       activeLast.hashCode ^
@@ -1717,6 +1727,7 @@ class FrameOut {
           tiles == other.tiles &&
           activeMesh == other.activeMesh &&
           activeStyle == other.activeStyle &&
+          activeFill == other.activeFill &&
           activeTransform == other.activeTransform &&
           activeTip == other.activeTip &&
           activeLast == other.activeLast &&
@@ -2175,6 +2186,7 @@ class PageFrameOut {
   final List<VisibleTile> tiles;
   final Mesh activeMesh;
   final StyleRun? activeStyle;
+  final StyleRun? activeFill;
   final Transform? activeTransform;
   final SelectionOut? selection;
   final bool hasOverflow;
@@ -2188,6 +2200,7 @@ class PageFrameOut {
     required this.tiles,
     required this.activeMesh,
     this.activeStyle,
+    this.activeFill,
     this.activeTransform,
     this.selection,
     required this.hasOverflow,
@@ -2203,6 +2216,7 @@ class PageFrameOut {
       tiles.hashCode ^
       activeMesh.hashCode ^
       activeStyle.hashCode ^
+      activeFill.hashCode ^
       activeTransform.hashCode ^
       selection.hashCode ^
       hasOverflow.hashCode;
@@ -2220,6 +2234,7 @@ class PageFrameOut {
           tiles == other.tiles &&
           activeMesh == other.activeMesh &&
           activeStyle == other.activeStyle &&
+          activeFill == other.activeFill &&
           activeTransform == other.activeTransform &&
           selection == other.selection &&
           hasOverflow == other.hasOverflow;

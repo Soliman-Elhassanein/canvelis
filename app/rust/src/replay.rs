@@ -292,13 +292,27 @@ impl Replay {
         let Some(group) = self.groups.get(index as usize) else { return vec![] };
         if prefix.is_none() { self.prefix = OutlinePrefix::default(); }
         let mut strokes = Vec::new();
-        for (position, i) in group.indices().enumerate() {
-            if prefix.is_some_and(|(at, _)| at as usize != position) { continue; }
+        let mut position = 0;
+        for i in group.indices() {
             let s = &group.tile.strokes[i];
+            let fill = s.style.fill_color();
+            let first = position;
+            let outline = first + u32::from(fill.is_some());
+            position = outline + 1;
             let time = s.time.filter(|t| Some(t.key) == self.key);
-            if prefix.is_some() && time.is_none() { continue; }
+            if prefix.is_some_and(|(at, _)| time.is_none() || at < first || at > outline) { continue; }
             let offset = std::array::from_fn(|i| s.offset[i] - group.center[i]);
             let points = s.points();
+            if let Some(color) = fill.filter(|_| prefix.is_none_or(|(at, _)| at == first)) {
+                let mut mesh = Mesh::default();
+                mesh.append_fill(points, offset, true);
+                let end = time.map_or(0, |t| t.end);
+                strokes.push(ReplayStroke {
+                    start: end, end, color, highlight: false, count: u32::from(time.is_some()),
+                    points: mesh.outline_points, contours: mesh.outline_counts, sample_offsets: None,
+                });
+            }
+            if prefix.is_some_and(|(at, _)| at != outline) { continue; }
             let count = prefix.map_or(points.len(), |(_, n)| points.len().min(n as usize));
             let mesh = if prefix.is_some() && count < points.len() && s.style.dash.is_none() {
                 self.prefix.outline(points, count, offset)

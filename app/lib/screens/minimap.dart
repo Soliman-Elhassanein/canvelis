@@ -644,6 +644,7 @@ class _MinimapPainter extends CustomPainter {
         width: (stroke.widthNorm * size.width).clamp(minWidth, maxWidth),
         color: stroke.color,
         highlighter: stroke.isHighlighter,
+        fill: stroke.isFill,
         group: stroke.group,
       )),
       ratio: ratio,
@@ -743,7 +744,7 @@ _InkTransform? _inkTransform(MinimapSnapshot from, MinimapSnapshot to) {
 
   for (var i = 0; i < from.strokes.length; i++) {
     final (s, t) = (from.strokes[i], to.strokes[i]);
-    if (s.color != t.color || s.isHighlighter != t.isHighlighter ||
+    if (s.color != t.color || s.isFill != t.isFill || s.isHighlighter != t.isHighlighter ||
         s.group != t.group || s.points.length != t.points.length) {
       return null;
     }

@@ -506,11 +506,12 @@ pub fn survey(
 }
 
 fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group: &mut Option<u32>,
-    mark: canvas_model::shape::MeshMark, run_floor: usize) {
+    mark: canvas_model::shape::MeshMark, run_floor: usize, fill: Option<u32>) {
     let index_count = mesh.indices.len() - mark.index_start;
     if index_count == 0 { return; }
     let outline_count = mesh.outline_counts.len() - mark.outline_start;
-    let highlighter = placed.stroke.style.kind == BrushKind::Highlight;
+    let highlighter = fill.is_none() && placed.stroke.style.kind == BrushKind::Highlight;
+    let color = fill.unwrap_or(placed.stroke.style.color);
     let sheet = placed.sheet.map(|s| s as u32);
     let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
     for v in mesh.vertices[mark.vertex_start * 2..].as_chunks::<2>().0 {
@@ -520,7 +521,7 @@ fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group:
     *group = Some(placed.stroke.group);
     if strokes.len() > run_floor {
         if let Some(last) = strokes.last_mut() {
-            if last.color == placed.stroke.style.color && last.highlighter == highlighter && last.sheet == sheet
+            if last.color == color && last.highlighter == highlighter && last.sheet == sheet
                 && last.overflow == placed.overflow && (!highlighter || same_group) {
                 last.index_count += index_count as u32;
                 last.outline_count += outline_count as u32;
@@ -533,7 +534,7 @@ fn add_run(strokes: &mut Vec<ExportStroke>, mesh: &Mesh, placed: &Placed, group:
         }
     }
     strokes.push(ExportStroke {
-        color: placed.stroke.style.color,
+        color,
         highlighter,
         sheet,
         overflow: placed.overflow,
@@ -577,25 +578,32 @@ pub fn geometry(
                         dropped_deep_ink += 1;
                         return;
                     }
-                    stroke_mesh.clear();
-                    stroke_mesh.append_ink(placed.stroke.points_in(&mut points), placed.stroke.offset, placed.stroke.style.dash, false);
-                    let mark = mesh.mark();
-                    if let Some(view) = placed.exact {
-                        view.append_clipped(&stroke_mesh, &mut mesh);
-                    } else {
-                        let base = u32::try_from(mark.vertex_start).expect("mesh too large");
-                        for v in stroke_mesh.vertices.as_chunks::<2>().0 {
-                            mesh.vertices.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
-                            mesh.vertices.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
+                    let path = placed.stroke.points_in(&mut points);
+                    for fill in placed.stroke.style.fill_color().into_iter().map(Some).chain([None]) {
+                        stroke_mesh.clear();
+                        if fill.is_some() {
+                            stroke_mesh.append_fill(path, placed.stroke.offset, false);
+                        } else {
+                            stroke_mesh.append_ink(path, placed.stroke.offset, placed.stroke.style.dash, false);
                         }
-                        mesh.indices.extend(stroke_mesh.indices.iter().map(|i| i + base));
-                        for v in stroke_mesh.outline_points.as_chunks::<2>().0 {
-                            mesh.outline_points.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
-                            mesh.outline_points.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
+                        let mark = mesh.mark();
+                        if let Some(view) = placed.exact {
+                            view.append_clipped(&stroke_mesh, &mut mesh);
+                        } else {
+                            let base = u32::try_from(mark.vertex_start).expect("mesh too large");
+                            for v in stroke_mesh.vertices.as_chunks::<2>().0 {
+                                mesh.vertices.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
+                                mesh.vertices.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
+                            }
+                            mesh.indices.extend(stroke_mesh.indices.iter().map(|i| i + base));
+                            for v in stroke_mesh.outline_points.as_chunks::<2>().0 {
+                                mesh.outline_points.push((f64::from(v[0]) * placed.scale + placed.offset[0]) as f32);
+                                mesh.outline_points.push((f64::from(v[1]) * placed.scale + placed.offset[1]) as f32);
+                            }
+                            mesh.outline_counts.extend_from_slice(&stroke_mesh.outline_counts);
                         }
-                        mesh.outline_counts.extend_from_slice(&stroke_mesh.outline_counts);
+                        add_run(&mut strokes, &mesh, &placed, &mut group, mark, run_floor, fill);
                     }
-                    add_run(&mut strokes, &mesh, &placed, &mut group, mark, run_floor);
                 });
             }
             for (_, mut embed, _) in waiting {

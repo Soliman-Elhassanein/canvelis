@@ -20,7 +20,7 @@ abstract interface class CanvasEngine {
 
   void setTool(CanvasTool tool);
   void setSelectMode(CanvasSelectMode mode);
-  void setShape(CanvasShape shape, {required bool dashed});
+  void setShape(CanvasShape shape, {required bool dashed, required int fillOpacity});
   void setShapeExact(bool exact);
   void setSmoothing(double strength);
   void setPrediction(bool on);

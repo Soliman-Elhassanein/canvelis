@@ -210,22 +210,26 @@ pub enum FloatingState {
     Closed,
 }
 
+impl Embed {
+    pub fn pinned_rect(&self, camera: &Camera, [width, height]: [f64; 2]) -> Option<[f64; 4]> {
+        let EmbedPlace::Pinned { origin, size, .. } = &self.place else { return None; };
+        let scale = cell_scale(origin.level, camera.view_level, camera.zoom);
+        let [w, h] = size.map(|side| side * scale);
+        let [x, y] = match self.content {
+            EmbedContent::Text(_) => camera.canvas_to_screen(origin, width, height),
+            _ => ExactView::new(camera, origin, width, height).screen_origin(),
+        };
+        [x, y, w, h].iter().all(|v| v.is_finite()).then_some([x, y, w, h])
+    }
+}
+
 pub fn pinned_rects<'a>(
     embeds: &'a [Embed],
     camera: &Camera,
-    [width, height]: [f64; 2],
+    size: [f64; 2],
 ) -> impl Iterator<Item = (&'a Embed, [f64; 4])> + use<'a> {
     let camera = camera.clone();
-    embeds.iter().filter_map(move |embed| {
-        let EmbedPlace::Pinned { origin, size, .. } = &embed.place else { return None; };
-        let scale = cell_scale(origin.level, camera.view_level, camera.zoom);
-        let [w, h] = size.map(|side| side * scale);
-        let [x, y] = match embed.content {
-            EmbedContent::Text(_) => camera.canvas_to_screen(origin, width, height),
-            _ => ExactView::new(&camera, origin, width, height).screen_origin(),
-        };
-        [x, y, w, h].iter().all(|v| v.is_finite()).then_some((embed, [x, y, w, h]))
-    })
+    embeds.iter().filter_map(move |embed| Some((embed, embed.pinned_rect(&camera, size)?)))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

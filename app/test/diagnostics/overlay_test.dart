@@ -17,7 +17,7 @@ void main() {
         Listener(behavior: HitTestBehavior.opaque, onPointerDown: (event) => received.add(event.kind)),
         InkOverlay(display: display, metrics: const {PerformanceMetric.fps}),
       ]))));
-      final label = find.text('FPS  —');
+      final label = find.text('Ink FPS  —');
       expect(label, findsOneWidget);
       const kinds = [PointerDeviceKind.mouse, PointerDeviceKind.stylus, PointerDeviceKind.touch];
       for (final kind in kinds) {

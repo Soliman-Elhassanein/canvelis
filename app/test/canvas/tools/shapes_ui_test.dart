@@ -2,12 +2,14 @@ import 'dart:async' show Timer;
 import 'dart:math' as math;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart' show CanvasPainter;
+import 'package:canvelis/canvas_prefs.dart';
 import 'package:canvelis/ink_layer.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/records.dart' show RunRecords;
 import 'package:canvelis/screens/brush_cursor.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
+import 'package:canvelis/screens/compact_switch.dart';
 import 'package:canvelis/screens/floating_palette.dart';
 import 'package:canvelis/screens/hold_to_straighten.dart';
 import 'package:canvelis/settings.dart';
@@ -831,6 +833,56 @@ void main() {
   }));
 
   for (final size in [_phone, _tablet, _desktop]) {
+    testWidgets('Shapes presets, Fill and Highlighter hold at ${size.width}', (tester) => on(TargetPlatform.linux, () async {
+      await open(tester, size: size);
+      await tool(tester, 'Shapes');
+      await tool(tester, 'Shapes');
+      final panel = tester.getRect(find.byType(DrawingStylePopover));
+      expect(panel.intersect(Offset.zero & size), panel);
+      expect(panel.overlaps(tester.getRect(find.byType(CanvasDock))), isFalse);
+      await tool(tester, 'Red');
+      await tester.ensureVisible(find.byTooltip('8 px'));
+      await tool(tester, '8 px');
+      await tester.pump(CanvasPrefs.brushSaveDelay);
+      await tester.pump();
+      expect((saved.penColor, saved.penWidth), (0xFFD93025, 8.0));
+      await tool(tester, 'Shapes settings');
+      await tester.ensureVisible(find.text('Fill'));
+      await tester.tap(find.text('Fill'));
+      await tester.pump();
+      await tester.pump();
+      expect(saved.shapeFill, isTrue);
+      expect(saved.shapeFillOpacity, 25);
+      final opacity = find.descendant(of: find.byKey(const ValueKey('tool-settings-panel')), matching: find.byType(Slider));
+      for (final percent in [0, 25, 50, 100]) {
+        tester.widget<Slider>(opacity).onChanged!(percent.toDouble());
+        await tester.pump();
+        await tester.pump();
+        expect(saved.shapeFillOpacity, percent);
+        expect(find.text('$percent%'), findsOneWidget);
+      }
+      await tester.ensureVisible(find.text('Arrow'));
+      await tester.tap(find.text('Arrow'));
+      await tester.pump();
+      await tool(tester, 'Shapes');
+      await tool(tester, 'Shapes settings');
+      final fill = tester.widget<CompactSwitchTile>(find.widgetWithText(CompactSwitchTile, 'Fill'));
+      expect(fill.onChanged, isNull);
+      expect(fill.value, isFalse);
+      expect(saved.shapeFill, isTrue);
+      await tool(tester, 'Shapes');
+      await tool(tester, 'Highlighter');
+      await tool(tester, 'Highlighter');
+      await tool(tester, 'Highlighter settings');
+      await tester.ensureVisible(find.text('Hold to straighten'));
+      await tester.tap(find.text('Hold to straighten'));
+      await tester.pump();
+      await tester.pump();
+      expect(saved.highlighterHoldToStraighten, isTrue);
+      expect(saved.holdToStraighten, isTrue);
+      expect(tester.takeException(), isNull);
+    }));
+
     testWidgets('chosen pen and shape samples use the selected fill at ${size.width}', (tester) => on(TargetPlatform.linux, () async {
       await open(tester, size: size);
       void check(String label) {
@@ -944,6 +996,59 @@ void main() {
     expect(ink()!.height, closeTo(108, .1));
   }));
 
+  for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.stylus]) {
+    testWidgets('queued $kind motion prevents straightening the previous tip', (tester) => on(TargetPlatform.linux, () async {
+      await open(tester);
+      final pen = await press(tester, roughBox(const Rect.fromLTRB(500, 300, 760, 480)), kind: kind);
+      await tester.pump(_hold - const Duration(milliseconds: 50));
+      await pen.moveTo(const Offset(900, 600), timeStamp: const Duration(milliseconds: 880));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(ring(), findsNothing);
+      await lift(tester, pen);
+      expect(ink()!.right, greaterThan(850));
+      core.undo();
+      expect(core.canUndo(), isFalse);
+    }));
+  }
+
+  testWidgets('a warm-up move gets the full hold even with a repeated frame timestamp', (tester) async {
+    final held = <Offset>[];
+    final hold = HoldToStraighten(held.add)..down(Offset.zero);
+    final tip = ValueNotifier(const Offset(20, 0));
+    addTearDown(tip.dispose);
+    await tester.pumpWidget(ValueListenableBuilder<Offset>(
+      valueListenable: tip,
+      builder: (context, value, child) {
+        hold.move(value);
+        return const SizedBox.shrink();
+      },
+    ));
+    await tester.pump(const Duration(milliseconds: 400));
+    tip.value = const Offset(60, 0);
+    tester.binding.scheduleWarmUpFrame();
+    const tick = Duration(milliseconds: 1);
+    await tester.pump(_hold - tick);
+    expect(held, isEmpty);
+    await tester.pump(tick);
+    expect(held, const [Offset(60, 0)]);
+  });
+
+  testWidgets('continuing after a warm-up move keeps the entire stroke in one undo', (tester) async {
+    await open(tester);
+    final mouse = await press(tester, const [Offset(400, 400), Offset(600, 400)]);
+    await mouse.moveTo(const Offset(800, 400), timeStamp: const Duration(milliseconds: 404));
+    Timer(const Duration(milliseconds: 400), () => tester.binding.scheduleWarmUpFrame());
+    await tester.pump(const Duration(milliseconds: 460));
+    expect(ring(), findsNothing);
+    await mouse.moveTo(const Offset(950, 560), timeStamp: const Duration(milliseconds: 464));
+    await tester.pump(const Duration(milliseconds: 4));
+    await lift(tester, mouse);
+    expect(ink()!.bottom, greaterThan(530));
+    core.undo();
+    expect(ink(), isNull);
+    expect(core.canUndo(), isFalse);
+  });
+
   testWidgets('holding the pen still at the end straightens a stroke and undo goes back in two steps', (tester) => on(TargetPlatform.linux, () async {
     const box = Rect.fromLTRB(500, 300, 760, 480);
     for (final kind in const [PointerDeviceKind.stylus, PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
@@ -959,6 +1064,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 11));
       }
       expect(ring(), findsNothing, reason: 'not before ${_hold.inMilliseconds} ms');
+      await pen.moveTo(box.topLeft + const Offset(1, 2), timeStamp: const Duration(milliseconds: 1440));
       await tester.pump(const Duration(milliseconds: 30));
       await tester.pump(const Duration(milliseconds: 60));
       expect(ring(), findsOneWidget, reason: 'a trembling hand is still, $kind');
@@ -1005,6 +1111,86 @@ void main() {
     await open(tester, settings: _settings.copyWith(holdToStraighten: false));
     await held(await press(tester, roughBox(box)));
   }));
+
+  testWidgets('only an enabled full hold straightens a highlight and undo returns to freehand', (tester) => on(TargetPlatform.linux, () async {
+    final path = [for (var i = 0; i <= 60; i++) Offset(500 + 4.0 * i, 300 + 3 * math.sin(math.pi * i / 30))];
+    Rect? freehand;
+    for (final (enabled, wait, straight) in [
+      (false, _hold, false),
+      (true, _hold ~/ 2, false),
+      (true, _hold, true),
+    ]) {
+      await open(tester, settings: _settings.copyWith(
+        holdToStraighten: !enabled, highlighterHoldToStraighten: enabled,
+      ));
+      await tool(tester, 'Highlighter');
+      final gesture = await press(tester, path);
+      await tester.pump(wait);
+      await tester.pump();
+      expect(ring(), straight ? findsOneWidget : findsNothing);
+      await lift(tester, gesture);
+      await tester.pump(_hold);
+      final result = ink()!;
+      if (straight) {
+        expect(result.height, lessThan(freehand!.height));
+        core.undo();
+        expect(ink(), freehand);
+        core.redo();
+        expect(ink(), result);
+        core.undo();
+      } else {
+        freehand ??= result;
+        expect(result, freehand);
+      }
+      core.undo();
+      expect(core.canUndo(), isFalse);
+      expect(ink(), isNull);
+    }
+  }));
+
+  testWidgets('a stylus excursion and return restart the highlight hold even at equal timestamps', (tester) async {
+    Future<Rect> draw({required bool enabled, required bool excursion}) async {
+      await open(tester, settings: _settings.copyWith(highlighterHoldToStraighten: enabled, holdToErase: false));
+      await tool(tester, 'Highlighter');
+      const tip = Offset(650, 300);
+      final gesture = await press(tester, const [start, tip], kind: stylus);
+      await tester.pump(_hold - const Duration(milliseconds: 40));
+      const stamp = Duration(milliseconds: 420);
+      if (excursion) await gesture.moveTo(const Offset(730, 420), timeStamp: stamp);
+      await gesture.moveTo(tip, timeStamp: stamp);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(ring(), findsNothing);
+      await gesture.moveTo(const Offset(850, 350), timeStamp: const Duration(milliseconds: 475));
+      await gesture.up(timeStamp: const Duration(milliseconds: 476));
+      await tester.pump();
+      await tester.pump(_hold);
+      expect(ring(), findsNothing);
+      final result = ink()!;
+      expect(result.right, greaterThanOrEqualTo(850));
+      core.undo();
+      expect(ink(), isNull);
+      expect(core.canUndo(), isFalse);
+      return result;
+    }
+
+    final direct = await draw(enabled: false, excursion: false);
+    final freehand = await draw(enabled: false, excursion: true);
+    expect(freehand.bottom, greaterThan(direct.bottom));
+    expect(await draw(enabled: true, excursion: true), freehand);
+  });
+
+  testWidgets('a queued highlight lift prevents the hold timer from straightening', (tester) async {
+    await open(tester, settings: _settings.copyWith(highlighterHoldToStraighten: true));
+    await tool(tester, 'Highlighter');
+    final gesture = await press(tester, const [start, Offset(590, 335), Offset(680, 300)]);
+    await gesture.up();
+    await tester.pump(_hold * 2);
+    expect(ring(), findsNothing);
+    expect(ink()!.height, greaterThan(saved.highlighterWidth));
+    core.undo();
+    expect(ink(), isNull);
+  });
 
   testWidgets('a pen held still before it has moved is never a hold to straighten', (tester) async {
     final held = <Offset>[];

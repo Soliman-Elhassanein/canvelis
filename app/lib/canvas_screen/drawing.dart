@@ -45,7 +45,10 @@ class CanvasDrawing {
   StraightenedRing? ring;
 
   late final hold = HoldToStraighten((at) {
-    if (!_host.mounted() || _host.feed.drawingReleasePending || !_host.controller.straightenStroke()) return;
+    if (!_host.mounted() || _host.feed.drawingReleasePending ||
+        _host.feed.drawingMovedBeyond(at, HoldToStraighten.slopPx) || !_host.controller.straightenStroke()) {
+      return;
+    }
     ring = StraightenedRing(key: UniqueKey(), at: at);
     if (_host.ink.enabled) unawaited(_host.ink.setEnabled(false));
     _host.frames.changed(FrameReason.ink);
@@ -128,7 +131,13 @@ class CanvasDrawing {
 
   void strokeStarted(Offset at) {
     ring = null;
-    if (!handSelected && tool == Tool.draw && _host.settings.holdToStraighten) hold.down(at);
+    if (handSelected || _host.pointing) return;
+    final enabled = switch (tool) {
+      Tool.draw => _host.settings.holdToStraighten,
+      Tool.highlight => _host.settings.highlighterHoldToStraighten,
+      _ => false,
+    };
+    if (enabled) hold.down(at);
   }
 
   void strokeEnded() {
@@ -191,7 +200,7 @@ class CanvasDrawing {
   void _applyTool(Tool? tool, {required bool laser}) {
     _host.laserSelected = laser;
     if (laser) ring = null;
-    if (tool == Tool.shape) _host.controller.setShape(_host.settings.shapeKind.app, dashed: _host.settings.shapeDashed);
+    if (tool == Tool.shape) _tools.applyShape(_host.settings);
     _host.controller.activateTool(tool?.app);
     _tools
       ..clear()

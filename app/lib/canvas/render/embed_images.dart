@@ -114,11 +114,16 @@ class EmbedImages implements PictureHolder, Listenable {
 
   List<(int, int)> _held(int id) => _images.keys.where((key) => key.$1 == id).toList();
 
-  void forgetPdf(int id) {
+  void forgetPdf(int id, {bool discard = false}) {
     final picture = ~id;
     _failed.remove(picture);
     if (_work.isRunning(picture)) _drawnAgain.add(picture);
-    if (_held(picture).isNotEmpty) _outdated.add(picture);
+    if (discard) {
+      _held(picture).forEach(_drop);
+      _outdated.remove(picture);
+    } else if (_held(picture).isNotEmpty) {
+      _outdated.add(picture);
+    }
     _announce(picture);
   }
 

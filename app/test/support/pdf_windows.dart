@@ -67,7 +67,7 @@ int add({String link = 'outline.pdf', List<(int, int)> pages = const [(2, 5)]}) 
     name: 'Outline', original: false, link: link, pages: pages, rect: [300, 150, 540, 500])!;
 
 Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1, VoidCallback? onBack, PdfTool? pdfTool,
-    bool plain = false, bool inkLayer = false, DeviceSettings? settings, ValueChanged<DeviceSettings>? onSettings}) async {
+    String? canvasPath, bool plain = false, bool inkLayer = false, DeviceSettings? settings, ValueChanged<DeviceSettings>? onSettings}) async {
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
@@ -80,6 +80,7 @@ Future<void> open(WidgetTester tester, {Size size = desktop, double uiScale = 1,
       presenter: plain ? (images) => FlutterPresenter(embeds: images) : null,
       onBack: onBack,
       canvasIdHex: 'c1',
+      canvasPath: canvasPath,
       settings: settings ?? DeviceSettings(canvasFolder: folder.path, defaultPdfTool: pdfTool ?? PdfTool.select),
       onUpdateSettings: onSettings == null ? null : (next) async {
         onSettings(next);
@@ -118,10 +119,10 @@ Future<void> click(WidgetTester tester, Offset at, {int times = 1, PointerDevice
 
 File file([String name = 'reading']) => File('${folder.path}/PDFs/$name.pdf');
 
-Future<List<PdfMark>> marksIn(WidgetTester tester, int page) async {
+Future<List<PdfMark>> marksIn(WidgetTester tester, int page, {String? password}) async {
   final copy = file().copySync('${folder.path}/copy.pdf').path;
   Future<List<PdfMark>> read() async {
-    await openPdf(copy);
+    await openPdf(copy, password: password);
     final marks = await readPdfMarks(copy, [page]);
     await closePdf(copy);
     return marks.single;

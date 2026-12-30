@@ -14,6 +14,7 @@ import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/frame_owner.dart';
+import '../pdf_links.dart';
 import '../settings.dart' show PdfTool;
 import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState, PdfEmbedOut;
 import '../theme/brand.dart';
@@ -29,9 +30,9 @@ import 'pdf_tool_button.dart' show PdfToolChoice;
 import 'pdf_window.dart';
 
 class PdfWindows {
-  PdfWindows({required this.engine, required this.controller, required this.images, required this.folder, required this.frames,
+  PdfWindows({required this.engine, required this.controller, required this.images, required this.folder, PdfLinks? links, required this.frames,
       required this.press, required this.cursor, required this.pen, required this.tool, required this.chooseTool, required this.saveFailed,
-      required this.find, required this.cannotSpeak}) {
+      required this.find, required this.cannotSpeak}) : links = links ?? PdfLinks(null, null) {
     images.drawPdf = _picture;
     images.paintPdfOverflow = _paintOverflow;
     images.paintColumn = _paintColumn;
@@ -41,6 +42,7 @@ class PdfWindows {
   final CanvasController controller;
   final EmbedImages images;
   final String? Function() folder;
+  final PdfLinks links;
   final FrameOwner frames;
   final PdfPress Function(int id, PointerDownEvent event) press;
   final MouseCursor Function(int id) cursor;
@@ -58,7 +60,7 @@ class PdfWindows {
   final VoidCallback cannotSpeak;
   late final PdfSpeaker? speaker = Speech.available ? PdfSpeaker(refused: cannotSpeak) : null;
 
-  late final _shelf = PdfShelf(frames.work, memory: images.memory, saveFailed: saveFailed, opened: _opened);
+  late final _shelf = PdfShelf(frames.work, memory: images.memory, links: links, saveFailed: saveFailed, opened: _opened);
   final _windows = <int, PdfReading>{};
   final _built = <int, PdfWindow>{};
 
@@ -73,9 +75,9 @@ class PdfWindows {
   }
 
   String _pathOf(PdfEmbedOut pdf) => switch (folder()) {
-    _ when pdf.original => pdf.link,
+    _ when pdf.original => links.readerKey(pdf.link),
     final folder? => '$folder/${pdf.link}',
-    null => '',
+    null => PdfLinks.missingCopy(pdf.link),
   };
 
   static List<PdfPages> _partsOf(PdfEmbedOut pdf) => [for (final (first, count) in pdf.pages) (first: first, count: count)];
@@ -336,19 +338,59 @@ class PdfWindows {
       if (item.pdf && _pathOf(engine.pdfEmbed(item.id)!) == path) item.id,
   ];
 
+  bool hasSource(String path) => _embedsAt(path).isNotEmpty;
+
   int pagesNeededAt(String path) => [
     for (final id in _embedsAt(path))
       for (final (first, count) in engine.pdfEmbed(id)!.pages) first + count,
   ].fold(0, math.max);
 
   final _waiting = <String, List<PdfChange>>{};
+  final _deferred = <String, List<PdfChange>>{};
 
   void keepForLater(String path, List<PdfChange> changes) {
     if (changes.isNotEmpty) (_waiting[path] ??= []).addAll(changes);
   }
 
   void _opened(OpenPdf pdf) {
-    if (_waiting.remove(pdf.path) case final changes?) pdf.change(changes);
+    final changes = [...?_waiting.remove(pdf.path), ...?_deferred.remove(pdf.path)];
+    if (changes.isNotEmpty) pdf.change(changes);
+  }
+
+  int _session = 0;
+
+  void libraryChanged({required bool sameCanvas}) {
+    final readings = _windows.values.toList();
+    _windows.clear();
+    _built.clear();
+    _picked = null;
+    final session = _session;
+    if (!sameCanvas) {
+      _session++;
+      _waiting.clear();
+      _deferred.clear();
+      _steps.clear();
+      _shelf.clearVersions();
+    }
+    _fileChanges.clear();
+    _looks.clear();
+    _shelf.retire((path, changes) {
+      if (session == _session) keepForLater(path, changes);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => readings.forEach(_finish));
+    var redraw = readings.isNotEmpty;
+    for (final item in engine.listEmbeds()) {
+      if (!item.pdf) continue;
+      images.forgetPdf(item.id, discard: true);
+      redraw = true;
+    }
+    if (redraw) frames.changed(FrameReason.pdfPage);
+  }
+
+  void resolveReplacement(String path, {required PdfStamp? approved, required List<PdfChange> changes}) {
+    _shelf.acceptVersion(path, approved);
+    if (approved == null) _steps.removeWhere((_, step) => step.path == path);
+    restart(path, keep: approved == null ? const [] : changes);
   }
 
   void restart(String path, {List<PdfChange> keep = const []}) {
@@ -367,14 +409,21 @@ class PdfWindows {
     frames.changed(FrameReason.pdfPage);
   }
 
-  void relink(String path, {required String link, required bool original, List<PdfChange> keep = const []}) {
-    for (final id in _embedsAt(path)) {
-      controller.relinkPdf(id, link: link, original: original);
+  void relink(String path, {required String link, required bool original, PdfStamp? copyStamp, OpenPdf? pending}) {
+    final ids = _embedsAt(path);
+    if (ids.isEmpty) throw StateError('No PDF to relink');
+    final stored = original ? links.picked(link) : link;
+    for (final id in ids) {
+      if (!controller.relinkPdf(id, link: stored, original: original)) throw StateError('PDF link rejected');
     }
     final next = original ? link : '${folder()}/$link';
     _steps.updateAll((_, step) => step.path == path ? (path: next, changes: step.changes) : step);
     _shelf.moved(path, next);
-    final waiting = [...?_waiting.remove(path), ...keep];
+    if (copyStamp != null) {
+      links.guardCopy(next);
+      _shelf.acceptVersion(next, copyStamp);
+    }
+    final waiting = [...?_waiting.remove(path), ...?_deferred.remove(path), ...?pending?.takeUnsaved()];
     restart(path);
     restart(next, keep: waiting);
   }
@@ -414,11 +463,17 @@ class PdfWindows {
   }
 
   Future<void> _replay(String path, List<PdfChange> changes) async {
+    final session = _session;
+    void defer() {
+      if (session == _session) (_deferred[path] ??= []).addAll(changes);
+    }
+    if (_embedsAt(path).isEmpty) return defer();
     final pdf = _shelf.take(path);
     try {
       await pdf.ready;
+      if (pdf.closed) return defer();
       if (pdf.contents == null) {
-        _waiting[path]?.addAll(changes);
+        keepForLater(path, changes);
         return;
       }
       pdf.change(changes);

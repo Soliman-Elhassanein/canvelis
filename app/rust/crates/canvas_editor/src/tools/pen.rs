@@ -17,7 +17,7 @@ pub struct PenState {
     offsets: Vec<u32>,
     stroke: Option<(u64, Stroke)>,
     page_id: u64,
-    shape: Option<(ShapeKind, Spot)>,
+    shape: Option<(ShapeKind, Spot, u8)>,
     rough: Option<Stroke>,
 }
 
@@ -57,7 +57,7 @@ impl Session {
         if self.tools.tool == Tool::Shape && self.tools.shape_dashed {
             stroke = stroke.with_pen(canvas_model::stroke::PenKind::Dashed);
         }
-        let shape = (self.tools.tool == Tool::Shape).then_some((self.tools.shape, [0.0; 2]));
+        let shape = (self.tools.tool == Tool::Shape).then_some((self.tools.shape, [0.0; 2], self.tools.shape_fill));
         if shape.is_none() { stroke.push(0.0, 0.0, pressure, t_us); }
         let recording = self.recording.as_ref().filter(|r| r.running()).map(|r| (r.clone(), r.samples()));
         let offsets = if recording.is_some() && stroke.style.kind == BrushKind::Highlight { vec![0] } else { vec![] };
@@ -70,7 +70,7 @@ impl Session {
         let screen_anchor = page_cam.canvas_to_screen(&stroke.anchor, self.view.viewport[0], self.view.viewport[1]);
         let scale = cell_scale(stroke.anchor.level, page_cam.view_level, page_cam.zoom);
         let to = [(x - screen_anchor[0]) / scale, (y - screen_anchor[1]) / scale];
-        if let Some((_, end)) = &mut self.interaction.pen.shape {
+        if let Some((_, end, _)) = &mut self.interaction.pen.shape {
             *end = to.map(|v| v * stroke.px_per_unit());
             return self.redraw_shape();
         }
@@ -85,8 +85,11 @@ impl Session {
     }
 
     fn redraw_shape(&mut self) {
-        let PenState { stroke: Some((_, stroke)), shape: Some((kind, to)), .. } = &mut self.interaction.pen else { return; };
+        let PenState { stroke: Some((_, stroke)), shape: Some((kind, to, opacity)), .. } = &mut self.interaction.pen else { return; };
         let dragged = to[0].hypot(to[1]) > LEAST_DRAG_PX;
+        let closed = matches!(kind, ShapeKind::Rectangle | ShapeKind::Ellipse);
+        let has_area = self.tools.shape_exact || (to[0] != 0. && to[1] != 0.);
+        stroke.style.fill_opacity = if dragged && closed && has_area { *opacity } else { 0 };
         stroke.redraw(dragged.then(|| kind.between([0.0; 2], *to, self.tools.shape_exact)).as_ref());
     }
 
@@ -96,9 +99,13 @@ impl Session {
     }
 
     pub fn straighten_stroke(&mut self) -> bool {
-        let PenState { stroke: Some((_, stroke)), rough, .. } = &mut self.interaction.pen else { return false; };
-        if stroke.style.kind != BrushKind::Pen || stroke.is_finished() { return false; }
-        let Some(clean) = stroke.straightened() else { return false; };
+        let PenState { stroke: Some((_, stroke)), rough, recording, .. } = &mut self.interaction.pen else { return false; };
+        if stroke.is_finished() { return false; }
+        let clean = match stroke.style.kind {
+            BrushKind::Highlight => stroke.straightened_highlight(recording.is_some()),
+            BrushKind::Pen => stroke.straightened(),
+        };
+        let Some(clean) = clean else { return false; };
         *rough = Some(std::mem::replace(stroke, clean));
         true
     }

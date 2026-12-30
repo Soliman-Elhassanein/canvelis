@@ -646,6 +646,7 @@ class DeviceSettings {
     this.palmRejection = true,
     this.fingerToPan = false,
     this.holdToStraighten = true,
+    this.highlighterHoldToStraighten = false,
     this.textOnce = false,
     this.eraserOnce = false,
     this.holdToErase = true,
@@ -675,6 +676,8 @@ class DeviceSettings {
     this.highlighterSizes,
     this.selectMode = core.SelectMode.lasso,
     this.shapeDashed = false,
+    this.shapeFill = false,
+    this.shapeFillOpacity = 25,
     this.shapeKind = core.ShapeKind.rectangle,
     this.eraserMode = EraserMode.part,
     this.minimapVisible = true,
@@ -715,6 +718,7 @@ class DeviceSettings {
   final bool palmRejection;
   final bool fingerToPan;
   final bool holdToStraighten;
+  final bool highlighterHoldToStraighten;
   final bool textOnce;
   final bool eraserOnce;
   final bool holdToErase;
@@ -763,6 +767,8 @@ class DeviceSettings {
   BrushPresets get highlighterPresets => DrawingPresets.highlighter.withPalette(highlighterPalette, savedSizes: highlighterSizes);
   final core.SelectMode selectMode;
   final bool shapeDashed;
+  final bool shapeFill;
+  final int shapeFillOpacity;
   final core.ShapeKind shapeKind;
   final EraserMode eraserMode;
   final bool minimapVisible;
@@ -832,6 +838,7 @@ class DeviceSettings {
     bool? palmRejection,
     bool? fingerToPan,
     bool? holdToStraighten,
+    bool? highlighterHoldToStraighten,
     bool? textOnce,
     bool? eraserOnce,
     bool? holdToErase,
@@ -861,6 +868,8 @@ class DeviceSettings {
     List<double>? highlighterSizes,
     core.SelectMode? selectMode,
     bool? shapeDashed,
+    bool? shapeFill,
+    int? shapeFillOpacity,
     core.ShapeKind? shapeKind,
     EraserMode? eraserMode,
     bool? minimapVisible,
@@ -897,6 +906,7 @@ class DeviceSettings {
     palmRejection: palmRejection ?? this.palmRejection,
     fingerToPan: fingerToPan ?? this.fingerToPan,
     holdToStraighten: holdToStraighten ?? this.holdToStraighten,
+    highlighterHoldToStraighten: highlighterHoldToStraighten ?? this.highlighterHoldToStraighten,
     textOnce: textOnce ?? this.textOnce,
     eraserOnce: eraserOnce ?? this.eraserOnce,
     holdToErase: holdToErase ?? this.holdToErase,
@@ -926,6 +936,8 @@ class DeviceSettings {
     highlighterSizes: highlighterSizes ?? this.highlighterSizes,
     selectMode: selectMode ?? this.selectMode,
     shapeDashed: shapeDashed ?? this.shapeDashed,
+    shapeFill: shapeFill ?? this.shapeFill,
+    shapeFillOpacity: shapeFillOpacity ?? this.shapeFillOpacity,
     shapeKind: shapeKind ?? this.shapeKind,
     eraserMode: eraserMode ?? this.eraserMode,
     minimapVisible: minimapVisible ?? this.minimapVisible,
@@ -964,6 +976,7 @@ class DeviceSettings {
     'fingerToPan': fingerToPan,
     'oneFingerChoice': true,
     'holdToStraighten': holdToStraighten,
+    'highlighterHoldToStraighten': highlighterHoldToStraighten,
     'textOnce': textOnce,
     'eraserOnce': eraserOnce,
     'holdToErase': holdToErase,
@@ -1000,6 +1013,8 @@ class DeviceSettings {
     'selectMode': selectMode.name,
     'shapeKind': shapeKind.name,
     'shapeDashed': shapeDashed,
+    'shapeFill': shapeFill,
+    'shapeFillOpacity': shapeFillOpacity,
     'eraserMode': eraserMode.name,
     'minimapVisible': minimapVisible,
     'floatingPaletteVisible': floatingPaletteVisible,
@@ -1082,6 +1097,7 @@ class DeviceSettings {
       palmRejection: json['palmRejection'] is bool ? json['palmRejection'] as bool : true,
       fingerToPan: json['fingerToPan'] == true && (json['oneFingerChoice'] == true || json['penPopupShown'] == true),
       holdToStraighten: json['holdToStraighten'] is bool ? json['holdToStraighten'] as bool : true,
+      highlighterHoldToStraighten: json['highlighterHoldToStraighten'] == true,
       textOnce: json['textOnce'] == true,
       eraserOnce: json['eraserOnce'] == true,
       holdToErase: json['holdToErase'] is bool ? json['holdToErase'] as bool : true,
@@ -1118,6 +1134,11 @@ class DeviceSettings {
       highlighterPrediction: json['highlighterPrediction'] == true,
       selectMode: core.SelectMode.values.asNameMap()[json['selectMode']] ?? core.SelectMode.lasso,
       shapeDashed: json['shapeDashed'] == true,
+      shapeFill: json['shapeFill'] == true,
+      shapeFillOpacity: switch (json['shapeFillOpacity']) {
+        final int value when value >= 0 && value <= 100 => value,
+        _ => 25,
+      },
       shapeKind: core.ShapeKind.values.asNameMap()[json['shapeKind']] ?? core.ShapeKind.rectangle,
       eraserMode: EraserMode.values.asNameMap()[json['eraserMode']] ?? EraserMode.part,
       minimapVisible: json['minimapVisible'] is bool ? json['minimapVisible'] as bool : true,

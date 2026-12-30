@@ -4,9 +4,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../canvas/adapters/failure_log.dart';
+import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/pdf_pages.dart';
+import '../library_paths.dart';
+import '../pdf_links.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
+import '../src/rust/api.dart' show PdfCopyProblem;
 import 'open_pdf.dart';
 import 'pdf_import.dart';
 import 'pdf_password.dart';
@@ -57,16 +61,16 @@ class PdfTroubles {
     pdf.askedToSave = true;
     _asking += 1;
     try {
-      await _settle(pdf, error is PdfSaveFailed ? error.problem : PdfSaveProblem.cannotWrite);
+      await _settle(pdf, error is PdfSaveFailed ? error : const PdfSaveFailed(PdfSaveProblem.cannotWrite));
     } finally {
       _asking -= 1;
     }
   }
 
-  Future<void> _settle(OpenPdf pdf, PdfSaveProblem problem) async {
+  Future<void> _settle(OpenPdf pdf, PdfSaveFailed failure) async {
     final path = pdf.path;
     final name = File(path).uri.pathSegments.last;
-    switch (problem) {
+    switch (failure.problem) {
       case PdfSaveProblem.cannotOpen:
         toast("Canvelis can't find “$name” any more. Your last marks wait until you find the file.");
         windows().restart(path, keep: pdf.takeUnsaved());
@@ -81,9 +85,9 @@ class PdfTroubles {
           no: 'Drop my marks',
           yes: 'Add my marks',
         );
-        if (!alive()) return;
-        final unsaved = pdf.takeUnsaved();
-        add ? windows().restart(path, keep: unsaved) : windows().drop(path, unsaved);
+        if (!alive() || pdf.retired) return;
+        if (add && failure.replacement == null) return;
+        windows().resolveReplacement(path, approved: add ? failure.replacement : null, changes: pdf.takeUnsaved());
       case PdfSaveProblem.cannotAppend:
         final stay = await _ask(
           title: "Canvelis can't mark this PDF",
@@ -92,27 +96,130 @@ class PdfTroubles {
           no: 'Drop my marks',
           yes: 'Keep them in the canvas',
         );
-        if (!alive()) return;
+        if (!alive() || pdf.retired) return;
         final unsaved = pdf.takeUnsaved();
         stay ? windows().keepInCanvas(path, unsaved) : windows().drop(path, unsaved);
       case PdfSaveProblem.cannotWrite:
-        final mine = path.startsWith('${folder()}/');
+        final home = folder();
+        final revision = windows().links.revision;
+        final expected = pdf.stamp;
+        final retry = home == null || path.startsWith('$home/');
         final yes = await _ask(
           title: "Your marks aren't saved yet",
           body: "Canvelis can't write to “$name”. The file may be read-only, or the disk may be full."
-              "${mine ? '' : ' Canvelis can make a copy in your Canvelis folder and save your marks there.'}",
+              "${retry ? '' : ' Canvelis can make a copy in your Canvelis folder and save your marks there.'}",
           no: 'Not now',
-          yes: mine ? 'Try again' : 'Make a copy',
+          yes: retry ? 'Try again' : 'Make a copy',
         );
-        if (!alive()) return;
-        if (yes && mine) return windows().restart(path, keep: pdf.takeUnsaved());
-        final copied = yes ? await engine.copyPdf(path, folder: folder()!) : null;
-        if (!alive()) return;
-        if (copied?.fileName case final link?) {
-          return windows().relink(path, link: link, original: false, keep: pdf.takeUnsaved());
+        if (!alive() || pdf.retired) return;
+        if (yes && retry) return windows().restart(path, keep: pdf.takeUnsaved());
+        if (yes && home != null) {
+          try {
+            await _recoverCopy(pdf, home, revision, expected);
+            return;
+          } on PdfCopyProblem catch (problem) {
+            if (alive() && !pdf.retired) toast(copyProblemText(problem));
+          } catch (error, stack) {
+            logFailure('Recovering pending PDF marks failed', error, stack);
+            if (alive() && !pdf.retired) toast(copyProblemText(PdfCopyProblem.cannotRead));
+          }
         }
-        if (copied?.problem case final problem?) toast(copyProblemText(problem));
+        if (!alive() || pdf.retired) return;
         if (pdf.closed) windows().keepForLater(path, pdf.takeUnsaved());
+    }
+  }
+
+  Future<void> _recoverCopy(OpenPdf pdf, String home, int revision, PdfStamp expected) async {
+    final path = pdf.path;
+    final name = LibraryPaths.basename(path);
+    bool current() => alive() && !pdf.retired && windows().links.revision == revision && folder() == home &&
+        windows().hasSource(path) && PdfLinks.regularFile(path);
+    if (!current()) throw const PdfMissing();
+    final before = File(path).statSync();
+    bool readable() {
+      if (!current()) return false;
+      final stat = File(path).statSync();
+      return stat.modified == expected.modified && stat.size == expected.length && stat.changed == before.changed &&
+          (Platform.isWindows || (stat.mode & 0x124) != 0);
+    }
+
+    if (!readable()) throw const PdfMissing();
+    if (!LibraryPaths.isSafeSegment(name)) throw const PdfMissing();
+    final temp = Directory(Directory.systemTemp.resolveSymbolicLinksSync()).createTempSync('canvelis-pdf-');
+    final snapshot = File(LibraryPaths.context.join(temp.path, name));
+    FileStat? captured;
+    try {
+      await snapshotPdf(path, snapshot.path, expected, wanted: readable);
+      captured = snapshot.statSync();
+      if (!readable()) throw const PdfMissing();
+      final directory = Directory(home);
+      if (FileSystemEntity.typeSync(home, followLinks: false) == FileSystemEntityType.notFound) {
+        if (!LibraryPaths.equals(directory.parent.path, directory.parent.resolveSymbolicLinksSync())) {
+          throw PdfCopyProblem.cannotWrite;
+        }
+        directory.createSync();
+      }
+      if (!LibraryPaths.equals(home, directory.resolveSymbolicLinksSync())) throw PdfCopyProblem.cannotWrite;
+      final ending = ' ${expected.digest.substring(0, 8)}.pdf';
+      final matches = directory.listSync(followLinks: false).where((entry) => entry.path.endsWith(ending)).toList();
+      if (matches.any((entry) => entry is! File)) throw PdfCopyProblem.cannotWrite;
+      matches.sort((a, b) => a.path.compareTo(b.path));
+      for (final entry in matches) {
+        final link = LibraryPaths.basename(entry.path);
+        if (!PdfLinks.isCopyName(link)) continue;
+        final stat = entry.statSync();
+        if (stat.size != expected.length || stat.mode & 0x92 == 0) continue;
+        final stamp = await recoveryStamp(entry.path);
+        if (!readable()) throw const PdfMissing();
+        if (!_unchanged(File(entry.path), stat)) throw PdfCopyProblem.cannotWrite;
+        if (stamp == null || stamp.digest != expected.digest || stamp.length != expected.length) continue;
+        windows().relink(path, link: link, original: false, copyStamp: stamp, pending: pdf);
+        return;
+      }
+      final stage = directory.createTempSync('.canvelis-');
+      try {
+        final copied = await engine.copyPdf(snapshot.path, folder: stage.path);
+        final name = copied.fileName;
+        if (name == null || !PdfLinks.isCopyName(name)) throw copied.problem ?? PdfCopyProblem.cannotWrite;
+        final staged = File('${stage.path}/$name');
+        final stat = staged.statSync();
+        var owned = stat.size == expected.length;
+        try {
+          if (!readable()) throw const PdfMissing();
+          final stamp = await recoveryStamp(staged.path);
+          if (stamp == null) throw PdfCopyProblem.cannotWrite;
+          owned = stamp.digest == expected.digest && stamp.length == expected.length;
+          if (!readable()) throw const PdfMissing();
+          if (!owned || stat.mode & 0x92 == 0 || !_unchanged(staged, stat)) throw PdfCopyProblem.cannotWrite;
+          final link = _separateCopy(staged, directory, name, numbered: matches.isNotEmpty);
+          owned = false;
+          windows().relink(path, link: link, original: false, copyStamp: stamp, pending: pdf);
+        } finally {
+          if (owned && _unchanged(staged, stat)) staged.deleteSync();
+        }
+      } finally {
+        if (stage.listSync(followLinks: false).isEmpty) stage.deleteSync();
+      }
+    } finally {
+      if (snapshot.existsSync() && (captured == null || _unchanged(snapshot, captured))) snapshot.deleteSync();
+      if (temp.listSync(followLinks: false).isEmpty) temp.deleteSync();
+    }
+  }
+
+  bool _unchanged(File file, FileStat before) {
+    if (!PdfLinks.regularFile(file.path)) return false;
+    final stat = file.statSync();
+    return stat.size == before.size && stat.modified == before.modified && stat.changed == before.changed && stat.mode == before.mode;
+  }
+
+  String _separateCopy(File staged, Directory directory, String name, {required bool numbered}) {
+    final stem = LibraryPaths.context.basenameWithoutExtension(name);
+    for (var number = numbered ? 2 : 1; ; number++) {
+      final link = number == 1 ? name : '$stem $number.pdf';
+      final target = '${directory.path}/$link';
+      if (FileSystemEntity.typeSync(target, followLinks: false) != FileSystemEntityType.notFound) continue;
+      if (publishPdfCopy(staged.path, target)) return link;
+      if (FileSystemEntity.typeSync(target, followLinks: false) == FileSystemEntityType.notFound) throw PdfCopyProblem.cannotWrite;
     }
   }
 
@@ -130,12 +237,15 @@ class PdfTroubles {
   }
 
   Future<void> _find(int id, String missing) async {
+    final revision = windows().links.revision;
+    bool current() => alive() && windows().links.revision == revision;
+    if (folder() == null && engine.pdfEmbed(id)?.original == false) return toast('Choose a canvas folder first.');
     final picked = await pickPdf();
     final embed = engine.pdfEmbed(id);
-    if (picked == null || !alive() || embed == null) return;
+    if (picked == null || !current() || embed == null) return;
     final (:path, :original) = picked;
-    final read = await readPdfAskingPassword(context, alive, path);
-    if (read == null || !alive()) return;
+    final read = await readPdfAskingPassword(context, current, path);
+    if (read == null || !current()) return;
     if (read.book.pageCount < windows().pagesNeededAt(missing)) {
       return toast("That PDF doesn't have all the pages this canvas shows.");
     }
@@ -143,15 +253,17 @@ class PdfTroubles {
       windows().remember(original, read.password);
       return windows().relink(missing, link: original, original: true);
     }
+    final destination = folder();
+    if (destination == null) return toast('Choose a canvas folder first.');
     windows().remember(path, read.password);
-    final home = '${folder()}/';
+    final home = '$destination/';
     if (path.startsWith(home)) {
       return windows().relink(missing, link: path.substring(home.length), original: false);
     }
-    final copied = await engine.copyPdf(path, folder: folder()!);
-    if (!alive()) return;
+    final copied = await engine.copyPdf(path, folder: destination);
+    if (!current()) return;
     if (copied.fileName case final link?) {
-      windows().remember('${folder()}/$link', read.password);
+      windows().remember('$destination/$link', read.password);
       windows().relink(missing, link: link, original: false);
     } else {
       toast(copyProblemText(copied.problem!));

@@ -55,7 +55,7 @@ void main() {
     expect(preview.embedImages, hasLength(1));
     final result = await PreviewCache(cacheDirectory: cacheDir.path).getPreview(path);
     expect(result.status, PreviewStatus.ready);
-    expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).single.uri.pathSegments.last, startsWith('v5_'));
+    expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).single.uri.pathSegments.last, startsWith('v6_'));
     final image = (await decodeUiImage(result.pngBytes!))!;
     try {
       final rect = preview.embeds.single;
@@ -183,7 +183,7 @@ void main() {
 
     final result = await PreviewCache(cacheDirectory: cacheDir.path).getPreview(path);
     expect(result.status, PreviewStatus.ready);
-    expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).single.uri.pathSegments.last, startsWith('v5_'));
+    expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).single.uri.pathSegments.last, startsWith('v6_'));
     final codec = await ui.instantiateImageCodec(result.pngBytes!);
     final image = (await codec.getNextFrame()).image;
     final data = (await image.toByteData())!;
@@ -207,7 +207,7 @@ void main() {
     final darker = await PreviewCache(cacheDirectory: cacheDir.path)
       .getPreview(path, overlap: HighlighterOverlap.darken);
     expect(cacheDir.listSync().where((e) => e.path.endsWith('.png')).map((file) => file.uri.pathSegments.last.split('_').take(2).join('_')).toSet(),
-      {'v5_blend', 'v5_darken'}, reason: 'each overlap choice has its own thumbnail');
+      {'v6_blend', 'v6_darken'}, reason: 'each overlap choice has its own thumbnail');
     expect(darker.pngBytes, isNot(result.pngBytes));
   });
 

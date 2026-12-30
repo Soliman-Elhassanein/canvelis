@@ -7,6 +7,7 @@ import 'package:canvelis/canvas/app/pdf_pages.dart';
 import 'package:canvelis/embeds/pdf_import.dart';
 import 'package:canvelis/embeds/pdf_sheet.dart';
 import 'package:canvelis/main.dart' show CanvasScreen;
+import 'package:canvelis/pdf_links.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -235,8 +236,25 @@ void main() {
         phone: () => false,
         remember: (path, password) {},
         added: () => added++,
+        links: PdfLinks(folder.path, '${folder.path}/Term/Notes.cnvl'),
       ).start('${folder.path}/PDFs'));
     }
+
+    testWidgets('Edit the original saves a relative path and keeps the exact selection after reopening', (tester) async {
+      final books = Directory('${folder.path}/Books')..createSync();
+      final selected = File('test/fixtures/pdf/outline.pdf').copySync('${books.path}/Book X.pdf');
+      await start(tester, selected.path);
+      await pumpUntilFound(tester, find.text('Book X.pdf'));
+      await tap(tester, find.text('Edit the original'));
+      await tester.tap(_add);
+      await pumpUntilGone(tester, find.byType(PdfSheet));
+      final bytes = await tester.runAsync(() => core.saveDocument(canvasId: List.filled(16, 3)));
+      await tester.runAsync(() => core.openDocument(bytes: bytes!));
+      final embed = core.pdfEmbed(id: core.listEmbeds().single.id)!;
+      expect(embed.original, isTrue);
+      expect(embed.link, '../Books/Book X.pdf');
+      expect(Directory('${folder.path}/PDFs').existsSync(), isFalse);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('puts a copy in the PDFs folder and the PDF on the canvas, once per book', (tester) async {
       for (var i = 0; i < 2; i++) {

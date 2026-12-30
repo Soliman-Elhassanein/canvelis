@@ -14,7 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 MinimapStroke line(int i, int color, {double x = 0.2, bool highlighter = false}) => MinimapStroke(
   points: Float32List.fromList([x, 0.1 * i + 0.2, x + 0.3, 0.1 * i + 0.25]),
-  color: color, isHighlighter: highlighter, widthNorm: 0.01, group: i);
+  color: color, isFill: false, isHighlighter: highlighter, widthNorm: 0.01, group: i);
 
 core.MinimapSnapshot snapshot(int rev, double left, {double strokeX = 0.2, List<MinimapStroke>? strokes}) =>
     core.MinimapSnapshot(
@@ -71,7 +71,7 @@ void main() {
 
   testWidgets('dark paper scales the original opacity of a minimap highlight', (tester) async {
     final mark = MinimapStroke(points: Float32List.fromList([0.5, 0.5]), color: 0x80ffffff,
-        isHighlighter: true, widthNorm: 0.1, group: 0);
+        isFill: false, isHighlighter: true, widthNorm: 0.1, group: 0);
     await show(tester, snapshot(1, 0.1, strokes: [mark]), paper: 0xff101010);
     final data = await inkPixels(tester);
     expect(data.getUint8((80 * 200 + 100) * 4 + 3), 48);
@@ -167,7 +167,7 @@ void main() {
                 ],
               ]),
               color: s.color,
-              isHighlighter: s.isHighlighter,
+              isFill: s.isFill, isHighlighter: s.isHighlighter,
               widthNorm: s.widthNorm * scale,
               group: s.group,
             ),
@@ -332,7 +332,7 @@ void main() {
             0.65 * scale + dx, 0.55 * scale + dy,
           ]),
           color: 0xff111111,
-          isHighlighter: false,
+          isFill: false, isHighlighter: false,
           widthNorm: 0.001 * scale,
           group: 1,
         ),
@@ -394,7 +394,7 @@ void main() {
         MinimapStroke(
           points: Float32List.fromList([0.2, 0.2, 0.5, 0.5]),
           color: 0xff111111,
-          isHighlighter: false,
+          isFill: false, isHighlighter: false,
           widthNorm: 0.004,
           group: 1,
         ),

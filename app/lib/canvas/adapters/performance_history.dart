@@ -7,9 +7,13 @@ const _value = r'(?:unavailable|\d{1,12}\.\d)';
 const _date = r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3,6}Z';
 final _summary = RegExp(
   r'^(?:unavailable|(?:mouse|pen|touch)(?:\+(?:mouse|pen|touch)){0,2}) · \d{1,4} samples\n'
+  '(?:Enqueue to Flutter raster finish \\(ms\\) · median $_value · P95 $_value · worst $_value\n'
+  'Mean \\(ms\\) · input wait $_value · processing $_value · draw $_value · raster wait $_value · raster $_value\n'
+  'Active ink FPS $_value · Flutter FPS $_value · \\d{1,3} ink frames · \\d{1,3} active intervals · '
+  'estimated missed ink slots (?:unavailable|\\d{1,12})|'
   'Input to raster finish \\(ms\\) · median $_value · P95 $_value · worst $_value\n'
   'Mean \\(ms\\) · processing $_value · draw $_value · queue $_value · raster $_value\n'
-  'FPS $_value · estimated drops (?:unavailable|\\d{1,4}) · (?:unavailable|\\d{1,5}\\.\\d Hz) · '
+  'FPS $_value · estimated drops (?:unavailable|\\d{1,4})) · (?:unavailable|\\d{1,5}\\.\\d Hz) · '
   '(${InkRenderer.values.map((r) => r.name).join("|")})\$',
 );
 final _live = RegExp('^Live $_date\$');
@@ -43,6 +47,8 @@ bool completeBenchmark(String entry) {
     if (lines[i] != workload.label ||
         lines[i + 1] != sampleLine([workload.device], benchmarkSamples) ||
         lines[i + 2].contains('unavailable') ||
+        (lines[i + 4].startsWith('Active ink FPS ') &&
+            !lines[i + 4].contains(' · $benchmarkSamples ink frames · ${benchmarkSamples - 1} active intervals · ')) ||
         !lines[i + 4].endsWith(' · ${InkRenderer.velloPreview.name}') ||
         !_summary.hasMatch(lines.sublist(i + 1, i + 5).join('\n'))) {
       return false;

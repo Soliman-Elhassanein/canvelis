@@ -71,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 963348400;
+  int get rustContentHash => 187978942;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -659,7 +659,11 @@ abstract class RustLibApi extends BaseApi {
 
   void crateApiSetShapeExact({required bool exact});
 
-  void crateApiSetShapeKind({required ShapeKind kind, required bool dashed});
+  void crateApiSetShapeStyle({
+    required ShapeKind kind,
+    required bool dashed,
+    required int fillOpacity,
+  });
 
   void crateApiSetSmoothing({required double strength});
 
@@ -5509,13 +5513,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "set_shape_exact", argNames: ["exact"]);
 
   @override
-  void crateApiSetShapeKind({required ShapeKind kind, required bool dashed}) {
+  void crateApiSetShapeStyle({
+    required ShapeKind kind,
+    required bool dashed,
+    required int fillOpacity,
+  }) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_shape_kind(kind, serializer);
           sse_encode_bool(dashed, serializer);
+          sse_encode_u_8(fillOpacity, serializer);
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -5526,16 +5535,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiSetShapeKindConstMeta,
-        argValues: [kind, dashed],
+        constMeta: kCrateApiSetShapeStyleConstMeta,
+        argValues: [kind, dashed, fillOpacity],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiSetShapeKindConstMeta => const TaskConstMeta(
-    debugName: "set_shape_kind",
-    argNames: ["kind", "dashed"],
+  TaskConstMeta get kCrateApiSetShapeStyleConstMeta => const TaskConstMeta(
+    debugName: "set_shape_style",
+    argNames: ["kind", "dashed", "fillOpacity"],
   );
 
   @override
@@ -7817,8 +7826,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FrameOut dco_decode_frame_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 24)
-      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
+    if (arr.length != 25)
+      throw Exception('unexpected arr length: expect 25 but see ${arr.length}');
     return FrameOut(
       replay: dco_decode_opt_list_replay_group(arr[0]),
       tileList: dco_decode_opt_box_autoadd_u_64(arr[1]),
@@ -7833,19 +7842,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tiles: dco_decode_list_visible_tile(arr[10]),
       activeMesh: dco_decode_mesh(arr[11]),
       activeStyle: dco_decode_opt_box_autoadd_style_run(arr[12]),
-      activeTransform: dco_decode_opt_box_autoadd_transform(arr[13]),
-      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[14]),
-      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[15]),
-      selection: dco_decode_opt_box_autoadd_selection_out(arr[16]),
-      spaceKind: dco_decode_space_kind(arr[17]),
-      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[18]),
+      activeFill: dco_decode_opt_box_autoadd_style_run(arr[13]),
+      activeTransform: dco_decode_opt_box_autoadd_transform(arr[14]),
+      activeTip: dco_decode_opt_box_autoadd_screen_point(arr[15]),
+      activeLast: dco_decode_opt_box_autoadd_screen_point(arr[16]),
+      selection: dco_decode_opt_box_autoadd_selection_out(arr[17]),
+      spaceKind: dco_decode_space_kind(arr[18]),
+      infinitePaper: dco_decode_opt_box_autoadd_paper_spec_out(arr[19]),
       infinitePattern: dco_decode_opt_box_autoadd_infinite_pattern_frame(
-        arr[19],
+        arr[20],
       ),
-      pages: dco_decode_list_page_frame_out(arr[20]),
-      activePageIndex: dco_decode_u_32(arr[21]),
-      pageCount: dco_decode_u_32(arr[22]),
-      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[23]),
+      pages: dco_decode_list_page_frame_out(arr[21]),
+      activePageIndex: dco_decode_u_32(arr[22]),
+      pageCount: dco_decode_u_32(arr[23]),
+      lastPageBottomY: dco_decode_opt_box_autoadd_f_32(arr[24]),
     );
   }
 
@@ -8329,14 +8339,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MinimapStroke dco_decode_minimap_stroke(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return MinimapStroke(
       points: dco_decode_list_prim_f_32_strict(arr[0]),
       color: dco_decode_u_32(arr[1]),
       isHighlighter: dco_decode_bool(arr[2]),
       widthNorm: dco_decode_f_32(arr[3]),
-      group: dco_decode_u_32(arr[4]),
+      isFill: dco_decode_bool(arr[4]),
+      group: dco_decode_u_32(arr[5]),
     );
   }
 
@@ -8729,8 +8740,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PageFrameOut dco_decode_page_frame_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return PageFrameOut(
       pinnedEmbeds: dco_decode_list_embed_frame(arr[0]),
       pageId: dco_decode_u_64(arr[1]),
@@ -8740,9 +8751,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tiles: dco_decode_list_visible_tile(arr[5]),
       activeMesh: dco_decode_mesh(arr[6]),
       activeStyle: dco_decode_opt_box_autoadd_style_run(arr[7]),
-      activeTransform: dco_decode_opt_box_autoadd_transform(arr[8]),
-      selection: dco_decode_opt_box_autoadd_selection_out(arr[9]),
-      hasOverflow: dco_decode_bool(arr[10]),
+      activeFill: dco_decode_opt_box_autoadd_style_run(arr[8]),
+      activeTransform: dco_decode_opt_box_autoadd_transform(arr[9]),
+      selection: dco_decode_opt_box_autoadd_selection_out(arr[10]),
+      hasOverflow: dco_decode_bool(arr[11]),
     );
   }
 
@@ -8896,14 +8908,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PreviewStroke dco_decode_preview_stroke(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return PreviewStroke(
       points: dco_decode_list_prim_f_32_strict(arr[0]),
       color: dco_decode_u_32(arr[1]),
       isHighlighter: dco_decode_bool(arr[2]),
       widthNorm: dco_decode_f_32(arr[3]),
-      group: dco_decode_u_32(arr[4]),
+      isFill: dco_decode_bool(arr[4]),
+      group: dco_decode_u_32(arr[5]),
     );
   }
 
@@ -10620,6 +10633,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_tiles = sse_decode_list_visible_tile(deserializer);
     var var_activeMesh = sse_decode_mesh(deserializer);
     var var_activeStyle = sse_decode_opt_box_autoadd_style_run(deserializer);
+    var var_activeFill = sse_decode_opt_box_autoadd_style_run(deserializer);
     var var_activeTransform = sse_decode_opt_box_autoadd_transform(
       deserializer,
     );
@@ -10651,6 +10665,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tiles: var_tiles,
       activeMesh: var_activeMesh,
       activeStyle: var_activeStyle,
+      activeFill: var_activeFill,
       activeTransform: var_activeTransform,
       activeTip: var_activeTip,
       activeLast: var_activeLast,
@@ -11448,12 +11463,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_color = sse_decode_u_32(deserializer);
     var var_isHighlighter = sse_decode_bool(deserializer);
     var var_widthNorm = sse_decode_f_32(deserializer);
+    var var_isFill = sse_decode_bool(deserializer);
     var var_group = sse_decode_u_32(deserializer);
     return MinimapStroke(
       points: var_points,
       color: var_color,
       isHighlighter: var_isHighlighter,
       widthNorm: var_widthNorm,
+      isFill: var_isFill,
       group: var_group,
     );
   }
@@ -12128,6 +12145,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_tiles = sse_decode_list_visible_tile(deserializer);
     var var_activeMesh = sse_decode_mesh(deserializer);
     var var_activeStyle = sse_decode_opt_box_autoadd_style_run(deserializer);
+    var var_activeFill = sse_decode_opt_box_autoadd_style_run(deserializer);
     var var_activeTransform = sse_decode_opt_box_autoadd_transform(
       deserializer,
     );
@@ -12142,6 +12160,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tiles: var_tiles,
       activeMesh: var_activeMesh,
       activeStyle: var_activeStyle,
+      activeFill: var_activeFill,
       activeTransform: var_activeTransform,
       selection: var_selection,
       hasOverflow: var_hasOverflow,
@@ -12338,12 +12357,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_color = sse_decode_u_32(deserializer);
     var var_isHighlighter = sse_decode_bool(deserializer);
     var var_widthNorm = sse_decode_f_32(deserializer);
+    var var_isFill = sse_decode_bool(deserializer);
     var var_group = sse_decode_u_32(deserializer);
     return PreviewStroke(
       points: var_points,
       color: var_color,
       isHighlighter: var_isHighlighter,
       widthNorm: var_widthNorm,
+      isFill: var_isFill,
       group: var_group,
     );
   }
@@ -13952,6 +13973,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_visible_tile(self.tiles, serializer);
     sse_encode_mesh(self.activeMesh, serializer);
     sse_encode_opt_box_autoadd_style_run(self.activeStyle, serializer);
+    sse_encode_opt_box_autoadd_style_run(self.activeFill, serializer);
     sse_encode_opt_box_autoadd_transform(self.activeTransform, serializer);
     sse_encode_opt_box_autoadd_screen_point(self.activeTip, serializer);
     sse_encode_opt_box_autoadd_screen_point(self.activeLast, serializer);
@@ -14682,6 +14704,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.color, serializer);
     sse_encode_bool(self.isHighlighter, serializer);
     sse_encode_f_32(self.widthNorm, serializer);
+    sse_encode_bool(self.isFill, serializer);
     sse_encode_u_32(self.group, serializer);
   }
 
@@ -15330,6 +15353,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_visible_tile(self.tiles, serializer);
     sse_encode_mesh(self.activeMesh, serializer);
     sse_encode_opt_box_autoadd_style_run(self.activeStyle, serializer);
+    sse_encode_opt_box_autoadd_style_run(self.activeFill, serializer);
     sse_encode_opt_box_autoadd_transform(self.activeTransform, serializer);
     sse_encode_opt_box_autoadd_selection_out(self.selection, serializer);
     sse_encode_bool(self.hasOverflow, serializer);
@@ -15459,6 +15483,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.color, serializer);
     sse_encode_bool(self.isHighlighter, serializer);
     sse_encode_f_32(self.widthNorm, serializer);
+    sse_encode_bool(self.isFill, serializer);
     sse_encode_u_32(self.group, serializer);
   }
 

@@ -18,7 +18,7 @@ fn sample() -> (Vec<DocumentTile>, Camera) {
         Point { x: 10.5, y: -3.25, width: 2.0 },
     ]
     .into();
-    let highlight = StrokeStyle { dash: None, kind: BrushKind::Highlight, color: 0xFF38_BDF8 };
+    let highlight = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Highlight, color: 0xFF38_BDF8 };
     let tiles = vec![DocumentTile {
         origin,
         order: OrderKey::default(),
@@ -1787,6 +1787,17 @@ fn red_trail_requires_a_reader_that_preserves_mixed_recordings() {
     let opened = parse(&mixed).unwrap();
     assert_eq!(opened.meta.laser, meta.laser);
     assert_eq!(encoded(&opened.meta).unwrap(), mixed);
+    let (mut tiles, camera) = sample();
+    let shape = &mut tiles[0].strokes[0];
+    shape.points = [[0., 0.], [40., 0.], [40., 20.], [0., 20.], [0., 0.]].map(|[x, y]| Point { x, y, width: 3. }).into();
+    shape.style.fill_opacity = 50;
+    let filled = save(&tiles, &camera, &[4; ID_BYTES], &[], &meta).unwrap();
+    assert_eq!(filled[4], 22);
+    let restored = parse(&filled).unwrap();
+    assert_eq!(restored.meta.laser, meta.laser);
+    assert_eq!(restored.tiles[0].strokes[0].style.fill_opacity, 50);
+    tiles[0].strokes[0].style.fill_opacity = 0;
+    assert_eq!(save(&tiles, &camera, &[4; ID_BYTES], &[], &meta).unwrap()[4], 21);
 }
 
 #[test]

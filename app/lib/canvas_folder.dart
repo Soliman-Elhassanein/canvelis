@@ -11,6 +11,7 @@ import 'canvas/adapters/local_store.dart';
 import 'canvas/adapters/local_store_web.dart' if (dart.library.io) 'canvas/adapters/local_store_io.dart' as platform;
 import 'embeds/pdf_finder.dart';
 import 'library_paths.dart';
+import 'pdf_links.dart';
 import 'src/rust/api.dart' as core;
 import 'storage_access.dart' show storageAccessChannel;
 

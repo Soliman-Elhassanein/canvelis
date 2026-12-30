@@ -57,6 +57,7 @@ import '../embeds/visual_prompt.dart';
 import '../embeds/web_tab.dart';
 import '../embeds/web_windows.dart';
 import '../input.dart';
+import '../pdf_links.dart';
 import '../keyboard_shortcuts.dart';
 import '../screens/canvas_controls.dart' show LayerMenu, OneTimeHint, layerPlace;
 import '../screens/canvas_layout.dart';
@@ -101,6 +102,7 @@ class CanvasEmbeds {
     required this.onHandle,
     required this.holdOnCanvas,
     required this.canvasIdHex,
+    required this.pdfLinks,
     required this.editText,
     required this.editPage,
     required this.reopenPage,
@@ -146,6 +148,7 @@ class CanvasEmbeds {
   final bool Function(Offset at) onHandle;
   final void Function(PointerEvent event, {required VoidCallback select}) holdOnCanvas;
   final String? Function() canvasIdHex;
+  final PdfLinks pdfLinks;
   final void Function(int id, {Offset? at, Offset? local, Color? paper}) editText;
   final void Function(int id, {Offset? at, Offset? local, bool wide}) editPage;
   final void Function(int id, {required bool wide}) reopenPage;
@@ -324,7 +327,7 @@ class CanvasEmbeds {
     await _intake.pick();
   }
 
-  String? _pdfFolder() => switch (_host.settings.canvasFolder) {
+  String? _pdfFolder() => switch (pdfLinks.root) {
     final folder? => CanvasFolder.pdfFolder(folder),
     null => null,
   };
@@ -352,6 +355,7 @@ class CanvasEmbeds {
     controller: _host.controller,
     images: _host.images,
     folder: _pdfFolder,
+    links: pdfLinks,
     frames: _host.frames,
     press: _pdfTools.press,
     cursor: _pdfTools.cursor,
@@ -861,15 +865,15 @@ class CanvasEmbeds {
     area: () => actions.area,
     phone: () => actions.phone,
     remember: _windows.remember,
+    links: pdfLinks,
     added: () => _host.frames.changed(FrameReason.pdfPage),
   );
 
-  VoidCallback? get addPdf => switch (_host.settings.canvasFolder) {
-    final folder? => () {
-      clearPopovers();
-      unawaited(_pdfs.start(CanvasFolder.pdfFolder(folder)));
-    },
-    null => null,
+  VoidCallback? get addPdf => _host.settings.canvasFolder == null ? null : () {
+    final folder = _pdfFolder();
+    if (folder == null) return;
+    clearPopovers();
+    unawaited(_pdfs.start(folder));
   };
 
   late final _websites = WebWindows(

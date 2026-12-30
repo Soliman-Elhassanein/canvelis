@@ -52,7 +52,7 @@ abstract class NotedEngine implements CanvasEngine {
   void setSelectMode(CanvasSelectMode mode) => answer('setSelectMode(${mode.name})', (e) => e.setSelectMode(mode));
 
   @override
-  void setShape(CanvasShape shape, {required bool dashed}) => answer('setShape(${shape.name})', (e) => e.setShape(shape, dashed: dashed));
+  void setShape(CanvasShape shape, {required bool dashed, required int fillOpacity}) => answer('setShape(${shape.name})', (e) => e.setShape(shape, dashed: dashed, fillOpacity: fillOpacity));
 
   @override
   void setShapeExact(bool exact) => answer('setShapeExact($exact)', (e) => e.setShapeExact(exact));

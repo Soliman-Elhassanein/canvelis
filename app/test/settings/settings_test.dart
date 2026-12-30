@@ -170,6 +170,31 @@ void main() {
     expect(File(store.path!).readAsStringSync(), corrupt);
   });
 
+  test('shape fill and highlighter hold survive restart independently of pen hold and dashes', () async {
+    for (final json in [
+      <String, Object?>{},
+      {'shapeFill': 'yes', 'highlighterHoldToStraighten': 1, 'shapeFillOpacity': -1},
+      {'shapeFillOpacity': 101},
+      {'shapeFillOpacity': '50'},
+    ]) {
+      final defaults = DeviceSettings.fromJson(json);
+      expect(defaults.shapeFill, isFalse);
+      expect(defaults.shapeFillOpacity, 25);
+      expect(defaults.highlighterHoldToStraighten, isFalse);
+    }
+    final enabled = DeviceSettings.fromJson({'shapeFill': true, 'highlighterHoldToStraighten': true});
+    await SettingsStore(directory: root.path).save(enabled.copyWith(
+      shapeKind: ShapeKind.arrow, shapeDashed: true, holdToStraighten: false, shapeFillOpacity: 50,
+    ));
+    final restored = await SettingsStore(directory: root.path).load();
+    expect(restored.shapeKind, ShapeKind.arrow);
+    expect(restored.shapeDashed, isTrue);
+    expect(restored.holdToStraighten, isFalse);
+    expect(restored.shapeFill, isTrue);
+    expect(restored.shapeFillOpacity, 50);
+    expect(restored.highlighterHoldToStraighten, isTrue);
+  });
+
   test('pen and highlighter choices survive a restart; bad saved values fall back', () async {
     final store = SettingsStore(directory: root.path);
     final initial = await store.load();

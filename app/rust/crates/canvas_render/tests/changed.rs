@@ -529,7 +529,7 @@ fn dense(count: usize) -> Canvas {
             (tile % 20) as f64 * 256.0 + column as f64 * 7.0 + 5.0,
             (tile / 20) as f64 * 256.0 + row as f64 * 14.0 + 5.0,
         ]);
-        let style = StrokeStyle { kind: BrushKind::Pen, color: 0xFF12_3456, dash: None };
+        let style = StrokeStyle { fill_opacity: 0, kind: BrushKind::Pen, color: 0xFF12_3456, dash: None };
         let points = [[0.0, 0.0], [6.0, 3.0], [10.0, 10.0]].map(|[x, y]| Point { x, y, width: 2.0 });
         scene.insert(&anchor, style, i as u32 + 1, 1.0, Arc::from(points));
     }

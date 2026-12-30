@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use num_bigint::BigInt;
 use crate::coords::{cell_scale, Camera, CanvasPos};
 use crate::embed::{Embed, EmbedKind, EmbedPlace};
-use crate::erase::Eraser;
+use crate::erase::{Eraser, FillRegion, Shields};
 use crate::order::OrderKey;
 use crate::stroke::{BrushKind, Point, Stroke, StrokeStyle};
 
@@ -519,6 +519,7 @@ impl TileData {
         (self.origin.level, &self.origin.cell, self.origin.offset.map(f32::to_bits), &self.order).hash(&mut hash);
         for TileStroke { style, group, points, offset, bounds, .. } in self.strokes.get(..strokes)? {
             (style.color, style.kind == BrushKind::Highlight, group).hash(&mut hash);
+            style.fill_opacity.hash(&mut hash);
             style.dash.map(|dash| (dash.phase.to_bits(), dash.solid_from, dash.fitted)).hash(&mut hash);
             (points.1, points.len(), offset.map(f32::to_bits), bounds.map(f32::to_bits)).hash(&mut hash);
         }
@@ -532,6 +533,7 @@ pub struct MinimapStroke {
     pub color: u32,
     pub is_highlighter: bool,
     pub width_norm: f32,
+    pub is_fill: bool,
     pub group: u32,
 }
 
@@ -548,6 +550,99 @@ pub struct Scene {
     last_block: Option<(i64, [BigInt; 2])>,
     placing: Option<(CanvasPos, usize, [f64; 2])>,
     next_group: u32,
+}
+
+struct FillCover {
+    tile: usize,
+    position: usize,
+    index: usize,
+    stroke: TileStroke,
+    dashes: OnceLock<Vec<Eraser>>,
+}
+
+#[derive(Default)]
+pub struct EraseLayers {
+    covers: Option<Vec<FillCover>>,
+    #[cfg(test)]
+    projections: usize,
+}
+
+impl FillCover {
+    fn coincides(&self, scene: &Scene, tile: &TileData, stroke: &TileStroke) -> bool {
+        self.stroke.bounds == stroke.bounds && self.stroke.offset == stroke.offset
+            && scene.tiles[self.tile].origin == tile.origin && self.stroke.point_count() == stroke.point_count()
+            && self.stroke.iter_points().eq(stroke.iter_points())
+    }
+
+    fn covers_stroke(&self, scene: &Scene, tile: &TileData, stroke: &TileStroke) -> bool {
+        (self.stroke.style.dash.is_none() || self.stroke.style.dash == stroke.style.dash)
+            && self.coincides(scene, tile, stroke)
+    }
+
+    fn collect(scene: &Scene, camera: &Camera, merge_solids: bool) -> Vec<Self> {
+        let mut covers: Vec<Self> = Vec::new();
+        for (position, tile) in scene.drawing_ids().enumerate() {
+            let data = &scene.tiles[tile];
+            let scale = cell_scale(data.origin.level, camera.view_level, camera.zoom);
+            for (index, stroke) in data.strokes.iter().enumerate() {
+                if stroke.style.fill_opacity > 0 && large_enough(stroke.bounds, scale) {
+                    let cover = Self { tile, position, index, stroke: stroke.clone(), dashes: OnceLock::new() };
+                    if let Some(last) = covers.last_mut().filter(|last| {
+                        stroke.style.fill_opacity == 100 && (merge_solids || stroke.style.dash.is_some())
+                            && last.stroke.style.dash == stroke.style.dash
+                            && last.coincides(scene, data, stroke)
+                    }) {
+                        *last = cover;
+                    } else {
+                        covers.push(cover);
+                    }
+                }
+            }
+        }
+        covers
+    }
+
+    fn painted_segments(&self) -> &[Eraser] {
+        self.dashes.get_or_init(|| {
+            let mut segments = Vec::new();
+            if let Some(dash) = self.stroke.style.dash {
+                let xy = |p: Point| [f64::from(p.x), f64::from(p.y)];
+                dash.runs(self.stroke.points(), |run| {
+                    let width = run.len().clamp(1, 2);
+                    for pair in run.windows(width) {
+                        segments.push(Eraser {
+                            a: xy(pair[0]), b: xy(pair[width - 1]), radius: f64::from(pair[0].width) * 0.5,
+                        });
+                    }
+                });
+            }
+            segments
+        })
+    }
+
+    fn project(&self, scene: &Scene, tile: &TileData, stroke: &TileStroke) -> Option<FillRegion> {
+        let origin = &scene.tiles[self.tile].origin;
+        let scale = cell_scale(origin.level, tile.origin.level, 1.);
+        let shift = origin.relative_to(&tile.origin, tile.origin.level, 1.);
+        let area = std::array::from_fn(|i| shift[i % 2] + f64::from(self.stroke.bounds[i]) * scale);
+        if !overlaps(stroke.bounds, area) { return None; }
+        let offset: [f64; 2] = std::array::from_fn(|i| shift[i] - f64::from(stroke.offset[i]) + scale * f64::from(self.stroke.offset[i]));
+        let outline = if self.stroke.style.dash.is_none() {
+            self.stroke.iter_points().next().map_or(0., |p| scale * f64::from(p.width) * 0.5)
+        } else { 0. };
+        let mut dashes = Vec::new();
+        if self.stroke.style.dash.is_some() {
+            let bounds = std::array::from_fn(|i| f64::from(stroke.bounds[i]) - f64::from(stroke.offset[i % 2]));
+            let place = |p: [f64; 2]| std::array::from_fn(|i| offset[i] + scale * p[i]);
+            for segment in self.painted_segments() {
+                let dash = Eraser { a: place(segment.a), b: place(segment.b), radius: scale * segment.radius };
+                if rects_overlap(bounds, dash.bounds()) { dashes.push(dash); }
+            }
+        }
+        Some(FillRegion { outline, dashes, vertices: self.stroke.iter_points().map(|p| [
+            offset[0] + scale * f64::from(p.x), offset[1] + scale * f64::from(p.y),
+        ]).collect() })
+    }
 }
 
 pub type InkRun = (OrderKey, Vec<(usize, usize)>);
@@ -842,6 +937,7 @@ impl Scene {
                 let Change::Splice { removed, inserted, .. } = change else { unreachable!() };
                 removed.len() != inserted.len() || removed.iter().zip(inserted).any(|(stroke, next)| {
                     stroke.style.kind != next.style.kind
+                        || stroke.style.fill_opacity != next.style.fill_opacity
                         || stroke.points.1 != next.points.1
                         || stroke.bounds.map(f32::to_bits) != next.bounds.map(f32::to_bits)
                         || stroke.drawn_zoom.to_bits() != next.drawn_zoom.to_bits()
@@ -1064,7 +1160,8 @@ impl Scene {
         if polygon.len() < 3 { return picked; }
         let mut scratch = Vec::new();
         let mut shields = Vec::new();
-        for id in self.drawing_ids() {
+        let covers = FillCover::collect(self, camera, true);
+        for (position, id) in self.drawing_ids().enumerate() {
             let tile = &self.tiles[id];
             let local: Vec<[f64; 2]> = polygon.iter().map(|&p| self.local(camera, viewport, id, p).1).collect();
             if !local.iter().flatten().all(|v| v.is_finite()) { continue; }
@@ -1077,7 +1174,24 @@ impl Scene {
                 if !overlaps(stroke.bounds, area) || shields.iter().any(|&r| inside_rect(stroke.bounds, r)) { continue; }
                 let shifted: Vec<[f64; 2]> = local.iter()
                     .map(|p| [p[0] - f64::from(stroke.offset[0]), p[1] - f64::from(stroke.offset[1])]).collect();
-                if crate::select::picked(&shifted, stroke.points_in(&mut scratch)) { picked.push((id, index)); }
+                let points = stroke.points_in(&mut scratch);
+                if !crate::select::picked(&shifted, points) { continue; }
+                let mut regions = Vec::new();
+                let covered = covers.iter().rev().take_while(|c| (c.position, c.index) > (position, index))
+                    .filter(|c| c.stroke.style.fill_opacity == 100)
+                    .any(|cover| {
+                        if cover.covers_stroke(self, tile, stroke) { return true; }
+                        let Some(region) = cover.project(self, tile, stroke) else { return false; };
+                        let corner = |i: usize| f64::from(stroke.bounds[i]) - f64::from(stroke.offset[i % 2]);
+                        let inside = [[0, 1], [0, 3], [2, 1], [2, 3]].into_iter().all(|[x, y]| {
+                            crate::select::inside(&region.vertices, [corner(x), corner(y)])
+                        });
+                        if !inside { regions.push(region); }
+                        inside
+                    });
+                let hidden = covered || (FillRegion::hide_line(points, &regions)
+                    && (stroke.style.fill_opacity == 0 || FillRegion::hide_area(points, &regions)));
+                if !hidden { picked.push((id, index)); }
             }
         }
         picked
@@ -1107,9 +1221,20 @@ impl Scene {
                     local_shields.clear();
                 }
                 let local = [p[0] - f64::from(stroke.offset[0]), p[1] - f64::from(stroke.offset[1])];
-                if (Eraser { a: local, b: local, radius: eraser.radius }).hits(stroke.points_in(&mut scratch), &local_shields) {
-                    return Some((id, index));
-                }
+                let points = stroke.points_in(&mut scratch);
+                let interior = stroke.style.fill_opacity > 0 && crate::select::inside(
+                    &points.iter().map(|p| [f64::from(p.x), f64::from(p.y)]).collect::<Vec<_>>(), local,
+                );
+                if interior { return Some((id, index)); }
+                let probe = Eraser { a: local, b: local, radius: eraser.radius };
+                let hit = if let Some(dash) = stroke.style.dash {
+                    let mut hit = false;
+                    dash.runs(points, |run| hit = hit || probe.hits(run, &local_shields));
+                    hit
+                } else {
+                    probe.hits(points, &local_shields)
+                };
+                if hit { return Some((id, index)); }
             }
         }
         None
@@ -1482,18 +1607,63 @@ impl Scene {
         (changes, new_sel)
     }
 
+    fn sweep_blockers(&self, camera: &Camera, ends: &[CanvasPos; 2], radius_px: f64,
+        (position, index): (usize, usize)) -> Vec<(f64, f64)> {
+        let mut cuts = Vec::new();
+        let mut scratch = Vec::new();
+        for pos in position..self.tiles.len() {
+            let tile = &self.tiles[self.drawing_id(pos)];
+            let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
+            let [a, b] = ends.each_ref().map(|end| end.relative_to(&tile.origin, tile.origin.level, 1.));
+            let radius = radius_px / scale;
+            let bounds = (Eraser { a, b, radius }).bounds();
+            if !overlaps(tile.bounds, bounds) { continue; }
+            let start = if pos == position { index + 1 } else { 0 };
+            for stroke in &tile.strokes[start..] {
+                if !overlaps(stroke.bounds, bounds) || !large_enough(stroke.bounds, scale) { continue; }
+                let [a, b] = [a, b].map(|p| std::array::from_fn(|i| p[i] - f64::from(stroke.offset[i])));
+                let sweep = Eraser { a, b, radius };
+                let points = stroke.points_in(&mut scratch);
+                if let Some(dash) = stroke.style.dash {
+                    dash.runs(points, |run| sweep.blocked_spans(run, &mut cuts));
+                } else {
+                    sweep.blocked_spans(points, &mut cuts);
+                }
+            }
+        }
+        cuts
+    }
+
     pub fn erase(&mut self, camera: &Camera, viewport: [f64; 2], sweep: [[f64; 2]; 2],
         radius_px: f64, mode: EraseMode, changes: &mut Vec<Change>) {
-        self.erase_with_visibility(camera, viewport, sweep, (radius_px, mode), |_| true, changes);
+        self.erase_with_visibility(camera, viewport, sweep, (radius_px, mode, &mut EraseLayers::default()), |_| true, changes);
     }
 
     pub fn erase_with_visibility(&mut self, camera: &Camera, [width, height]: [f64; 2], sweep: [[f64; 2]; 2],
-        (radius_px, mode): (f64, EraseMode), visible: impl Fn(u32) -> bool, changes: &mut Vec<Change>) {
+        (radius_px, mode, layers): (f64, EraseMode, &mut EraseLayers), visible: impl Fn(u32) -> bool, changes: &mut Vec<Change>) {
+        let covers = layers.covers.get_or_insert_with(|| FillCover::collect(self, camera, false));
+        let mut fills = Vec::new();
         let ends = sweep.map(|[x, y]| camera.screen_to_canvas(x, y, width, height));
+        let barrier = covers.iter().rev().find_map(|cover| {
+            let tile = &self.tiles[cover.tile];
+            let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
+            let [a, b] = ends.each_ref().map(|end| end.relative_to(&tile.origin, tile.origin.level, 1.));
+            let radius = radius_px / scale;
+            if !overlaps(cover.stroke.bounds, (Eraser { a, b, radius }).bounds()) { return None; }
+            let [a, b] = [a, b].map(|p| std::array::from_fn(|i| p[i] - f64::from(cover.stroke.offset[i])));
+            let region = FillRegion {
+                outline: 0.,
+                dashes: Vec::new(),
+                vertices: cover.stroke.iter_points().map(|p| [f64::from(p.x), f64::from(p.y)]).collect(),
+            };
+            #[cfg(test)]
+            { layers.projections += 1; }
+            (region.clip(a, b, [-radius; 2]) == Some((0., 1.))).then_some((cover.position, cover.index))
+        });
         let mut scratch = Vec::new();
         let mut shields = Vec::new();
         let mut local_shields = Vec::new();
-        for pos in 0..self.tiles.len() {
+        for pos in barrier.map_or(0, |(position, _)| position)..self.tiles.len() {
             let id = self.drawing_id(pos);
             let tile = &self.tiles[id];
             let scale = cell_scale(tile.origin.level, camera.view_level, camera.zoom);
@@ -1503,8 +1673,8 @@ impl Scene {
             if !overlaps(tile.bounds, eraser.bounds()) { continue; }
             self.tile_shields(tile, Some(camera), &visible, &mut shields);
             let before = changes.len();
-            let mut index = 0;
-            while index < self.tiles[id].strokes.len() {
+            let mut index = barrier.filter(|&(position, _)| position == pos).map_or(0, |(_, index)| index);
+            'strokes: while index < self.tiles[id].strokes.len() {
                 let stroke = &self.tiles[id].strokes[index];
                 let local = Eraser {
                     a: [a[0] - f64::from(stroke.offset[0]), a[1] - f64::from(stroke.offset[1])],
@@ -1520,20 +1690,59 @@ impl Scene {
                         local_shields.clear();
                     }
                     let points = stroke.points_in(&mut scratch);
+                    let interior = if mode == EraseMode::Stroke && stroke.style.fill_opacity > 0 {
+                        let region = FillRegion {
+                            outline: 0.,
+                            dashes: Vec::new(),
+                            vertices: points.iter().map(|p| [f64::from(p.x), f64::from(p.y)]).collect(),
+                        };
+                        region.clip(local.a, local.b, [0.; 2])
+                    } else { None };
+                    fills.clear();
+                    for cover in covers.iter().rev().take_while(|c| (c.position, c.index) > (pos, index)) {
+                        if cover.covers_stroke(self, &self.tiles[id], stroke) {
+                            index += 1;
+                            continue 'strokes;
+                        }
+                        if let Some(region) = cover.project(self, &self.tiles[id], stroke) {
+                            #[cfg(test)]
+                            { layers.projections += 1; }
+                            let hidden = interior.is_some_and(|(start, end)| {
+                                region.spans(local.a, local.b, [0.; 2])
+                                    .any(|(lo, hi)| lo <= start && hi >= end)
+                            });
+                            fills.push(region);
+                            if hidden { break; }
+                            if fills.len() == 1 && interior.is_none() && stroke.style.dash.is_none()
+                                && !local.hits_visible(points, Shields { rects: &local_shields, fills: &fills }) {
+                                index += 1;
+                                continue 'strokes;
+                            }
+                        }
+                    }
+                    let shields = Shields { rects: &local_shields, fills: &fills };
                     let keep = |dash, piece: Vec<Point>| TileStroke::new(
-                        StrokeStyle { dash, ..stroke.style }, stroke.group, piece.into(), stroke.offset, stroke.drawn_zoom,
+                        StrokeStyle { dash, fill_opacity: 0, ..stroke.style }, stroke.group, piece.into(), stroke.offset, stroke.drawn_zoom,
                     ).timed(stroke.time);
-                    if let Some(dash) = stroke.style.dash {
-                        dash.erase(points, local, &local_shields, mode == EraseMode::Stroke, keep)
+                    if let Some(span) = interior {
+                        local.exposed_fill(span, shields, |t| {
+                            let at = std::array::from_fn(|i| sweep[0][i] + t * (sweep[1][i] - sweep[0][i]));
+                            self.pick_at_with_visibility(camera, [width, height], at, radius_px, &visible) == Some((id, index))
+                        }, || self.sweep_blockers(camera, &ends, radius_px, (pos, index))).then(Vec::new)
+                    } else if let Some(dash) = stroke.style.dash {
+                        dash.erase(points, local, shields, mode == EraseMode::Stroke, keep)
                     } else if mode == EraseMode::Stroke {
-                        local.hits(points, &local_shields).then(Vec::new)
+                        local.hits_visible(points, shields).then(Vec::new)
                     } else {
-                        local.cut_with(points, &local_shields, |piece, segment, fraction| {
+                        local.cut_with(points, shields, |piece, segment, fraction| {
                             keep(None, piece).cut_timing(stroke, segment, fraction)
                         })
                     }
                 };
                 let Some(pieces) = pieces else { index += 1; continue; };
+                for cover in covers.iter_mut().filter(|c| c.tile == id && c.index > index) {
+                    cover.index = cover.index - 1 + pieces.len();
+                }
                 let change = Change::Splice {
                     tile: id, index, removed: vec![stroke.clone()],
                     inserted: pieces,
@@ -2007,6 +2216,7 @@ impl Scene {
                 color: 0xff808080,
                 is_highlighter: false,
                 width_norm: 0.005,
+                is_fill: false,
                 group: embed.id,
             });
         }
@@ -2066,7 +2276,7 @@ impl Scene {
             let mean_width = stroke.iter_points().map(|p| f64::from(p.width)).sum::<f64>()
                 / stroke.point_count() as f64;
             let width_norm = ((mean_width * scale / ew) as f32).clamp(0.0, 1.0);
-            let mut add = |points: &mut dyn Iterator<Item = Point>, count: usize| {
+            let mut add = |points: &mut dyn Iterator<Item = Point>, count: usize, fill: Option<u32>| {
                 let mut mapped = Vec::new();
                 let last_idx = count - 1;
                 let mut prev: Option<[f32; 2]> = None;
@@ -2094,16 +2304,20 @@ impl Scene {
                 }
                 candidates.push(MinimapStroke {
                     points: mapped,
-                    color: stroke.style.color,
-                    is_highlighter: stroke.style.kind == BrushKind::Highlight,
+                    color: fill.unwrap_or(stroke.style.color),
+                    is_fill: fill.is_some(),
+                    is_highlighter: fill.is_none() && stroke.style.kind == BrushKind::Highlight,
                     width_norm,
                     group: stroke.group,
                 });
             };
+            if let Some(color) = stroke.style.fill_color() {
+                add(&mut stroke.iter_points(), stroke.point_count(), Some(color));
+            }
             if let Some(dash) = stroke.style.dash {
-                dash.preview_runs(stroke.points(), &mut dash_points, |run| add(&mut run.iter().copied(), run.len()));
+                dash.preview_runs(stroke.points(), &mut dash_points, |run| add(&mut run.iter().copied(), run.len(), None));
             } else {
-                add(&mut stroke.iter_points(), stroke.point_count());
+                add(&mut stroke.iter_points(), stroke.point_count(), None);
             }
         };
 
@@ -2176,6 +2390,7 @@ impl Scene {
                 color: candidate.color,
                 is_highlighter: candidate.is_highlighter,
                 width_norm: candidate.width_norm,
+                is_fill: candidate.is_fill,
                 group: candidate.group,
             });
         }
@@ -2254,8 +2469,8 @@ mod tests {
             assert_eq!(bits(kept.iter().copied()), bits(copied.iter().copied()));
             assert!(Arc::ptr_eq(shared.points(), &kept), "the kept array is made once");
             let offset = [1.0e6, -2.5e5];
-            let stroke = TileStroke::shared(StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 }, 0, shared.mapped(maps[1].clone()), offset, 2.0, &mut Vec::new());
-            let copied_stroke = TileStroke::new(StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 }, 0, eager(&copied, maps[1].clone()).into(), offset, 2.0);
+            let stroke = TileStroke::shared(StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 }, 0, shared.mapped(maps[1].clone()), offset, 2.0, &mut Vec::new());
+            let copied_stroke = TileStroke::new(StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 }, 0, eager(&copied, maps[1].clone()).into(), offset, 2.0);
             assert_eq!(stroke.bounds.map(f32::to_bits), copied_stroke.bounds.map(f32::to_bits));
             assert_eq!(bits(stroke.iter_points()), bits(copied_stroke.iter_points()));
         }
@@ -2266,6 +2481,72 @@ mod tests {
         stroke.push(0.0, 0.0, None, 0);
         stroke.push(length, 0.0, None, 10);
         stroke
+    }
+
+    #[test]
+    fn a_shifted_dash_exposes_the_lower_run_on_the_same_path() {
+        use crate::dash::Dash;
+        use crate::figure::ShapeKind;
+        let points = ShapeKind::Rectangle.between([-100., -100.], [100., 100.], false).points(10., 1.);
+        let style = StrokeStyle { fill_opacity: 100, dash: Some(Dash::default()), ..StrokeStyle::DEFAULT_PEN };
+        let lower = TileStroke::new(style, 0, points.into(), [0.; 2], 1.);
+        let upper = lower.restyled(StrokeStyle { dash: Some(Dash { phase: 3., ..Dash::default() }), ..style });
+        let mut scene = Scene::from_tiles([(CanvasPos::default(), k(&[0x80]), vec![lower, upper])], vec![]);
+        let camera = Camera::default();
+        let viewport = [1000., 800.];
+        assert_eq!(FillCover::collect(&scene, &camera, true).len(), 2);
+        assert_eq!(scene.pick_at(&camera, viewport, [415., 299.], 8.), Some((0, 0)));
+        assert_eq!(scene.pick_at(&camera, viewport, [445., 299.], 8.), Some((0, 1)));
+        let mut changes = Vec::new();
+        scene.erase(&camera, viewport, [[415., 299.]; 2], 8., EraseMode::Stroke, &mut changes);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].tile_index(), (0, 0));
+    }
+
+    #[test]
+    fn coincident_opaque_shapes_share_one_cover_without_merging_their_ink() {
+        use crate::figure::ShapeKind;
+        for (kind, dashed) in [(ShapeKind::Ellipse, false), (ShapeKind::Rectangle, true)] {
+            let points = kind.between([-100., -100.], [100., 100.], false).points(10., 1.);
+            let style = StrokeStyle { fill_opacity: 100, dash: dashed.then(Default::default), ..StrokeStyle::DEFAULT_PEN };
+            let panel = TileStroke::new(style, 0, points.into(), [0.; 2], 1.);
+            let mut scene = Scene::from_tiles([(CanvasPos::default(), k(&[0x80]), vec![panel; 512])], vec![]);
+            let camera = Camera::default();
+            let viewport = [1000., 800.];
+            assert_eq!(FillCover::collect(&scene, &camera, true).len(), 1);
+            assert_eq!(scene.select(&camera, viewport, &[[300., 200.], [700., 200.], [700., 600.], [300., 600.]]), [(0, 511)]);
+            if dashed {
+                let mut layers = EraseLayers::default();
+                let mut changes = Vec::new();
+                scene.erase_with_visibility(&camera, viewport, [[415., 299.]; 2],
+                    (8., EraseMode::Stroke, &mut layers), |_| true, &mut changes);
+                assert_eq!(changes.len(), 1);
+                assert!(layers.projections <= 2);
+            }
+        }
+    }
+
+    #[test]
+    fn erasing_a_dense_stack_does_not_project_every_pair_of_fills() {
+        let points = [[-100., -100.], [100., -100.], [100., 100.], [-100., 100.], [-100., -100.]]
+            .into_iter().map(|[x, y]| Point { x, y, width: 3. }).collect::<Vec<_>>();
+        let style = StrokeStyle { fill_opacity: 100, ..StrokeStyle::DEFAULT_PEN };
+        let panel = TileStroke::new(style, 0, points.into(), [0.; 2], 1.);
+        for (sweep, limit) in [
+            ([[500., 400.]; 2], 1),
+            ([[350., 400.], [650., 400.]], 1024),
+            ([[399., 400.]; 2], 1024),
+            ([[401., 400.]; 2], 1024),
+            ([[420., 400.]; 2], 1),
+        ] {
+            let mut scene = Scene::from_tiles([(CanvasPos::default(), k(&[0x80]), vec![panel.clone(); 512])], vec![]);
+            let mut layers = EraseLayers::default();
+            let mut changes = Vec::new();
+            scene.erase_with_visibility(&Camera::default(), [1000., 800.], sweep,
+                (8., EraseMode::Stroke, &mut layers), |_| true, &mut changes);
+            assert_eq!(changes.len(), 1);
+            assert!(layers.projections <= limit, "{} projections", layers.projections);
+        }
     }
 
     #[test]
@@ -2439,7 +2720,7 @@ mod tests {
 
     #[test]
     fn non_empty_strokes_interleaved_empty_append_undo_redo_reload_and_content_bounds() {
-        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
+        let style = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
         let non_empty = |group: u32, x: f32, y: f32| {
             TileStroke::new(
                 style,
@@ -2552,7 +2833,7 @@ mod tests {
 
     #[test]
     fn move_tile_deduplicates_selection_and_handles_trailing_partial_and_undo() {
-        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
+        let style = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
         let make_stroke = |group: u32, x: f32| {
             TileStroke::new(
                 style,
@@ -2619,7 +2900,7 @@ mod tests {
     }
 
     fn edit_fixture() -> Scene {
-        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
+        let style = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
         let tile = |first: u32, count: u32| (0..count).map(|i| {
             let points = [0.0, 6.0].map(|x| Point { x, y: x / 2.0, width: 2.0 });
             let key = u64::from(first + i);
@@ -2784,7 +3065,7 @@ mod tests {
     const FAR_MOVE: AffineMap = AffineMap { translate: [6.0e31, 0.0], ..AffineMap::identity() };
 
     fn transform_fixture() -> Scene {
-        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
+        let style = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF11_2233 };
         let points = |to: f32| SharedPoints::from(Arc::<[Point]>::from([0.1, to].map(|x| Point { x, y: x / 3.0, width: 2.3 })));
         let grown = |to: f32| points(to).mapped(PointMap::Affine(Box::new(
             AffineMap { linear: [1.5, 0.0, 0.0, 1.5], ..AffineMap::identity() },
@@ -3047,7 +3328,7 @@ mod tests {
 
     #[test]
     fn highest_key_tracks_top_ink_and_last_embed_across_tiles_and_reload() {
-        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 };
+        let style = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 };
         let stroke = |group| TileStroke::new(style, group, vec![Point { x: 0.0, y: 0.0, width: 2.0 }, Point { x: 5.0, y: 0.0, width: 2.0 }].into(), [0.0; 2], 1.0);
         let o = CanvasPos::default();
         let mut scene = Scene::from_tiles([(o.clone(), k(&[0x83]), vec![stroke(1)]), (o.clone(), k(&[0x80]), vec![stroke(2)])], Vec::new());
@@ -3073,7 +3354,7 @@ mod tests {
 
     #[test]
     fn shields_protect_hidden_ink_in_erase_pick_and_select_with_deep_zoom_and_out_of_order_tiles() {
-        let style = StrokeStyle { dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 };
+        let style = StrokeStyle { fill_opacity: 0, dash: None, kind: BrushKind::Pen, color: 0xFF00_0000 };
         let seg = |x0: f32, y: f32, x1: f32, group: u32| TileStroke::new(
             style,
             group,

@@ -224,7 +224,12 @@ void main() {
       expect(entries(), tells('Saving the canvas failed: CanvasSaveException failed', from: 'canvas/adapters/file_store.dart'));
       expect(entries(), tells('Making the export failed: PathNotFoundException 2'));
       expect(entries(), tells('Parsing settings failed; using defaults and keeping file: FormatException', from: 'settings.dart'));
-      expect(entries(), tells('Opening a PDF failed: PdfSaveFailed cannotOpen, 3', from: 'canvas/adapters/pdf_engine.dart'));
+      const pdfFailure = 'Opening a PDF failed: PdfSaveFailed cannotOpen, 3';
+      expect(entries(), tells(pdfFailure, from: 'canvas/adapters/pdf_engine.dart'));
+      expect(entries().where((entry) => entry.contains(pdfFailure)), everyElement(allOf(
+        contains(sourceId('canvas/adapters/pdf_marks_file.dart')),
+        contains(sourceId('canvas/adapters/pdf_reader.dart')),
+      )));
       expectPrivate();
     });
 

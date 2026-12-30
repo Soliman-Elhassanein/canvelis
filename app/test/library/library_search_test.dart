@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:canvelis/canvas/adapters/pdf_engine.dart';
 import 'package:canvelis/canvas/adapters/pdf_reader.dart';
 import 'package:canvelis/canvas_folder.dart';
 import 'package:canvelis/embeds/pdf_finder.dart';
+import 'package:canvelis/pdf_links.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/storage_access.dart';
@@ -141,6 +143,19 @@ void main() {
     expect(pages.map((page) => page.split(' ')[1]), [for (var i = 1; i <= 35; i++) '$i']);
   });
 
+  test('the PDF indexer checks a portable path again when reopening the next batch', () async {
+    pdfiumPath = testPdfium;
+    final book = File('${root.path}/Book.pdf')..writeAsBytesSync(heavyPdfBytes(35));
+    final pages = StreamIterator(libraryPdfPages(book.path, portable: true));
+    addTearDown(pages.cancel);
+    for (var i = 0; i < 16; i++) {
+      expect(await pages.moveNext(), isTrue);
+    }
+    final moved = book.renameSync('${root.parent.path}/Outside.pdf');
+    Link(book.path).createSync(moved.path);
+    await expectLater(pages.moveNext(), throwsA(isA<FileSystemException>()));
+  }, skip: Platform.isWindows);
+
   test('library PDF stops and failed reopens release the book', () async {
     pdfiumPath = testPdfium;
     final book = File('${root.path}/Book.pdf')..writeAsBytesSync(heavyPdfBytes(35));
@@ -239,6 +254,185 @@ void main() {
     expect(await find('flow'), hasLength(1));
     expect(cache.listSync(), hasLength(1));
     expect(await search.query('flow', wanted: () => false).toList(), isEmpty);
+  });
+
+  test('search resolves a saved original from its canvas after moving the library', () async {
+    pdfiumPath = testPdfium;
+    final notes = Directory('${root.path}/Term')..createSync();
+    canvas = File('${notes.path}/Notes.cnvl');
+    final books = Directory('${root.path}/Books')..createSync();
+    File('test/fixtures/pdf/reading.pdf').copySync('${books.path}/كتاب X.pdf');
+    core.addPdf(name: 'Physics', original: true, link: '../Books/كتاب X.pdf',
+        pages: [(2, 1)], rect: [35, 10, 540, 500]);
+    await save();
+    final moved = root.renameSync('${root.parent.path}/Moved');
+    search = LibrarySearch(moved.path, cache: moved.parent.path);
+    final hit = (await find('number 333')).single;
+    expect(File(hit.pdf!.path).uri, File('${moved.path}/Books/كتاب X.pdf').uri);
+    expect(await hit.currentPdf(), isTrue);
+    if (!Platform.isWindows) {
+      final original = File(hit.pdf!.path).renameSync('${moved.parent.path}/Private.pdf');
+      Link(hit.pdf!.path).createSync(original.path);
+      expect(await hit.currentPdf(), isFalse);
+      expect(await find('number 333'), isEmpty);
+    }
+  });
+
+  test('without a library only the picking canvas can search its selected PDF', () async {
+    pdfiumPath = testPdfium;
+    final book = File('test/fixtures/pdf/reading.pdf').copySync('${root.path}/Book.pdf');
+    final links = PdfLinks(null, canvas.path);
+    final link = links.picked(book.path);
+    core.addPdf(name: 'Book', original: true, link: link, pages: [(2, 1)], rect: [35, 10, 540, 500]);
+    final direct = LibrarySearch('', cache: root.parent.path, activeLinks: links);
+    Future<List<LibraryHit>> scan(String active) =>
+        direct.query('number 333', canvasOnly: true, activePath: active).expand((batch) => batch).toList();
+    expect((await scan(canvas.path)).single.pdf!.path, book.path);
+    expect(await scan('${root.path}/Other.cnvl'), isEmpty);
+    expect(direct.directory, isNull);
+    final reopened = LibrarySearch('', cache: root.parent.path, activeLinks: PdfLinks(null, canvas.path));
+    expect(await reopened.query('number 333', canvasOnly: true, activePath: canvas.path).toList(), isEmpty);
+  });
+
+  test('search shares a picked original only with the active canvas', () async {
+    pdfiumPath = testPdfium;
+    final book = File('test/fixtures/pdf/reading.pdf').copySync('${root.parent.path}/Outside.pdf');
+    final links = PdfLinks(root.path, canvas.path);
+    core.addPdf(name: 'Physics', original: true, link: links.picked(book.path),
+        pages: [(2, 1)], rect: [35, 10, 540, 500]);
+    await save();
+    await canvas.copy('${root.path}/Other.cnvl');
+    expect(await find('number 333'), isEmpty);
+    search = LibrarySearch(root.path, cache: root.parent.path, activeLinks: links);
+    final hits = await search.query('number 333', activePath: canvas.path).expand((batch) => batch).toList();
+    expect(File(hits.single.entry.path).uri, canvas.uri);
+  });
+
+  test('a paused search cannot index or expose a PDF redirected before resuming', () async {
+    pdfiumPath = testPdfium;
+    final book = File('test/fixtures/pdf/outline.pdf').copySync('${root.path}/Inside.pdf');
+    final outside = File('test/fixtures/pdf/reading.pdf').copySync('${root.parent.path}/Outside.pdf');
+    core.addPdf(name: 'number 333', original: true, link: 'Inside.pdf', pages: [(2, 1)], rect: [35, 10, 540, 500]);
+    await save();
+    LibrarySearch.drawing = true;
+    addTearDown(LibrarySearch.endDrawing);
+    final batches = StreamIterator(search.query('number 333', activePath: canvas.path, canvasOnly: true));
+    addTearDown(batches.cancel);
+    expect(await batches.moveNext(), isTrue);
+    expect(batches.current.single.kind, SearchKind.pdfName);
+    final pending = batches.moveNext();
+    await Future<void>.delayed(Duration.zero);
+    book.renameSync('${root.path}/Retired.pdf');
+    Link(book.path).createSync(outside.path);
+    LibrarySearch.endDrawing();
+    expect(await pending, isFalse);
+    expect(search.directory!.existsSync() ? search.directory!.listSync() : [], isEmpty);
+  }, skip: Platform.isWindows);
+
+  test('search cannot follow relative originals through symlinks outside the library', () async {
+    pdfiumPath = testPdfium;
+    final outside = File('test/fixtures/pdf/reading.pdf').copySync('${root.parent.path}/Private.pdf');
+    Link('${root.path}/Alias.pdf').createSync(outside.path);
+    core.addPdf(name: 'Physics', original: true, link: 'Alias.pdf',
+        pages: [(2, 1)], rect: [35, 10, 540, 500]);
+    await save();
+    expect(await find('number 333'), isEmpty);
+  }, skip: Platform.isWindows);
+
+  test('a paused search waits for a current provider grant before opening a document', () async {
+    pdfiumPath = testPdfium;
+    const uri = 'content://provider/document/Book.pdf';
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var allowed = true;
+    final requests = <bool>[];
+    messenger.setMockMethodCallHandler(storageAccessChannel, (call) async {
+      if (call.method != 'openPdf') return null;
+      requests.add(allowed);
+      return allowed ? File('test/fixtures/pdf/reading.pdf').absolute.path : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(storageAccessChannel, null));
+    core.addPdf(name: 'number 333', original: true, link: uri, pages: [(2, 1)], rect: [35, 10, 540, 500]);
+    LibrarySearch.drawing = true;
+    addTearDown(LibrarySearch.endDrawing);
+    final batches = StreamIterator(search.query('number 333', activePath: canvas.path, canvasOnly: true));
+    addTearDown(batches.cancel);
+    expect(await batches.moveNext(), isTrue);
+    expect(batches.current.single.kind, SearchKind.pdfName);
+    final pending = batches.moveNext();
+    await Future<void>.delayed(Duration.zero);
+    allowed = false;
+    LibrarySearch.endDrawing();
+    expect(await pending, isFalse);
+    expect(requests, [false]);
+  });
+
+  for (final pause in [true, false]) {
+    test('revocation while opening a provider prevents indexing and the first result batch (pause $pause)', () async {
+      pdfiumPath = testPdfium;
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final opened = Completer<void>();
+      var granted = true;
+      var descriptors = 0;
+      messenger.setMockMethodCallHandler(storageAccessChannel, (call) async {
+        if (call.method == 'openPdf') {
+          if (!granted) return null;
+          descriptors++;
+          if (!opened.isCompleted) {
+            if (pause) LibrarySearch.drawing = true;
+            granted = false;
+            opened.complete();
+          }
+          return File('test/fixtures/pdf/reading.pdf').absolute.path;
+        }
+        descriptors--;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(storageAccessChannel, null));
+      addTearDown(LibrarySearch.endDrawing);
+      core.addPdf(name: 'Book', original: true, link: 'content://provider/document/Book.pdf',
+          pages: [(2, 1)], rect: [35, 10, 540, 500]);
+      Future<List<LibraryHit>> scan() => search.query('number 333', canvasOnly: true, activePath: canvas.path)
+          .expand((batch) => batch).toList();
+      final pending = scan();
+      await opened.future;
+      await Future<void>.delayed(Duration.zero);
+      LibrarySearch.endDrawing();
+      expect(await pending, isEmpty);
+      expect(descriptors, 0);
+      expect(search.directory!.existsSync() ? search.directory!.listSync() : [], isEmpty);
+      granted = true;
+      expect(await scan(), hasLength(1));
+      expect(descriptors, 0);
+    });
+  }
+
+  test('revoking a provider after the first PDF batch hides the remaining cached pages', () async {
+    pdfiumPath = testPdfium;
+    final book = File('${root.path}/Book.pdf')..writeAsBytesSync(heavyPdfBytes(33));
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var granted = true;
+    var descriptors = 0;
+    messenger.setMockMethodCallHandler(storageAccessChannel, (call) async {
+      if (call.method == 'openPdf') {
+        if (!granted) return null;
+        descriptors++;
+        return book.path;
+      }
+      descriptors--;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(storageAccessChannel, null));
+    core.addPdf(name: 'Title', original: true, link: 'content://provider/document/Book.pdf',
+        pages: [(0, 33)], rect: [35, 10, 540, 500]);
+    Stream<List<LibraryHit>> scan() => search.query('Page', canvasOnly: true, activePath: canvas.path, include: {SearchKind.pdf});
+    expect(await scan().expand((batch) => batch).length, 33);
+    final batches = StreamIterator(scan());
+    addTearDown(batches.cancel);
+    expect(await batches.moveNext(), isTrue);
+    expect(batches.current, hasLength(32));
+    granted = false;
+    expect(await batches.moveNext(), isFalse);
+    expect(descriptors, 0);
   });
 
   test('concurrent searches release linked PDF descriptors and replace shards together', () async {
