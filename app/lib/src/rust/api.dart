@@ -1072,6 +1072,29 @@ Future<SearchDocument> searchDocument({required String path}) =>
 Future<List<SearchSource>> activeSearchSources() =>
     RustLib.instance.api.crateApiActiveSearchSources();
 
+String pluginInit({required String dataDir}) =>
+    RustLib.instance.api.crateApiPluginInit(dataDir: dataDir);
+
+String pluginPanels() => RustLib.instance.api.crateApiPluginPanels();
+
+String pluginPanelEvent({required String panelId, required String eventJson}) =>
+    RustLib.instance.api.crateApiPluginPanelEvent(
+      panelId: panelId,
+      eventJson: eventJson,
+    );
+
+bool pluginKeyEvent({required String key}) =>
+    RustLib.instance.api.crateApiPluginKeyEvent(key: key);
+
+void pluginSetDocument({String? documentId}) =>
+    RustLib.instance.api.crateApiPluginSetDocument(documentId: documentId);
+
+bool pluginRunCommand({required String commandId}) =>
+    RustLib.instance.api.crateApiPluginRunCommand(commandId: commandId);
+
+String pluginTakeNotifications() =>
+    RustLib.instance.api.crateApiPluginTakeNotifications();
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AddTicket>>
 abstract class AddTicket implements RustOpaqueInterface {}
 

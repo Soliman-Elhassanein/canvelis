@@ -1,0 +1,14 @@
+{
+  "id": "smoke",
+  "name": "Smoke Test",
+  "version": "0.1.0",
+  "api": 1,
+  "entry": "main.lua",
+  "capabilities": [
+    "storage",
+    "commands",
+    "keys",
+    "ui",
+    "notifications"
+  ]
+}

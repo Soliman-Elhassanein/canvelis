@@ -12,6 +12,7 @@ mod intake;
 pub mod lock_hooks;
 mod pdf_copy;
 mod pdf_use;
+pub mod plugins;
 mod recorder;
 mod replay;
 pub mod preview;
