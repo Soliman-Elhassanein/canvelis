@@ -32,7 +32,7 @@ pub struct AddTicket {
     pub budget: AddBudget,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IntakeItem {
     pub bytes: Arc<[u8]>,
     pub mime: ImageMime,

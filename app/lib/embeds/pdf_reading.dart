@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data' as typed;
 
@@ -28,7 +29,7 @@ class PdfChrome extends ChangeNotifier {
 
 class PdfReading extends ChangeNotifier {
   PdfReading({required this.pdf, required this.parts, required this._place, required this.onSettled, required this.onPick, required this.find,
-      required PdfMarkStore marks}) {
+      required PdfMarkStore marks, this.embedId, this.onSelectionChanged}) {
     marking = PdfMarking(this, marks);
     pdf.addListener(_opened);
   }
@@ -39,6 +40,20 @@ class PdfReading extends ChangeNotifier {
   final List<PdfPages> parts;
   final void Function(PdfPlace place) onSettled;
   final VoidCallback onPick;
+
+  /// The PDF embed this reading belongs to, when known.
+  final int? embedId;
+
+  /// Called when the published text selection changes.
+  ///
+  /// The payload uses the surface selection schema: `embed_id` plus `pages`,
+  /// where every page carries its PDF page index, selected text, and line
+  /// rectangles in normalized `0..1` page coordinates (see [PdfPart]).
+  /// A null payload means the selection was cleared.
+  final void Function(Map<String, dynamic>? selection)? onSelectionChanged;
+
+  String? _publishedSelection;
+  bool _disposed = false;
   final viewKey = GlobalKey();
   final focus = FocusNode(debugLabel: 'PDF pages');
   late final PdfMarking marking;
@@ -116,9 +131,43 @@ class PdfReading extends ChangeNotifier {
 
   late final picker = PdfPicker(
     read: (index) => pdf.text(_scroll!.layout.pages[index]),
-    changed: redraw,
+    changed: () {
+      redraw();
+      _notifySelection();
+    },
     picked: (text) => unawaited(offerSelectedText(text)),
   );
+
+  /// The current selection in surface-selection form, or null when empty.
+  Map<String, dynamic>? get selectionPayload {
+    final current = _scroll;
+    final id = embedId;
+    if (current == null || id == null || picker.isEmpty) return null;
+    final pages = <Map<String, dynamic>>[];
+    for (final index in picker.spans.keys) {
+      final lines = picker.lines[index] ?? const <PdfPart>[];
+      pages.add({
+        'page': current.layout.pages[index],
+        'text': picker.textOn(index),
+        'rects': [
+          for (final line in lines) [line.left, line.top, line.right, line.bottom],
+        ],
+      });
+    }
+    if (pages.isEmpty) return null;
+    return {'embed_id': id, 'pages': pages};
+  }
+
+  void _notifySelection() {
+    if (_disposed) return;
+    final callback = onSelectionChanged;
+    if (callback == null) return;
+    final payload = selectionPayload;
+    final encoded = payload == null ? '' : jsonEncode(payload);
+    if (encoded == _publishedSelection) return;
+    _publishedSelection = encoded;
+    callback(payload);
+  }
 
   List<({int page, String text})> get pickedTexts => [
     for (final index in picker.spans.keys) (page: _scroll!.layout.pages[index], text: picker.textOn(index)),
@@ -439,7 +488,6 @@ class PdfReading extends ChangeNotifier {
   }
 
   bool _unsaved = false;
-  bool _disposed = false;
 
   void _moved() {
     closeOffscreenPopups();

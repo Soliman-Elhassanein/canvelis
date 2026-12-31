@@ -1,4 +1,5 @@
 mod clips;
+pub mod clip_codec;
 pub mod images;
 mod layers;
 mod page;

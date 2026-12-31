@@ -84,6 +84,27 @@ Uint8List writePdf(
   return file.finish(catalog, info);
 }
 
+/// Writes a minimal one-page PDF whose page is a single image.
+///
+/// [width] and [height] are the page size in PDF points; the image fills the
+/// whole page. The image encoding (Flate RGB, Flate RGBA with SMask, or JPEG)
+/// is selected by the [PdfImage] constructor that produced [image].
+Uint8List writeImagePdf(PdfImage image, {required double width, required double height}) {
+  final pageWidth = width.isFinite && width > 0 ? width : 1.0;
+  final pageHeight = height.isFinite && height > 0 ? height : 1.0;
+  final file = _PdfFile();
+  final catalog = file.reserve();
+  final pages = file.reserve();
+  final imageRef = file.image(image);
+  final content = file.stream('', latin1.encode('q ${_n(pageWidth)} 0 0 ${_n(pageHeight)} 0 0 cm /Im0 Do Q\n'));
+  final page = file.add('<< /Type /Page /Parent $pages 0 R /MediaBox [0 0 ${_n(pageWidth)} ${_n(pageHeight)}] '
+      '/Resources << /XObject << /Im0 $imageRef 0 R >> >> /Contents $content 0 R >>');
+  file.set(pages, '<< /Type /Pages /Kids [$page 0 R] /Count 1 >>');
+  file.set(catalog, '<< /Type /Catalog /Pages $pages 0 R >>');
+  final info = file.add('<< /Producer (Canvelis) >>');
+  return file.finish(catalog, info);
+}
+
 class _PdfFile {
   final _objects = <Uint8List?>[];
 

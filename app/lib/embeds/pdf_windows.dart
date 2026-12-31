@@ -14,6 +14,7 @@ import '../canvas/app/pdf_marks.dart';
 import '../canvas/app/pdf_pages.dart';
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/frame_owner.dart';
+import '../extensions/extension_host.dart';
 import '../pdf_links.dart';
 import '../settings.dart' show PdfTool;
 import '../src/rust/api.dart' show FloatingEmbedOut, FloatingState, PdfEmbedOut;
@@ -63,10 +64,53 @@ class PdfWindows {
   late final _shelf = PdfShelf(frames.work, memory: images.memory, links: links, saveFailed: saveFailed, opened: _opened);
   final _windows = <int, PdfReading>{};
   final _built = <int, PdfWindow>{};
+  PdfReading? _selectionReading;
 
   int? idOf(PdfReading reading) => _windows.keys.where((id) => _windows[id] == reading).firstOrNull;
 
   PdfReading? readingOf(int id) => _windows[id];
+
+  void _selectionChanged(int id, PdfReading reading, Map<String, dynamic>? selection) {
+    if (_disposed || _windows[id] != reading) return;
+    if (selection == null) {
+      if (_selectionReading != reading) return;
+      _selectionReading = null;
+      ExtensionHost.instance.setSurfaceSelection('pdf', null);
+      return;
+    }
+    _selectionReading = reading;
+    ExtensionHost.instance.setSurfaceSelection('pdf', selection);
+  }
+
+  void _clearSelection([PdfReading? reading]) {
+    if (reading != null && _selectionReading != reading) return;
+    if (_selectionReading == null) return;
+    _selectionReading = null;
+    ExtensionHost.instance.setSurfaceSelection('pdf', null);
+  }
+
+  /// Returns the source file path and page sizes of a PDF embed.
+  ///
+  /// The callback runs while the PDF is held open so immediate rendering can
+  /// use the same document without racing the shelf's idle close. Returns null
+  /// when the embed does not exist or its file cannot be opened.
+  Future<T?> withSource<T>(int id, Future<T> Function(String path, List<PdfPageSize> sizes) action) async {
+    if (_disposed) return null;
+    final embed = engine.pdfEmbed(id);
+    if (embed == null) return null;
+    final path = _pathOf(embed);
+    if (PdfLinks.blocked(path)) return null;
+    final pdf = _shelf.take(path);
+    try {
+      await pdf.ready;
+      if (_disposed) return null;
+      final contents = pdf.contents;
+      if (contents == null || pdf.closed) return null;
+      return await action(path, contents.sizes);
+    } finally {
+      _shelf.giveBack(pdf);
+    }
+  }
 
   bool tracksColumn(int id) {
     final reading = _windows[id];
@@ -105,6 +149,8 @@ class PdfWindows {
       pdf: _shelf.take(_pathOf(embed)),
       parts: _partsOf(embed),
       place: _placeOf(embed),
+      embedId: id,
+      onSelectionChanged: (selection) => _selectionChanged(id, reading, selection),
       onSettled: (place) {
         if (controller.setPdfView(id, place)) redrawLater(id);
       },
@@ -361,6 +407,7 @@ class PdfWindows {
 
   void libraryChanged({required bool sameCanvas}) {
     final readings = _windows.values.toList();
+    _clearSelection();
     _windows.clear();
     _built.clear();
     _picked = null;
@@ -398,6 +445,9 @@ class PdfWindows {
       for (final id in _windows.keys.toList())
         if (_windows[id]!.pdf.path == path) _windows.remove(id)!,
     ];
+    for (final reading in readings) {
+      _clearSelection(reading);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => readings.forEach(_finish));
     _shelf.forget(path);
     _forgetPictures(path);
@@ -538,10 +588,14 @@ class PdfWindows {
     if (gone.isEmpty) return;
     final readings = [for (final id in gone) _windows.remove(id)!];
     if (readings.contains(_picked)) _picked = null;
+    for (final reading in readings) {
+      _clearSelection(reading);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => readings.forEach(_finish));
   }
 
   void _finish(PdfReading reading) {
+    _clearSelection(reading);
     if (_picked == reading) _picked = null;
     speaker?.leave(reading);
     reading.dispose();
@@ -670,6 +724,7 @@ class PdfWindows {
 
   void dispose() {
     _disposed = true;
+    _clearSelection();
     images.drawPdf = null;
     images.paintPdfOverflow = null;
     images.paintColumn = null;
