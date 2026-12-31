@@ -2026,3 +2026,38 @@ pub fn active_search_sources() -> Vec<SearchSource> {
     let doc = session().snapshot_to_save();
     search_sources(&doc.bookmarks, doc.all_embeds())
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_init(data_dir: String) -> String {
+    crate::plugins::init(&data_dir)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_panels() -> String {
+    crate::plugins::panels()
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_panel_event(panel_id: String, event_json: String) -> String {
+    crate::plugins::panel_event(&panel_id, &event_json)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_key_event(key: String) -> bool {
+    crate::plugins::key_event(&key)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_set_document(document_id: Option<String>) {
+    crate::plugins::set_document(document_id);
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_run_command(command_id: String) -> bool {
+    crate::plugins::run_command(&command_id)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_take_notifications() -> String {
+    crate::plugins::take_notifications()
+}

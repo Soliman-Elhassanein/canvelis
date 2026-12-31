@@ -9,7 +9,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
 
 import '../ai/client.dart';
 import '../canvas/adapters/failure_log.dart';
@@ -39,6 +39,8 @@ import '../export/export_runner.dart';
 import '../export/markdown_page.dart';
 import '../export/open_export.dart';
 import '../export/save_target.dart' show ExportFailReason, showExportInFolder;
+import '../extensions/extension_host.dart';
+import '../extensions/extension_panel.dart';
 import '../ink_layer.dart';
 import '../keyboard_shortcuts.dart';
 import '../pdf_links.dart';
@@ -366,6 +368,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   Future<int?> _pick() {
     if (_picking) return Future.value();
+    ExtensionHost.instance.cancelKeySequence();
     final result = _pickResult = Completer<int?>();
     unawaited(_preparePick());
     return result.future;
@@ -534,6 +537,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     widget.onRegisterQuitFlush?.call(_flushForQuit);
     _frames.open();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointed);
+    final extensions = ExtensionHost.instance;
+    extensions.onNotification = _showExtensionNotification;
+    extensions.ensureStarted();
+    extensions.addListener(_onExtensionsChanged);
+    extensions.setDocument(widget.canvasIdHex, owner: this);
     _openDirect();
   }
 
@@ -566,6 +574,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     super.didUpdateWidget(oldWidget);
     if (oldWidget.canvasPath != widget.canvasPath || oldWidget.canvasIdHex != widget.canvasIdHex) {
       _texts.clearCopiedImage();
+    }
+    if (oldWidget.canvasIdHex != widget.canvasIdHex) {
+      ExtensionHost.instance.setDocument(widget.canvasIdHex, owner: this);
     }
     if (oldWidget.canvasPath != widget.canvasPath || oldWidget.autosave != widget.autosave) {
       _feed.invalidatePresentation(inkRemoved: true);
@@ -793,6 +804,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   void _startArea() {
     if (_picking || _copyArea != null || _pointers.held || _rust.gestureActive()) return;
+    ExtensionHost.instance.cancelKeySequence();
     _texts.finish();
     _drawing.closePopovers();
     _copyArea = Object();
@@ -1155,9 +1167,70 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   void _refreshTools() => _frames.changed(FrameReason.tools);
 
+  void _onExtensionsChanged() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+      return;
+    }
+    setState(() {});
+  }
+
+  void _showExtensionNotification(String message) {
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _host.toasts.show(message);
+    });
+  }
+
+  bool get _typingInField =>
+      FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+
+  bool _canvasShortcutAccepts(KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    if (!_picking && _copyArea == null) {
+      for (final activator in _shortcuts.keys) {
+        if (activator.accepts(event, keyboard)) return true;
+      }
+    }
+    final areaKeys = _picking
+        ? const <SingleActivator>[]
+        : _copyArea == null
+            ? AppShortcuts.effective(AppShortcuts.copyArea, _settings.shortcutOverrides).keys
+            : const [SingleActivator(LogicalKeyboardKey.escape)];
+    for (final key in areaKeys) {
+      if (key.accepts(event, keyboard)) return true;
+    }
+    return false;
+  }
+
+  KeyEventResult _onCanvasKeyEvent(FocusNode node, KeyEvent event) {
+    final leftAlone = leaveTypingAlone(node, event);
+    if (leftAlone == KeyEventResult.skipRemainingHandlers) return leftAlone;
+    if (_typingInField || _picking || _copyArea != null) return leftAlone;
+    final extensions = ExtensionHost.instance;
+    final key = extensionKeyName(event);
+    if (key == 'escape') {
+      if (extensions.handleKey('escape')) return KeyEventResult.handled;
+      return leftAlone;
+    }
+    if (_canvasShortcutAccepts(event)) {
+      extensions.cancelKeySequence();
+      return leftAlone;
+    }
+    if (key != null && extensions.handleKey(key)) return KeyEventResult.handled;
+    return leftAlone;
+  }
+
   @override
   void dispose() {
     _finishPick(null);
+    final extensions = ExtensionHost.instance;
+    extensions.removeListener(_onExtensionsChanged);
+    if (extensions.onNotification == _showExtensionNotification) extensions.onNotification = null;
+    extensions.clearDocument(this);
     widget.onRegisterQuitFlush?.call(null);
     if (widget.autosave case final autosave? when autosave.beforeSave == _beforeSave) {
       autosave
@@ -1218,7 +1291,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         areaKeys: _picking ? const [] : _copyArea == null ? AppShortcuts.effective(AppShortcuts.copyArea, _settings.shortcutOverrides).keys
             : const [SingleActivator(LogicalKeyboardKey.escape)],
         onAreaKey: _copyArea == null ? _startArea : _cancelArea,
-        child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
+        child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: _onCanvasKeyEvent, child: Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
         final viewport = constraints.biggest;
@@ -1472,6 +1545,17 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           ..._embeds.pdfPopups(layout),
           ?_embeds.searchBar(),
           ?_embeds.layerMenu(),
+          if (_copyArea == null)
+            Positioned(
+              top: layout.clearTop + 8,
+              left: layout.clearLeft + 8,
+              right: layout.clearRight + 8,
+              bottom: layout.clearBottom + 8,
+              child: Align(
+                alignment: AlignmentDirectional.bottomStart,
+                child: ExtensionPanelOverlay(),
+              ),
+            ),
           if (_host.announcer.text.isNotEmpty) LiveRegion(text: _host.announcer.text),
           if (_host.toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),
           ],
