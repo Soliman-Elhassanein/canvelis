@@ -1127,7 +1127,7 @@ pub fn write_failure(path: String, head: String, body: String) {
     crate::failure_log::write(Path::new(&path), &head, &body);
 }
 
-fn session() -> MutexGuard<'static, Session> {
+pub(crate) fn session() -> MutexGuard<'static, Session> {
     static SESSION: OnceLock<Mutex<Session>> = OnceLock::new();
     SESSION.get_or_init(|| Mutex::new(Session::default())).lock().unwrap()
 }
@@ -2060,4 +2060,24 @@ pub fn plugin_run_command(command_id: String) -> bool {
 #[flutter_rust_bridge::frb(sync)]
 pub fn plugin_take_notifications() -> String {
     crate::plugins::take_notifications()
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_take_requests() -> String {
+    crate::plugins::take_requests()
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_resolve_request(request_id: i64, ok: bool, result_json: String) -> bool {
+    crate::plugins::resolve_request(request_id, ok, &result_json)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_set_surface_selection(kind: String, json: String) {
+    crate::plugins::set_surface_selection(&kind, &json);
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugin_take_canvas_edited() -> bool {
+    crate::plugins::take_canvas_edited()
 }

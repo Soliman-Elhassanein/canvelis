@@ -41,6 +41,7 @@ import '../export/open_export.dart';
 import '../export/save_target.dart' show ExportFailReason, showExportInFolder;
 import '../extensions/extension_host.dart';
 import '../extensions/extension_panel.dart';
+import '../extensions/pdf_requests.dart';
 import '../ink_layer.dart';
 import '../keyboard_shortcuts.dart';
 import '../pdf_links.dart';
@@ -161,6 +162,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   late final CanvasHost _host;
   late final CanvasController _controller;
+  late final PdfRequests _pdfRequests;
   late final CanvasRecorder _recorder;
   late final CanvasFeed _feed;
   late final CanvasPrefs _prefs;
@@ -538,6 +540,20 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _frames.open();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointed);
     final extensions = ExtensionHost.instance;
+    _pdfRequests = PdfRequests(
+      engine: _rust,
+      controller: _controller,
+      windows: _embeds.pdfWindows,
+      canvasRoot: () => _settings.canvasFolder ?? widget.pdfRoot,
+      area: () => _embeds.actions.area,
+      viewport: () => _host.feed.viewport ?? const Size(800, 600),
+      phone: () => _embeds.actions.phone,
+      alive: () => mounted,
+      embedItem: (id) => _embeds.actions.item(id),
+      revealEmbed: (item) => _embeds.actions.goTo(item),
+      framesChanged: () => _host.frames.changed(FrameReason.pdfPage),
+    );
+    _pdfRequests.register(this);
     extensions.onNotification = _showExtensionNotification;
     extensions.ensureStarted();
     extensions.addListener(_onExtensionsChanged);
@@ -1169,6 +1185,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   void _onExtensionsChanged() {
     if (!mounted) return;
+    if (ExtensionHost.instance.takeCanvasEdited()) {
+      _controller.edited();
+      _frames.changed(FrameReason.history);
+    }
     if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) setState(() {});
@@ -1228,6 +1248,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   void dispose() {
     _finishPick(null);
     final extensions = ExtensionHost.instance;
+    _pdfRequests.unregister(this);
     extensions.removeListener(_onExtensionsChanged);
     if (extensions.onNotification == _showExtensionNotification) extensions.onNotification = null;
     extensions.clearDocument(this);

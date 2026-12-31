@@ -13,12 +13,14 @@ use crate::session::Session;
 
 pub(crate) const CLONE_SHIFT_PX: f64 = 24.0;
 
+#[derive(Debug)]
 pub enum Clip {
     Ink(ScreenInstance),
     FloatingWeb { name: String, address: Arc<str>, size: [f64; 2] },
     Embed { source_id: u32, name: String, rect: [f64; 4], window: f64, content: ClipContent, raised: bool },
 }
 
+#[derive(Debug)]
 pub enum ClipContent {
     Image(Option<IntakeItem>),
     Pdf(Arc<PdfEmbed>),

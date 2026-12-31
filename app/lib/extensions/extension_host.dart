@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -47,6 +48,35 @@ class PanelDescriptor {
   }
 }
 
+/// Thrown by a host request handler to resolve a request as a failure.
+///
+/// A handler normally returns a JSON-encodable value (usually a `Map`) and the
+/// request is resolved with `ok = true` and that value as its result. Throwing
+/// [HostRequestError] resolves it with `ok = false` and `{"error": message}` as
+/// its result. Any other thrown error is handled the same way using the
+/// error's string form.
+class HostRequestError implements Exception {
+  const HostRequestError(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Handles one host request kind sent by a Lua package.
+///
+/// Returns a JSON-encodable value (usually a `Map<String, Object?>`), or throws
+/// [HostRequestError] (or any other error) to resolve the request as failed.
+typedef HostRequestHandler = FutureOr<Object?> Function(Map<String, dynamic> payload);
+
+class _RequestHandlerEntry {
+  const _RequestHandlerEntry(this.handler, this.owner);
+
+  final HostRequestHandler handler;
+  final Object? owner;
+}
+
 /// Process-wide bridge to the Rust extension host.
 ///
 /// All FRB calls are synchronous, so this service is synchronous after
@@ -67,6 +97,10 @@ class ExtensionHost extends ChangeNotifier {
   final List<String> _pendingNotifications = [];
   void Function(String message)? _onNotification;
   Object? _documentOwner;
+  final Map<String, List<_RequestHandlerEntry>> _requestHandlers = {};
+  bool _drainingRequests = false;
+  bool _drainAgain = false;
+  Completer<void>? _drainDone;
 
   /// Whether the native extension host completed initialization.
   bool get isReady => _ready;
@@ -121,6 +155,7 @@ class ExtensionHost extends ChangeNotifier {
     _reloadPanels();
     _drainNotifications();
     notifyListeners();
+    unawaited(drainRequests());
   }
 
   /// Re-reads panel descriptors from the native host.
@@ -132,6 +167,7 @@ class ExtensionHost extends ChangeNotifier {
     _reloadPanels();
     _drainNotifications();
     notifyListeners();
+    unawaited(drainRequests());
   }
 
   /// Routes a normalized key name such as `a`, `1`, `space`, or `escape`.
@@ -143,7 +179,11 @@ class ExtensionHost extends ChangeNotifier {
     try {
       final consumed = core.pluginKeyEvent(key: key);
       _drainNotifications();
-      if (consumed) refreshPanels();
+      if (consumed) {
+        refreshPanels();
+      } else {
+        unawaited(drainRequests());
+      }
       return consumed;
     } catch (error) {
       _lastError = '$error';
@@ -175,12 +215,192 @@ class ExtensionHost extends ChangeNotifier {
     } catch (error) {
       _lastError = '$error';
     }
+    refreshPanels();
   }
 
   /// Clears the active document only if [owner] still owns it.
   void clearDocument(Object owner) {
     if (!identical(_documentOwner, owner)) return;
     setDocument(null);
+  }
+
+  /// Publishes the current selection on a named surface (for example `pdf`).
+  ///
+  /// A null or empty map clears the selection. This is synchronous because the
+  /// native host keeps the latest selection per surface as plain JSON state.
+  void setSurfaceSelection(String kind, Map<String, dynamic>? selection) {
+    if (!_ready) return;
+    final json = selection == null || selection.isEmpty ? '' : jsonEncode(selection);
+    try {
+      core.pluginSetSurfaceSelection(kind: kind, json: json);
+    } catch (error) {
+      _lastError = '$error';
+    }
+  }
+
+  /// Returns whether a package mutated the canvas (clip paste) since the last
+  /// call, and clears the flag.
+  ///
+  /// Dart-side canvas mutations go through [CanvasController], which marks
+  /// autosave dirty; plugin-side mutations happen inside Rust and need this
+  /// signal so the active screen can mark the document edited and refresh.
+  bool takeCanvasEdited() {
+    if (!_ready) return false;
+    try {
+      return core.pluginTakeCanvasEdited();
+    } catch (error) {
+      _lastError = '$error';
+      return false;
+    }
+  }
+
+  /// Registers [handler] for requests of [kind].
+  ///
+  /// When [owner] is supplied, a registration by the same owner replaces any
+  /// previous handler for that kind, and [unregisterRequestHandler] can remove
+  /// only that owner's handler.
+  void registerRequestHandler(String kind, HostRequestHandler handler, {Object? owner}) {
+    final entries = _requestHandlers.putIfAbsent(kind, () => []);
+    if (owner != null) entries.removeWhere((entry) => identical(entry.owner, owner));
+    entries.add(_RequestHandlerEntry(handler, owner));
+  }
+
+  /// Removes request handlers for [kind].
+  ///
+  /// With [owner], only handlers registered by that owner are removed. Without
+  /// it, every handler for [kind] is removed.
+  void unregisterRequestHandler(String kind, [Object? owner]) {
+    if (owner == null) {
+      _requestHandlers.remove(kind);
+      return;
+    }
+    final entries = _requestHandlers[kind];
+    if (entries == null) return;
+    entries.removeWhere((entry) => identical(entry.owner, owner));
+    if (entries.isEmpty) _requestHandlers.remove(kind);
+  }
+
+  /// Drains and dispatches host requests until the queue is empty.
+  ///
+  /// Only one drain loop runs at a time. Calls made while a loop is active ask
+  /// it to make another pass instead of starting a second loop.
+  Future<void> drainRequests() {
+    if (!_ready) return Future.value();
+    if (_drainingRequests) {
+      _drainAgain = true;
+      return _drainDone?.future ?? Future.value();
+    }
+    _drainingRequests = true;
+    _drainAgain = false;
+    final done = Completer<void>();
+    _drainDone = done;
+    unawaited(_runDrain(done));
+    return done.future;
+  }
+
+  Future<void> _runDrain(Completer<void> done) async {
+    try {
+      do {
+        _drainAgain = false;
+        await _handlePendingRequests();
+        _drainNotifications();
+      } while (_drainAgain && _ready);
+      _reloadPanels();
+      _drainNotifications();
+      notifyListeners();
+    } catch (error) {
+      _lastError = '$error';
+      _drainNotifications();
+    } finally {
+      _drainingRequests = false;
+      if (identical(_drainDone, done)) _drainDone = null;
+      if (!done.isCompleted) done.complete();
+    }
+  }
+
+  Future<void> _handlePendingRequests() async {
+    while (_ready) {
+      final List<dynamic> batch;
+      try {
+        final decoded = jsonDecode(core.pluginTakeRequests());
+        if (decoded is! List) return;
+        batch = decoded;
+      } catch (error) {
+        _lastError = '$error';
+        return;
+      }
+      if (batch.isEmpty) return;
+      for (final raw in batch) {
+        if (!_ready) return;
+        await _dispatchRequest(raw);
+        _drainNotifications();
+      }
+    }
+  }
+
+  Future<void> _dispatchRequest(Object? raw) async {
+    if (raw is! Map) return;
+    final rawId = raw['id'];
+    final id = switch (rawId) {
+      int value => value,
+      num value => value.toInt(),
+      _ => null,
+    };
+    if (id == null) return;
+    final rawKind = raw['kind'];
+    final kind = rawKind is String ? rawKind : '';
+    final payload = _payloadMap(raw['payload']);
+    final entries = _requestHandlers[kind];
+    final handler = entries == null || entries.isEmpty ? null : entries.last.handler;
+    if (handler == null) {
+      _resolveRequest(id, false, jsonEncode({'error': 'unknown request kind: $kind'}));
+      return;
+    }
+    bool ok;
+    Object? result;
+    try {
+      result = await handler(payload);
+      ok = true;
+    } on HostRequestError catch (error) {
+      ok = false;
+      result = {'error': error.message};
+    } catch (error) {
+      ok = false;
+      result = {'error': '$error'};
+    }
+    String resultJson;
+    try {
+      resultJson = jsonEncode(result);
+    } catch (error) {
+      ok = false;
+      resultJson = jsonEncode({'error': 'result is not JSON-encodable: $error'});
+    }
+    _resolveRequest(id, ok, resultJson);
+  }
+
+  void _resolveRequest(int id, bool ok, String resultJson) {
+    try {
+      core.pluginResolveRequest(requestId: id, ok: ok, resultJson: resultJson);
+    } catch (error) {
+      _lastError = '$error';
+    }
+  }
+
+  static Map<String, dynamic> _payloadMap(Object? raw) {
+    if (raw is Map) {
+      try {
+        return Map<String, dynamic>.from(raw);
+      } catch (_) {
+        return {for (final entry in raw.entries) '${entry.key}': entry.value};
+      }
+    }
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) return _payloadMap(decoded);
+      } catch (_) {}
+    }
+    return const {};
   }
 
   /// Sends a JSON panel event and applies the updated descriptor, if any.
@@ -195,6 +415,7 @@ class ExtensionHost extends ChangeNotifier {
     }
     _drainNotifications();
     notifyListeners();
+    unawaited(drainRequests());
   }
 
   /// Runs a host-registered command and picks up any resulting UI changes.
@@ -207,7 +428,9 @@ class ExtensionHost extends ChangeNotifier {
       _lastError = '$error';
     }
     _drainNotifications();
-    refreshPanels();
+    _reloadPanels();
+    notifyListeners();
+    await drainRequests();
   }
 
   void _reloadPanels() {

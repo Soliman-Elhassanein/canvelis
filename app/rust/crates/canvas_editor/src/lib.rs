@@ -9,6 +9,7 @@ pub mod readout;
 mod session;
 mod tools;
 
+pub use embeds::clip_codec;
 pub use embeds::{Clip, ClipContent};
 pub use history::{EmbedChange, UndoAction};
 pub use session::{pages_margin_fraction, History, Recording, SceneEvent, Session, View};

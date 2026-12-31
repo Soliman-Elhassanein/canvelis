@@ -615,7 +615,7 @@ impl Session {
             }
         }
         let (clips, _, at) = self.copied();
-        self.paste_clips(&clips, [at[0] + CLONE_SHIFT_PX, at[1] + CLONE_SHIFT_PX], Some(pid));
+        let _ = self.paste_clips(&clips, [at[0] + CLONE_SHIFT_PX, at[1] + CLONE_SHIFT_PX], Some(pid));
     }
 
     pub fn paste(&mut self, x: f64, y: f64) {
@@ -630,19 +630,56 @@ impl Session {
                 .or_else(|| pages.get(self.view.active_page_idx.min(pages.len().saturating_sub(1))).map(|p| p.id)),
         };
         let clips = std::mem::take(&mut self.clipboard);
-        self.paste_clips(&clips, [x, y], target_pid);
+        let _ = self.paste_clips(&clips, [x, y], target_pid);
         self.clipboard = clips;
     }
 
-    pub(crate) fn paste_clips(&mut self, clips: &[Clip], at: [f64; 2], target_page_id: Option<u64>) {
-        if clips.is_empty() { return; }
-        let Some(pid) = target_page_id else { return; };
-        let Some(cam) = self.page_camera_for_id(pid) else { return; };
-        let Some(places) = self.place_embed_clips(clips, at, &cam) else { return; };
+    /// Encode the current selection into standalone clip bytes without touching
+    /// the in-memory clipboard.
+    pub fn capture_selection_clip(&self) -> Option<Vec<u8>> {
+        let (clips, _, _) = self.copied();
+        if clips.is_empty() {
+            return None;
+        }
+        crate::embeds::clip_codec::encode_clips(&clips).ok()
+    }
+
+    /// Decode selection clip bytes and paste them at the viewport centre on the
+    /// same target page `paste(x, y)` would use. Does not touch the clipboard.
+    pub fn paste_clip_here(&mut self, bytes: &[u8]) -> Result<bool, String> {
+        let clips = crate::embeds::clip_codec::decode_clips(bytes)?;
+        if clips.is_empty() || !self.embeds_idle() {
+            return Ok(false);
+        }
+        // With a zero/unset viewport there is no visible centre; [0, 0] maps to
+        // the camera position because screen_to_canvas subtracts width/2.
+        let center = [0, 1].map(|axis| {
+            let side = self.view.viewport[axis];
+            if side.is_finite() && side > 0.0 { side / 2.0 } else { 0.0 }
+        });
+        let target_pid = match &self.document.space {
+            Space::Infinite { .. } => Some(0),
+            Space::Pages { pages, .. } => self
+                .hit_page_at(center[0], center[1])
+                .map(|(_, pid, _)| pid)
+                .or_else(|| pages.get(self.view.active_page_idx.min(pages.len().saturating_sub(1))).map(|p| p.id)),
+        };
+        let Some(pid) = target_pid else { return Ok(false); };
+        if self.scene_by_id(pid).is_none() {
+            return Ok(false);
+        }
+        Ok(self.paste_clips(&clips, center, Some(pid)))
+    }
+
+    pub(crate) fn paste_clips(&mut self, clips: &[Clip], at: [f64; 2], target_page_id: Option<u64>) -> bool {
+        if clips.is_empty() { return false; }
+        let Some(pid) = target_page_id else { return false; };
+        let Some(cam) = self.page_camera_for_id(pid) else { return false; };
+        let Some(places) = self.place_embed_clips(clips, at, &cam) else { return false; };
         let mut ceiling = self.scene_by_id(pid).map(|scene| scene.highest_key()).unwrap_or_default();
         for clip in clips {
             if matches!(clip, Clip::Embed { raised: true, .. }) {
-                let Some(next) = order::after(&ceiling) else { return; };
+                let Some(next) = order::after(&ceiling) else { return false; };
                 ceiling = next;
             }
         }
@@ -652,6 +689,7 @@ impl Session {
         let zoom = cam.zoom as f32;
         let mut places = places.into_iter();
         let mut added = Vec::new();
+        let mut floating = Vec::new();
         let mut groups = HashMap::new();
         let mut changes = Vec::new();
         let mut sel = Vec::new();
@@ -674,9 +712,8 @@ impl Session {
                         self.scene_by_id_mut(pid).unwrap().start_fresh_tile();
                     }
                 }
-                Clip::FloatingWeb { name, address, size: [width, height] } => {
-                    self.add_web(name, address, [at[0], at[1], *width, *height]);
-                    return;
+                Clip::FloatingWeb { name, address, size } => {
+                    floating.push((name.as_str(), address.clone(), *size));
                 }
                 Clip::Ink(ink) => {
                     let scene = self.scene_by_id_mut(pid).unwrap();
@@ -696,6 +733,7 @@ impl Session {
             }
         }
         self.scene_by_id_mut(pid).unwrap().start_fresh_tile();
+        let mut applied = !changes.is_empty() || !added.is_empty();
         self.interaction.select.embeds = added.iter().filter_map(|change| match change {
             EmbedChange::Added(_, _, embed) => Some(embed.id),
             _ => None,
@@ -703,6 +741,12 @@ impl Session {
         self.interaction.select.replace_strokes(sel.into());
         self.interaction.select.page_id = pid;
         self.record_edit(changes, added);
+        for (name, address, [width, height]) in floating {
+            if self.add_web(name, address.as_ref(), [at[0], at[1], width, height]).is_some() {
+                applied = true;
+            }
+        }
+        applied
     }
 
     pub fn restyle_selection(&mut self, highlighter: bool, color: Option<u32>, width_px: Option<f32>, merge: bool) {

@@ -1,0 +1,14 @@
+{
+  "id": "pdf-snippet",
+  "name": "PDF Snippet",
+  "version": "0.1.0",
+  "api": 1,
+  "entry": "main.lua",
+  "capabilities": [
+    "storage",
+    "surfaces",
+    "host",
+    "ui",
+    "notifications"
+  ]
+}

@@ -20,10 +20,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 const CALLBACKS_KEY: &str = "canvelis_callbacks";
 const MAX_JSON_DEPTH: usize = 64;
 const MAX_JSON_NODES: usize = 100_000;
 const MAX_NOTIFICATIONS: usize = 256;
+const MAX_PENDING_REQUESTS: usize = 4096;
 
 struct Package {
     lua: Mutex<Lua>,
@@ -58,6 +60,23 @@ struct PanelEntry {
     on_event: Option<u64>,
 }
 
+struct PendingRequest {
+    id: i64,
+    package: String,
+    #[allow(dead_code)]
+    kind: String,
+    #[allow(dead_code)]
+    payload_json: String,
+    callback: Option<u64>,
+}
+
+struct QueuedRequest {
+    id: i64,
+    package: String,
+    kind: String,
+    payload_json: String,
+}
+
 impl PanelEntry {
     fn clone_entry(&self) -> Self {
         Self {
@@ -79,6 +98,10 @@ struct Shared {
     keys: Vec<KeyBinding>,
     panels: Vec<PanelEntry>,
     pending_keys: Vec<String>,
+    pending_requests: Vec<PendingRequest>,
+    request_queue: Vec<QueuedRequest>,
+    surface_selections: HashMap<String, String>,
+    canvas_edited: bool,
 }
 
 static SHARED: OnceLock<Mutex<Shared>> = OnceLock::new();
@@ -674,12 +697,50 @@ fn install_api(
                 return Err(lua_err("key sequence must be non-empty"));
             }
             let token = store_callback(lua, function)?;
-            shared().keys.push(KeyBinding {
-                package: pid.clone(),
-                sequence,
-                token,
-            });
+            let mut sh = shared();
+            if let Some(existing) = sh
+                .keys
+                .iter_mut()
+                .find(|binding| binding.package == pid && binding.sequence == sequence)
+            {
+                existing.token = token;
+            } else {
+                sh.keys.push(KeyBinding {
+                    package: pid.clone(),
+                    sequence,
+                    token,
+                });
+            }
+            sh.pending_keys.clear();
             Ok(())
+        })?,
+    )?;
+    let caps = capabilities.to_vec();
+    let pid = package_id.to_string();
+    let alive_unbind = alive.clone();
+    keys.set(
+        "unbind",
+        lua.create_function(move |_lua, sequence: String| -> mlua::Result<bool> {
+            if !alive_unbind.load(Ordering::SeqCst) {
+                return Ok(false);
+            }
+            check_cap(&caps, &pid, "keys")?;
+            let sequence: Vec<String> = sequence
+                .split_whitespace()
+                .map(|key| key.to_lowercase())
+                .collect();
+            if sequence.is_empty() {
+                return Ok(false);
+            }
+            let mut sh = shared();
+            let before = sh.keys.len();
+            sh.keys
+                .retain(|binding| !(binding.package == pid && binding.sequence == sequence));
+            let removed = sh.keys.len() != before;
+            if removed {
+                sh.pending_keys.clear();
+            }
+            Ok(removed)
         })?,
     )?;
     canvelis.set("keys", keys)?;
@@ -747,6 +808,151 @@ fn install_api(
         })?,
     )?;
     canvelis.set("ui", ui)?;
+
+    let canvas = lua.create_table()?;
+    let caps = capabilities.to_vec();
+    let pid = package_id.to_string();
+    let alive_capture = alive.clone();
+    canvas.set(
+        "capture_selection",
+        lua.create_function(move |lua, ()| -> mlua::Result<LuaValue> {
+            if !alive_capture.load(Ordering::SeqCst) {
+                return Ok(LuaValue::Nil);
+            }
+            check_cap(&caps, &pid, "canvas")?;
+            let bytes = crate::api::session().capture_selection_clip();
+            match bytes {
+                Some(bytes) => Ok(LuaValue::String(lua.create_string(&bytes)?)),
+                None => Ok(LuaValue::Nil),
+            }
+        })?,
+    )?;
+    let caps = capabilities.to_vec();
+    let pid = package_id.to_string();
+    let alive_paste = alive.clone();
+    canvas.set(
+        "paste_clip_here",
+        lua.create_function(move |_lua, blob: mlua::String| -> mlua::Result<bool> {
+            if !alive_paste.load(Ordering::SeqCst) {
+                return Ok(false);
+            }
+            check_cap(&caps, &pid, "canvas")?;
+            let bytes = blob.as_bytes();
+            let outcome = crate::api::session().paste_clip_here(bytes.as_ref());
+            match outcome {
+                Ok(applied) => {
+                    if applied {
+                        shared().canvas_edited = true;
+                    }
+                    Ok(applied)
+                }
+                Err(error) => {
+                    queue_notification(format!(
+                        "canvas paste in package '{pid}' failed: {error}"
+                    ));
+                    Ok(false)
+                }
+            }
+        })?,
+    )?;
+    canvelis.set("canvas", canvas)?;
+
+    let host = lua.create_table()?;
+    let caps = capabilities.to_vec();
+    let pid = package_id.to_string();
+    let alive_request = alive.clone();
+    host.set(
+        "request",
+        lua.create_function(
+            move |lua,
+                  (kind, payload, callback): (
+                String,
+                Option<LuaValue>,
+                Option<LuaValue>,
+            )|
+                  -> mlua::Result<LuaValue> {
+                if !alive_request.load(Ordering::SeqCst) {
+                    return Ok(LuaValue::Nil);
+                }
+                check_cap(&caps, &pid, "host")?;
+                if kind.trim().is_empty() {
+                    return Ok(LuaValue::Nil);
+                }
+                let payload = match payload {
+                    None | Some(LuaValue::Nil) => json!({}),
+                    Some(LuaValue::Table(table)) => {
+                        let value = lua_to_json(LuaValue::Table(table));
+                        match value {
+                            Value::Object(_) => value,
+                            _ => return Ok(LuaValue::Nil),
+                        }
+                    }
+                    Some(_) => return Ok(LuaValue::Nil),
+                };
+                let callback = match callback {
+                    None | Some(LuaValue::Nil) => None,
+                    Some(LuaValue::Function(function)) => Some(store_callback(lua, function)?),
+                    Some(_) => return Ok(LuaValue::Nil),
+                };
+                let Ok(payload_json) = serde_json::to_string(&payload) else {
+                    return Ok(LuaValue::Nil);
+                };
+                let raw_id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+                let Ok(id) = i64::try_from(raw_id) else {
+                    return Ok(LuaValue::Nil);
+                };
+                {
+                    let mut sh = shared();
+                    if sh.pending_requests.len() >= MAX_PENDING_REQUESTS
+                        || sh.request_queue.len() >= MAX_PENDING_REQUESTS
+                    {
+                        return Ok(LuaValue::Nil);
+                    }
+                    sh.pending_requests.push(PendingRequest {
+                        id,
+                        package: pid.clone(),
+                        kind: kind.clone(),
+                        payload_json: payload_json.clone(),
+                        callback,
+                    });
+                    sh.request_queue.push(QueuedRequest {
+                        id,
+                        package: pid.clone(),
+                        kind,
+                        payload_json,
+                    });
+                }
+                Ok(LuaValue::Integer(id))
+            },
+        )?,
+    )?;
+    canvelis.set("host", host)?;
+
+    let surfaces = lua.create_table()?;
+    let caps = capabilities.to_vec();
+    let pid = package_id.to_string();
+    let alive_selection = alive.clone();
+    surfaces.set(
+        "selection",
+        lua.create_function(move |lua, kind: String| -> mlua::Result<LuaValue> {
+            if !alive_selection.load(Ordering::SeqCst) {
+                return Ok(LuaValue::Nil);
+            }
+            check_cap(&caps, &pid, "surfaces")?;
+            let raw = {
+                let sh = shared();
+                sh.surface_selections.get(&kind).cloned()
+            };
+            let Some(raw) = raw else {
+                return Ok(LuaValue::Nil);
+            };
+            match serde_json::from_str::<Value>(&raw) {
+                Ok(value) => json_to_lua(lua, &value),
+                Err(_) => Ok(LuaValue::Nil),
+            }
+        })?,
+    )?;
+    canvelis.set("surfaces", surfaces)?;
 
     lua.globals().set("canvelis", canvelis)?;
     Ok(())
@@ -1011,6 +1217,8 @@ fn load_manifest_package(dir: &Path, data_dir: &Path, manifest: &Manifest) -> Re
             } else {
                 None
             };
+            sh.pending_requests.retain(|request| request.package != manifest.id);
+            sh.request_queue.retain(|request| request.package != manifest.id);
             remove_registrations(&mut sh, &manifest.id);
             removed
         };
@@ -1257,4 +1465,98 @@ pub fn take_notifications() -> String {
         std::mem::take(&mut sh.notifications)
     };
     serde_json::to_string(&notifications).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Drain the queue of pending host requests as a JSON array of
+/// `{id, package, kind, payload}` objects.
+pub fn take_requests() -> String {
+    let queued = {
+        let mut sh = shared();
+        std::mem::take(&mut sh.request_queue)
+    };
+    let requests: Vec<Value> = queued
+        .into_iter()
+        .map(|entry| {
+            let payload: Value = serde_json::from_str(&entry.payload_json)
+                .unwrap_or_else(|_| json!({}));
+            json!({
+                "id": entry.id,
+                "package": entry.package,
+                "kind": entry.kind,
+                "payload": payload,
+            })
+        })
+        .collect();
+    serde_json::to_string(&Value::Array(requests)).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Complete a pending host request and invoke its Lua callback, if any.
+pub fn resolve_request(request_id: i64, ok: bool, result_json: &str) -> bool {
+    let request = {
+        let mut sh = shared();
+        let Some(position) = sh
+            .pending_requests
+            .iter()
+            .position(|request| request.id == request_id)
+        else {
+            return false;
+        };
+        sh.pending_requests.remove(position)
+    };
+    let Some(token) = request.callback else {
+        return true;
+    };
+    let Some(package) = package_arc(&request.package) else {
+        return false;
+    };
+    if !package.alive.load(Ordering::SeqCst) {
+        return false;
+    }
+    let value = if result_json.trim().is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str::<Value>(result_json).unwrap_or(Value::Null)
+    };
+    let mut failure = None;
+    {
+        let guard = package
+            .lua
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !package.alive.load(Ordering::SeqCst) {
+            return false;
+        }
+        let result = json_to_lua(&guard, &value).unwrap_or(LuaValue::Nil);
+        if let Err(error) = call_token(&guard, token, (ok, result)) {
+            failure = Some(format!(
+                "host request callback in package '{}' failed: {error}",
+                request.package
+            ));
+        }
+    }
+    if let Some(message) = failure {
+        queue_notification(message);
+        false
+    } else {
+        true
+    }
+}
+
+/// Returns whether a package mutated the canvas since the last call and clears it.
+pub fn take_canvas_edited() -> bool {
+    let mut sh = shared();
+    std::mem::replace(&mut sh.canvas_edited, false)
+}
+
+pub fn set_surface_selection(kind: &str, json: &str) {
+    if kind.is_empty() {
+        return;
+    }
+    let mut sh = shared();
+    if json.trim().is_empty() {
+        sh.surface_selections.remove(kind);
+    } else {
+        sh.surface_selections
+            .insert(kind.to_string(), json.to_string());
+    }
 }

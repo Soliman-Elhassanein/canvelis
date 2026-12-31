@@ -1095,6 +1095,28 @@ bool pluginRunCommand({required String commandId}) =>
 String pluginTakeNotifications() =>
     RustLib.instance.api.crateApiPluginTakeNotifications();
 
+String pluginTakeRequests() =>
+    RustLib.instance.api.crateApiPluginTakeRequests();
+
+bool pluginResolveRequest({
+  required PlatformInt64 requestId,
+  required bool ok,
+  required String resultJson,
+}) => RustLib.instance.api.crateApiPluginResolveRequest(
+  requestId: requestId,
+  ok: ok,
+  resultJson: resultJson,
+);
+
+void pluginSetSurfaceSelection({required String kind, required String json}) =>
+    RustLib.instance.api.crateApiPluginSetSurfaceSelection(
+      kind: kind,
+      json: json,
+    );
+
+bool pluginTakeCanvasEdited() =>
+    RustLib.instance.api.crateApiPluginTakeCanvasEdited();
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AddTicket>>
 abstract class AddTicket implements RustOpaqueInterface {}
 
