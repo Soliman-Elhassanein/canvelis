@@ -68,6 +68,14 @@ class PdfWindows {
 
   PdfReading? readingOf(int id) => _windows[id];
 
+  PdfReading? excerptSource(int id) {
+    final reading = _windows[id];
+    if (_disposed || reading == null) return null;
+    final embed = engine.pdfEmbed(id);
+    if (embed == null || _pathOf(embed) != reading.pdf.path || !listEquals(_partsOf(embed), reading.parts)) return null;
+    return reading;
+  }
+
   bool tracksColumn(int id) {
     final reading = _windows[id];
     return reading != null && reading.column &&

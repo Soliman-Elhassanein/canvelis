@@ -380,10 +380,14 @@ impl Eraser {
     }
 
     pub fn cut(&self, points: &[Point], shields: &[[f64; 4]]) -> Option<Vec<Vec<Point>>> {
-        self.cut_with(points, Shields { rects: shields, fills: &[] }, |piece, _, _| piece)
+        self.cut_with(points, shields, |piece, _, _| piece)
     }
 
-    pub(crate) fn cut_with<T>(&self, points: &[Point], shields: Shields<'_>, mut keep: impl FnMut(Vec<Point>, usize, f64) -> T) -> Option<Vec<T>> {
+    pub fn cut_with<T>(&self, points: &[Point], shields: &[[f64; 4]], keep: impl FnMut(Vec<Point>, usize, f64) -> T) -> Option<Vec<T>> {
+        self.cut_visible(points, Shields { rects: shields, fills: &[] }, keep)
+    }
+
+    pub(crate) fn cut_visible<T>(&self, points: &[Point], shields: Shields<'_>, mut keep: impl FnMut(Vec<Point>, usize, f64) -> T) -> Option<Vec<T>> {
         let (mut segment, mut fraction) = (0, 0.0);
         let first = *points.first()?;
         if points.len() == 1 {

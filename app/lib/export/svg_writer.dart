@@ -221,6 +221,15 @@ class _SvgWriter {
     final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
     final clip = rect.intersect(visible);
     if (clip.isEmpty) return;
+    if (embed.mindMap case final map?) {
+      texts.drawMap(map, rect, clip, (box, at, scale, area, blend) {
+        final style = blend == ui.BlendMode.srcOver ? '' : ' style="mix-blend-mode:${blend.name}"';
+        body.writeln('<g clip-path="url(#${addClip(area)})"$style>');
+        _writeText(box, at, scale);
+        body.writeln('</g>');
+      }, overlap: overlap);
+      return;
+    }
     if (embed.text != null || embed.page != null || embed.sound != null) {
       if (texts.of(embed) case final box?) _writeText(box, rect.topLeft, rect.width / embed.pageWidth);
       return;

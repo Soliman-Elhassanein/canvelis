@@ -48,6 +48,8 @@ class CanvasHost {
   CanvasHost({
     required this.frames,
     required this.toasts,
+    required this.editingSource,
+    required this.changeVisual,
     required this.controller,
     required this.engine,
     required this.prefs,
@@ -62,6 +64,8 @@ class CanvasHost {
     required this.closePopovers,
   });
 
+  final ValueChanged<int> editingSource;
+  final bool Function(int, String) changeVisual;
   final FrameOwner frames;
   final CanvasController controller;
   final RustEngine engine;
@@ -73,9 +77,10 @@ class CanvasHost {
   late final CanvasInput input;
   late final CanvasFeed feed;
 
+  ModalRoute<dynamic>? route;
   final BuildContext Function() context;
   final bool Function() mounted;
-  final VoidCallback settle;
+  final bool Function() settle;
   final VoidCallback spaceChanged;
   final VoidCallback closePopovers;
 
@@ -109,8 +114,7 @@ class CanvasHost {
   }
 
   void navigate(bool Function() action) {
-    settle();
-    if (action()) frames.changed(FrameReason.view);
+    if (settle() && action()) frames.changed(FrameReason.view);
   }
 
   void announce(String text) {

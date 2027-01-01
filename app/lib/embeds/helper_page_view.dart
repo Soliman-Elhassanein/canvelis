@@ -148,6 +148,8 @@ class _HelperPageViewState extends State<HelperPageView> with WidgetsBindingObse
     if (cancel) _lastClick = null;
     _page.tell('press', {
       ..._at(cancel ? const Offset(-1, -1) : event.localPosition, cancel ? 0 : _mouseButtons(event)),
+      if (event is PointerDownEvent && !event.synthesized && event.kind == PointerDeviceKind.mouse &&
+          event.buttons == kSecondaryMouseButton && _page.onSelectionAction != null) 'menuGesture': true,
       'button': press.button,
       'up': up,
       'count': press.count,

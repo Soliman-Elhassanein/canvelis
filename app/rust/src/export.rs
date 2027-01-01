@@ -172,6 +172,7 @@ pub struct ExportEmbed {
     pub pdf_window_height: Option<f64>,
     pub text: Option<TextEmbed>,
     pub page: Option<TypedPageOut>,
+    pub mind_map: Option<crate::api::MindMapOut>,
     pub sound: Option<(String, u64)>,
     pub page_width: f64,
     pub left: f64,
@@ -187,7 +188,7 @@ pub struct ExportEmbed {
 impl From<canvas_export::ExportEmbed> for ExportEmbed {
     fn from(embed: canvas_export::ExportEmbed) -> Self {
         let canvas_export::ExportEmbed {
-            asset_id, pdf, pdf_window_height, text, page, sound, page_width, left, top, right, bottom, sheet, overflow,
+            asset_id, pdf, pdf_window_height, text, page, mind_map, sound, page_width, left, top, right, bottom, sheet, overflow,
             damaged, ink_from,
         } = embed;
         Self {
@@ -196,6 +197,7 @@ impl From<canvas_export::ExportEmbed> for ExportEmbed {
             pdf_window_height,
             text,
             page: page.map(Into::into),
+            mind_map: mind_map.map(Into::into),
             sound,
             page_width,
             left,

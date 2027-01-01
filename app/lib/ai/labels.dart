@@ -28,5 +28,8 @@ String aiFaultMessage(AiFault fault, String who) => switch (fault) {
   AiFault.changed => 'The visual changed while you waited.',
   AiFault.saveFailed => 'Canvelis could not save this version.',
   AiFault.tooLarge => 'The visual is too large. Ask for a simpler one.',
+  AiFault.referenceUnavailable => 'For references, choose Claude $defaultModel or OpenAI gpt-4.1-mini.',
+  AiFault.referenceChanged => 'A reference changed. Pick it again.',
+  AiFault.referenceLimit => 'This question reached the reference limit. Ask about a smaller part.',
   AiFault.storage => 'Unlock your key store and try again.',
 };

@@ -281,7 +281,7 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
       return const SizedBox.shrink();
     }
     final width = math.min(switch (widget.kind) {
-      EmbedKind.image => 234.0,
+      EmbedKind.image || EmbedKind.mindMap => 234.0,
       EmbedKind.sound => 202.0,
       EmbedKind.text => 268.0,
       EmbedKind.page => 304.0,

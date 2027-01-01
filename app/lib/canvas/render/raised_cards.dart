@@ -234,7 +234,7 @@ class RaisedCards {
           if (countGroups) _lastGroups++;
           if (roundEmbeds && shadows) {
             for (final card in item.cards) {
-              if (!card.text) paintCardShadow(canvas, card.card, viewport, theme);
+              if (!card.text && !card.mindMap) paintCardShadow(canvas, card.card, viewport, theme);
             }
           }
           var layerBounds = item.bounds.inflate(1);

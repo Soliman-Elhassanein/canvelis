@@ -11,8 +11,9 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `edit_history`, `export_snapshot_of`, `frames`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `start_recording_clock`, `web_picture`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `commit_map`, `displayed_frame_revision`, `displayed_session`, `document_bytes`, `edit_history`, `export_snapshot_of`, `frames`, `matches`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `start_recording_clock`, `take_map_turn`, `update_brush`, `web_picture`, `with_assistant_frame`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DisplayedFrame`, `MapTurnState`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -468,6 +469,9 @@ bool goToEmbed({
   offset: offset,
 );
 
+BigInt? sourceRevision({required int id}) =>
+    RustLib.instance.api.crateApiSourceRevision(id: id);
+
 List<EmbedListItem> listEmbeds() => RustLib.instance.api.crateApiListEmbeds();
 
 Future<IntakeResult> intakeFile({
@@ -801,6 +805,9 @@ FrameOut frame({
 Future<Uint8List> saveDocument({required List<int> canvasId}) =>
     RustLib.instance.api.crateApiSaveDocument(canvasId: canvasId);
 
+Future<Uint8List> exportDocumentCopy({required List<int> canvasId}) =>
+    RustLib.instance.api.crateApiExportDocumentCopy(canvasId: canvasId);
+
 ExportSnapshotHandle exportSnapshot({
   required double viewportW,
   required double viewportH,
@@ -1072,11 +1079,184 @@ Future<SearchDocument> searchDocument({required String path}) =>
 Future<List<SearchSource>> activeSearchSources() =>
     RustLib.instance.api.crateApiActiveSearchSources();
 
+bool setAssistantPin({
+  required BigInt revision,
+  required (double, double, double, double) shown,
+  required double logicalWidth,
+}) => RustLib.instance.api.crateApiSetAssistantPin(
+  revision: revision,
+  shown: shown,
+  logicalWidth: logicalWidth,
+);
+
+bool moveAssistantPin({
+  required BigInt revision,
+  required (double, double, double, double) shown,
+  required double logicalWidth,
+}) => RustLib.instance.api.crateApiMoveAssistantPin(
+  revision: revision,
+  shown: shown,
+  logicalWidth: logicalWidth,
+);
+
+bool resizeAssistantPin({
+  required BigInt revision,
+  required (double, double, double, double) shown,
+  required double logicalWidth,
+}) => RustLib.instance.api.crateApiResizeAssistantPin(
+  revision: revision,
+  shown: shown,
+  logicalWidth: logicalWidth,
+);
+
+bool clearAssistantPin({required BigInt revision}) =>
+    RustLib.instance.api.crateApiClearAssistantPin(revision: revision);
+
+bool revealAssistantPin({required BigInt revision}) =>
+    RustLib.instance.api.crateApiRevealAssistantPin(revision: revision);
+
+int? addMindMap({required BigInt revision, required String name}) =>
+    RustLib.instance.api.crateApiAddMindMap(revision: revision, name: name);
+
+int? addAnswerText({
+  required BigInt revision,
+  required String text,
+  required int color,
+  required double size,
+  required double wrap,
+  int? background,
+  required (double, double, double, double) rect,
+}) => RustLib.instance.api.crateApiAddAnswerText(
+  revision: revision,
+  text: text,
+  color: color,
+  size: size,
+  wrap: wrap,
+  background: background,
+  rect: rect,
+);
+
+int? addAnswerPage({
+  required BigInt revision,
+  required String text,
+  required (double, double, double, double) rect,
+}) => RustLib.instance.api.crateApiAddAnswerPage(
+  revision: revision,
+  text: text,
+  rect: rect,
+);
+
+int? addAnswerVisual({
+  required BigInt revision,
+  required String code,
+  required (double, double, double, double) rect,
+}) => RustLib.instance.api.crateApiAddAnswerVisual(
+  revision: revision,
+  code: code,
+  rect: rect,
+);
+
+int? addPopulatedMindMap({
+  required BigInt revision,
+  required List<String> headings,
+}) => RustLib.instance.api.crateApiAddPopulatedMindMap(
+  revision: revision,
+  headings: headings,
+);
+
+String? mapBranchHeadings({
+  required int id,
+  required BigInt source,
+  required int root,
+}) => RustLib.instance.api.crateApiMapBranchHeadings(
+  id: id,
+  source: source,
+  root: root,
+);
+
+String? previewMapProposal({
+  required int id,
+  required BigInt source,
+  required int root,
+  required String changes,
+}) => RustLib.instance.api.crateApiPreviewMapProposal(
+  id: id,
+  source: source,
+  root: root,
+  changes: changes,
+);
+
+int? applyMapProposal({
+  required BigInt revision,
+  required int id,
+  required BigInt source,
+  required int root,
+  required String changes,
+}) => RustLib.instance.api.crateApiApplyMapProposal(
+  revision: revision,
+  id: id,
+  source: source,
+  root: root,
+  changes: changes,
+);
+
+MindMapOut? mindMap({required int id, required BigInt revision}) =>
+    RustLib.instance.api.crateApiMindMap(id: id, revision: revision);
+
+(int, int)? mindMapHit({
+  required BigInt revision,
+  required double x,
+  required double y,
+}) => RustLib.instance.api.crateApiMindMapHit(revision: revision, x: x, y: y);
+
+MindMapTurn? beginMindMapEdit({required int id, required BigInt revision}) =>
+    RustLib.instance.api.crateApiBeginMindMapEdit(id: id, revision: revision);
+
+void cancelMindMapEdit({required MindMapTurn turn}) =>
+    RustLib.instance.api.crateApiCancelMindMapEdit(turn: turn);
+
+int? editMindMap({
+  required MindMapTurn turn,
+  required List<MapEditIn> edits,
+  required List<IntakeItem> images,
+}) => RustLib.instance.api.crateApiEditMindMap(
+  turn: turn,
+  edits: edits,
+  images: images,
+);
+
+int? inkMindMap({
+  required MindMapTurn turn,
+  required int topic,
+  required double scale,
+  required List<(double, double, double?, BigInt)> samples,
+}) => RustLib.instance.api.crateApiInkMindMap(
+  turn: turn,
+  topic: topic,
+  scale: scale,
+  samples: samples,
+);
+
+int? eraseMindMap({
+  required MindMapTurn turn,
+  required int topic,
+  required double scale,
+  required List<(double, double)> path,
+}) => RustLib.instance.api.crateApiEraseMindMap(
+  turn: turn,
+  topic: topic,
+  scale: scale,
+  path: path,
+);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AddTicket>>
 abstract class AddTicket implements RustOpaqueInterface {}
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<IntakeItem>>
 abstract class IntakeItem implements RustOpaqueInterface {}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MindMapTurn>>
+abstract class MindMapTurn implements RustOpaqueInterface {}
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SaveTarget>>
 abstract class SaveTarget implements RustOpaqueInterface {}
@@ -1131,6 +1311,24 @@ class AddOutcome {
 }
 
 enum AddStatus { added, stale, busy, failed }
+
+class AssistantPinOut {
+  final (double, double, double, double)? rect;
+  final double logicalWidth;
+
+  const AssistantPinOut({this.rect, required this.logicalWidth});
+
+  @override
+  int get hashCode => rect.hashCode ^ logicalWidth.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AssistantPinOut &&
+          runtimeType == other.runtimeType &&
+          rect == other.rect &&
+          logicalWidth == other.logicalWidth;
+}
 
 enum AudioMode {
   idle,
@@ -1204,6 +1402,8 @@ class BookmarkOut {
           name == other.name &&
           zoomLabel == other.zoomLabel;
 }
+
+enum BranchSide { left, right }
 
 class CanvasSpaceInfo {
   final SpaceKind spaceKind;
@@ -1444,6 +1644,7 @@ class DecodeImage {
 }
 
 class EmbedFrame {
+  final BigInt? mapRevision;
   final (BigInt, BigInt)? sound;
   final int id;
   final String name;
@@ -1460,6 +1661,7 @@ class EmbedFrame {
   final bool seeThrough;
 
   const EmbedFrame({
+    this.mapRevision,
     this.sound,
     required this.id,
     required this.name,
@@ -1478,6 +1680,7 @@ class EmbedFrame {
 
   @override
   int get hashCode =>
+      mapRevision.hashCode ^
       sound.hashCode ^
       id.hashCode ^
       name.hashCode ^
@@ -1498,6 +1701,7 @@ class EmbedFrame {
       identical(this, other) ||
       other is EmbedFrame &&
           runtimeType == other.runtimeType &&
+          mapRevision == other.mapRevision &&
           sound == other.sound &&
           id == other.id &&
           name == other.name &&
@@ -1514,7 +1718,7 @@ class EmbedFrame {
           seeThrough == other.seeThrough;
 }
 
-enum EmbedKind { image, pdf, web, text, visual, page, sound }
+enum EmbedKind { image, pdf, web, text, visual, page, mindMap, sound }
 
 class EmbedListItem {
   final int id;
@@ -1627,6 +1831,8 @@ class FloatingEmbedOut {
 enum FloatingState { open, minimized, closed }
 
 class FrameOut {
+  final BigInt? assistantRevision;
+  final AssistantPinOut? assistantPin;
   final List<ReplayGroup>? replay;
   final BigInt? tileList;
   final bool tilesChangedOnly;
@@ -1654,6 +1860,8 @@ class FrameOut {
   final double? lastPageBottomY;
 
   const FrameOut({
+    this.assistantRevision,
+    this.assistantPin,
     this.replay,
     this.tileList,
     this.tilesChangedOnly = false,
@@ -1683,6 +1891,8 @@ class FrameOut {
 
   @override
   int get hashCode =>
+      assistantRevision.hashCode ^
+      assistantPin.hashCode ^
       replay.hashCode ^
       tileList.hashCode ^
       tilesChangedOnly.hashCode ^
@@ -1714,6 +1924,8 @@ class FrameOut {
       identical(this, other) ||
       other is FrameOut &&
           runtimeType == other.runtimeType &&
+          assistantRevision == other.assistantRevision &&
+          assistantPin == other.assistantPin &&
           replay == other.replay &&
           tileList == other.tileList &&
           tilesChangedOnly == other.tilesChangedOnly &&
@@ -1887,6 +2099,307 @@ class LoadedCanvas {
           canvasId == other.canvasId &&
           handle == other.handle &&
           message == other.message;
+}
+
+class MapContentData {
+  final MapTextData? text;
+  final MapPhotoData? photo;
+  final MapInkData? ink;
+
+  const MapContentData({this.text, this.photo, this.ink});
+
+  @override
+  int get hashCode => text.hashCode ^ photo.hashCode ^ ink.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapContentData &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          photo == other.photo &&
+          ink == other.ink;
+}
+
+class MapDashData {
+  final double phase;
+  final int? solidFrom;
+  final bool fitted;
+
+  const MapDashData({
+    required this.phase,
+    this.solidFrom,
+    required this.fitted,
+  });
+
+  @override
+  int get hashCode => phase.hashCode ^ solidFrom.hashCode ^ fitted.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapDashData &&
+          runtimeType == other.runtimeType &&
+          phase == other.phase &&
+          solidFrom == other.solidFrom &&
+          fitted == other.fitted;
+}
+
+class MapEditIn {
+  final MapEditKind kind;
+  final int? topic;
+  final int? parent;
+  final int? index;
+  final BranchSide? side;
+  final String? text;
+  final (double, double)? at;
+  final (double, double)? size;
+  final bool? collapsed;
+  final MapLayout? layout;
+  final int? item;
+  final MapContentData? content;
+
+  const MapEditIn({
+    required this.kind,
+    this.topic,
+    this.parent,
+    this.index,
+    this.side,
+    this.text,
+    this.at,
+    this.size,
+    this.collapsed,
+    this.layout,
+    this.item,
+    this.content,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      topic.hashCode ^
+      parent.hashCode ^
+      index.hashCode ^
+      side.hashCode ^
+      text.hashCode ^
+      at.hashCode ^
+      size.hashCode ^
+      collapsed.hashCode ^
+      layout.hashCode ^
+      item.hashCode ^
+      content.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapEditIn &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          topic == other.topic &&
+          parent == other.parent &&
+          index == other.index &&
+          side == other.side &&
+          text == other.text &&
+          at == other.at &&
+          size == other.size &&
+          collapsed == other.collapsed &&
+          layout == other.layout &&
+          item == other.item &&
+          content == other.content;
+}
+
+enum MapEditKind {
+  insert,
+  heading,
+  moveHeading,
+  resize,
+  place,
+  reparent,
+  duplicate,
+  delete,
+  collapse,
+  layout,
+  add,
+  replace,
+  remove,
+}
+
+class MapInkData {
+  final int color;
+  final bool highlighter;
+  final int fillOpacity;
+  final MapDashData? dash;
+  final Float32List points;
+
+  const MapInkData({
+    required this.color,
+    required this.highlighter,
+    required this.fillOpacity,
+    this.dash,
+    required this.points,
+  });
+
+  @override
+  int get hashCode =>
+      color.hashCode ^
+      highlighter.hashCode ^
+      fillOpacity.hashCode ^
+      dash.hashCode ^
+      points.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapInkData &&
+          runtimeType == other.runtimeType &&
+          color == other.color &&
+          highlighter == other.highlighter &&
+          fillOpacity == other.fillOpacity &&
+          dash == other.dash &&
+          points == other.points;
+}
+
+class MapItemOut {
+  final int id;
+  final MapContentData content;
+
+  const MapItemOut({required this.id, required this.content});
+
+  @override
+  int get hashCode => id.hashCode ^ content.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapItemOut &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          content == other.content;
+}
+
+enum MapLayout { twoSided, horizontal, vertical }
+
+class MapPhotoData {
+  final int assetId;
+  final (double, double, double, double) rect;
+
+  const MapPhotoData({required this.assetId, required this.rect});
+
+  @override
+  int get hashCode => assetId.hashCode ^ rect.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapPhotoData &&
+          runtimeType == other.runtimeType &&
+          assetId == other.assetId &&
+          rect == other.rect;
+}
+
+class MapTextData {
+  final String text;
+  final (double, double, double, double) rect;
+
+  const MapTextData({required this.text, required this.rect});
+
+  @override
+  int get hashCode => text.hashCode ^ rect.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapTextData &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          rect == other.rect;
+}
+
+class MapTopicOut {
+  final int id;
+  final String heading;
+  final (double, double) headingAt;
+  final (double, double, double, double) rect;
+  final ((double, double), (double, double))? connectorEndpoints;
+  final BranchSide side;
+  final (double, double)? manual;
+  final bool collapsed;
+  final int childCount;
+  final Uint32List children;
+  final List<MapItemOut> items;
+
+  const MapTopicOut({
+    required this.id,
+    required this.heading,
+    required this.headingAt,
+    required this.rect,
+    this.connectorEndpoints,
+    required this.side,
+    this.manual,
+    required this.collapsed,
+    required this.childCount,
+    required this.children,
+    required this.items,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      heading.hashCode ^
+      headingAt.hashCode ^
+      rect.hashCode ^
+      connectorEndpoints.hashCode ^
+      side.hashCode ^
+      manual.hashCode ^
+      collapsed.hashCode ^
+      childCount.hashCode ^
+      children.hashCode ^
+      items.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapTopicOut &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          heading == other.heading &&
+          headingAt == other.headingAt &&
+          rect == other.rect &&
+          connectorEndpoints == other.connectorEndpoints &&
+          side == other.side &&
+          manual == other.manual &&
+          collapsed == other.collapsed &&
+          childCount == other.childCount &&
+          children == other.children &&
+          items == other.items;
+}
+
+class MindMapOut {
+  final int root;
+  final MapLayout layout;
+  final (double, double, double, double) bounds;
+  final List<MapTopicOut> topics;
+
+  const MindMapOut({
+    required this.root,
+    required this.layout,
+    required this.bounds,
+    required this.topics,
+  });
+
+  @override
+  int get hashCode =>
+      root.hashCode ^ layout.hashCode ^ bounds.hashCode ^ topics.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MindMapOut &&
+          runtimeType == other.runtimeType &&
+          root == other.root &&
+          layout == other.layout &&
+          bounds == other.bounds &&
+          topics == other.topics;
 }
 
 class MinimapPageRect {

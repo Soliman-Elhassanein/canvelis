@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show LicenseRegistry, TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:val_latex_flutter/val_latex_flutter.dart' show registerValLatexLicenses;
 
 import 'app_directories.dart';
 import 'canvas_screen/canvas_screen.dart';
@@ -59,6 +60,7 @@ Future<void> main(List<String> args) async {
     }
   }
   LicenseRegistry.addLicense(bundledLicences);
+  registerValLatexLicenses();
   startFailureLog();
   final (updates, startAction) = await AppUpdates.start();
   if (startAction == StartAction.exitNow) exit(0);
@@ -99,6 +101,7 @@ Future<FileStore> openCanvasAtPath(
   session = FileStore(
     journalDirectory: journalDirectory,
     onCopied: () => _runCanvasApp(
+      settingsStore: settingsStore,
       autosave: session.autosave,
       toasts: toasts,
       title: CanvasFolder.titleFromPath(session.path!),
@@ -119,6 +122,7 @@ Future<FileStore> openCanvasAtPath(
   final title = CanvasFolder.titleFromPath(path);
   final canvasIdHex = session.canvasId != null ? canvasIdToHex(session.canvasId!) : null;
   _runCanvasApp(
+    settingsStore: settingsStore,
     autosave: opened ? session.autosave : null,
     toasts: toasts,
     openFailureMessage: switch (result) {
@@ -153,6 +157,7 @@ void _showSaveFailure(
 }
 
 void _runCanvasApp({
+  required SettingsStore? settingsStore,
   required Autosave? autosave,
   required CanvasToasts toasts,
   String? openFailureMessage,
@@ -162,6 +167,7 @@ void _runCanvasApp({
   String? pdfRoot,
 }) {
   runApp(SpikeApp(
+    settingsStore: settingsStore,
     autosave: autosave,
     toasts: toasts,
     title: title,
@@ -212,6 +218,7 @@ class CanvelisApp extends StatefulWidget {
 
 class _CanvelisAppState extends State<CanvelisApp> {
   final _toasts = CanvasToasts();
+  final _canvasRoutes = CanvasRoutes();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late DeviceSettings _settings = widget.initialSettings;
   late DeviceSettings _lastSavedSettings = widget.initialSettings;
@@ -326,6 +333,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
   Future<ui.AppExitResponse> _finishExit() async {
     try {
       await _saveBeforeExit().timeout(const Duration(seconds: 8));
+    } on MapDraftPending {
+      return ui.AppExitResponse.cancel;
     } catch (error, stack) {
       logFailure('Finishing a confirmed exit failed', error, stack);
     }
@@ -542,6 +551,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
         }
       });
       _rememberRecent(path, _activeCanvasIdHex);
+    } on MapDraftPending {
+      return;
     } finally {
       _openingCanvas = false;
     }
@@ -677,6 +688,8 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (activeSession != null) {
       return CanvasScreen(
         key: ValueKey(activeSession),
+        routes: _canvasRoutes,
+        skills: widget.settingsStore.skills,
         toasts: _toasts,
         autosave: activeSession.autosave,
         inkLayer: widget.inkLayer,
@@ -747,6 +760,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      navigatorObservers: [_canvasRoutes],
       title: 'Canvelis',
       theme: CanvelisTheme.forPalette(_settings.themes.current, Brightness.light),
       darkTheme: CanvelisTheme.forPalette(_settings.themes.current, Brightness.dark),
@@ -784,6 +798,7 @@ class SpikeApp extends StatelessWidget {
   const SpikeApp({
     super.key,
     this.autosave,
+    this.settingsStore,
     this.toasts,
     this.title = 'Canvas',
     this.canvasIdHex,
@@ -792,6 +807,7 @@ class SpikeApp extends StatelessWidget {
   });
 
   final Autosave? autosave;
+  final SettingsStore? settingsStore;
   final CanvasToasts? toasts;
   final String title;
   final String? canvasIdHex;
@@ -799,17 +815,25 @@ class SpikeApp extends StatelessWidget {
   final String? pdfRoot;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    theme: CanvelisTheme.light(),
-    darkTheme: CanvelisTheme.dark(),
-    builder: (context, child) => VelloGlCollector(child: DesktopWindow.wrap(child ?? const SizedBox.shrink())),
-    home: CanvasScreen(
-      toasts: toasts,
-      autosave: autosave,
-      title: title,
-      canvasIdHex: canvasIdHex,
-      canvasPath: canvasPath,
-      pdfRoot: pdfRoot,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final routes = CanvasRoutes();
+    return MaterialApp(
+      navigatorObservers: [routes],
+      theme: CanvelisTheme.light(),
+      darkTheme: CanvelisTheme.dark(),
+      builder: (context, child) => VelloGlCollector(child: DesktopWindow.wrap(child ?? const SizedBox.shrink())),
+      home: CanvasScreen(
+        routes: routes,
+        skills: settingsStore?.skills,
+        settings: settingsStore?.aiSettings,
+        onSaveAi: settingsStore?.saveAi,
+        toasts: toasts,
+        autosave: autosave,
+        title: title,
+        canvasIdHex: canvasIdHex,
+        canvasPath: canvasPath,
+        pdfRoot: pdfRoot,
+      ),
+    );
+  }
 }

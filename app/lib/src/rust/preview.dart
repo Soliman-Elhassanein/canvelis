@@ -15,6 +15,7 @@ class PreviewEmbed {
   final int? image;
   final TextEmbed? text;
   final TypedPageOut? page;
+  final MindMapOut? mindMap;
   final (String, BigInt)? sound;
   final List<(int, int)> pageImages;
   final double pageWidth;
@@ -28,6 +29,7 @@ class PreviewEmbed {
     this.image,
     this.text,
     this.page,
+    this.mindMap,
     this.sound,
     required this.pageImages,
     required this.pageWidth,
@@ -43,6 +45,7 @@ class PreviewEmbed {
       image.hashCode ^
       text.hashCode ^
       page.hashCode ^
+      mindMap.hashCode ^
       sound.hashCode ^
       pageImages.hashCode ^
       pageWidth.hashCode ^
@@ -60,6 +63,7 @@ class PreviewEmbed {
           image == other.image &&
           text == other.text &&
           page == other.page &&
+          mindMap == other.mindMap &&
           sound == other.sound &&
           pageImages == other.pageImages &&
           pageWidth == other.pageWidth &&

@@ -27,6 +27,8 @@ class HelperPage extends WebPage {
   ({int width, int height, double scale})? _size;
   bool _visible = true;
   String _selected = '';
+  int _pressNumber = 0;
+  int? _menuPress;
 
   final picture = ValueNotifier<ui.Image?>(null);
   final cursor = ValueNotifier<MouseCursor>(SystemMouseCursors.basic);
@@ -62,6 +64,7 @@ class HelperPage extends WebPage {
     final (:width, :height, :scale) = _size!;
     _id = _helper.open(_hear, {
       'url': address,
+      if (onSelectionAction != null && onPopup == null && !_helper.visual) 'selectionAction': true,
       if (onPopup != null) 'signIn': true,
       'referer': ?webReferer(address),
       'width': width,
@@ -72,12 +75,36 @@ class HelperPage extends WebPage {
   }
 
   void tell(String what, [Map<String, Object?> values = const {}]) {
-    if (_id case final id?) _helper.tell(id, what, values);
+    final id = _id;
+    if (id == null) return;
+    if (onSelectionAction != null) {
+      if (what == 'press' && values['up'] == false) {
+        _menuPress = null;
+        if (values['button'] == 1 && values['menuGesture'] == true && _visible && !loading && trouble == null && !_helper.visual &&
+            onPopup == null && onClose == null) {
+          _pressNumber = _pressNumber % 0x7fffffff + 1;
+          _menuPress = _pressNumber;
+          values = {...values, 'selectionPress': _pressNumber};
+        }
+      } else if (_menuPress != null && (what == 'go' || what == 'back' || what == 'forward' || what == 'reload' ||
+          what == 'size' || what == 'hide' || what == 'rest' || what == 'key' || what == 'wheel' ||
+          what == 'touch' || what == 'focus' && values['on'] == false)) {
+        _menuPress = null;
+      }
+    }
+    _helper.tell(id, what, values);
   }
 
   void _hear(WebEvent event) {
     if (disposed) return;
     if (_helper.visual) onVisualEvent(event);
+    if (_menuPress != null && (switch (event['event']) {
+      'started' || 'failed' || 'address' || 'closed' || 'crashed' || 'broken' || 'selection' => true,
+      'state' => event['loading'] == true,
+      _ => false,
+    })) {
+      _menuPress = null;
+    }
     switch (event) {
       case {'event': 'frame', 'memory': final String memory, 'width': final int width, 'height': final int height}:
         if (_id case final owner?) {
@@ -108,6 +135,12 @@ class HelperPage extends WebPage {
         follow(address: url);
       case {'event': 'cursor', 'name': final String name}:
         cursor.value = _cursors[name] ?? SystemMouseCursors.basic;
+      case {'event': 'selectionAction', 'press': final int press}:
+        if (press != _menuPress) return;
+        _menuPress = null;
+        if (_visible && !loading && trouble == null && !_helper.visual && onPopup == null && onClose == null) {
+          onSelectionAction?.call();
+        }
       case {'event': 'selection', 'text': final String text}:
         _selected = text;
       case {'event': 'copied', 'text': final String text}:

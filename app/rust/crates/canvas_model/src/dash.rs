@@ -22,9 +22,16 @@ fn too_long(length: f64, width: f32) -> bool {
     !length.is_finite() || length > MAX_RUNS as f64 * PERIOD * f64::from(width)
 }
 
+fn reserve(length: f64, width: f32, count: usize, remaining: &mut usize) -> bool {
+    let periods = (length / (PERIOD * f64::from(width))).ceil() as usize;
+    let cost = periods.saturating_mul(2).saturating_add(count);
+    if cost > *remaining { return false; }
+    *remaining -= cost;
+    true
+}
+
 #[derive(Clone, Debug)]
 struct Walk {
-    tip: Option<Point>,
     solid: bool,
     ink: bool,
     step: f64,
@@ -34,17 +41,16 @@ struct Walk {
 }
 
 impl Walk {
-    fn new(dash: Dash, first: Point, tip: Option<Point>) -> Self {
-        let width = f64::from(first.width);
-        let solid = tip == Some(first);
-        let phase = Dash::phase_at(dash.phase * width, first.width);
+    fn new(dash: Dash, first: Point, period_width: f32, solid: bool) -> Self {
+        let width = f64::from(period_width);
+        let phase = Dash::phase_at(dash.phase * width, period_width);
         let ink = phase < RUN || solid;
         let edge = (if ink { RUN } else { PERIOD } - phase) * width;
         let run = if ink { vec![first] } else { Vec::new() };
-        Self { tip, solid, ink, step: Dash::run(first.width), edge, at: 0.0, run }
+        Self { solid, ink, step: Dash::run(period_width), edge, at: 0.0, run }
     }
 
-    fn step(&mut self, a: Point, b: Point, emit: &mut impl FnMut(&[Point])) {
+    fn step(&mut self, a: Point, b: Point, reaches_tip: bool, emit: &mut impl FnMut(&[Point])) {
         let len = distance(a, b);
         if len == 0.0 { return; }
         let end = self.at + len;
@@ -58,7 +64,7 @@ impl Walk {
             self.ink = !self.ink;
             self.edge += self.step;
         }
-        if Some(b) == self.tip {
+        if reaches_tip {
             self.solid = true;
             self.ink = true;
         }
@@ -96,13 +102,19 @@ impl Dash {
         Self { phase, solid_from, fitted: true }
     }
 
+    pub fn erase_with<T>(self, points: &[Point], eraser: Eraser, shields: &[[f64; 4]], whole: bool,
+        keep: impl Fn(Option<Self>, Vec<Point>) -> T) -> Option<Vec<T>> {
+        points.first()?;
+        self.erase(points, eraser, crate::erase::Shields { rects: shields, fills: &[] }, whole, keep)
+    }
+
     pub(crate) fn erase<T>(self, points: &[Point], eraser: Eraser, shields: crate::erase::Shields<'_>, whole: bool,
         keep: impl Fn(Option<Self>, Vec<Point>) -> T) -> Option<Vec<T>> {
         let line = self.line(points);
         let tip = self.solid_from.and_then(|i| points.get(i as usize)).copied();
         if Self::overlong(&line) {
             if whole { return eraser.hits_visible(&line, shields).then(Vec::new); }
-            return eraser.cut_with(points, shields, |piece, _, _| keep(None, piece));
+            return eraser.cut_visible(points, shields, |piece, _, _| keep(None, piece));
         }
         let head = tip.and_then(|tip| line.iter().position(|&p| p == tip));
         let fitted = Self { fitted: true, solid_from: head.map(|i| i as u32), ..self };
@@ -112,7 +124,7 @@ impl Dash {
         if whole { return Some(Vec::new()); }
         let mut at = 0;
         let mut length = 0.0;
-        let pieces = eraser.cut_with(&line, shields, |piece, index, fraction| {
+        let pieces = eraser.cut_visible(&line, shields, |piece, index, fraction| {
             if head.is_some_and(|i| index >= i) { return Some(keep(None, piece)); }
             while at < index {
                 length += distance(line[at], line[at + 1]);
@@ -127,13 +139,22 @@ impl Dash {
         Some(pieces.into_iter().flatten().collect())
     }
 
+    pub fn clipped_preview(self, points: &[Point], width: f32, remaining: &mut usize, mut emit: impl FnMut(&[Point])) {
+        let Some(first) = points.first() else { return; };
+        if width <= 0. || !width.is_finite() { return; }
+        let length = points.windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>();
+        if too_long(length, width) || !reserve(length, width, points.len(), remaining) { return; }
+        let mut walk = Walk::new(self, *first, width, self.solid_from == Some(0));
+        for (i, pair) in points.windows(2).enumerate() {
+            walk.step(pair[0], pair[1], self.solid_from == Some((i + 1) as u32), &mut emit);
+        }
+        walk.finish(emit);
+    }
+
     pub fn preview_runs(self, points: &[Point], remaining: &mut usize, mut emit: impl FnMut(&[Point])) {
         let Some(first) = points.first() else { return; };
         let length = points.windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>();
-        let periods = (length / (PERIOD * f64::from(first.width))).ceil() as usize;
-        let cost = periods.saturating_mul(2).saturating_add(points.len());
-        if cost > *remaining { return emit(points); }
-        *remaining -= cost;
+        if !reserve(length, first.width, points.len(), remaining) { return emit(points); }
         self.runs(points, emit);
     }
 
@@ -147,8 +168,8 @@ impl Dash {
             return;
         }
         let tip = self.solid_from.and_then(|i| points.get(i as usize)).copied();
-        let mut walk = Walk::new(self, *first, tip);
-        for pair in line.windows(2) { walk.step(pair[0], pair[1], &mut emit); }
+        let mut walk = Walk::new(self, *first, first.width, tip == Some(*first));
+        for pair in line.windows(2) { walk.step(pair[0], pair[1], tip == Some(pair[1]), &mut emit); }
         walk.finish(emit);
     }
 }
@@ -164,7 +185,7 @@ struct Trace {
 
 impl Trace {
     fn new(dash: Dash, first: Point) -> Self {
-        Self { knots: Vec::new(), next: 0, line: Vec::new(), line_width: first.width, walk: Walk::new(dash, first, None) }
+        Self { knots: Vec::new(), next: 0, line: Vec::new(), line_width: first.width, walk: Walk::new(dash, first, first.width, false) }
     }
 
     fn advance(&mut self, end: usize, mesh: &mut Mesh) -> bool {
@@ -174,7 +195,7 @@ impl Trace {
         let length = self.line.windows(2).fold(self.walk.at, |sum, pair| sum + distance(pair[0], pair[1]));
         if too_long(length, self.line_width) { return false; }
         for pair in self.line.windows(2) {
-            self.walk.step(pair[0], pair[1], &mut |run: &[Point]| mesh.append_run(run, [0.0; 2], true));
+            self.walk.step(pair[0], pair[1], false, &mut |run: &[Point]| mesh.append_run(run, [0.0; 2], true));
         }
         self.line.drain(..self.line.len() - 1);
         self.knots.drain(..end - 1);

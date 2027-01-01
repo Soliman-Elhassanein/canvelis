@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Twin sliders</title>
+<style>
+body { font-family: sans-serif; margin: 24px; }
+section { margin-bottom: 24px; }
+label { display: block; margin: 8px 0 4px; }
+</style>
+</head>
+<body>
+<section>
+<h1>Warm-up pace</h1>
+<label>Target <input id="warm" type="range" min="40" max="120" value="120"></label>
+<p>Keep the warm-up under the ceiling.</p>
+</section>
+<section>
+<h1>Sprint pace</h1>
+<label>Target <input id="sprint" type="range" min="40" max="120" value="120"></label>
+<p>Keep the sprint under the same ceiling.</p>
+</section>
+<section>
+<p>Recovery notes stay untouched when the sliders cannot be told apart.</p>
+</section>
+</body>
+</html>

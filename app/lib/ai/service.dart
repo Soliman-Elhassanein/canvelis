@@ -13,6 +13,12 @@ enum AiService {
   const AiService(this.address);
   final String address;
 
+  double? cost(String model, int input, int output, {int cached = 0}) {
+    final price = _prices20261226[(this, model)];
+    if (price == null) return null;
+    return (price.input * (input - cached) + price.cached * cached + price.output * output) / 1000000;
+  }
+
   bool get customAddress => this == other || this == ollama || this == lmStudio;
 }
 
@@ -35,6 +41,9 @@ enum AiFault implements Exception {
   saveFailed,
   tooLarge,
   storage,
+  referenceUnavailable,
+  referenceChanged,
+  referenceLimit,
 }
 
 const visualRules =
@@ -59,11 +68,7 @@ class VisualRequest {
 
   String get _content => code == null ? prompt : '$prompt\n\nCurrent HTML:\n$code';
 
-  double? cost(int input, int output, {int cached = 0}) {
-    final price = _prices20261226[(service, model)];
-    if (price == null) return null;
-    return (price.input * (input - cached) + price.cached * cached + price.output * output) / 1000000;
-  }
+  double? cost(int input, int output, {int cached = 0}) => service.cost(model, input, output, cached: cached);
 
   double? get maximumDollars {
     if (service != AiService.claude) return null;

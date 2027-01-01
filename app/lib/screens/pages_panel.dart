@@ -17,6 +17,7 @@ Widget pagesSection({
   required String canvasTitle,
   required Map<int, ui.Image> assetImages,
   required VoidCallback onMutated,
+  bool Function()? settle,
   required int revision,
   VoidCallback? onOpenCanvasOptions,
 }) => _PagesPanelBody(
@@ -25,6 +26,7 @@ Widget pagesSection({
     canvasTitle: canvasTitle,
     assetImages: assetImages,
     onMutated: onMutated,
+    settle: settle,
     revision: revision,
     onOpenCanvasOptions: onOpenCanvasOptions,
   );
@@ -38,6 +40,7 @@ class _PagesPanelBody extends StatefulWidget {
     required this.canvasTitle,
     required this.assetImages,
     required this.onMutated,
+    required this.settle,
     required this.revision,
     this.onOpenCanvasOptions,
   });
@@ -49,6 +52,7 @@ class _PagesPanelBody extends StatefulWidget {
   final Map<int, ui.Image> assetImages;
 
   final VoidCallback onMutated;
+  final bool Function()? settle;
 
   final int revision;
   final VoidCallback? onOpenCanvasOptions;
@@ -81,6 +85,7 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
   }
 
   void _jump(int index, {int fitMode = 1}) {
+    if (widget.settle?.call() == false) return;
     if (!widget.controller.showPage(index, pageCount: _pages.length, fitMode: fitMode)) return;
     _reload();
     setState(() => _statusMessage = null);
@@ -88,6 +93,7 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
   }
 
   void _addPage({required bool afterActive}) {
+    if (widget.settle?.call() == false) return;
     widget.controller.insertPage(afterActive: afterActive);
     setState(() {
       _statusMessage = null;
@@ -97,6 +103,7 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
   }
 
   void _handlePageAction(int index, _PageMenuAction action) {
+    if (widget.settle?.call() == false) return;
     switch (action) {
       case _PageMenuAction.addAfter:
         widget.controller.insertPageAfter(index);

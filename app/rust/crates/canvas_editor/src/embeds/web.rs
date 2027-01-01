@@ -32,15 +32,24 @@ impl Session {
 
     pub fn pin_web(&mut self, id: u32, shown: [f64; 4], width: Option<f64>, picture: &IntakeItem) -> bool {
         if !valid_picture(picture) { return false; }
-        let Ok(picture) = self.register_asset_internal(picture, false) else { return false; };
-        self.pin(id, shown, width, Some(picture))
+        self.with_staged_images(|session| {
+            let asset = session.register_asset_internal(picture, false).ok()?;
+            (session.check_picture(id, asset, false) && session.pin(id, shown, width, Some(asset))).then_some(())
+        }).is_some()
+    }
+
+    pub(super) fn register_refresh(&mut self, id: u32, picture: &IntakeItem) -> Option<u32> {
+        self.with_staged_images(|session| {
+            let asset = session.register_asset_internal(picture, false).ok()?;
+            session.check_picture(id, asset, true).then_some(asset)
+        })
     }
 
     pub fn renew_web(&mut self, id: u32, address: &str, picture: &IntakeItem) -> bool {
         if !self.embeds_idle() || !valid_address(address) || !valid_picture(picture) { return false; }
         let Some((scene @ Some(_), index)) = self.find_embed(id) else { return false; };
         if !pins_as_picture(&self.embed_list_mut(scene)[index]) { return false; }
-        let Ok(asset_id) = self.register_asset_internal(picture, false) else { return false; };
+        let Some(asset_id) = self.register_refresh(id, picture) else { return false; };
         let after = EmbedContent::Web { address: address.into(), picture: Some(asset_id) };
         let embed = &mut self.embed_list_mut(scene)[index];
         embed.damaged = false;

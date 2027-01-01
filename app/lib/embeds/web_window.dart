@@ -188,6 +188,8 @@ class _WebBarState extends State<WebBar> {
       if (!signIn) {
         final extra = PillTools.of(context)?.extra;
         return Row(mainAxisSize: MainAxisSize.min, children: [
+          if (extra != false && _tab.onExcerpt != null && _tab.live && !_typing)
+            PdfHeaderButton(Icons.format_quote, 'Add selection to assistant', _tab.requestExcerpt),
           if (extra == true) ...[
             if (microphone) _MicrophoneButton(tab: _tab),
             if (includesBlocking && shield) _Shield(Uri.tryParse(page?.currentAddress ?? address)?.host ?? ''),

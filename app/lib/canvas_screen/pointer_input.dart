@@ -65,7 +65,7 @@ class CanvasPointerInput {
   late final _pointers = CanvasPointers(elsewhere: pages.covers);
   late final _hold = HoldToPaste(
     canPaste: canPaste,
-    stillWanted: () => _host.mounted() && ModalRoute.of(_host.context())?.isCurrent != false,
+    stillWanted: () => _host.mounted() && _host.route?.isCurrent != false,
     open: (at) async {
       _cancelInput();
       final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;

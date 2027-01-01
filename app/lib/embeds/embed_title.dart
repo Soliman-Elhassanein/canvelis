@@ -4,10 +4,11 @@ import 'package:flutter/services.dart';
 import '../theme/brand.dart';
 
 class EmbedTitle extends StatefulWidget {
-  const EmbedTitle({super.key, required this.name, required this.onRename});
+  const EmbedTitle({super.key, required this.name, required this.onRename, this.onStart});
 
   final String name;
   final ValueChanged<String> onRename;
+  final VoidCallback? onStart;
 
   @override
   State<EmbedTitle> createState() => _EmbedTitleState();
@@ -18,6 +19,7 @@ class _EmbedTitleState extends State<EmbedTitle> {
   FocusNode? _focusBefore;
 
   void _type() {
+    widget.onStart?.call();
     _focusBefore = FocusManager.instance.primaryFocus;
     setState(() => _typing = true);
   }

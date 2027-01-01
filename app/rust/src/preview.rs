@@ -23,6 +23,7 @@ pub struct PreviewEmbed {
     pub image: Option<u32>,
     pub text: Option<TextEmbed>,
     pub page: Option<TypedPageOut>,
+    pub mind_map: Option<crate::api::MindMapOut>,
     pub sound: Option<(String, u64)>,
     pub page_images: Vec<(u32, u32)>,
     pub page_width: f64,
@@ -32,7 +33,7 @@ pub struct PreviewEmbed {
 impl From<canvas_export::preview::PreviewEmbed> for PreviewEmbed {
     fn from(embed: canvas_export::preview::PreviewEmbed) -> Self {
         let canvas_export::preview::PreviewEmbed {
-            left, top, right, bottom, image, text, page, sound, page_images, page_width, ink_from,
+            left, top, right, bottom, image, text, page, mind_map, sound, page_images, page_width, ink_from,
         } = embed;
         Self {
             left,
@@ -42,6 +43,14 @@ impl From<canvas_export::preview::PreviewEmbed> for PreviewEmbed {
             image,
             text,
             page: page.map(Into::into),
+            mind_map: mind_map.map(|frozen| {
+                let mut map = crate::api::MindMapOut::from(frozen);
+                for topic in &mut map.topics {
+                    topic.items.retain(|item| item.content.photo.as_ref()
+                        .is_none_or(|photo| page_images.iter().any(|&(id, _)| id == photo.asset_id)));
+                }
+                map
+            }),
             sound,
             page_images,
             page_width,

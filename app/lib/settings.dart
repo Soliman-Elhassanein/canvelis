@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
+import 'ai/chat_skills.dart';
 import 'ai/service.dart';
 import 'canvas/app/values.dart' show PenKind;
 import 'export/export_choice.dart';
@@ -638,6 +641,21 @@ String canvasIdToHex(List<int> bytes) {
   return out.toString();
 }
 
+Map<String, String> _readChatSkills(Object? raw) {
+  if (raw is! Map) return const {};
+  final skills = <String, String>{};
+  final names = <String>{};
+  for (final entry in raw.entries) {
+    final name = entry.key;
+    final instructions = entry.value;
+    if (name is! String || instructions is! String) continue;
+    final title = name.trim();
+    final text = instructions.trim();
+    if (title.isNotEmpty && text.isNotEmpty && names.add(title.toLowerCase())) skills[title] = text;
+  }
+  return Map.unmodifiable(skills);
+}
+
 class DeviceSettings {
   const DeviceSettings({
     this.canvasFolder,
@@ -699,6 +717,7 @@ class DeviceSettings {
     this.aiService = AiService.claude,
     this.aiModel = defaultModel,
     this.aiAddress = '',
+    this.chatSkills = const {},
     this.visualHashes = const {},
     this.microphoneSites = const {},
     this.shortcutOverrides = const {},
@@ -804,6 +823,7 @@ class DeviceSettings {
   final AiService aiService;
   final String aiModel;
   final String aiAddress;
+  final Map<String, String> chatSkills;
   final Set<String> visualHashes;
   final Set<String> microphoneSites;
 
@@ -828,6 +848,12 @@ class DeviceSettings {
     }
     return effectiveDefaultPosition;
   }
+
+  DeviceSettings withAiFrom(DeviceSettings settings) => copyWith(
+    aiService: settings.aiService,
+    aiModel: settings.aiModel,
+    aiAddress: settings.aiAddress,
+  );
 
   DeviceSettings copyWith({
     String? canvasFolder,
@@ -891,6 +917,7 @@ class DeviceSettings {
     AiService? aiService,
     String? aiModel,
     String? aiAddress,
+    Map<String, String>? chatSkills,
     Set<String>? visualHashes,
     Set<String>? microphoneSites,
     Map<String, List<StoredKey>>? shortcutOverrides,
@@ -960,6 +987,7 @@ class DeviceSettings {
     aiService: aiService ?? this.aiService,
     aiModel: aiModel ?? this.aiModel,
     aiAddress: aiAddress ?? this.aiAddress,
+    chatSkills: chatSkills == null ? this.chatSkills : Map.unmodifiable(chatSkills),
     visualHashes: visualHashes ?? this.visualHashes,
     microphoneSites: microphoneSites ?? this.microphoneSites,
     shortcutOverrides: shortcutOverrides ?? this.shortcutOverrides,
@@ -1035,6 +1063,7 @@ class DeviceSettings {
     'aiService': aiService.name,
     'aiModel': aiModel,
     'aiAddress': aiAddress,
+    'chatSkills': chatSkills,
     'visualHashes': [...visualHashes],
     'microphoneSites': [...microphoneSites],
     'shortcutOverrides': StoredKey.overridesToJson(shortcutOverrides),
@@ -1170,6 +1199,7 @@ class DeviceSettings {
       aiService: AiService.values.where((s) => s.name == json['aiService']).firstOrNull ?? AiService.claude,
       aiModel: json['aiModel'] is String ? json['aiModel'] as String : defaultModel,
       aiAddress: json['aiAddress'] is String ? json['aiAddress'] as String : '',
+      chatSkills: _readChatSkills(json['chatSkills']),
       visualHashes: json['visualHashes'] is List
           ? Set.unmodifiable((json['visualHashes'] as List).whereType<String>())
           : const {},
@@ -1190,6 +1220,26 @@ class SettingsStore {
   SettingsStore({String? directory}) : directory = directory ?? platform.dataDirectory();
 
   final String? directory;
+  DeviceSettings? _current;
+  ChatSkillLibrary? _skills;
+  int _generation = 0;
+  Uint8List? _lastBytes;
+  static Future<void> _directWrites = Future.value();
+
+  ChatSkillLibrary get skills {
+    final current = _current;
+    if (current == null) return ChatSkillLibrary();
+    return _skills ??= _library(current);
+  }
+
+  ChatSkillLibrary _library(DeviceSettings current) {
+    final generation = _generation;
+    return ChatSkillLibrary(
+      initial: current.chatSkills,
+      write: path == null ? null : (items) => _queueWrite(generation, () => _current!.copyWith(chatSkills: items)),
+    );
+  }
+
   CanvasHandle? _handle;
   bool _corruptOnLoad = false;
   Future<void> _saveChain = Future.value();
@@ -1199,7 +1249,13 @@ class SettingsStore {
   String? get _journalDirectory => directory == null ? null : '$directory/journal';
 
   Future<DeviceSettings> load() {
-    final run = _saveChain.then((_) => _load());
+    final run = _saveChain.then((_) async {
+      final loaded = await _load();
+      _generation++;
+      if (_current != null) _skills = _library(loaded);
+      _current = loaded;
+      return loaded;
+    });
     _saveChain = run.then((_) {}, onError: (Object _, StackTrace _) {});
     return run;
   }
@@ -1230,7 +1286,9 @@ class SettingsStore {
       }
     } else {
       try {
+        _lastBytes = null;
         raw = await platform.readFile(filePath);
+        _lastBytes = raw;
       } catch (error, stack) {
         logFailure('Reading settings failed; using defaults', error, stack);
         return const DeviceSettings();
@@ -1248,11 +1306,7 @@ class SettingsStore {
       }
     } catch (error, stack) {
       logFailure('Parsing settings failed; using defaults and keeping file', error, stack);
-      _handle = null;
-      _corruptOnLoad = true;
-      return const DeviceSettings();
     }
-    _handle = null;
     _corruptOnLoad = true;
     return const DeviceSettings();
   }
@@ -1260,13 +1314,16 @@ class SettingsStore {
   Future<void> _moveCorruptFileAside(String filePath) async {
     if (!platform.isLinuxCanvasFileSupported) {
       await platform.moveCorruptAside(filePath);
+      _lastBytes = null;
       _corruptOnLoad = false;
       _handle = null;
       return;
     }
+    final handle = _handle;
+    if (handle == null) throw const SettingsSaveException('Missing settings handle');
     for (var n = 1; ; n++) {
       final backupName = n == 1 ? 'settings.json.corrupt' : 'settings.json.corrupt.$n';
-      final out = await core.canvasFileRenamePath(path: filePath, newName: backupName);
+      final out = await core.canvasFileRename(handle: handle, newName: backupName);
       switch (out.status) {
         case core.RenameStatus.ok:
           _corruptOnLoad = false;
@@ -1288,8 +1345,31 @@ class SettingsStore {
     }
   }
 
+  DeviceSettings? get aiSettings => _current == null ? null : const DeviceSettings().withAiFrom(_current!);
+
+  Future<DeviceSettings> saveAi(DeviceSettings next) async {
+    await _queueWrite(_generation, () => _current!.withAiFrom(next));
+    return next;
+  }
+
   Future<void> save(DeviceSettings settings) {
-    final run = _saveChain.then((_) => _write(settings));
+    final snapshot = _skills == null ? settings : settings.copyWith(chatSkills: _skills!.items);
+    return _queueWrite(_generation, () => snapshot);
+  }
+
+  Future<void> _queueWrite(int generation, DeviceSettings Function() snapshot) {
+    final run = _saveChain.then((_) async {
+      if (generation != _generation) throw const SettingsSaveException('Settings reloaded');
+      final settings = snapshot();
+      if (platform.isLinuxCanvasFileSupported) {
+        await _write(settings);
+      } else {
+        final write = _directWrites.then((_) => _write(settings));
+        _directWrites = write.catchError((Object _, StackTrace _) {});
+        await write;
+      }
+      _current = settings;
+    });
     _saveChain = run.catchError((Object _, StackTrace _) {});
     return run;
   }
@@ -1297,12 +1377,17 @@ class SettingsStore {
   Future<void> _write(DeviceSettings settings) async {
     final filePath = path;
     if (filePath == null) return;
+    if (!platform.isLinuxCanvasFileSupported && _current != null &&
+        !listEquals(_lastBytes, await platform.readFile(filePath))) {
+      throw const SettingsSaveException('Settings changed on disk');
+    }
     if (_corruptOnLoad) {
       await _moveCorruptFileAside(filePath);
     }
     final bytes = Uint8List.fromList(utf8.encode('${jsonEncode(settings.toJson())}\n'));
     if (!platform.isLinuxCanvasFileSupported) {
       await platform.writeFile(filePath, bytes);
+      _lastBytes = bytes;
       return;
     }
     final journalDir = _journalDirectory!;
@@ -1317,6 +1402,7 @@ class SettingsStore {
       if (created.status != core.CreateStatus.exists) {
         throw SettingsSaveException(created.message ?? 'could not create settings file');
       }
+      if (_current != null) throw const SettingsSaveException('Settings changed on disk');
       final existing = await core.canvasFileOpen(path: filePath);
       if (existing.status != core.OpenStatus.ok || existing.handle == null) {
         throw SettingsSaveException(existing.message ?? 'could not open existing settings file');

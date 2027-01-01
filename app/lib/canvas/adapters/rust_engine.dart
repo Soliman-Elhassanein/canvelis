@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -17,6 +18,47 @@ Iterable<(double, double)> dashSample(double width, double length) sync* {
   for (var i = 0; i < spans.length; i += 2) {
     yield (spans[i], spans[i + 1]);
   }
+}
+
+bool _revision(BigInt value) => value > BigInt.zero && value.bitLength <= 64;
+
+bool _id(int value) => value > 0 && value <= 0xffffffff;
+
+bool mapBatchFits(List<core.MapEditIn> edits, int images) {
+  if (edits.isEmpty || edits.length > 4096 || images > 20) return false;
+  var bytes = 0;
+  var samples = 0;
+  var photos = 0;
+  var imports = 0;
+  for (final edit in edits) {
+    for (final id in [edit.topic, edit.parent, edit.item]) {
+      if (id != null && !_id(id)) return false;
+    }
+    final index = edit.index;
+    if (index != null && (index < 0 || index > 128)) return false;
+    for (final text in [edit.text, edit.content?.text?.text]) {
+      if (text == null) continue;
+      if (text.length > 200000 - bytes) return false;
+      bytes += utf8.encode(text).length;
+      if (bytes > 200000) return false;
+    }
+    final photo = edit.content?.photo;
+    if (photo != null) {
+      if (++photos > 200 || photo.assetId < 0 || photo.assetId > 0xffffffff) return false;
+      if (photo.assetId == 0) imports++;
+    }
+    final ink = edit.content?.ink;
+    if (ink == null) continue;
+    if (ink.points.length % 3 != 0 || ink.fillOpacity < 0 || ink.fillOpacity > 100 ||
+        ink.color < 0 || ink.color > 0xffffffff) {
+      return false;
+    }
+    final solid = ink.dash?.solidFrom;
+    if (solid != null && (solid < 0 || solid >= ink.points.length ~/ 3)) return false;
+    samples += ink.points.length ~/ 3;
+    if (samples > 200000) return false;
+  }
+  return imports == images;
 }
 
 class RustEngine implements CanvasEngine {
@@ -194,6 +236,79 @@ class RustEngine implements CanvasEngine {
   bool floatEmbed(int id) => core.floatEmbed(id: id);
 
   @override
+  int? addMindMap(BigInt revision, String name) =>
+      _revision(revision) && name.length <= 255 && utf8.encode(name).length <= 255
+          ? core.addMindMap(revision: revision, name: name)
+          : null;
+
+  int? addPopulatedMindMap(BigInt revision, List<String> headings) =>
+      _revision(revision) ? core.addPopulatedMindMap(revision: revision, headings: headings) : null;
+
+  String? mapBranchHeadings(int id, BigInt source, int root) =>
+      core.mapBranchHeadings(id: id, source: source, root: root);
+
+  String? previewMapProposal(int id, BigInt source, int root, String changes) =>
+      core.previewMapProposal(id: id, source: source, root: root, changes: changes);
+
+  int? applyMapProposal(BigInt revision, int id, BigInt source, int root, String changes) =>
+      core.applyMapProposal(revision: revision, id: id, source: source, root: root, changes: changes);
+
+  BigInt? sourceRevision(int id) => _id(id) ? core.sourceRevision(id: id) : null;
+
+  core.MindMapOut? mindMap(int id, BigInt revision) =>
+      _revision(revision) && _id(id) ? core.mindMap(id: id, revision: revision) : null;
+
+  (int, int)? mindMapHit(BigInt revision, double x, double y) =>
+      _revision(revision) ? core.mindMapHit(revision: revision, x: x, y: y) : null;
+
+  core.MindMapTurn? beginMindMapEdit(int id, BigInt revision) =>
+      _revision(revision) && _id(id) ? core.beginMindMapEdit(id: id, revision: revision) : null;
+
+  void cancelMindMapEdit(core.MindMapTurn turn) => core.cancelMindMapEdit(turn: turn);
+
+  int? editMindMap(core.MindMapTurn turn, List<core.MapEditIn> edits, List<core.IntakeItem> images) {
+    if (!mapBatchFits(edits, images.length)) {
+      cancelMindMapEdit(turn);
+      return null;
+    }
+    return core.editMindMap(turn: turn, edits: edits, images: images);
+  }
+
+  int? inkMindMap(core.MindMapTurn turn, int topic, double scale, List<(double, double, double?, BigInt)> samples) {
+    if (!_id(topic) || samples.length > 200000 || samples.any((s) => s.$4.isNegative || s.$4.bitLength > 64)) {
+      cancelMindMapEdit(turn);
+      return null;
+    }
+    return core.inkMindMap(turn: turn, topic: topic, scale: scale, samples: samples);
+  }
+
+  int? eraseMindMap(core.MindMapTurn turn, int topic, double scale, List<(double, double)> path) {
+    if (!_id(topic) || path.length > 200000) {
+      cancelMindMapEdit(turn);
+      return null;
+    }
+    return core.eraseMindMap(turn: turn, topic: topic, scale: scale, path: path);
+  }
+
+  @override
+  bool setAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>
+      core.setAssistantPin(revision: revision, shown: shown, logicalWidth: logicalWidth);
+
+  @override
+  bool moveAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>
+      core.moveAssistantPin(revision: revision, shown: shown, logicalWidth: logicalWidth);
+
+  @override
+  bool resizeAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>
+      core.resizeAssistantPin(revision: revision, shown: shown, logicalWidth: logicalWidth);
+
+  @override
+  bool clearAssistantPin(BigInt revision) => core.clearAssistantPin(revision: revision);
+
+  @override
+  bool revealAssistantPin(BigInt revision) => core.revealAssistantPin(revision: revision);
+
+  @override
   bool pinEmbed(int id, List<double> shown, {double? width}) => core.pinEmbed(id: id, shown: shown, width: width);
 
   @override
@@ -353,6 +468,8 @@ class RustEngine implements CanvasEngine {
     }
 
     final result = core.FrameOut(
+      assistantRevision: frame.assistantRevision,
+      assistantPin: frame.assistantPin,
       replay: frame.replay,
       changed: frame.changed,
       mark: frame.mark,
@@ -460,6 +577,16 @@ class RustEngine implements CanvasEngine {
   bool attachSound(int id, BigInt key, BigInt samples) => core.setRecorderSound(id: id, key: key, samples: samples);
   bool finishSound(BigInt key, BigInt samples) => core.finishSound(key: key, samples: samples);
   Future<BigInt> soundSamples(String path) => core.soundSamples(path: path);
+
+  int? addAnswerVisual(BigInt revision, String code, (double, double, double, double) rect) =>
+      core.addAnswerVisual(revision: revision, code: code, rect: rect);
+
+  int? addAnswerText(BigInt revision, TextContent content, (double, double, double, double) rect) =>
+      core.addAnswerText(revision: revision, text: content.text, color: content.color, size: content.size,
+          wrap: content.wrap, background: content.background, rect: rect);
+
+  int? addAnswerPage(BigInt revision, String text, (double, double, double, double) rect) =>
+      core.addAnswerPage(revision: revision, text: text, rect: rect);
 
   int addVisual(List<double> rect) => core.addVisualDraft(rect: rect);
   (String, int, int)? visual(int id) => core.visual(id: id);

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use canvas_model::asset::{validate_image_params, ImageMime, MAX_IMAGE_ASSET_BYTES};
+use canvas_model::asset::{validate_image_params, ImageMime};
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos};
 use canvas_model::document::{DocumentBookmark, Page, Space};
 use canvas_model::paper::{
@@ -11,7 +11,7 @@ use canvas_model::paper::{
 use canvas_model::scene::Scene;
 
 use crate::history::UndoAction;
-use crate::embeds::images::IntakeItem;
+use crate::embeds::images::{IntakeItem, References};
 use crate::session::{move_slot, page_rects_for, SceneEvent, Session};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -295,9 +295,6 @@ impl Session {
     ) -> Result<u32, String> {
         let mime = if mime_is_jpeg { ImageMime::Jpeg } else { ImageMime::Png };
         validate_image_params(&bytes, width_px, height_px, mime)?;
-        if bytes.len() > MAX_IMAGE_ASSET_BYTES {
-            return Err("Images must be at most 4 MiB".into());
-        }
         self.register_asset_internal(&IntakeItem {
             sha256: canvas_model::asset::sha256(&bytes), bytes: bytes.into(), width_px, height_px, mime, name: String::new(),
         }, true)
@@ -349,8 +346,10 @@ impl Session {
         if !self.idle() {
             return Some("Finish the active stroke first".to_string());
         }
-        if let Some(asset) = self.document.assets.iter().find(|a| Some(a.id) == spec.image_asset_id) {
-            if let Err(err) = self.check_paper_asset(Some(asset.id), asset.bytes.len()) { return Some(err); }
+        if let Some(id) = spec.image_asset_id {
+            let mut refs = References::of(&self.document);
+            refs.set_paper(self.view.active_page_idx, all_pages, id);
+            if let Err(err) = refs.check(&self.document.assets) { return Some(err); }
         }
         let valid_assets = self.asset_id_set();
         if let Err(err) = validate_paper(&spec, self.space_kind(), &valid_assets) {
@@ -416,10 +415,10 @@ impl Session {
             Err(e) => return Some(e),
         };
         if let CoverKind::Image { asset_id } = kind {
-            let Some(asset) = self.document.assets.iter().find(|a| a.id == asset_id) else {
+            if !self.document.assets.iter().any(|a| a.id == asset_id) {
                 return Some("Selected cover image is missing".to_string());
-            };
-            if let Err(err) = self.check_paper_asset(Some(asset_id), asset.bytes.len()) { return Some(err); }
+            }
+            if let Err(err) = self.check_cover(asset_id) { return Some(err); }
         }
         let Space::Pages { cover, .. } = &mut self.document.space else {
             return Some("Covers are available on Pages canvases only".to_string());
@@ -470,6 +469,7 @@ impl Session {
             index: insert_idx,
             slot: None,
             removed_bookmarks: Vec::new(),
+            removed_pin: None,
         });
         self.view.active_page_idx = insert_idx;
         self.frame_page_internal(insert_idx, 0, true);
@@ -507,6 +507,7 @@ impl Session {
             index: insert_idx,
             slot: None,
             removed_bookmarks: Vec::new(),
+            removed_pin: None,
         });
         self.view.active_page_idx = insert_idx;
         self.frame_page_internal(insert_idx, 0, true);
@@ -553,7 +554,9 @@ impl Session {
         self.scene_events.push(SceneEvent::PageRemoved(removed.id));
         let idx = index as usize;
         let removed_bookmarks = self.remove_bookmarks_for_page(removed.id);
+        let removed_pin = self.document.assistant_pin.take_if(|pin| pin.page_id == removed.id);
         self.record_action(UndoAction::PageDeleted {
+            removed_pin,
             index: idx,
             slot: Some(removed),
             removed_bookmarks,

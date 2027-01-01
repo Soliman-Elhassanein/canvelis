@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/material.dart' show Colors;
 
+import 'canvas/render/mind_map.dart';
 import 'canvas/render/preview_ink.dart';
 import 'canvas/adapters/file_store.dart';
 import 'canvas_folder.dart';
@@ -468,7 +469,7 @@ class PreviewCache {
               paintTextEmbed(canvas, text, box, embed.pageWidth);
               continue;
             }
-            if (embed.page case final page?) {
+            if (embed.page != null || embed.mindMap != null) {
               final pageImgs = <int, ui.Image>{};
               final leases = <_DecodeEntry>[];
               TypedPageLayout? layout;
@@ -481,8 +482,12 @@ class PreviewCache {
                     pageImgs[assetId] = lease.image;
                   }
                 }
+                if (embed.mindMap case final map?) {
+                  paintMindMap(canvas, box, map, overlap: overlap, image: (id, _) => pageImgs[id]);
+                  continue;
+                }
                 layout = TypedPageLayout.light(
-                  page,
+                  embed.page!,
                   embed.pageWidth,
                   imageInfo: (id) => pageImgs[id] == null ? null : (pageImgs[id]!.width, pageImgs[id]!.height),
                 );

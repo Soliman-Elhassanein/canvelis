@@ -72,14 +72,16 @@ class EmbedControls extends ChangeNotifier {
 }
 
 class EmbedControl extends SingleChildRenderObjectWidget {
-  const EmbedControl({required super.child, super.key});
+  const EmbedControl({required super.child, this.controls, super.key});
+
+  final EmbedControls? controls;
 
   @override
-  RenderEmbedControl createRenderObject(BuildContext context) => RenderEmbedControl(EmbedMenuScope.of(context)?.controls);
+  RenderEmbedControl createRenderObject(BuildContext context) => RenderEmbedControl(controls ?? EmbedMenuScope.of(context)?.controls);
 
   @override
   void updateRenderObject(BuildContext context, RenderEmbedControl renderObject) =>
-      renderObject.update(EmbedMenuScope.of(context)?.controls);
+      renderObject.update(controls ?? EmbedMenuScope.of(context)?.controls);
 }
 
 class RenderEmbedControl extends RenderProxyBox {

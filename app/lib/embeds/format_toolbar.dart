@@ -6,7 +6,7 @@ import 'markdown_edit.dart';
 
 class FormatToolbar extends StatelessWidget {
   const FormatToolbar({super.key, required this.field, required this.copyText, required this.pasteText, required this.apply,
-      required this.picking, required this.ink, required this.moreFor});
+      required this.picking, required this.ink, required this.moreFor, this.onAsk});
 
   final EditableTextState field;
   final VoidCallback copyText;
@@ -15,6 +15,7 @@ class FormatToolbar extends StatelessWidget {
   final ValueChanged<bool> picking;
   final Color ink;
   final ValueNotifier<TextSelection?> moreFor;
+  final VoidCallback? onAsk;
 
   Future<void> _color(InlineFormat action) async {
     final before = field.widget.controller.value;
@@ -50,6 +51,7 @@ class FormatToolbar extends StatelessWidget {
     Widget button(String label, IconData icon, VoidCallback press) =>
         IconButton(tooltip: label, onPressed: press, icon: Icon(icon, size: 20));
     return [
+      if (onAsk != null) TextButton(onPressed: onAsk, child: const Text('Ask AI')),
       TextButton(onPressed: () {
         copyText();
         field.hideToolbar();

@@ -425,7 +425,7 @@ impl Session {
                     } else {
                         let ink = scene.select_with_visibility(cam, viewport, &poly, visible);
                         let embeds = scene.embed_rects(cam, viewport)
-                            .filter(|(e, rect)| visible(e.id) && canvas_model::embed::lasso_picks(&poly, *rect))
+                            .filter(|(e, rect)| visible(e.id) && e.lasso_picks(&poly, *rect))
                             .map(|(embed, _)| embed.id)
                             .collect();
                         (ink, embeds)
@@ -433,7 +433,7 @@ impl Session {
                 };
                 let picked = match &self.document.space {
                     Space::Infinite { scene, .. } => Some((0, hits(scene, &self.view.camera))),
-                    Space::Pages { pages, .. } => pages.iter().zip(page_rects_for(pages))
+                    Space::Pages { pages, .. } => pages.iter().zip(page_rects_for(pages)).rev()
                         .filter(|(page, _)| target_page_id.is_none_or(|pid| page.id == pid))
                         .find_map(|(page, rect)| {
                             let picked = hits(&page.scene, &page_camera_for(&self.view.camera, rect));

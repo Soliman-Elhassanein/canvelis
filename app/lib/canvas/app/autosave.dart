@@ -11,7 +11,7 @@ class Autosave {
   final CanvasStore _store;
   final bool _supported;
   final void Function(Object error, StackTrace stack)? onFailure;
-  void Function()? beforeSave;
+  bool Function()? beforeSave;
   void Function()? saveLater;
   Timer? _timer;
   Timer? _latest;
@@ -58,7 +58,10 @@ class Autosave {
     _latest?.cancel();
     _latest = null;
     try {
-      beforeSave?.call();
+      if (beforeSave?.call() == false) {
+        _dirty = true;
+        return false;
+      }
       await _store.save();
       return true;
     } catch (error, stack) {

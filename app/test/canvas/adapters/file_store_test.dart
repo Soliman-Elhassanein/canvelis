@@ -6,7 +6,10 @@ import 'package:canvelis/canvas/adapters/canvas_save_exception.dart';
 import 'package:canvelis/canvas/adapters/file_store.dart';
 import 'package:canvelis/canvas/adapters/local_store.dart';
 import 'package:canvelis/canvas/app/autosave.dart';
+import 'package:canvelis/ai/chat_skills.dart';
+import 'package:canvelis/ai/service.dart';
 import 'package:canvelis/main.dart';
+import 'package:canvelis/settings.dart';
 import 'package:canvelis/screens/canvas_toast.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
@@ -160,6 +163,37 @@ void main() {
     await File(path).writeAsBytes(bytes, flush: true);
     return path;
   }
+
+  testWidgets('direct launch uses the device skill library', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      final store = SettingsStore(directory: root.path);
+      await tester.runAsync(() async {
+        await store.save(const DeviceSettings(aiService: AiService.other, aiAddress: 'http://localhost/v1', aiModel: 'local', chatSkills: {'One': 'First'}, canvasFolder: '/unrelated'));
+        final path = await makeCanvasFile('${folder.path}/work.cnvl', 200);
+        await openCanvasAtPath(path, journalDirectory: journal.path, settingsStore: store);
+      });
+      await tester.pump();
+      final canvas = tester.widget<CanvasScreen>(find.byType(CanvasScreen));
+      expect(canvas.settings?.aiService, AiService.other);
+      expect(canvas.settings?.aiAddress, 'http://localhost/v1');
+      expect(canvas.settings?.aiModel, 'local');
+      expect(canvas.settings?.canvasFolder, isNull);
+      final skills = ChatSkills(canvas.skills!);
+      expect(skills.items, {'One': 'First'});
+      await tester.runAsync(() async {
+        expect(await skills.save('Two', 'Next'), SkillWrite.saved);
+        await canvas.onSaveAi!(canvas.settings!.copyWith(aiModel: 'next'));
+        final saved = await SettingsStore(directory: root.path).load();
+        expect(saved.chatSkills, skills.items);
+        expect(saved.aiModel, 'next');
+        expect(saved.canvasFolder, '/unrelated');
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   for (final status in [core.SaveStatus.modified, core.SaveStatus.gone]) {
     testWidgets('Save a copy when the open file is ${status.name} and its folder remains', (tester) async {

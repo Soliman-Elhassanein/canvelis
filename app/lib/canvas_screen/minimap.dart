@@ -40,18 +40,24 @@ class CanvasMinimap {
     corner: position == MinimapPosition.off ? null : position,
   );
 
+  bool _navigating = false;
+
   void _begin() {
-    _host.settle();
+    _navigating = _host.settle();
+    if (!_navigating) return;
     if (!_host.compact) _host.closePopovers();
     _host.controller.beginMinimap(_aspect);
   }
 
   void _jump(double nx, double ny) {
+    if (!_navigating) return;
     _host.controller.jumpMinimap(nx, ny);
     _host.frames.changed(FrameReason.view);
   }
 
   void _end() {
+    if (!_navigating) return;
+    _navigating = false;
     _host.controller.endMinimap();
     _host.frames.changed(FrameReason.view);
   }

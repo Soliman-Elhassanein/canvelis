@@ -1786,3 +1786,162 @@ fn every_document_command_publishes_what_a_save_writes() {
     });
     run(&mut core, "new canvas", &|c| c.new_canvas());
 }
+
+fn tagged_photo(tag: u32) -> IntakeItem {
+    let mut bytes = clean_item().bytes.to_vec();
+    bytes.extend(tag.to_le_bytes());
+    IntakeItem { sha256: Sha256::digest(&bytes).into(), bytes: bytes.into(), ..clean_item() }
+}
+
+fn fill_photo_maps(core: &mut Canvas, count: u32) -> u32 {
+    use canvas_model::mind_map::{MapContent, MapEdit, MindMap};
+
+    let mut last = 0;
+    for tags in (0..count).collect::<Vec<_>>().chunks(200) {
+        last = core.add_mind_map("", MindMap::default()).unwrap();
+        for batch in tags.chunks(20) {
+            let photos: Vec<_> = batch.iter().copied().map(tagged_photo).collect();
+            let edits = batch.iter().map(|_| MapEdit::Add {
+                topic: 1, content: MapContent::Photo { asset_id: 0, rect: [12., 52., 64., 48.] },
+            }).collect();
+            let map = core.mind_map(last).unwrap().clone();
+            assert_eq!(core.edit_mind_map(last, &map, edits, &photos), Some(1));
+        }
+    }
+    last
+}
+
+fn reopen_full_canvas(core: &Canvas) -> Canvas {
+    let bytes = core.save_document(&[21; 16]).unwrap();
+    let mut reopened = Canvas::default();
+    reopened.open_document(&bytes).unwrap();
+    assert_eq!(reopened.snapshot().assets.len(), 264);
+    reopened
+}
+
+#[test]
+fn full_map_assets_allow_duplicates_and_only_unshared_replacement() {
+    use canvas_model::mind_map::{MapContent, MapEdit};
+
+    let mut core = a4_pages_core(false);
+    let id = fill_photo_maps(&mut core, 264);
+    let history = core.history.undo.len();
+    let result = add_centered(&mut core, &[tagged_photo(264)]);
+    assert!(result.added.is_empty());
+    assert_eq!(core.history.undo.len(), history);
+    assert_eq!(core.document.assets.len(), 264);
+    reopen_full_canvas(&core);
+    let result = add_centered(&mut core, &[tagged_photo(264), tagged_photo(200)]);
+    assert_eq!(result.added.len(), 1);
+    let map = core.mind_map(id).unwrap().clone();
+    let replace = || vec![MapEdit::Replace {
+        topic: 1, item: 2, content: MapContent::Photo { asset_id: 0, rect: [12., 52., 64., 48.] },
+    }];
+    assert_eq!(core.edit_mind_map(id, &map, replace(), &[tagged_photo(264)]), None);
+    assert_eq!(core.document.assets.len(), 264);
+    core.undo();
+    core.select_embeds(&[id]);
+    assert!(core.copy_selection());
+    assert_eq!(core.edit_mind_map(id, &map, replace(), &[tagged_photo(264)]), Some(1));
+    let history = core.history.undo.len();
+    core.paste(400., 400.);
+    assert_eq!(core.history.undo.len(), history);
+    reopen_full_canvas(&core);
+    core.undo();
+    assert_eq!(core.mind_map(id), Some(&map));
+    core.paste(400., 400.);
+    assert_eq!(core.list_embeds().len(), 3);
+    reopen_full_canvas(&core);
+}
+
+#[test]
+fn refresh_cannot_overfill_an_undo_or_redo_snapshot() {
+    use canvas_model::mind_map::MapEdit;
+
+    let mut core = a4_pages_core(false);
+    let rect = [100., 80., 400., 300.];
+    let visual = core.add_visual("", "graph", rect).unwrap();
+    let web = core.add_web("", "https://a.example", rect).unwrap();
+    let id = fill_photo_maps(&mut core, 264);
+    assert!(!core.pin_web(web, rect, None, &tagged_photo(264)));
+    let map = core.mind_map(id).unwrap().clone();
+    core.edit_mind_map(id, &map, vec![MapEdit::Remove { topic: 1, item: 2 }], &[]).unwrap();
+    assert!(!core.set_visual_picture(visual, &tagged_photo(264)));
+    assert_eq!(core.document.assets.len(), 264);
+    core.undo();
+    assert_eq!(core.mind_map(id), Some(&map));
+    reopen_full_canvas(&core);
+    core.undo();
+    assert!(!core.set_visual_picture(visual, &tagged_photo(264)));
+    core.redo();
+    reopen_full_canvas(&core);
+}
+
+#[test]
+fn staged_page_and_paper_assets_count_only_when_attached() {
+    let mut core = a4_pages_core(false);
+    fill_photo_maps(&mut core, 263);
+    let first = core.register_page_images(&[tagged_photo(263)]);
+    let next = core.register_page_images(&[tagged_photo(264)]);
+    let rect = [300., 450., 400., 300.];
+    let page = core.add_typed_page("", "one".into(), first.clone(), None, rect).unwrap();
+    let paper = |id| PaperSpecOut {
+        pattern: PaperPattern::CustomImage, image_asset_id: Some(id), ..PaperSpecOut::default()
+    };
+    assert!(core.set_paper(paper(next[0]), true).is_some());
+    assert!(core.set_cover(CoverSpecOut {
+        has_cover: true, image_asset_id: Some(next[0]), ..CoverSpecOut::none()
+    }).is_some());
+    assert!(core.add_typed_page("", "extra".into(), next.clone(), None, rect).is_none());
+    let both = vec![first[0], next[0]];
+    assert_eq!(core.change_typed_page(page, "two".into(), both.clone(), 400., 300.), None);
+    core.keep_typed_page(page, "two".into(), both, 400., 300.);
+    assert_eq!(reopen_full_canvas(&core).typed_page_images(page), Some(first.clone()));
+    core.keep_typed_page(page, "swap".into(), next.clone(), 400., 300.);
+    assert_eq!(reopen_full_canvas(&core).typed_page_images(page), Some(next.clone()));
+    assert_eq!(core.change_typed_page(page, "swap".into(), next.clone(), 400., 300.), Some(true));
+    assert!(core.set_paper(paper(next[0]), true).is_none());
+    assert!(core.delete_embed(page));
+    assert!(core.set_paper(paper(first[0]), true).is_none());
+    reopen_full_canvas(&core);
+}
+
+#[test]
+fn renewed_web_picture_stays_shared_across_pin_redo() {
+    let mut core = a4_pages_core(false);
+    let rect = [100., 80., 400., 300.];
+    let web = core.add_web("", "https://a.example", rect).unwrap();
+    assert!(core.pin_web(web, rect, None, &tagged_photo(264)));
+    assert!(core.renew_web(web, "https://a.example", &tagged_photo(0)));
+    fill_photo_maps(&mut core, 264);
+    let steps = core.history.undo.len() - 1;
+    reopen_full_canvas(&core);
+    for _ in 0..steps { core.undo(); }
+    for _ in 0..steps { core.redo(); }
+    reopen_full_canvas(&core);
+    assert!(!core.renew_web(web, "https://a.example", &tagged_photo(265)));
+    reopen_full_canvas(&core);
+}
+
+#[test]
+fn full_canvas_accepts_a_neutral_visual_refresh() {
+    let mut core = a4_pages_core(false);
+    fill_photo_maps(&mut core, 263);
+    let id = core.add_visual("", "graph", [100., 80., 400., 300.]).unwrap();
+    assert!(core.set_visual_picture(id, &tagged_photo(263)));
+    assert!(core.set_visual_picture(id, &tagged_photo(264)));
+    reopen_full_canvas(&core);
+    core.undo();
+    core.redo();
+    reopen_full_canvas(&core);
+}
+
+#[test]
+fn page_cannot_guess_the_next_staged_image_id_at_capacity() {
+    let mut core = a4_pages_core(false);
+    fill_photo_maps(&mut core, 264);
+    assert!(core.add_typed_page("", "guess".into(), vec![265], None, [300., 450., 400., 300.]).is_none());
+    let _ = core.register_page_images(&[tagged_photo(264)]);
+    assert!(core.add_visual("", "graph", [100., 80., 400., 300.]).is_ok());
+    reopen_full_canvas(&core);
+}

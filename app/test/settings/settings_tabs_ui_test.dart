@@ -1,3 +1,4 @@
+import 'package:canvelis/ai/service.dart';
 import 'package:canvelis/screens/settings_sheet.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/theme/brand.dart';
@@ -7,7 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  Future<void> open(WidgetTester tester, Size size, ThemeData theme, {ValueChanged<DeviceSettings>? onSaved}) async {
+  Future<void> open(WidgetTester tester, Size size, ThemeData theme, {ValueChanged<DeviceSettings>? onSaved, DeviceSettings? settings}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
@@ -16,7 +17,7 @@ void main() {
       home: Builder(builder: (context) => Scaffold(body: Center(child: TextButton(
         onPressed: () => showSettingsSheet(
           context: context,
-          initialSettings: const DeviceSettings(canvasFolder: '/notes'),
+          initialSettings: settings ?? const DeviceSettings(canvasFolder: '/notes'),
           viewportWidth: size.width,
           onSettingsChanged: (settings) async {
             onSaved?.call(settings);
@@ -32,6 +33,23 @@ void main() {
   }
 
   Finder tab(SettingsSection section) => find.byKey(ValueKey('settings-tab-${section.name}'));
+
+  for (final width in [375.0, 820.0, 1280.0]) {
+    testWidgets('Check and save is fully visible before scrolling at $width', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'), (_) async => 'saved',
+      );
+      await open(tester, Size(width, 812), CanvelisTheme.light(),
+          settings: const DeviceSettings(aiService: AiService.other, aiAddress: 'https://example.invalid', aiModel: 'one'));
+      await tester.ensureVisible(tab(SettingsSection.ai));
+      await tester.tap(tab(SettingsSection.ai));
+      await tester.pumpAndSettle();
+      final button = find.widgetWithText(FilledButton, 'Check and save');
+      final page = find.byKey(const ValueKey('settings-page-ai'));
+      expect(tester.getBottomRight(button).dy, lessThanOrEqualTo(tester.getBottomRight(page).dy));
+      expect(button.hitTestable(), findsOneWidget);
+    });
+  }
 
   testWidgets('Performance label fits one line in the 720×680 dialog', (tester) async {
     await tester.runAsync(() async {

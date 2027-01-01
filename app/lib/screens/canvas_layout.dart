@@ -109,6 +109,11 @@ class CanvasChromeLayout {
 
   late final EdgeInsets minimapInsets = _minimapInsets();
 
+  late final Rect minimapBounds = minimapCorner.inscribe(
+    CanvasMinimapOverlay.compactSizeForWidth(viewport.width),
+    (minimapInsets + const EdgeInsets.all(6)).deflateRect(Offset.zero & viewport),
+  );
+
   EdgeInsets _minimapInsets() {
     final map = CanvasMinimapOverlay.compactSizeForWidth(viewport.width);
     final beside = (viewport.width - leftSafe - rightSafe - CanvasDock.length) / 2;

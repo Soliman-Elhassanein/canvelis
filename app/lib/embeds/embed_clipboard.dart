@@ -249,7 +249,11 @@ ImageInput _localImagePath(Uri? uri) {
         !uri.path.startsWith('/')) {
       return const RejectedImage(SkipReason.notImage);
     }
-    final path = uri.toFilePath(windows: false);
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
+    if (uri.path.startsWith('//') || windows && !RegExp(r'^/[A-Za-z]:/').hasMatch(uri.path)) {
+      return const RejectedImage(SkipReason.notImage);
+    }
+    final path = uri.toFilePath(windows: windows);
     if (path.contains('\u0000')) {
       return const RejectedImage(SkipReason.notImage);
     }

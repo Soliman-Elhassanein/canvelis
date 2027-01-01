@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::coords::{cell_scale, Camera, CanvasPos};
 use crate::exact::ExactView;
+use crate::mind_map::MindMap;
 use crate::order::OrderKey;
 use crate::pdf::PdfEmbed;
 
@@ -55,6 +56,7 @@ pub enum EmbedContent {
     Visual { versions: Arc<[Arc<str>]>, shown: u8, picture: Option<u32> },
     Sound { key: u64, samples: u64 },
     Page(Arc<TypedPageEmbed>),
+    MindMap(Arc<MindMap>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,6 +120,7 @@ pub enum EmbedKind {
     Text,
     Visual,
     Page,
+    MindMap,
     Sound,
 }
 
@@ -130,11 +133,12 @@ impl EmbedContent {
             Self::Text(_) => EmbedKind::Text,
             Self::Visual { .. } => EmbedKind::Visual,
             Self::Page(_) => EmbedKind::Page,
+            Self::MindMap(_) => EmbedKind::MindMap,
             Self::Sound { .. } => EmbedKind::Sound,
         }
     }
 
-    pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. } | Self::Text(_) | Self::Sound { .. }) }
+    pub fn has_window(&self) -> bool { !matches!(self, Self::Image { .. } | Self::Text(_) | Self::Sound { .. } | Self::MindMap(_)) }
 
     pub fn pdf_window(&self, width: f64) -> Option<[f64; 2]> {
         match self {
@@ -151,7 +155,11 @@ impl EmbedContent {
         valid_size(size) && match (self, place) {
             (Self::Pdf(pdf), EmbedPlace::Pinned { .. }) if pdf.window_size.is_some() =>
                 pdf.window_at(size[0]).is_some_and(|saved| valid_pdf_length(window, saved, size[1])),
-            (Self::Sound { .. }, EmbedPlace::Floating { .. }) => false,
+            (Self::MindMap(map), EmbedPlace::Pinned { .. }) => map.geometry().is_ok_and(|geometry| {
+                let [_, _, width, height] = geometry.bounds;
+                window == width && (size[1] / size[0] * width - height).abs() <= height * 1e-9
+            }),
+            (Self::Sound { .. } | Self::MindMap(_), EmbedPlace::Floating { .. }) => false,
             (Self::Image { .. }, _) => valid_size([window, 1.0]),
             (Self::Text(_), _) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TEXT_HEIGHT,
             (Self::Page(_), EmbedPlace::Pinned { .. }) => (1.0..=MAX_WINDOW_SIDE).contains(&window) && window * size[1] / size[0] <= MAX_TYPED_PAGE_HEIGHT,
@@ -175,25 +183,34 @@ impl EmbedContent {
         }
     }
 
+    pub fn mind_map(&self) -> Option<&MindMap> {
+        match self {
+            Self::MindMap(map) => Some(map),
+            _ => None,
+        }
+    }
+
     pub fn asset_id(&self) -> Option<u32> {
         match self {
             Self::Image { asset_id } => Some(*asset_id),
-            Self::Sound { .. } | Self::Pdf(_) | Self::Text(_) | Self::Page(_) => None,
+            Self::Sound { .. } | Self::Pdf(_) | Self::Text(_) | Self::Page(_) | Self::MindMap(_) => None,
             Self::Web { picture, .. } | Self::Visual { picture, .. } => *picture,
         }
     }
 
-    pub fn asset_ids(&self) -> &[u32] {
-        match self {
+    pub fn asset_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        let ids: &[u32] = match self {
             Self::Image { asset_id } => std::slice::from_ref(asset_id),
             Self::Web { picture: Some(id), .. } | Self::Visual { picture: Some(id), .. } => std::slice::from_ref(id),
             Self::Page(page) => &page.images,
+            Self::MindMap(_) => &[],
             Self::Sound { .. } | Self::Pdf(_) | Self::Text(_) | Self::Web { picture: None, .. } | Self::Visual { picture: None, .. } => &[],
-        }
+        };
+        ids.iter().copied().chain(self.mind_map().into_iter().flat_map(MindMap::asset_ids))
     }
 
     pub fn has_asset(&self, id: u32) -> bool {
-        self.asset_ids().contains(&id)
+        self.asset_ids().any(|asset| asset == id)
     }
 }
 
@@ -284,18 +301,38 @@ pub fn valid_size(size: [f64; 2]) -> bool {
     size.into_iter().all(|side| side.is_finite() && side > 0.0)
 }
 
-pub fn lasso_picks(polygon: &[[f64; 2]], [x, y, w, h]: [f64; 4]) -> bool {
-    if polygon.len() < 3 || !valid_size([w, h]) { return false; }
+impl Embed {
+    pub fn lasso_picks(&self, polygon: &[[f64; 2]], rect: [f64; 4]) -> bool {
+        let Some(map) = self.content.mind_map() else { return lasso_picks(polygon, rect); };
+        let Ok(geometry) = map.geometry() else { return false; };
+        let mut total = 0.;
+        let mut covered = 0.;
+        for topic in geometry.projected(rect) {
+            let area = topic[2] * topic[3];
+            total += area;
+            covered += area * covered_fraction(polygon, topic, 0.);
+        }
+        total > 0. && covered / total >= 0.5 - 8.0 * f64::EPSILON
+    }
+}
+
+pub fn lasso_picks(polygon: &[[f64; 2]], rect: [f64; 4]) -> bool {
+    let threshold = 0.5 - 8.0 * f64::EPSILON;
+    covered_fraction(polygon, rect, threshold) >= threshold
+}
+
+fn covered_fraction(polygon: &[[f64; 2]], [x, y, w, h]: [f64; 4], threshold: f64) -> f64 {
+    if polygon.len() < 3 || !valid_size([w, h]) { return 0.; }
     let bounds = polygon.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
         |[l, t, r, b], &[x, y]| [l.min(x), t.min(y), r.max(x), b.max(y)]);
     let width = ((bounds[2] - x) / w).min(1.0) - ((bounds[0] - x) / w).max(0.0);
     let height = ((bounds[3] - y) / h).min(1.0) - ((bounds[1] - y) / h).max(0.0);
-    if width <= 0.0 || height <= 0.0 || width * height < 0.5 - 8.0 * f64::EPSILON { return false; }
+    if width <= 0.0 || height <= 0.0 || width * height < threshold { return 0.; }
 
     let mut clipped = polygon.to_vec();
     for (axis, limit, direction) in [(0, x, 1.0), (0, x + w, -1.0), (1, y, 1.0), (1, y + h, -1.0)] {
         let input = std::mem::take(&mut clipped);
-        let Some(&last) = input.last() else { return false; };
+        let Some(&last) = input.last() else { return 0.; };
         let mut a = last;
         for b in input {
             let inside_a = direction * (a[axis] - limit) >= 0.0;
@@ -314,7 +351,7 @@ pub fn lasso_picks(polygon: &[[f64; 2]], [x, y, w, h]: [f64; 4]) -> bool {
     for p in &mut clipped {
         *p = [(p[0] - x) / w, (p[1] - y) / h];
     }
-    even_odd_area(&clipped) >= 0.5 - 8.0 * f64::EPSILON
+    even_odd_area(&clipped)
 }
 
 fn even_odd_area(polygon: &[[f64; 2]]) -> f64 {

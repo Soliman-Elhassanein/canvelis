@@ -173,6 +173,30 @@ abstract class NotedEngine implements CanvasEngine {
   bool floatEmbed(int id) => answer('floatEmbed($id)', (e) => e.floatEmbed(id));
 
   @override
+  int? addMindMap(BigInt revision, String name) =>
+      answer('addMindMap($revision, $name)', (e) => e.addMindMap(revision, name));
+
+  @override
+  bool setAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>
+      answer('setAssistantPin($revision, $shown, $logicalWidth)', (e) => e.setAssistantPin(revision, shown, logicalWidth));
+
+  @override
+  bool moveAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>
+      answer('moveAssistantPin($revision, $shown, $logicalWidth)', (e) => e.moveAssistantPin(revision, shown, logicalWidth));
+
+  @override
+  bool resizeAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>
+      answer('resizeAssistantPin($revision, $shown, $logicalWidth)', (e) => e.resizeAssistantPin(revision, shown, logicalWidth));
+
+  @override
+  bool clearAssistantPin(BigInt revision) =>
+      answer('clearAssistantPin($revision)', (e) => e.clearAssistantPin(revision));
+
+  @override
+  bool revealAssistantPin(BigInt revision) =>
+      answer('revealAssistantPin($revision)', (e) => e.revealAssistantPin(revision));
+
+  @override
   bool pinEmbed(int id, List<double> shown, {double? width}) =>
       answer('pinEmbed($id, $shown, $width)', (e) => e.pinEmbed(id, shown, width: width));
 

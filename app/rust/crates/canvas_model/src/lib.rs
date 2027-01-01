@@ -7,6 +7,7 @@ pub mod erase;
 pub mod exact;
 pub mod figure;
 pub mod interaction;
+pub mod mind_map;
 pub mod order;
 pub mod paper;
 pub mod pdf;

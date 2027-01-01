@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::asset::ImageAsset;
 use crate::coords::CanvasPos;
-use crate::embed::Embed;
+use crate::embed::{valid_size, valid_window, Embed};
 use crate::paper::{CoverKind, PaperSpec, SpaceKind};
 use crate::scene::Scene;
 
@@ -27,6 +27,23 @@ pub struct DocumentBookmark {
     pub pos: CanvasPos,
     pub view_level: i64,
     pub zoom: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssistantPin {
+    pub page_id: u64,
+    pub origin: CanvasPos,
+    pub size: [f64; 2],
+    pub logical_width: f64,
+}
+
+impl AssistantPin {
+    pub fn is_valid(&self) -> bool {
+        (-4000..=4000).contains(&self.origin.level)
+            && self.origin.offset.iter().all(|v| (0.0..1.0).contains(v))
+            && valid_size(self.size) && valid_window(self.logical_width, self.size)
+            && (self.logical_width / self.size[0]).is_finite()
+    }
 }
 
 #[derive(Clone)]
@@ -61,6 +78,7 @@ pub struct DocumentSnapshot {
     pub pages: Vec<Page>,
     pub floating_embeds: Vec<Embed>,
     pub assets: Vec<ImageAsset>,
+    pub assistant_pin: Option<AssistantPin>,
     pub bookmarks: Vec<DocumentBookmark>,
 }
 
@@ -94,6 +112,7 @@ pub struct Document {
     pub infinite_zoom: bool,
     pub assets: Vec<ImageAsset>,
     pub floating_embeds: Vec<Embed>,
+    pub assistant_pin: Option<AssistantPin>,
     pub bookmarks: Vec<DocumentBookmark>,
 }
 
@@ -104,6 +123,7 @@ impl Default for Document {
             infinite_zoom: true,
             assets: Vec::new(),
             floating_embeds: Vec::new(),
+            assistant_pin: None,
             bookmarks: Vec::new(),
         }
     }

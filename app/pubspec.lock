@@ -160,6 +160,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.0.3"
+  elk:
+    dependency: transitive
+    description:
+      name: elk
+      sha256: "5cbe904aac4ccab3b06000c3bc018abb8eaadf4a24c8272dd67e809ad229eb01"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.5.0"
   fake_async:
     dependency: "direct dev"
     description:
@@ -446,6 +454,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.0.0"
+  katex_dart:
+    dependency: transitive
+    description:
+      name: katex_dart
+      sha256: fe692a9ae1530e02eb358e0a4b5b3e5ad5f1618dedb9a252f6571eeb6227fb1e
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.0"
   leak_tracker:
     dependency: transitive
     description:
@@ -502,6 +518,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.13.0"
+  mermaid_core:
+    dependency: "direct main"
+    description:
+      name: mermaid_core
+      sha256: d42859dfb0426a9996d271c0fdc85ed4d1dc065bdd206b2ab46b0e281929a10e
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.8.0"
+  mermaid_flutter:
+    dependency: "direct main"
+    description:
+      name: mermaid_flutter
+      sha256: "258ec66f0421a4d7a472406534e9895393e60b9aba63b147fa9d87470b2a30a0"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.8.0"
   meta:
     dependency: transitive
     description:
@@ -558,6 +590,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.9.1"
+  path_parsing:
+    dependency: transitive
+    description:
+      name: path_parsing
+      sha256: "883402936929eac138ee0a45da5b0f2c80f89913e6dc3bf77eb65b84b409c6ca"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.0"
   path_provider:
     dependency: transitive
     description:
@@ -867,6 +907,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.7.0"
+  val_latex:
+    dependency: "direct main"
+    description:
+      name: val_latex
+      sha256: "95c5b433a483f941d2722fd5c3e88b2acf43c9e5ae0ad75831c9ff3eabf8297d"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.0"
+  val_latex_flutter:
+    dependency: "direct main"
+    description:
+      name: val_latex_flutter
+      sha256: "7b796a24689b7dac2fc551a8cb2ae0eca42cf8900f0370d24641c1725fdf82cd"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.0"
   vector_math:
     dependency: transitive
     description:

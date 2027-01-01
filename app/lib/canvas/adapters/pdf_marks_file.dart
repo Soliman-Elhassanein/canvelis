@@ -83,19 +83,23 @@ String _prefixDigest(RandomAccessFile file, int length, PdfDigest? next, {Random
   return digest.finish();
 });
 
-PdfStamp pdfHandleStamp(String path, RandomAccessFile file, {PdfDigest? next, RandomAccessFile? snapshot}) {
+PdfStamp pdfHandleStamp(String path, RandomAccessFile file, {PdfDigest? next, RandomAccessFile? snapshot, int? maxLength}) {
   final stat = File(path).statSync();
-  if (stat.type != FileSystemEntityType.file || file.lengthSync() != stat.size) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
+  if ((maxLength != null && stat.size > maxLength) ||
+      stat.type != FileSystemEntityType.file ||
+      file.lengthSync() != stat.size) {
+    throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
+  }
   final digest = _prefixDigest(file, stat.size, next, snapshot: snapshot);
   _checkVersion(path, file, stat);
   return (length: stat.size, modified: stat.modified, digest: digest);
 }
 
-PdfStamp pdfStamp(String path) {
+PdfStamp pdfStamp(String path, {int? maxLength}) {
   try {
     final file = File(path).openSync();
     try {
-      return pdfHandleStamp(path, file);
+      return pdfHandleStamp(path, file, maxLength: maxLength);
     } finally {
       file.closeSync();
     }

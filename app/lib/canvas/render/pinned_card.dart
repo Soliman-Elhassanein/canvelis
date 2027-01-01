@@ -82,7 +82,7 @@ class ReplayCards {
         if (sheet != null && sheet.expandToInclude(card.pictureRect) != sheet) {
           (desk[page] ??= []).add((index, card));
         }
-        if (card.inkFrom == null || !(card.text || card.kind == EmbedKind.image && card.seeThrough)) continue;
+        if (card.inkFrom == null || !(card.text || card.mindMap || card.kind == EmbedKind.image && card.seeThrough)) continue;
         for (final group in groups.reversed) {
           if (group.page != page || (group.cardsBelow ?? cards.length) > index) continue;
           (above[group.index] ??= []).add(card);
@@ -113,6 +113,7 @@ extension PinnedInFrame on FrameOut {
 
 extension PinnedCard on EmbedFrame {
   bool get text => kind == EmbedKind.text;
+  bool get mindMap => kind == EmbedKind.mindMap;
   bool get page => kind == EmbedKind.page;
 
   Rect get pictureRect => Rect.fromLTWH(rect[0], rect[1], rect[2], rect[3]);

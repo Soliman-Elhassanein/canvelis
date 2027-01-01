@@ -46,7 +46,7 @@ impl Session {
         [x, y, width, height]: [f64; 4],
     ) -> Option<u32> {
         let page = TypedPageEmbed::new(text, images, paper_mm);
-        if !page.is_valid() {
+        if !page.is_valid() || self.checked_images(None, &page.images).is_none() {
             return None;
         }
         self.add_pinned("Page", name, EmbedContent::Page(Arc::new(page)), [x, y, width, height])
@@ -84,6 +84,7 @@ impl Session {
         if !self.idle() {
             return None;
         }
+        self.checked_images(Some(id), &images)?;
         let (scene, index) = self.find_embed(id)?;
         let (content, after) = Self::changed_page(&self.embed_list_mut(scene)[index], text, images, width, height)?;
         if self.interaction.embeds.typed_page.as_ref().is_some_and(|(page_id, ..)| *page_id == id) {
@@ -113,7 +114,9 @@ impl Session {
     }
 
     pub fn keep_typed_page(&mut self, id: u32, text: String, images: Vec<u32>, width: f64, height: f64) {
-        self.interaction.embeds.typed_page = Some((id, text, images, [width, height]));
+        if self.checked_images(Some(id), &images).is_some() {
+            self.interaction.embeds.typed_page = Some((id, text, images, [width, height]));
+        }
     }
 
     pub fn image_asset_info(&self, asset_id: u32) -> Option<(u32, u32, bool)> {
@@ -125,19 +128,17 @@ impl Session {
     }
 
     pub fn register_page_images(&mut self, items: &[IntakeItem]) -> Vec<u32> {
-        let mut budget = self.add_budget();
+        let mut bytes_left = canvas_model::embed::MAX_EMBED_BYTES;
+        let mut hashes = std::collections::HashSet::new();
         let mut ids = Vec::with_capacity(items.len());
         for item in items {
             if validate_image_params(&item.bytes, item.width_px, item.height_px, item.mime).is_err() {
                 continue;
             }
-            let seen = budget.hashes.iter().any(|h| h.as_slice() == item.sha256);
-            if !seen {
-                if item.bytes.len() > budget.bytes_left as usize {
-                    continue;
-                }
-                budget.hashes.push(item.sha256.to_vec());
-                budget.bytes_left -= item.bytes.len() as u32;
+            if !hashes.contains(&item.sha256) {
+                if item.bytes.len() > bytes_left { continue; }
+                hashes.insert(item.sha256);
+                bytes_left -= item.bytes.len();
             }
             if let Ok(id) = self.register_asset_internal(item, false) {
                 ids.push(id);

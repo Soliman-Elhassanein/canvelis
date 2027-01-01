@@ -1,6 +1,8 @@
 #[cfg(feature = "blocking")]
 mod blocking;
 pub mod api;
+mod map_bridge;
+mod map_proposal;
 pub mod canvas_file;
 pub mod export;
 mod failure_log;

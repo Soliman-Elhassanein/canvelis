@@ -99,6 +99,7 @@ void main() {
   setUpAll(() async {
     await RustLib.init();
     await loadTextFonts();
+    await (FontLoader('InstrumentSerif')..addFont(rootBundle.load('assets/fonts/InstrumentSerif-Regular.ttf'))).load();
   });
 
   setUp(() {
@@ -112,6 +113,25 @@ void main() {
             return 1;
           },
         );
+  });
+
+  test('Windows drops preserve the local drive and reject network shares', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      final items = [
+        _Item(Uri.parse('file:///C:/Pictures/first%20photo.png')),
+        _Item(Uri.parse('file://server/share/a.png')),
+        _Item(Uri.parse('file:////server/share/b.png')),
+      ];
+      await performImageDrop(_area, _event(_point, items), (_, read) async {
+        final inputs = await read();
+        expect((inputs.first as ImagePath).path, r'C:\Pictures\first photo.png');
+        expect(inputs.skip(1), everyElement(isA<RejectedImage>()));
+      });
+      expect(items.first.reads, 1);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   const words = 'مرحبا\nبالعالم';
@@ -204,6 +224,71 @@ void main() {
     await drop(tester, [_Item.text('new ')], point: const Offset(5, 5), on: typing);
     await key(tester, LogicalKeyboardKey.escape);
     expect(core.textEmbed(id: id)!.text, 'new first\nsecond');
+  });
+
+  for (final width in [375, 820, 1280]) {
+    testWidgets('assistant accepts a multi-image drop and file selection without canvas edits at $width', (tester) async {
+      await openCanvas(tester, size: Size(width.toDouble(), 800));
+      await tester.tap(find.byTooltip('Assistant'));
+      await frames(tester);
+      final region = find.byType(DropRegion).last;
+      final draft = find.byKey(const ValueKey('assistant-draft'));
+      final point = tester.getCenter(draft);
+      expect(tester.hitTestOnBinding(point).path.map((e) => e.target), contains(tester.renderObject(region)));
+      final items = [_file(_image), _file('test/fixtures/embeds/intake/corners.jpg')];
+      final event = _event(point - tester.getTopLeft(region), items);
+      final drop = tester.widget<DropRegion>(region);
+      final text = _event(event.position.local, [_Item.text('ignored')]);
+      expect(await drop.onDropOver(DropOverEvent(session: text.session, position: text.position)), DropOperation.none);
+      expect(await drop.onDropOver(DropOverEvent(session: event.session, position: event.position)), DropOperation.copy);
+      expect(items.every((item) => item.reads == 0), isTrue);
+      await tester.runAsync(() async => drop.onPerformDrop(event));
+      await pumpUntil(tester, () => find.byType(InputChip).evaluate().length == 2);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/file_selector'), (call) async {
+        expect(call.arguments['multiple'], isTrue);
+        return [File(_image).absolute.path, File(_image).absolute.path];
+      });
+      await tester.runAsync(() => tester.tap(find.byTooltip('Attach images')));
+      await pumpUntil(tester, () => find.byType(InputChip).evaluate().length == 4);
+      await frames(tester);
+      expect(find.byTooltip('Remove Image 4').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Skills').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Pick from canvas').hitTestable(), findsOneWidget);
+      await settle(tester);
+      await keep(tester, '$width-images');
+      await tester.tap(find.byTooltip('Inspect context'));
+      await frames(tester);
+      expect(find.text('Context (4)'), findsOneWidget);
+      expect(find.textContaining('fixtures'), findsNothing);
+      expect(core.listEmbeds(), isEmpty);
+      expect(core.canUndo(), isFalse);
+    });
+  }
+
+  testWidgets('pinned image drop tracks projected size and rejects points beyond it', (tester) async {
+    await openCanvas(tester, size: const Size(1280, 800));
+    await tester.tap(find.byTooltip('Assistant'));
+    await frames(tester);
+    await tester.drag(find.text('Assistant'), const Offset(-120, 55));
+    await frames(tester);
+    await tester.tap(find.byTooltip('Pin to canvas'));
+    await frames(tester);
+    final region = find.byType(DropRegion).last;
+    final before = tester.getRect(region);
+    core.zoomAt(x: before.left, y: before.top, factor: .75);
+    coreChanged(tester);
+    await frames(tester);
+    final shown = tester.getRect(region);
+    expect(shown.width, closeTo(before.width * .75, .01));
+    final drop = tester.widget<DropRegion>(region);
+    final item = _file(_image);
+    final outside = _event(Offset(shown.width + 10, 80), [item]);
+    await drop.onPerformDrop(outside);
+    expect(item.reads, 0);
+    final event = _event(tester.getCenter(find.byKey(const ValueKey('assistant-draft'))) - shown.topLeft, [item]);
+    await tester.runAsync(() async => drop.onPerformDrop(event));
+    await pumpUntilFound(tester, find.byTooltip('Remove Image 1'));
+    expect(core.listEmbeds(), isEmpty);
   });
 
   testWidgets('file drop never reads the path as text', (tester) async {

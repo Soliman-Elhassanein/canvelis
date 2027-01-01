@@ -24,13 +24,13 @@ class PinnedInUse {
       : embed.pictureRect;
 
   bool takesPresses(EmbedFrame embed) => switch (embed.kind) {
-    EmbedKind.image || EmbedKind.text || EmbedKind.page || EmbedKind.sound => false,
+    EmbedKind.image || EmbedKind.text || EmbedKind.page || EmbedKind.sound || EmbedKind.mindMap => false,
     EmbedKind.visual || EmbedKind.web => true,
     EmbedKind.pdf => !embed.fullLength,
   };
 
   bool scrolls(EmbedFrame embed) => switch (embed.kind) {
-    EmbedKind.image || EmbedKind.text || EmbedKind.page || EmbedKind.sound => false,
+    EmbedKind.image || EmbedKind.text || EmbedKind.page || EmbedKind.sound || EmbedKind.mindMap => false,
     EmbedKind.visual => visuals?.pinned == embed.id,
     EmbedKind.pdf => pdfs.scrolls(embed.id),
     EmbedKind.web => websites.scrolls(embed.id),

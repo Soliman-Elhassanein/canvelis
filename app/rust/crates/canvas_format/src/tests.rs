@@ -66,6 +66,7 @@ fn v4_pages_sample() -> (Camera, Vec<DocumentBookmark>, DocumentMeta) {
         ..PaperSpec::default()
     };
     let meta = DocumentMeta {
+        assistant_pin: None,
         laser: Arc::default(),
         embeds: vec![], floating_embeds: vec![],
         space_kind: SpaceKind::Pages,
@@ -1875,4 +1876,200 @@ fn red_trail_only_raises_the_version_for_samples_that_are_saved() {
         reopened.laser = Arc::default();
         assert_eq!(encoded(&reopened).unwrap(), ordinary);
     }
+}
+
+#[test]
+fn assistant_pin_preserves_fill_and_sound_and_only_upgrades_when_present() {
+    let (_, _, mut meta) = v4_pages_sample();
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 100 };
+    meta.pages[1].embeds.push(sound);
+    let time = InkTime { key: 17, start: 40, end: 80 };
+    let stroke = &mut meta.pages[0].tiles[0].strokes[0];
+    stroke.time = Some(time);
+    stroke.points = [[0., 0.], [40., 0.], [40., 20.], [0., 0.]].map(|[x, y]| Point { x, y, width: 3. }).into();
+    stroke.style.fill_opacity = 50;
+    let old = encoded(&meta).unwrap();
+    assert_eq!(old[4], 22);
+    assert!(parse(&old).unwrap().meta.assistant_pin.is_none());
+    let mut origin = CanvasPos::default().shifted([1.5, -2.25]);
+    origin.cell[0] = BigInt::from(-1) << 512;
+    meta.assistant_pin = Some(AssistantPin { page_id: 10, origin, size: [280., 410.], logical_width: 320. });
+    let bytes = encoded(&meta).unwrap();
+    assert_eq!(bytes[4], 23);
+    let opened = parse(&bytes).unwrap();
+    let stroke = &opened.meta.pages[0].tiles[0].strokes[0];
+    assert_eq!(stroke.time, Some(time));
+    assert_eq!(stroke.style.fill_opacity, 50);
+    assert_eq!(opened.meta.assistant_pin, meta.assistant_pin);
+    meta.assistant_pin = None;
+    assert_eq!(encoded(&meta).unwrap(), old);
+}
+
+#[test]
+fn assistant_pin_rejects_bad_page_geometry_and_truncation() {
+    let mut meta = DocumentMeta::infinite_default();
+    let pin = AssistantPin { page_id: 0, origin: CanvasPos::default(), size: [280., 410.], logical_width: 320. };
+    meta.assistant_pin = Some(pin.clone());
+    let bytes = encoded(&meta).unwrap();
+    assert_eq!(parse(&bytes).unwrap().meta.assistant_pin, meta.assistant_pin);
+    assert!(parse(&bytes[..bytes.len()-1]).is_err());
+    for invalid in [0., -1., f64::INFINITY, f64::NAN] {
+        let mut corrupt = bytes.clone();
+        corrupt[bytes.len()-8..].copy_from_slice(&invalid.to_le_bytes());
+        assert!(parse(&corrupt).is_err());
+        meta.assistant_pin = Some(AssistantPin { size: [invalid, 410.], ..pin.clone() });
+        assert!(encoded(&meta).is_err());
+    }
+    let start = encoded(&DocumentMeta::infinite_default()).unwrap().len();
+    assert_eq!(bytes[start], 1);
+    let start = start + 1;
+    let mut bad_page = bytes.clone();
+    bad_page[start] = 4;
+    assert!(parse(&bad_page).is_err());
+    let mut bad_level = bytes.clone();
+    bad_level[start+8..start+16].copy_from_slice(&i64::MIN.to_le_bytes());
+    assert!(parse(&bad_level).is_err());
+    meta.assistant_pin = Some(AssistantPin { page_id: 4, ..pin });
+    assert!(encoded(&meta).is_err());
+}
+
+#[test]
+fn version_23_requires_a_valid_presence_flag_even_without_a_pin() {
+    let ordinary = encoded(&DocumentMeta::infinite_default()).unwrap();
+    let mut bytes = ordinary.clone();
+    bytes[4] = 23;
+    assert!(parse(&bytes).is_err());
+    bytes.push(2);
+    assert!(parse(&bytes).is_err());
+    *bytes.last_mut().unwrap() = 0;
+    let opened = parse(&bytes).unwrap();
+    assert!(opened.meta.assistant_pin.is_none());
+    assert_eq!(encoded(&opened.meta).unwrap(), ordinary);
+}
+
+fn mixed_map() -> Embed {
+    use canvas_model::mind_map::{BranchSide, MapContent, MapEdit, MapLayout, MindMap};
+    let mut map = MindMap::default();
+    map.apply(MapEdit::Heading { id: 1, text: "موضوع".into() }).unwrap();
+    map.apply(MapEdit::MoveHeading { id: 1, at: [15.5, 22.] }).unwrap();
+    map.apply(MapEdit::Layout(MapLayout::Vertical)).unwrap();
+    let child = map.apply(MapEdit::Insert { parent: 1, index: 0, side: BranchSide::Left }).unwrap();
+    map.apply(MapEdit::Place { id: child, manual: Some([-260.25, 90.]) }).unwrap();
+    map.apply(MapEdit::Collapse { id: child, collapsed: true }).unwrap();
+    let style = StrokeStyle {
+        kind: BrushKind::Highlight, color: 0xff123456, fill_opacity: 32,
+        dash: Some(canvas_model::dash::Dash { phase: 2.25, solid_from: Some(2), fitted: true }),
+    };
+    let points = [[5., 6.], [22., 65.], [5., 40.], [5., 6.]].map(|[x, y]| Point { x, y, width: 3. }).into();
+    for content in [
+        MapContent::Text { text: "one".into(), rect: [0., 40., 60., 22.] },
+        MapContent::Photo { asset_id: 73, rect: [70., 30., 42., 45.] },
+        MapContent::Ink { style, points },
+    ] {
+        map.apply(MapEdit::Add { topic: child, content }).unwrap();
+    }
+    let [_, _, w, h] = map.geometry().unwrap().bounds;
+    let mut embed = typed_page_embed(12, "", vec![], None, w, h);
+    embed.content = EmbedContent::MindMap(Arc::new(map));
+    embed
+}
+
+#[test]
+fn mixed_map_survives_pin_removal_for_editable_copy_and_remains_editable() {
+    use canvas_model::mind_map::MapEdit;
+    let mut meta = DocumentMeta::infinite_default();
+    meta.assets.push(sample_asset(73, ImageMime::Png, 1, 1, tiny_png()));
+    meta.embeds.push(mixed_map());
+    let map = &meta.embeds[0].content;
+    assert!(map.has_asset(73));
+    assert_eq!(map.asset_ids().collect::<Vec<_>>(), [73]);
+    meta.assistant_pin = Some(AssistantPin { page_id: 0, origin: CanvasPos::default(), size: [280., 410.], logical_width: 320. });
+    let original = encoded(&meta).unwrap();
+    let mut copy = parse(&original).unwrap().meta;
+    assert_eq!(copy.assistant_pin, meta.assistant_pin);
+    assert_eq!(copy.embeds, meta.embeds);
+    copy.assistant_pin = None;
+    let bytes = encoded(&copy).unwrap();
+    assert_eq!(bytes[4], 23);
+    assert_eq!(bytes.last(), Some(&0));
+    let opened = parse(&bytes).unwrap().meta;
+    assert!(opened.assistant_pin.is_none());
+    assert_eq!(opened.embeds, meta.embeds);
+    assert_eq!(encoded(&opened).unwrap(), bytes);
+    let mut edited = opened.embeds[0].content.mind_map().unwrap().clone();
+    edited.apply(MapEdit::Heading { id: 1, text: "changed".into() }).unwrap();
+    assert_eq!(edited.topic(1).unwrap().heading, "changed");
+    assert_eq!(map.mind_map().unwrap().topic(1).unwrap().heading, "موضوع");
+}
+
+#[test]
+fn map_rejects_unknown_assets_bad_placement_and_corrupt_payloads() {
+    let mut meta = DocumentMeta::infinite_default();
+    meta.embeds.push(mixed_map());
+    assert!(encoded(&meta).is_err());
+    meta.assets.push(sample_asset(73, ImageMime::Png, 1, 1, tiny_png()));
+    let bytes = encoded(&meta).unwrap();
+    let start = bytes.windows(7).position(|s| s == b"Page 12").unwrap() + 7;
+    for (offset, value) in [(4, 22), (start, 0), (start+8, 3), (start+9, 255), (start+17, 255)] {
+        let mut bad = bytes.clone();
+        bad[offset] = value;
+        assert!(parse(&bad).is_err(), "{offset}");
+    }
+    let photo = bytes.windows(12).position(|s| s[..4] == 73u32.to_le_bytes() && s[4..] == 70f64.to_le_bytes()).unwrap();
+    let mut bad = bytes.clone();
+    bad[photo] = 74;
+    assert!(parse(&bad).is_err());
+    for end in start..bytes.len() {
+        assert!(parse(&bytes[..end]).is_err(), "{end}");
+    }
+    let mut embed = meta.embeds.pop().unwrap();
+    let EmbedPlace::Pinned { size, window, .. } = embed.place else { unreachable!() };
+    for (w, h, logical, valid) in [(size[0]*2., size[1]*2., window, true), (size[0], size[1]+1., window, false), (size[0], size[1], window+1., false)] {
+        embed.place = EmbedPlace::Pinned { origin: CanvasPos::default(), size: [w,h], window: logical };
+        assert_eq!(embed.content.fits(&embed.place), valid);
+    }
+    embed.place = EmbedPlace::Floating { rect: [0.,0.,size[0],size[1]], window, state: FloatingState::Open };
+    meta.floating_embeds.push(embed);
+    assert!(encoded(&meta).is_err());
+}
+
+#[test]
+fn paged_map_without_pin_preserves_sound_timing_and_fill() {
+    let (_, _, mut meta) = v4_pages_sample();
+    meta.assets.push(sample_asset(73, ImageMime::Png, 1, 1, tiny_png()));
+    let mut sound = typed_page_embed(1, "", vec![], None, 290., 60.);
+    sound.content = EmbedContent::Sound { key: 17, samples: 100 };
+    meta.pages[1].embeds.push(sound);
+    meta.pages[0].embeds.push(mixed_map());
+    let time = InkTime { key: 17, start: 40, end: 80 };
+    let stroke = &mut meta.pages[0].tiles[0].strokes[0];
+    stroke.time = Some(time);
+    stroke.points = [[0., 0.], [40., 0.], [40., 20.], [0., 0.]].map(|[x, y]| Point { x, y, width: 3. }).into();
+    stroke.style.fill_opacity = 50;
+    let bytes = encoded(&meta).unwrap();
+    assert_eq!(bytes[4], 23);
+    let opened = parse(&bytes).unwrap().meta;
+    assert_eq!(opened.pages[0].embeds, meta.pages[0].embeds);
+    let stroke = &opened.pages[0].tiles[0].strokes[0];
+    assert_eq!(stroke.time, Some(time));
+    assert_eq!(stroke.style.fill_opacity, 50);
+    assert!(opened.assistant_pin.is_none());
+}
+
+#[test]
+fn maps_cannot_consume_the_text_embed_allowance_before_validation() {
+    let mut meta = DocumentMeta::infinite_default();
+    meta.assets.push(sample_asset(73, ImageMime::Png, 1, 1, tiny_png()));
+    meta.embeds.push(mixed_map());
+    let bytes = encoded(&meta).unwrap();
+    let start = bytes.windows(7).position(|s| s == b"Page 12").unwrap() - 7;
+    let mut bad = bytes[..start-4].to_vec();
+    bad.extend_from_slice(&(MAX_EMBEDS as u32 + 1).to_le_bytes());
+    for id in 1..=MAX_EMBEDS as u32 {
+        bad.extend_from_slice(&id.to_le_bytes());
+        bad.extend_from_slice(&bytes[start+4..bytes.len()-5]);
+    }
+    bad.extend_from_slice(&bytes[start..start+5]);
+    assert_eq!(parse(&bad).unwrap_err(), "Too many embeds");
 }

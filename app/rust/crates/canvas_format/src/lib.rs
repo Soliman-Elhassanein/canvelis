@@ -6,7 +6,7 @@ use canvas_model::asset::{
     MAX_IMAGE_ASSET_BYTES, MAX_TOTAL_ASSET_BYTES,
 };
 use canvas_model::coords::{BigInt, Camera, CanvasPos, LEVEL_SCALE};
-use canvas_model::document::{DocumentBookmark, DocumentRevision, DocumentSnapshot, LaserSample, Page};
+use canvas_model::document::{AssistantPin, DocumentBookmark, DocumentRevision, DocumentSnapshot, LaserSample, Page};
 use canvas_model::embed::{image_page_width, valid_address, valid_window, Embed, EmbedContent, EmbedCount, EmbedKind, EmbedPlace, FloatingState, TextEmbed, TypedPageEmbed, MAX_EMBEDS, MAX_EMBED_BYTES, MAX_NAME_BYTES, MAX_PAGE_IMAGES, MAX_TEXTS, MAX_TEXT_BYTES, MAX_VISUAL_BYTES, MAX_VISUAL_VERSIONS};
 use canvas_model::order::{OrderKey, MAX_ORDER_KEY_BYTES};
 use canvas_model::paper::{
@@ -34,8 +34,11 @@ pub struct DocumentStroke {
     pub points: Arc<[Point]>,
 }
 
+mod mind_map;
+
 const MAGIC: [u8; 4] = *b"CNVL";
-pub const FORMAT_VERSION: u16 = FORMAT_SHAPE_FILL;
+pub const FORMAT_VERSION: u16 = FORMAT_MAP_AND_PIN;
+const FORMAT_MAP_AND_PIN: u16 = 23;
 const FORMAT_SHAPE_FILL: u16 = 22;
 const FORMAT_RED_TRAIL: u16 = 21;
 const FORMAT_TYPED_PAGE: u16 = 20;
@@ -76,6 +79,7 @@ pub struct DocumentPage {
 
 #[derive(Clone, Debug)]
 pub struct DocumentMeta {
+    pub assistant_pin: Option<AssistantPin>,
     pub laser: Arc<Vec<LaserSample>>,
     pub embeds: Vec<Embed>,
     pub floating_embeds: Vec<Embed>,
@@ -107,6 +111,7 @@ impl DocumentMeta {
 
     pub fn infinite_default() -> Self {
         Self {
+            assistant_pin: None,
             laser: Arc::default(),
             embeds: vec![], floating_embeds: vec![],
             space_kind: SpaceKind::Infinite,
@@ -143,6 +148,7 @@ fn validate_embeds(
     }
     let mut ids = HashSet::new();
     let mut images = HashSet::new();
+    let mut map_images = HashSet::new();
     for (floating, list) in std::iter::once((false, top))
         .chain(pages.iter().map(|(_, embeds)| (false, *embeds)))
         .chain(std::iter::once((true, floating_embeds)))
@@ -158,6 +164,7 @@ fn validate_embeds(
                 EmbedContent::Text(text) => text.is_valid(),
                 EmbedContent::Sound { key, samples } => !floating && (*key != 0 || *samples == 0),
                 EmbedContent::Page(page) => page.is_valid(),
+                EmbedContent::MindMap(_) => !floating,
             };
             let valid = match &e.place {
                 EmbedPlace::Pinned { origin, .. } => !floating
@@ -170,7 +177,11 @@ fn validate_embeds(
             {
                 return Err("Invalid embed".into());
             }
-            images.extend(e.content.asset_ids().iter().copied());
+            if matches!(e.content, EmbedContent::MindMap(_)) {
+                map_images.extend(e.content.asset_ids());
+            } else {
+                images.extend(e.content.asset_ids());
+            }
         }
     }
     if !EmbedCount::of(top.iter().chain(pages.iter().flat_map(|(_, embeds)| *embeds)).chain(floating_embeds)).fits() {
@@ -181,6 +192,7 @@ fn validate_embeds(
     let mut embed_left = MAX_EMBED_BYTES;
     for a in assets {
         let len = a.bytes.len();
+        if map_images.remove(&a.id) { images.insert(a.id); }
         if images.contains(&a.id) {
             embed_left = embed_left.checked_sub(len).ok_or("Embed images exceed limit")?;
         }
@@ -192,6 +204,7 @@ fn validate_embeds(
             paper_left = paper_left.checked_sub(len).ok_or("Paper images exceed limit")?;
         }
     }
+    if !map_images.is_empty() { return Err("Missing map image".into()); }
     Ok(())
 }
 
@@ -347,11 +360,13 @@ impl Writer {
             EmbedContent::Visual { .. } => 5,
             EmbedContent::Sound { .. } => 6,
             EmbedContent::Page(_) => 7,
+            EmbedContent::MindMap(_) => 8,
         });
         self.u16(e.name.len() as u16);
         self.bytes.extend_from_slice(e.name.as_bytes());
         match &e.content {
             EmbedContent::Image { asset_id } => self.u32(*asset_id),
+            EmbedContent::MindMap(map) => self.mind_map(map),
             EmbedContent::Pdf(pdf) => {
                 self.pdf(pdf);
                 if let Some([w, h]) = pdf.window_size {
@@ -627,6 +642,7 @@ fn saves_window(kind: EmbedKind, floating: bool, version: u16) -> bool {
         (EmbedKind::Text, false) => FORMAT_WITHOUT_TEXT,
         (EmbedKind::Sound, false) => FORMAT_WITHOUT_SOUND,
         (EmbedKind::Page, false) => FORMAT_SOUND,
+        (EmbedKind::MindMap, false) => FORMAT_SHAPE_FILL,
     }
 }
 
@@ -635,13 +651,16 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn embeds(&mut self, version: u16, floating: bool, left: &mut usize, assets: &HashSet<u32>) -> Result<Vec<Embed>, String> {
+    fn embeds(&mut self, version: u16, floating: bool, left: &mut usize, other_left: &mut usize, assets: &HashSet<u32>) -> Result<Vec<Embed>, String> {
         let count = self.u32()? as usize;
         *left = left.checked_sub(count).ok_or("Too many embeds")?;
         let mut list = Vec::with_capacity(count);
         for _ in 0..count {
             let id = self.u32()?;
             let kind = self.u8()?;
+            if kind != 3 {
+                *other_left = other_left.checked_sub(1).ok_or("Too many embeds")?;
+            }
             let len = self.u16()? as usize;
             if len > MAX_NAME_BYTES { return Err("Embed name too long".into()); }
             let name = std::str::from_utf8(self.take(len)?).map_err(|_| "Invalid embed name")?.to_owned();
@@ -680,6 +699,7 @@ impl Reader<'_> {
                 3 if version > FORMAT_WITHOUT_TEXT => (EmbedContent::Text(Arc::new(self.text_embed(version)?)), false),
                 6 if version >= FORMAT_SOUND => (EmbedContent::Sound { key: self.u64()?, samples: self.u64()? }, false),
                 7 if version >= FORMAT_TYPED_PAGE => (EmbedContent::Page(Arc::new(self.typed_page()?)), false),
+                8 if version >= FORMAT_MAP_AND_PIN && !floating => (EmbedContent::MindMap(Arc::new(self.mind_map()?)), false),
                 _ => return Err("Unknown embed type".into()),
             };
             let window = if saves_window(content.kind(), floating, version) { Some(self.f64()?) } else { None };
@@ -702,7 +722,7 @@ impl Reader<'_> {
                             EmbedKind::Image => image_page_width(size[0]),
                             EmbedKind::Web | EmbedKind::Visual => size[0],
                             EmbedKind::Pdf | EmbedKind::Text => OLD_PDF_WINDOW,
-                            EmbedKind::Sound | EmbedKind::Page => return Err("Missing window width".into()),
+                            EmbedKind::Sound | EmbedKind::Page | EmbedKind::MindMap => return Err("Missing window width".into()),
                         };
                         if content.kind() == EmbedKind::Image || valid_window(width, size) {
                             width
@@ -892,8 +912,7 @@ impl Reader<'_> {
         Ok(CanvasPos { level, cell, offset })
     }
 
-    fn points(&mut self) -> Result<Arc<[Point]>, String> {
-        let count = self.u32()? as usize;
+    fn points(&mut self, count: usize) -> Result<Arc<[Point]>, String> {
         if count == 0 {
             return Err("a stroke has no points".to_string());
         }
@@ -932,7 +951,8 @@ impl Reader<'_> {
                 if !offset[0].is_finite() || !offset[1].is_finite() {
                     return Err("a stroke offset is not a number".to_string());
                 }
-                let points = self.points()?;
+                let count = self.u32()? as usize;
+                let points = self.points(count)?;
                 if version > FORMAT_WITHOUT_DASH && self.bool()? {
                     let width = points[0].width;
                     let run = self.f64()?;
@@ -1018,6 +1038,17 @@ fn needs_order(document: &DocumentSnapshot) -> bool {
         || document.pages.iter().any(|p| scene_needs_order(&p.scene))
 }
 
+fn validate_pin(pin: &AssistantPin, kind: SpaceKind, mut pages: impl Iterator<Item = u64>) -> Result<(), String> {
+    let present = match kind {
+        SpaceKind::Infinite => pin.page_id == 0,
+        SpaceKind::Pages => pin.page_id != 0 && pages.any(|id| id == pin.page_id),
+    };
+    if !present || !pin.is_valid() || pin.origin.cell.iter().any(|cell| cell.bits() >= (MAX_CELL_BYTES * 8) as u64) {
+        return Err("Invalid assistant pin".into());
+    }
+    Ok(())
+}
+
 pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8]) -> Result<Vec<u8>, String> {
     let DocumentSnapshot { scene, pages, bookmarks, assets, .. } = document;
     let tiles = scene.tiles();
@@ -1072,6 +1103,7 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let embed_version = document.all_embeds().map(|e| match (&e.content, &e.place) {
         (EmbedContent::Sound { .. }, _) => FORMAT_SOUND,
         (EmbedContent::Page(_), _) => FORMAT_TYPED_PAGE,
+        (EmbedContent::MindMap(_), _) => FORMAT_MAP_AND_PIN,
         (EmbedContent::Image { .. }, EmbedPlace::Pinned { size: [shown, _], window, .. } | EmbedPlace::Floating { rect: [_, _, shown, _], window, .. }) =>
             if *window == image_page_width(*shown) { FORMAT_WITHOUT_PDF } else { FORMAT_WITHOUT_TEXT },
         (EmbedContent::Visual { .. }, _) => FORMAT_WITHOUT_DASH,
@@ -1087,10 +1119,14 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
     let mut version = if needs_order(document) { embed_version.max(FORMAT_WITHOUT_FULL_LENGTH) } else { embed_version };
     for stroke in tiles.iter().chain(pages.iter().flat_map(|p| p.scene.tiles())).flat_map(|tile| &tile.strokes) {
         if stroke.style.fill_opacity != 0 {
-            version = FORMAT_SHAPE_FILL;
+            version = version.max(FORMAT_SHAPE_FILL);
             break;
         }
         if stroke.style.dash.is_some() { version = version.max(FORMAT_WITHOUT_SOUND); }
+    }
+    if let Some(pin) = &document.assistant_pin {
+        validate_pin(pin, document.space_kind, pages.iter().map(|p| p.id))?;
+        version = version.max(FORMAT_MAP_AND_PIN);
     }
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u16(version);
@@ -1149,6 +1185,16 @@ pub fn serialize(document: &DocumentSnapshot, camera: &Camera, canvas_id: &[u8])
         writer.embeds(&page.scene.embeds, version, true);
     }
     writer.embeds(&document.floating_embeds, version, false);
+    if version >= FORMAT_MAP_AND_PIN {
+        writer.bool(document.assistant_pin.is_some());
+    }
+    if let Some(pin) = &document.assistant_pin {
+        writer.u64(pin.page_id);
+        writer.pos(&pin.origin);
+        writer.f64(pin.size[0]);
+        writer.f64(pin.size[1]);
+        writer.f64(pin.logical_width);
+    }
     if version >= FORMAT_SOUND {
         let sounds = sound_lengths(document.all_embeds());
         let start = writer.bytes.len();
@@ -1316,6 +1362,7 @@ fn read_times(bytes: &[u8], sounds: &HashMap<u64, u64>, tiles: &mut [DocumentTil
 
 pub fn snapshot_of(tiles: Vec<DocumentTile>, bookmarks: Vec<DocumentBookmark>, meta: DocumentMeta) -> DocumentSnapshot {
     DocumentSnapshot {
+        assistant_pin: meta.assistant_pin,
         laser: meta.laser,
         revision: DocumentRevision::next(),
         space_kind: meta.space_kind,
@@ -1494,6 +1541,7 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
                 pages.push(DocumentPage { embeds: vec![], id, width_mm, height_mm, paper, tiles: page_tiles });
             }
             DocumentMeta {
+                assistant_pin: None,
                 laser: Arc::default(),
                 embeds: vec![], floating_embeds: vec![],
                 space_kind,
@@ -1507,6 +1555,7 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
             }
         } else {
             DocumentMeta {
+                assistant_pin: None,
                 laser: Arc::default(),
                 embeds: vec![], floating_embeds: vec![],
                 space_kind,
@@ -1525,13 +1574,24 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedDocument, String> {
 
     if version >= 6 {
         let mut left = MAX_EMBEDS + if version > FORMAT_WITHOUT_TEXT { MAX_TEXTS } else { 0 };
+        let mut other_left = MAX_EMBEDS;
         let assets = meta.assets.iter().map(|a| a.id).collect();
-        meta.embeds = reader.embeds(version, false, &mut left, &assets)?;
+        meta.embeds = reader.embeds(version, false, &mut left, &mut other_left, &assets)?;
         for page in &mut meta.pages {
-            page.embeds = reader.embeds(version, false, &mut left, &assets)?;
+            page.embeds = reader.embeds(version, false, &mut left, &mut other_left, &assets)?;
         }
-        meta.floating_embeds = reader.embeds(version, true, &mut left, &assets)?;
+        meta.floating_embeds = reader.embeds(version, true, &mut left, &mut other_left, &assets)?;
         meta.validate_embeds()?;
+    }
+    if version >= FORMAT_MAP_AND_PIN && reader.bool()? {
+        let pin = AssistantPin {
+            page_id: reader.u64()?,
+            origin: reader.pos()?,
+            size: [reader.f64()?, reader.f64()?],
+            logical_width: reader.f64()?,
+        };
+        validate_pin(&pin, meta.space_kind, meta.pages.iter().map(|p| p.id))?;
+        meta.assistant_pin = Some(pin);
     }
     if version == 5 && reader.bytes.len() == 16 {
         let min = reader.f64()?;

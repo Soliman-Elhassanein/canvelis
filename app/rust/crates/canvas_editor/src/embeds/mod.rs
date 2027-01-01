@@ -1,6 +1,7 @@
 mod clips;
 pub mod images;
 mod layers;
+mod mind_map;
 mod page;
 mod pdf;
 mod placing;
@@ -210,21 +211,23 @@ impl Session {
     }
 
     fn add_pinned(&mut self, label: &str, name: &str, content: EmbedContent, [x, y, width, height]: [f64; 4]) -> Option<u32> {
-        if !self.embeds_idle() || !x.is_finite() || !y.is_finite() || !valid_size([width, height])
-            || !self.can_add_embeds([content.kind()])
-        {
-            return None;
-        }
+        if !x.is_finite() || !y.is_finite() || !valid_size([width, height]) { return None; }
         let page_id = match &self.document.space {
             Space::Infinite { .. } => 0,
             Space::Pages { .. } if content.kind() == EmbedKind::Sound => self.nearest_page([x + width / 2.0, y + height / 2.0])?,
             Space::Pages { .. } => self.hit_page_at(x, y)?.1,
         };
+        self.insert_pinned(page_id, label, name, content, [x, y, width, height])
+    }
+
+    fn insert_pinned(
+        &mut self, page_id: u64, label: &str, name: &str, content: EmbedContent, [x, y, width, height]: [f64; 4],
+    ) -> Option<u32> {
         let camera = self.page_camera_for_id(page_id)?;
         let [vw, vh] = self.view.viewport;
         let origin = camera.screen_to_canvas(x, y, vw, vh).at_level(camera.view_level);
         let place = EmbedPlace::Pinned { origin, size: [width / camera.zoom, height / camera.zoom], window: width };
-        if !content.fits(&place) {
+        if !self.embeds_idle() || !self.can_add_embeds([content.kind()]) || !content.fits(&place) {
             return None;
         }
         let id = self.next_embed_id as u32;
@@ -329,6 +332,8 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    mod mind_map;
+
     use canvas_model::asset::{sha256, ImageMime};
     use canvas_model::order::MAX_ORDER_KEY_BYTES;
     use canvas_model::paper::{PaperSpec, SpaceKind};
@@ -657,6 +662,28 @@ mod tests {
     fn add_text_at(session: &mut Session, x: f64, y: f64, words: &str) -> u32 {
         assert!(session.start_text(x, y));
         session.add_text(TextEmbed::new(words.into(), 0xFF11_2233, 20.0, 200.0), 80.0, 40.0).unwrap()
+    }
+
+    #[test]
+    fn answer_placements_preserve_source_and_undo_individually() {
+        let mut s = session();
+        let source = "  α\r\n  *bold*\n";
+        let rect = [40., 60., 360., 320.];
+        let text = add_text_at(&mut s, 20., 30., source);
+        let page = s.add_typed_page("Answer", source.into(), vec![], None, rect).unwrap();
+        let visual = s.add_visual("Visual", "<html>Answer</html>", rect).unwrap();
+        let image = add_image(&mut s, 300., 300.);
+        for (id, previous) in [(image, visual), (visual, page), (page, text)] {
+            s.undo();
+            assert!(s.find_embed(id).is_none());
+            assert!(s.find_embed(previous).is_some());
+        }
+        assert_eq!(s.text_embed(text).unwrap().text, source);
+        s.undo();
+        assert!(s.find_embed(text).is_none());
+        s.redo();
+        s.redo();
+        assert_eq!(s.typed_page(page).unwrap().text, source);
     }
 
     fn draw_line(session: &mut Session, id: u64, x0: f64, y0: f64, x1: f64, y1: f64) {

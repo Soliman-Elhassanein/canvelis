@@ -67,6 +67,8 @@ class MarkdownTyping extends TextEditingController {
     : _base = textBoxStyle(color, size),
       super.fromValue(_initial(text, images));
 
+  int revisions = 0;
+
   static TextEditingValue _initial(String text, List<int>? images) {
     final initial = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
     return images == null ? initial : _PageValue(initial, List.unmodifiable(images));
@@ -200,12 +202,14 @@ class MarkdownTyping extends TextEditingController {
   void restore(TextEditingValue snapshot) {
     _compositionStart = null;
     _sourceSelection = null;
+    if (snapshot.text != text) revisions++;
     super.value = snapshot;
   }
 
   @override
   set value(TextEditingValue next) {
     final previous = value;
+    if (previous.text != next.text) revisions++;
     if (previous is _PageValue) {
       if (previous.composing.isCollapsed && !next.composing.isCollapsed) {
         _compositionStart = previous;
@@ -774,6 +778,7 @@ class MarkdownField extends StatefulWidget {
     required this.onDone,
     required this.onFull,
     this.imageOf,
+    this.onAsk,
     this.scrollPhysics = const NeverScrollableScrollPhysics(),
   });
 
@@ -785,6 +790,7 @@ class MarkdownField extends StatefulWidget {
   final VoidCallback onDone;
   final VoidCallback onFull;
   final ui.Image? Function(int assetId, double side)? imageOf;
+  final VoidCallback? onAsk;
   final ScrollPhysics scrollPhysics;
 
   @override
@@ -879,6 +885,7 @@ class _MarkdownFieldState extends State<MarkdownField> {
         }
         return FormatToolbar(
           field: field,
+          onAsk: widget.onAsk,
           moreFor: _moreFor,
           ink: typed.typing.color,
           copyText: () {
@@ -1024,7 +1031,7 @@ class _InlineImageOverlay extends CustomPainter {
 
 class TextTypingField extends StatelessWidget {
   const TextTypingField({super.key, required this.typed, required this.at, required this.scale, required this.onDone,
-      required this.onFull, this.imageOf});
+      required this.onFull, this.imageOf, this.onAsk});
 
   final TypedText typed;
   final Offset at;
@@ -1032,6 +1039,7 @@ class TextTypingField extends StatelessWidget {
   final VoidCallback onDone;
   final VoidCallback onFull;
   final ui.Image? Function(int assetId, double side)? imageOf;
+  final VoidCallback? onAsk;
 
   @override
   Widget build(BuildContext context) {
@@ -1062,6 +1070,7 @@ class TextTypingField extends StatelessWidget {
                 onDone: onDone,
                 onFull: onFull,
                 imageOf: imageOf,
+                onAsk: onAsk,
               ),
             ]),
           ),

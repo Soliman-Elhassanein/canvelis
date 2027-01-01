@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
+import '../canvas/adapters/browser_excerpt.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/canvas_controller.dart';
@@ -24,10 +25,12 @@ import 'web_window.dart';
 
 class WebWindows implements PictureFile {
   WebWindows({required this.engine, required this.controller, required this.start, required this.sites, required this.accepts,
-      required this.frames, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
+      required this.frames, this.onExcerpt, PictureMemory? memory}) : memory = memory ?? PictureMemory() {
     this.memory.join(this, onResume: _resume, onWarning: _warn);
   }
 
+  final ValueChanged<BrowserExcerpt?>? onExcerpt;
+  final _shown = <int>{};
   final PictureMemory memory;
   final _sizes = <WebTab, int>{};
   final _reopen = <WebTab>{};
@@ -123,7 +126,9 @@ class WebWindows implements PictureFile {
   WebTab tab(int id) => _windows[id] ??= _start(id);
 
   WebTab _start(int id) {
-    final tab = _tabOf(id);
+    late final WebTab tab;
+    tab = _tabOf(id, () => !_disposed && !memory.hidden && identical(_windows[id], tab) &&
+        _shown.contains(id) && (!_pinned.contains(id) || _used == id) && tab.viewKey.currentContext != null);
     (bool, bool, bool, bool) state() => (tab.page != null, tab.live, tab.page?.trouble != null, tab.mayListen);
     var last = state();
     return tab
@@ -136,7 +141,9 @@ class WebWindows implements PictureFile {
       });
   }
 
-  WebTab _tabOf(int id) => WebTab(
+  WebTab _tabOf(int id, bool Function() foreground) => WebTab(
+    foreground: foreground,
+    onExcerpt: onExcerpt,
     address: engine.webAddress(id)!,
     start: start,
     sites: sites,
@@ -200,10 +207,17 @@ class WebWindows implements PictureFile {
       _windows[embed.id]?.zoom = embed.pageZoom;
     }
     final states = {for (final e in embeds) if (e.kind == EmbedKind.web) e.id: e.state};
+    _shown
+      ..clear()
+      ..addAll(shown)
+      ..addAll(states.keys.where((id) => states[id] == FloatingState.open));
     if (states.containsKey(_used)) _used = null;
     final gone = <WebTab>[];
     for (final MapEntry(key: id, value: tab) in _windows.entries.toList()) {
       final state = states[id];
+      if (!_shown.contains(id) || state == null && _used != id || _pinned.contains(id) != (state == null)) {
+        tab.revokeExcerpt();
+      }
       if (state == null && engine.webAddress(id) != null) {
         if (_pinned.add(id)) _latest(id);
         if (id == _used && !shown.contains(id) && tab.mayListen) {
@@ -286,6 +300,7 @@ class WebWindows implements PictureFile {
     if (id == null) return;
     _used = null;
     final tab = _windows[id]!
+      ..revokeExcerpt()
       ..focus.removeListener(_focusMoved)
       ..attended = false;
     tab.page?.answer(allow: false);

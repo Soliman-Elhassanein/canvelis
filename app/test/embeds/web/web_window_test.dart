@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:canvelis/canvas/adapters/browser_excerpt.dart';
 import 'package:canvelis/canvas/adapters/helper_page.dart';
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/adapters/web_blocking.dart';
@@ -35,6 +36,15 @@ import '../../support/pump.dart';
 
 class _Page extends WebPage {
   _Page(super.address);
+
+  BrowserExcerpt? selection;
+
+  @override
+  BrowserExcerpt? takeVerifiedSelection() {
+    final result = selection;
+    selection = null;
+    return result;
+  }
 
   @override
   bool choosingFiles = false;
@@ -213,6 +223,95 @@ void main() {
   setUpAll(RustLib.init);
   setUp(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null));
+
+  testWidgets('a native action never imports the helper selection cache or event text', (tester) async {
+    final helper = _Helper();
+    final page = HelperPage('https://a.example/', helper: helper);
+    final received = <BrowserExcerpt?>[];
+    final tab = WebTab(address: page.address, start: (_) => page, sites: _Sites(), onSettled: (_) {},
+        foreground: () => true, onExcerpt: received.add)..open();
+    addTearDown(tab.dispose);
+    page.resize(100, 80, 1);
+    expect(helper.told('open').single['selectionAction'], isTrue);
+    helper.hear({'event': 'state', 'loading': false, 'back': false, 'forward': false});
+    helper.hear({'event': 'selection', 'text': 'hidden'});
+    expect(received, isEmpty);
+    void action(int press) => helper.hear({'event': 'selectionAction', 'press': press, 'text': 'forged'});
+    int press() {
+      page.tell('press', {'button': 1, 'up': false, 'menuGesture': true});
+      return helper.told('press').last['selectionPress']! as int;
+    }
+    action(1);
+    page.tell('press', {'button': 1, 'up': false});
+    expect(helper.told('press').last.containsKey('selectionPress'), isFalse);
+    action(1);
+    final changed = press();
+    helper.hear({'event': 'selection', 'text': 'replaced'});
+    action(changed);
+    final reload = press();
+    page.reload();
+    action(reload);
+    final hidden = press();
+    page.show(false);
+    page.show(true);
+    action(hidden);
+    final old = press();
+    final current = press();
+    action(old);
+    expect(received, isEmpty);
+    action(current);
+    action(current);
+    expect(received, [null]);
+    await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: Material(
+      child: PillTools(extra: true, child: WebBar(tab: tab, title: _title('Site'))),
+    )));
+    await tester.tap(find.byTooltip('Add selection to assistant'));
+    expect(received, [null, null]);
+    expect(helper.said.map((pair) => pair.$1), [
+      'open', 'press', 'press', 'press', 'reload', 'press', 'hide', 'hide', 'press', 'press',
+    ]);
+  });
+
+  testWidgets('a background tab cannot take a selection and a same-address reload revokes it', (tester) async {
+    final previous = tester.binding.lifecycleState;
+    addTearDown(() {
+      if (previous == null) {
+        tester.binding.resetInternalState();
+      } else {
+        tester.binding.handleAppLifecycleStateChanged(previous);
+      }
+    });
+    final page = _Page('https://a.example/');
+    var shown = false;
+    var released = 0;
+    final received = <BrowserExcerpt?>[];
+    final tab = WebTab(address: page.address, start: (_) => page, sites: _Sites(), onSettled: (_) {},
+        foreground: () => shown, onExcerpt: received.add)..open();
+    addTearDown(tab.dispose);
+    page.load(page.address);
+    page.selection = BrowserExcerpt('selected', () => true, () => released++);
+    tab.requestExcerpt();
+    expect(received, [null]);
+    shown = true;
+    if (previous == null) {
+      tab.requestExcerpt();
+      expect(received, [null, null]);
+      expect(page.selection, isNotNull);
+      received.removeLast();
+    }
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    page.onSelectionAction!();
+    expect(received, [null]);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    page.onSelectionAction!();
+    expect(received, [null, null]);
+    expect(page.selection, isNotNull);
+    tab.requestExcerpt();
+    expect(received.last!.valid, isTrue);
+    page.load(page.address);
+    expect(received.last!.valid, isFalse);
+    expect(released, 1);
+  });
 
   testWidgets('one decode runs while the newest shared frame waits and each owner is acknowledged once', (tester) async {
     final helper = _Helper();

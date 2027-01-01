@@ -36,6 +36,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItemPtr;
 
   CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_MindMapTurnPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurnPtr;
+
+  CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_SaveTargetPtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTargetPtr;
 
@@ -58,6 +62,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MindMapTurn
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    dynamic raw,
+  );
+
+  @protected
   SaveTarget
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
     dynamic raw,
@@ -72,6 +82,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   ExportSnapshotHandle
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    dynamic raw,
+  );
+
+  @protected
+  MindMapTurn
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
     dynamic raw,
   );
 
@@ -94,6 +110,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MindMapTurn
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    dynamic raw,
+  );
+
+  @protected
   SaveTarget
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
     dynamic raw,
@@ -110,6 +132,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AddStatus dco_decode_add_status(dynamic raw);
+
+  @protected
+  AssistantPinOut dco_decode_assistant_pin_out(dynamic raw);
 
   @protected
   AudioMode dco_decode_audio_mode(dynamic raw);
@@ -130,10 +155,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MindMapTurn
+  dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    dynamic raw,
+  );
+
+  @protected
   AddBudget dco_decode_box_autoadd_add_budget(dynamic raw);
 
   @protected
+  AssistantPinOut dco_decode_box_autoadd_assistant_pin_out(dynamic raw);
+
+  @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  BranchSide dco_decode_box_autoadd_branch_side(dynamic raw);
 
   @protected
   CanvasHandle dco_decode_box_autoadd_canvas_handle(dynamic raw);
@@ -168,7 +205,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InkMark dco_decode_box_autoadd_ink_mark(dynamic raw);
 
   @protected
+  MapContentData dco_decode_box_autoadd_map_content_data(dynamic raw);
+
+  @protected
+  MapDashData dco_decode_box_autoadd_map_dash_data(dynamic raw);
+
+  @protected
+  MapInkData dco_decode_box_autoadd_map_ink_data(dynamic raw);
+
+  @protected
+  MapLayout dco_decode_box_autoadd_map_layout(dynamic raw);
+
+  @protected
+  MapPhotoData dco_decode_box_autoadd_map_photo_data(dynamic raw);
+
+  @protected
+  MapTextData dco_decode_box_autoadd_map_text_data(dynamic raw);
+
+  @protected
   Mesh dco_decode_box_autoadd_mesh(dynamic raw);
+
+  @protected
+  MindMapOut dco_decode_box_autoadd_mind_map_out(dynamic raw);
 
   @protected
   MinimapSnapshot dco_decode_box_autoadd_minimap_snapshot(dynamic raw);
@@ -192,6 +250,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (double, double, double) dco_decode_box_autoadd_record_f_64_f_64_f_64(
     dynamic raw,
   );
+
+  @protected
+  (double, double, double, double)
+  dco_decode_box_autoadd_record_f_64_f_64_f_64_f_64(dynamic raw);
+
+  @protected
+  ((double, double), (double, double))
+  dco_decode_box_autoadd_record_record_f_64_f_64_record_f_64_f_64(dynamic raw);
 
   @protected
   (String, BigInt) dco_decode_box_autoadd_record_string_u_64(dynamic raw);
@@ -258,6 +324,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloTint dco_decode_box_autoadd_vello_tint(dynamic raw);
+
+  @protected
+  BranchSide dco_decode_branch_side(dynamic raw);
 
   @protected
   CanvasHandle dco_decode_canvas_handle(dynamic raw);
@@ -422,6 +491,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<MapEditIn> dco_decode_list_map_edit_in(dynamic raw);
+
+  @protected
+  List<MapItemOut> dco_decode_list_map_item_out(dynamic raw);
+
+  @protected
+  List<MapTopicOut> dco_decode_list_map_topic_out(dynamic raw);
+
+  @protected
   List<MinimapPageRect> dco_decode_list_minimap_page_rect(dynamic raw);
 
   @protected
@@ -474,6 +552,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<(double, double)> dco_decode_list_record_f_64_f_64(dynamic raw);
+
+  @protected
+  List<(double, double, double?, BigInt)>
+  dco_decode_list_record_f_64_f_64_opt_box_autoadd_f_32_u_64(dynamic raw);
 
   @protected
   List<(SkipReason, int)> dco_decode_list_record_skip_reason_u_32(dynamic raw);
@@ -532,7 +617,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LoadedCanvas dco_decode_loaded_canvas(dynamic raw);
 
   @protected
+  MapContentData dco_decode_map_content_data(dynamic raw);
+
+  @protected
+  MapDashData dco_decode_map_dash_data(dynamic raw);
+
+  @protected
+  MapEditIn dco_decode_map_edit_in(dynamic raw);
+
+  @protected
+  MapEditKind dco_decode_map_edit_kind(dynamic raw);
+
+  @protected
+  MapInkData dco_decode_map_ink_data(dynamic raw);
+
+  @protected
+  MapItemOut dco_decode_map_item_out(dynamic raw);
+
+  @protected
+  MapLayout dco_decode_map_layout(dynamic raw);
+
+  @protected
+  MapPhotoData dco_decode_map_photo_data(dynamic raw);
+
+  @protected
+  MapTextData dco_decode_map_text_data(dynamic raw);
+
+  @protected
+  MapTopicOut dco_decode_map_topic_out(dynamic raw);
+
+  @protected
   Mesh dco_decode_mesh(dynamic raw);
+
+  @protected
+  MindMapOut dco_decode_mind_map_out(dynamic raw);
 
   @protected
   MinimapPageRect dco_decode_minimap_page_rect(dynamic raw);
@@ -574,7 +692,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MindMapTurn?
+  dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    dynamic raw,
+  );
+
+  @protected
+  AssistantPinOut? dco_decode_opt_box_autoadd_assistant_pin_out(dynamic raw);
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  BranchSide? dco_decode_opt_box_autoadd_branch_side(dynamic raw);
 
   @protected
   CanvasHandle? dco_decode_opt_box_autoadd_canvas_handle(dynamic raw);
@@ -608,7 +738,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InkMark? dco_decode_opt_box_autoadd_ink_mark(dynamic raw);
 
   @protected
+  MapContentData? dco_decode_opt_box_autoadd_map_content_data(dynamic raw);
+
+  @protected
+  MapDashData? dco_decode_opt_box_autoadd_map_dash_data(dynamic raw);
+
+  @protected
+  MapInkData? dco_decode_opt_box_autoadd_map_ink_data(dynamic raw);
+
+  @protected
+  MapLayout? dco_decode_opt_box_autoadd_map_layout(dynamic raw);
+
+  @protected
+  MapPhotoData? dco_decode_opt_box_autoadd_map_photo_data(dynamic raw);
+
+  @protected
+  MapTextData? dco_decode_opt_box_autoadd_map_text_data(dynamic raw);
+
+  @protected
   Mesh? dco_decode_opt_box_autoadd_mesh(dynamic raw);
+
+  @protected
+  MindMapOut? dco_decode_opt_box_autoadd_mind_map_out(dynamic raw);
 
   @protected
   MinimapSnapshot? dco_decode_opt_box_autoadd_minimap_snapshot(dynamic raw);
@@ -627,6 +778,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (double, double, double)? dco_decode_opt_box_autoadd_record_f_64_f_64_f_64(
+    dynamic raw,
+  );
+
+  @protected
+  (double, double, double, double)?
+  dco_decode_opt_box_autoadd_record_f_64_f_64_f_64_f_64(dynamic raw);
+
+  @protected
+  ((double, double), (double, double))?
+  dco_decode_opt_box_autoadd_record_record_f_64_f_64_record_f_64_f_64(
     dynamic raw,
   );
 
@@ -756,6 +917,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (double, double, double) dco_decode_record_f_64_f_64_f_64(dynamic raw);
+
+  @protected
+  (double, double, double, double) dco_decode_record_f_64_f_64_f_64_f_64(
+    dynamic raw,
+  );
+
+  @protected
+  (double, double, double?, BigInt)
+  dco_decode_record_f_64_f_64_opt_box_autoadd_f_32_u_64(dynamic raw);
+
+  @protected
+  ((double, double), (double, double))
+  dco_decode_record_record_f_64_f_64_record_f_64_f_64(dynamic raw);
 
   @protected
   (SkipReason, int) dco_decode_record_skip_reason_u_32(dynamic raw);
@@ -943,6 +1117,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MindMapTurn
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SaveTarget
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
     SseDeserializer deserializer,
@@ -957,6 +1137,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   ExportSnapshotHandle
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MindMapTurn
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
     SseDeserializer deserializer,
   );
 
@@ -979,6 +1165,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MindMapTurn
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SaveTarget
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
     SseDeserializer deserializer,
@@ -995,6 +1187,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AddStatus sse_decode_add_status(SseDeserializer deserializer);
+
+  @protected
+  AssistantPinOut sse_decode_assistant_pin_out(SseDeserializer deserializer);
 
   @protected
   AudioMode sse_decode_audio_mode(SseDeserializer deserializer);
@@ -1015,10 +1210,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MindMapTurn
+  sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AddBudget sse_decode_box_autoadd_add_budget(SseDeserializer deserializer);
 
   @protected
+  AssistantPinOut sse_decode_box_autoadd_assistant_pin_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  BranchSide sse_decode_box_autoadd_branch_side(SseDeserializer deserializer);
 
   @protected
   CanvasHandle sse_decode_box_autoadd_canvas_handle(
@@ -1061,7 +1270,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InkMark sse_decode_box_autoadd_ink_mark(SseDeserializer deserializer);
 
   @protected
+  MapContentData sse_decode_box_autoadd_map_content_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MapDashData sse_decode_box_autoadd_map_dash_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MapInkData sse_decode_box_autoadd_map_ink_data(SseDeserializer deserializer);
+
+  @protected
+  MapLayout sse_decode_box_autoadd_map_layout(SseDeserializer deserializer);
+
+  @protected
+  MapPhotoData sse_decode_box_autoadd_map_photo_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MapTextData sse_decode_box_autoadd_map_text_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Mesh sse_decode_box_autoadd_mesh(SseDeserializer deserializer);
+
+  @protected
+  MindMapOut sse_decode_box_autoadd_mind_map_out(SseDeserializer deserializer);
 
   @protected
   MinimapSnapshot sse_decode_box_autoadd_minimap_snapshot(
@@ -1095,6 +1333,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (double, double, double) sse_decode_box_autoadd_record_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (double, double, double, double)
+  sse_decode_box_autoadd_record_f_64_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ((double, double), (double, double))
+  sse_decode_box_autoadd_record_record_f_64_f_64_record_f_64_f_64(
     SseDeserializer deserializer,
   );
 
@@ -1181,6 +1431,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VelloTint sse_decode_box_autoadd_vello_tint(SseDeserializer deserializer);
+
+  @protected
+  BranchSide sse_decode_branch_side(SseDeserializer deserializer);
 
   @protected
   CanvasHandle sse_decode_canvas_handle(SseDeserializer deserializer);
@@ -1361,6 +1614,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<MapEditIn> sse_decode_list_map_edit_in(SseDeserializer deserializer);
+
+  @protected
+  List<MapItemOut> sse_decode_list_map_item_out(SseDeserializer deserializer);
+
+  @protected
+  List<MapTopicOut> sse_decode_list_map_topic_out(SseDeserializer deserializer);
+
+  @protected
   List<MinimapPageRect> sse_decode_list_minimap_page_rect(
     SseDeserializer deserializer,
   );
@@ -1425,6 +1687,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<(double, double)> sse_decode_list_record_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(double, double, double?, BigInt)>
+  sse_decode_list_record_f_64_f_64_opt_box_autoadd_f_32_u_64(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<(SkipReason, int)> sse_decode_list_record_skip_reason_u_32(
@@ -1499,7 +1772,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LoadedCanvas sse_decode_loaded_canvas(SseDeserializer deserializer);
 
   @protected
+  MapContentData sse_decode_map_content_data(SseDeserializer deserializer);
+
+  @protected
+  MapDashData sse_decode_map_dash_data(SseDeserializer deserializer);
+
+  @protected
+  MapEditIn sse_decode_map_edit_in(SseDeserializer deserializer);
+
+  @protected
+  MapEditKind sse_decode_map_edit_kind(SseDeserializer deserializer);
+
+  @protected
+  MapInkData sse_decode_map_ink_data(SseDeserializer deserializer);
+
+  @protected
+  MapItemOut sse_decode_map_item_out(SseDeserializer deserializer);
+
+  @protected
+  MapLayout sse_decode_map_layout(SseDeserializer deserializer);
+
+  @protected
+  MapPhotoData sse_decode_map_photo_data(SseDeserializer deserializer);
+
+  @protected
+  MapTextData sse_decode_map_text_data(SseDeserializer deserializer);
+
+  @protected
+  MapTopicOut sse_decode_map_topic_out(SseDeserializer deserializer);
+
+  @protected
   Mesh sse_decode_mesh(SseDeserializer deserializer);
+
+  @protected
+  MindMapOut sse_decode_mind_map_out(SseDeserializer deserializer);
 
   @protected
   MinimapPageRect sse_decode_minimap_page_rect(SseDeserializer deserializer);
@@ -1541,7 +1847,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MindMapTurn?
+  sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AssistantPinOut? sse_decode_opt_box_autoadd_assistant_pin_out(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  BranchSide? sse_decode_opt_box_autoadd_branch_side(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CanvasHandle? sse_decode_opt_box_autoadd_canvas_handle(
@@ -1583,7 +1905,42 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InkMark? sse_decode_opt_box_autoadd_ink_mark(SseDeserializer deserializer);
 
   @protected
+  MapContentData? sse_decode_opt_box_autoadd_map_content_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MapDashData? sse_decode_opt_box_autoadd_map_dash_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MapInkData? sse_decode_opt_box_autoadd_map_ink_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MapLayout? sse_decode_opt_box_autoadd_map_layout(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MapPhotoData? sse_decode_opt_box_autoadd_map_photo_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MapTextData? sse_decode_opt_box_autoadd_map_text_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Mesh? sse_decode_opt_box_autoadd_mesh(SseDeserializer deserializer);
+
+  @protected
+  MindMapOut? sse_decode_opt_box_autoadd_mind_map_out(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MinimapSnapshot? sse_decode_opt_box_autoadd_minimap_snapshot(
@@ -1612,6 +1969,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (double, double, double)? sse_decode_opt_box_autoadd_record_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (double, double, double, double)?
+  sse_decode_opt_box_autoadd_record_f_64_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ((double, double), (double, double))?
+  sse_decode_opt_box_autoadd_record_record_f_64_f_64_record_f_64_f_64(
     SseDeserializer deserializer,
   );
 
@@ -1773,6 +2142,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (double, double, double) sse_decode_record_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (double, double, double, double) sse_decode_record_f_64_f_64_f_64_f_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (double, double, double?, BigInt)
+  sse_decode_record_f_64_f_64_opt_box_autoadd_f_32_u_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ((double, double), (double, double))
+  sse_decode_record_record_f_64_f_64_record_f_64_f_64(
     SseDeserializer deserializer,
   );
 
@@ -1976,6 +2362,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    MindMapTurn self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
     SaveTarget self,
     SseSerializer serializer,
@@ -1992,6 +2385,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerExportSnapshotHandle(
     ExportSnapshotHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    MindMapTurn self,
     SseSerializer serializer,
   );
 
@@ -2018,6 +2418,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    MindMapTurn self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSaveTarget(
     SaveTarget self,
     SseSerializer serializer,
@@ -2034,6 +2441,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_add_status(AddStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_assistant_pin_out(
+    AssistantPinOut self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_audio_mode(AudioMode self, SseSerializer serializer);
@@ -2055,13 +2468,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void
+  sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    MindMapTurn self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_add_budget(
     AddBudget self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_box_autoadd_assistant_pin_out(
+    AssistantPinOut self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_branch_side(
+    BranchSide self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_canvas_handle(
@@ -2115,7 +2547,49 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_ink_mark(InkMark self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_map_content_data(
+    MapContentData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_map_dash_data(
+    MapDashData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_map_ink_data(
+    MapInkData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_map_layout(
+    MapLayout self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_map_photo_data(
+    MapPhotoData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_map_text_data(
+    MapTextData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_mesh(Mesh self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_mind_map_out(
+    MindMapOut self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_minimap_snapshot(
@@ -2156,6 +2630,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_record_f_64_f_64_f_64(
     (double, double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_record_f_64_f_64_f_64_f_64(
+    (double, double, double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_record_record_f_64_f_64_record_f_64_f_64(
+    ((double, double), (double, double)) self,
     SseSerializer serializer,
   );
 
@@ -2278,6 +2764,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     VelloTint self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_branch_side(BranchSide self, SseSerializer serializer);
 
   @protected
   void sse_encode_canvas_handle(CanvasHandle self, SseSerializer serializer);
@@ -2494,6 +2983,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_map_edit_in(
+    List<MapEditIn> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_map_item_out(
+    List<MapItemOut> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_map_topic_out(
+    List<MapTopicOut> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_minimap_page_rect(
     List<MinimapPageRect> self,
     SseSerializer serializer,
@@ -2599,6 +3106,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_f_64_f_64(
+    List<(double, double)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_record_f_64_f_64_opt_box_autoadd_f_32_u_64(
+    List<(double, double, double?, BigInt)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_record_skip_reason_u_32(
     List<(SkipReason, int)> self,
     SseSerializer serializer,
@@ -2698,7 +3217,43 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_loaded_canvas(LoadedCanvas self, SseSerializer serializer);
 
   @protected
+  void sse_encode_map_content_data(
+    MapContentData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_map_dash_data(MapDashData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_map_edit_in(MapEditIn self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_map_edit_kind(MapEditKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_map_ink_data(MapInkData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_map_item_out(MapItemOut self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_map_layout(MapLayout self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_map_photo_data(MapPhotoData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_map_text_data(MapTextData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_map_topic_out(MapTopicOut self, SseSerializer serializer);
+
+  @protected
   void sse_encode_mesh(Mesh self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mind_map_out(MindMapOut self, SseSerializer serializer);
 
   @protected
   void sse_encode_minimap_page_rect(
@@ -2753,7 +3308,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void
+  sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    MindMapTurn? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_assistant_pin_out(
+    AssistantPinOut? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_branch_side(
+    BranchSide? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_canvas_handle(
@@ -2804,7 +3378,49 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_map_content_data(
+    MapContentData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_map_dash_data(
+    MapDashData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_map_ink_data(
+    MapInkData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_map_layout(
+    MapLayout? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_map_photo_data(
+    MapPhotoData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_map_text_data(
+    MapTextData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_mesh(Mesh? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_mind_map_out(
+    MindMapOut? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_minimap_snapshot(
@@ -2839,6 +3455,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_record_f_64_f_64_f_64(
     (double, double, double)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_record_f_64_f_64_f_64_f_64(
+    (double, double, double, double)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_record_record_f_64_f_64_record_f_64_f_64(
+    ((double, double), (double, double))? self,
     SseSerializer serializer,
   );
 
@@ -3043,6 +3671,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_f_64_f_64_f_64(
     (double, double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_f_64_f_64_f_64_f_64(
+    (double, double, double, double) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_f_64_f_64_opt_box_autoadd_f_32_u_64(
+    (double, double, double?, BigInt) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_record_f_64_f_64_record_f_64_f_64(
+    ((double, double), (double, double)) self,
     SseSerializer serializer,
   );
 
@@ -3371,6 +4017,40 @@ class RustLibWire implements BaseWire {
       );
   late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItem =
       _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerIntakeItemPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurnPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_canvelis_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurnPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurnPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_canvelis_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurn =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMindMapTurnPtr
           .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void

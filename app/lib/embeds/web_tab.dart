@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../canvas/adapters/browser_excerpt.dart';
 import '../canvas/adapters/web_page.dart';
 import '../canvas/app/web_address.dart';
 
@@ -14,7 +15,44 @@ abstract interface class MicrophoneSites {
 }
 
 class WebTab extends ChangeNotifier {
-  WebTab({required this._address, required this.start, required this.sites, required this.onSettled});
+  WebTab({required this._address, required this.start, required this.sites, required this.onSettled,
+      this.onExcerpt, this.foreground});
+
+  final ValueChanged<BrowserExcerpt?>? onExcerpt;
+  final bool Function()? foreground;
+  final _excerpts = <BrowserExcerpt>{};
+
+  void revokeExcerpt() {
+    for (final excerpt in _excerpts.toList()) {
+      excerpt.dispose();
+    }
+  }
+
+  void requestExcerpt() {
+    final source = _page;
+    final receive = onExcerpt;
+    if (source == null || receive == null) return;
+    bool current() => identical(source, _page) && live && attended && !source.disposed &&
+        !source.loading && !source.asking && !source.choosingFiles && source.trouble == null &&
+        foreground?.call() == true && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (!current()) return receive(null);
+    final selection = source.takeVerifiedSelection();
+    if (selection == null) return receive(null);
+    if (!current() || !selection.valid) {
+      selection.dispose();
+      return receive(null);
+    }
+    late final AppLifecycleListener lifecycle;
+    late final BrowserExcerpt excerpt;
+    excerpt = BrowserExcerpt(selection.text, () => current() && selection.valid, () {
+      _excerpts.remove(excerpt);
+      lifecycle.dispose();
+      selection.dispose();
+    });
+    lifecycle = AppLifecycleListener(onStateChange: (_) => excerpt.dispose());
+    _excerpts.add(excerpt);
+    receive(excerpt);
+  }
 
   final WebPage Function(String address) start;
   final MicrophoneSites sites;
@@ -57,10 +95,21 @@ class WebTab extends ChangeNotifier {
 
   void go(String address) {
     if (_page case final page?) {
+      revokeExcerpt();
       page.go(address);
       return;
     }
-    _page = start(address)..addListener(_follow);
+    final page = _page = start(address);
+    if (onExcerpt != null) {
+      page.onSelectionAction = () {
+        final state = WidgetsBinding.instance.lifecycleState;
+        if (identical(_page, page) && live && attended && foreground?.call() == true &&
+            (state == null || state == AppLifecycleState.resumed)) {
+          onExcerpt?.call(null);
+        }
+      };
+    }
+    page.addListener(_follow);
     notifyListeners();
   }
 
@@ -72,6 +121,7 @@ class WebTab extends ChangeNotifier {
       close();
       return;
     }
+    revokeExcerpt();
     _resting = true;
     page.rest();
     notifyListeners();
@@ -87,6 +137,8 @@ class WebTab extends ChangeNotifier {
   void close() {
     final page = _page;
     if (page == null) return;
+    revokeExcerpt();
+    page.onSelectionAction = null;
     _page = null;
     _settled = false;
     _resting = false;
@@ -121,6 +173,7 @@ class WebTab extends ChangeNotifier {
   }
 
   void _follow() {
+    revokeExcerpt();
     final page = _page!;
     if (_resting) {
       if (page.trouble != null) close();
@@ -155,6 +208,7 @@ class WebTab extends ChangeNotifier {
 
   @override
   void dispose() {
+    revokeExcerpt();
     _page?.dispose();
     focus.dispose();
     super.dispose();
