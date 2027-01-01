@@ -10,6 +10,7 @@ import '../theme/brand.dart' show BrandTokens;
 import 'embed_bar.dart';
 import 'embed_corner.dart';
 import 'embed_pill.dart';
+import 'embed_surface.dart';
 import 'embed_title.dart';
 import 'floating_layer.dart' show embedWindowMin, floatingMinSide;
 import 'page_presses.dart';
@@ -21,13 +22,11 @@ import 'web_window.dart';
 
 const _pullSlop = 2.0;
 const _leastImageSide = 4.0;
-const _leastTextWidth = 40.0;
-
-typedef ResizePinned = void Function(EmbedFrame embed, Rect rect, {required double width, required bool commit});
 
 class PinnedEmbeds extends StatefulWidget {
   const PinnedEmbeds({
     super.key,
+    this.surfaces = const EmbedSurfaces.none(),
     required this.embeds,
     required this.inUse,
     required this.presses,
@@ -45,7 +44,6 @@ class PinnedEmbeds extends StatefulWidget {
     this.onLength,
     required this.onCorner,
     required this.titleOf,
-    this.textButton,
     this.pageBar,
     this.recorder,
     this.draw,
@@ -54,6 +52,7 @@ class PinnedEmbeds extends StatefulWidget {
     required this.onTouchpad,
   });
 
+  final EmbedSurfaces surfaces;
   final List<EmbedFrame> embeds;
   final PinnedInUse inUse;
   final PagePresses presses;
@@ -70,7 +69,6 @@ class PinnedEmbeds extends StatefulWidget {
   final ResizePinned onResize;
   final ValueChanged<EmbedFrame>? onLength;
   final bool Function(EmbedFrame embed, PointerDownEvent event) onCorner;
-  final Widget Function(EmbedFrame)? textButton;
   final Widget Function(EmbedFrame, EmbedTitle)? pageBar;
   final Widget Function(EmbedFrame)? recorder;
   final ValueChanged<PointerEvent>? draw;
@@ -84,7 +82,7 @@ class PinnedEmbeds extends StatefulWidget {
 }
 
 class _Pull {
-  _Pull(this.embed, this.corner, this.pointer, this.start, this.resize, this.first);
+  _Pull(this.embed, this.corner, this.pointer, this.start, this.resize, this.first, this.least);
 
   final EmbedFrame embed;
   final EmbedCorner? corner;
@@ -92,6 +90,7 @@ class _Pull {
   final Offset start;
   final ResizePinned resize;
   final Rect? first;
+  final Size? least;
   Offset? by;
 
   void to(Offset next, {required bool commit}) {
@@ -113,8 +112,8 @@ class _Pull {
       return;
     }
     final zoom = embed.pageZoom;
-    final rect = embed.text
-        ? resizedWindow(from, next, zoom: zoom, least: const Size(_leastTextWidth, 0))
+    final rect = least != null
+        ? resizedWindow(from, next, zoom: zoom, least: least!)
         : embed.page
         ? resizedWindow(from, next, zoom: zoom, least: const Size(200, 120))
         : embed.kind == EmbedKind.image
@@ -149,8 +148,12 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     } else if (widget.onCorner(embed, event)) {
       return;
     }
-    final proportional = (embed.kind == EmbedKind.sound || embed.kind == EmbedKind.mindMap) && corner == EmbedCorner.lowerRight;
-    _pull = _Pull(embed, corner, event.pointer, event.localPosition, widget.onResize, proportional ? embed.pictureRect : first);
+    final proportional = widget.surfaces.scales(embed) && corner == EmbedCorner.lowerRight;
+    final least = switch (widget.surfaces.of(embed.kind)?.sizing) {
+      ReflowSizing(:final least) => least,
+      ScaledSizing() || null => null,
+    };
+    _pull = _Pull(embed, corner, event.pointer, event.localPosition, widget.onResize, proportional ? embed.pictureRect : first, least);
   }
 
   void _pullMove(PointerMoveEvent event) {
@@ -186,7 +189,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
       child: widget.controls(EmbedCornerMark(
         corner,
         name: embed.kind.noun,
-        proportional: embed.fullLength || embed.kind == EmbedKind.sound || embed.kind == EmbedKind.mindMap,
+        proportional: embed.fullLength || widget.surfaces.scales(embed),
         onDown: (event) => _pullDown(embed, corner, event, first),
         onMove: _pullMove,
         onEnd: _pullEnd,
@@ -219,24 +222,25 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     child: Stack(children: [bar]),
   );
 
-  Widget _barOf(EmbedFrame embed) {
+  Widget? _barOf(EmbedFrame embed) {
     final title = widget.titleOf(embed.id, embed.name);
-    if (embed.kind == EmbedKind.visual) return VisualBar(windows: _inUse.visuals!, id: embed.id, title: title);
-    if (embed.page) return widget.pageBar!(embed, title);
-    if (embed.text) return widget.textButton!(embed);
-    if (embed.pdf) {
-      final pdfs = _inUse.pdfs;
-      return PdfBar(reading: pdfs.pinnedReading(embed.id), tool: pdfs.toolOf(embed.id),
-          grow: widget.onLength == null ? null : () => widget.onLength!(embed));
-    }
-    return WebBar(tab: _inUse.websites.tab(embed.id), title: title, done: _inUse.websites.used == embed.id ? _inUse.release : null, start: ([address]) => _inUse.use(embed, address));
+    final pdfs = _inUse.pdfs;
+    return switch (embed.kind) {
+      EmbedKind.image || EmbedKind.sound => null,
+      EmbedKind.mindMap || EmbedKind.text => widget.surfaces.of(embed.kind)?.tools?.call(embed.id),
+      EmbedKind.visual => VisualBar(windows: _inUse.visuals!, id: embed.id, title: title),
+      EmbedKind.page => widget.pageBar!(embed, title),
+      EmbedKind.pdf => PdfBar(reading: pdfs.pinnedReading(embed.id), tool: pdfs.toolOf(embed.id),
+          grow: widget.onLength == null ? null : () => widget.onLength!(embed)),
+      EmbedKind.web => WebBar(tab: _inUse.websites.tab(embed.id), title: title, done: _inUse.websites.used == embed.id ? _inUse.release : null, start: ([address]) => _inUse.use(embed, address)),
+    };
   }
 
   Widget _pill(EmbedFrame embed, {Rect? first, double? top}) {
     if (!EmbedPill.fits(first ?? _inUse.shownRect(embed), recorder: embed.kind == EmbedKind.sound)) return const SizedBox.shrink();
     final open = embed.id == widget.openPill;
     final pdfs = _inUse.pdfs;
-    final tools = !open || embed.kind == EmbedKind.image || embed.kind == EmbedKind.sound || embed.kind == EmbedKind.mindMap ? null : embed.fullLength
+    final tools = !open ? null : embed.fullLength
         ? PdfBar(reading: pdfs.pinnedReading(embed.id), tool: pdfs.toolOf(embed.id), collapse: () => widget.onLength!(embed))
         : _barOf(embed);
     Widget drag(Widget child) => Listener(

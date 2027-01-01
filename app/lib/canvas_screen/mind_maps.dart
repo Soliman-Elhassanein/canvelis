@@ -13,6 +13,7 @@ import '../canvas/render/text_marks.dart' show startsFromRight;
 import '../embeds/add_images.dart';
 import '../embeds/embed_bar.dart' show EmbedControl, EmbedControls;
 import '../embeds/embed_clipboard.dart';
+import '../embeds/embed_surface.dart';
 import '../embeds/floating_layer.dart' show embedDoublePressSlop, embedDoublePressTime;
 import '../embeds/map_control.dart';
 import '../embeds/map_topic.dart';
@@ -20,7 +21,7 @@ import '../input.dart';
 import '../screens/canvas_pointers.dart';
 import '../screens/hold_to_paste.dart';
 import '../src/rust/api.dart'
-    show EmbedKind, IntakeItem, MapEditIn, MapEditKind, MapItemOut, MapLayout, MindMapOut, MindMapTurn;
+    show EmbedFrame, EmbedKind, IntakeItem, MapEditIn, MapEditKind, MapItemOut, MapLayout, MindMapOut, MindMapTurn;
 import '../theme/brand.dart';
 import 'canvas_host.dart';
 
@@ -70,12 +71,13 @@ class _Draft {
 }
 
 class CanvasMindMaps {
-  final void Function(int, int) askMap;
+  final void Function(int, [int?]) askMap;
+  final bool Function(int) selected;
   final void Function(int) releaseEmbed;
   final bool Function(Offset) selectionHolds;
   final EmbedControls Function() controls;
 
-  CanvasMindMaps(this.host, {required this.askMap, required this.releaseEmbed, required this.selectionHolds, required this.controls}) {
+  CanvasMindMaps(this.host, {required this.askMap, required this.selected, required this.releaseEmbed, required this.selectionHolds, required this.controls}) {
     _text.addListener(() {
       if (_lastText == _text.text) return;
       _lastText = _text.text;
@@ -85,6 +87,32 @@ class CanvasMindMaps {
     _focus.addListener(() {
       if (!active && _intake != null) _cancelTurn();
     });
+  }
+
+  late final surface = EmbedSurface(
+    kind: EmbedKind.mindMap,
+    sizing: const ScaledSizing(),
+    floats: false,
+    editingHoldsPill: true,
+    editing: () => openMap,
+    shown: (embed) => embed.selected || embed.id == openMap,
+    title: (embed) => _heading(embed) ?? embed.name,
+    actions: (id) => [
+      (Icons.auto_awesome_outlined, 'Ask AI', () {
+        if (selected(id) || openMap == id && finish()) askMap(id);
+      }),
+    ],
+    editor: (room) => room.covered ? null : layer(room.clearArea, room.panels, labels: room.labels),
+    keep: keep,
+    finish: finish,
+    dispose: dispose,
+  );
+
+  String? _heading(EmbedFrame embed) {
+    if (embed.name != 'Mind map') return null;
+    final map = host.images.mapOf(embed);
+    final heading = map?.topics.where((topic) => topic.id == map.root).firstOrNull?.heading.trim();
+    return heading == null || heading.isEmpty ? null : heading.split('\n').first;
   }
 
   String _lastText = '';

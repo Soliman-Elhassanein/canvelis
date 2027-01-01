@@ -13,6 +13,7 @@ import '../canvas/render/typed_page_layout.dart' show PageImageInfo;
 import '../canvas/render/vello_compose.dart';
 import 'embed_bar.dart';
 import 'embed_corner.dart';
+import 'embed_surface.dart';
 import 'embed_title.dart';
 import 'embed_pill.dart';
 import 'pdf_window.dart';
@@ -88,6 +89,7 @@ Rect floatingRectOf(FloatingEmbedOut embed) =>
 class FloatingLayer extends StatefulWidget {
   const FloatingLayer({
     super.key,
+    this.surfaces = const EmbedSurfaces.none(),
     required this.embeds,
     required this.area,
     required this.phone,
@@ -111,7 +113,6 @@ class FloatingLayer extends StatefulWidget {
     this.textOf,
     this.markdownButton,
     this.showsMarkdown,
-    this.onConvert,
     this.textDrop,
     this.editText,
     this.pageOf,
@@ -133,11 +134,11 @@ class FloatingLayer extends StatefulWidget {
     this.composer,
   });
 
+  final EmbedSurfaces surfaces;
   final List<FloatingEmbedOut> embeds;
   final TextEmbed? Function(int id)? textOf;
   final Widget Function(int id)? markdownButton;
   final bool Function(int id)? showsMarkdown;
-  final ValueChanged<int>? onConvert;
   final Widget Function(int id, Size size)? textDrop;
   final void Function(int id, Offset? at)? editText;
   final TypedPageOut? Function(int id, int? stamp)? pageOf;
@@ -524,8 +525,7 @@ class FloatingLayerState extends State<FloatingLayer> {
   List<PillAction> _actions(int id, EmbedKind kind, BuildContext anchor) => [
     (Icons.layers, 'Layer', () => _layer(id, anchor)),
     (Icons.library_add, 'Clone', () => widget.onClone(id)),
-    if (kind == EmbedKind.text && widget.onConvert != null)
-      (Icons.article_outlined, 'Convert to page', () => widget.onConvert!(id)),
+    ...?widget.surfaces.of(kind)?.actions(id),
     if (kind == EmbedKind.page && widget.onSavePageMarkdown != null)
       (Icons.download_outlined, 'Save as .md', () => widget.onSavePageMarkdown!(id)),
     (Icons.content_cut, 'Cut', () => widget.onCopy(id, cut: true)),
@@ -587,8 +587,7 @@ class FloatingLayerState extends State<FloatingLayer> {
       EmbedKind.web when window is WebWindow => WebBar(tab: window.tab, title: title),
       EmbedKind.visual => VisualBar(windows: widget.visuals!, id: id, title: title, floating: true),
       EmbedKind.page => _pageTools(id),
-      EmbedKind.text => widget.markdownButton?.call(id),
-      _ => null,
+      _ => widget.surfaces.of(embed.kind)?.tools?.call(id),
     };
     controls.add(Positioned.fill(
       key: ValueKey('floating-controls-$id'),
