@@ -150,10 +150,10 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     super.dispose();
   }
 
-  Future<void> _save(DeviceSettings next) async {
+  Future<void> _save(DeviceSettings next, {bool ai = false}) async {
     final seq = ++_saveSeq;
     setState(() {
-      _settings = next;
+      if (!ai) _settings = next;
       _error = null;
     });
     try {
@@ -163,6 +163,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         setState(() => _settings = committed);
       }
     } catch (error) {
+      if (ai) rethrow;
       if (!mounted) return;
       setState(() {
         if (seq == _saveSeq) _settings = _lastCommitted;
@@ -201,54 +202,62 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     final effectiveWidth = math.min(widget.viewportWidth, MediaQuery.sizeOf(context).width);
     final phone = effectiveWidth < 600;
     final section = phone ? _section : (_section ?? SettingsSection.general);
-    final page = section == null ? null : SingleChildScrollView(
-      key: ValueKey('settings-page-${section.name}'),
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (_error != null) ...[
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.only(bottom: 16),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: t.desk,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: t.danger),
-              ),
-              child: Row(children: [
-                Icon(Icons.error_outline, size: 18, color: t.danger),
-                const SizedBox(width: 8),
-                Expanded(child: Text(_error!, style: TextStyle(fontSize: 13, color: t.ink))),
-              ]),
+    final content = section == null ? null : Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_error != null) ...[
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: t.desk,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: t.danger),
+            ),
+            child: Row(children: [
+              Icon(Icons.error_outline, size: 18, color: t.danger),
+              const SizedBox(width: 8),
+              Expanded(child: Text(_error!, style: TextStyle(fontSize: 13, color: t.ink))),
+            ]),
+          ),
+        ],
+        ...switch (section) {
+          SettingsSection.general => _general(t),
+          SettingsSection.themes => [Themes(settings: _settings, save: _save, onError: (message) => setState(() => _error = message))],
+          SettingsSection.drawing => _drawing(t),
+          SettingsSection.keyboard => [
+            Focus(
+              focusNode: _recordFocus,
+              onKeyEvent: _recordKey,
+              includeSemantics: false,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: _keyboard(t)),
             ),
           ],
-          ...switch (section) {
-            SettingsSection.general => _general(t),
-            SettingsSection.themes => [Themes(settings: _settings, save: _save, onError: (message) => setState(() => _error = message))],
-            SettingsSection.drawing => _drawing(t),
-            SettingsSection.keyboard => [
-              Focus(
-                focusNode: _recordFocus,
-                onKeyEvent: _recordKey,
-                includeSemantics: false,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: _keyboard(t)),
-              ),
-            ],
-            SettingsSection.websites => _websites(t),
-            SettingsSection.ai => [
-              Text('Who writes the visual?', style: _heading(t)),
-              const SizedBox(height: 12),
-              AiSettings(settings: _settings, words: widget.visualWords, client: widget.aiClient, onSave: _save),
-            ],
-            SettingsSection.performance => _performance(t),
-            SettingsSection.messageUs => [MessageUs(pickImagePath: widget.pickImagePath)],
-            SettingsSection.about => _about(t),
-          },
-        ],
-      ),
+          SettingsSection.websites => _websites(t),
+          SettingsSection.ai => [
+            Text('Who writes the visual?', style: _heading(t)),
+          ],
+          SettingsSection.performance => _performance(t),
+          SettingsSection.messageUs => [MessageUs(pickImagePath: widget.pickImagePath)],
+          SettingsSection.about => _about(t),
+        },
+      ],
     );
+    final page = section == null ? null : section == SettingsSection.ai
+        ? AiSettings(
+            key: const ValueKey('settings-page-ai'),
+            header: content,
+            settings: _settings,
+            words: widget.visualWords,
+            client: widget.aiClient,
+            onSave: (next) => _save(next, ai: true),
+          )
+        : SingleChildScrollView(
+            key: ValueKey('settings-page-${section.name}'),
+            padding: const EdgeInsets.all(20),
+            child: content,
+          );
     return CallbackShortcuts(
       bindings: CanvelisTheme.recovery(() => _save(_settings.restoreTheme())),
       child: Focus(

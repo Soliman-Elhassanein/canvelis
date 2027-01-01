@@ -293,6 +293,37 @@ void main() {
     expect((await SettingsStore(directory: root.path).load()).palmRejection, isTrue);
   });
 
+  test('stale corrupt recovery leaves newer preferences and skills untouched', () async {
+    final stale = SettingsStore(directory: root.path);
+    final fresh = SettingsStore(directory: root.path);
+    await File(stale.path!).writeAsString('{broken');
+    await stale.load();
+    final settings = await fresh.load();
+    await fresh.save(settings.copyWith(aiModel: 'new', chatSkills: {'A': 'first'}));
+    final write = stale.save(const DeviceSettings(chatSkills: {'B': 'second'}));
+    await expectLater(write, throwsA(isA<SettingsSaveException>()));
+    final disk = await SettingsStore(directory: root.path).load();
+    expect(disk.aiModel, 'new');
+    expect(disk.chatSkills, {'A': 'first'});
+    expect(await File('${fresh.path}.corrupt').readAsString(), '{broken');
+    expect(await File('${fresh.path}.corrupt.2').exists(), isFalse);
+  });
+
+  if (!platform.isLinuxCanvasFileSupported) {
+    test('direct retry after backup expects a missing settings file', () async {
+      final store = SettingsStore(directory: root.path);
+      await File(store.path!).writeAsString('{broken');
+      await store.load();
+      final block = await Directory('${store.path}.tmp').create();
+      const next = DeviceSettings(aiModel: 'saved');
+      await expectLater(store.save(next), throwsA(isA<FileSystemException>()));
+      await block.delete();
+      await store.save(next);
+      expect((await SettingsStore(directory: root.path).load()).aiModel, 'saved');
+      expect(await File('${store.path}.corrupt').readAsString(), '{broken');
+    });
+  }
+
   test('saving after loading a corrupt settings file moves the corrupt file aside before writing', () async {
     final store = SettingsStore(directory: root.path);
     const firstCorrupt = '{not valid json';

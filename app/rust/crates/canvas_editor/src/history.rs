@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use canvas_model::document::{DocumentBookmark, Page, Space};
+use canvas_model::document::{AssistantPin, DocumentBookmark, Page, Space};
 use canvas_model::embed::{Embed, EmbedContent, EmbedPlace};
 use canvas_model::order::OrderKey;
 use canvas_model::paper::PaperSpec;
@@ -32,6 +32,7 @@ pub enum EmbedChange {
 }
 
 pub enum UndoAction {
+    AssistantPin(Option<AssistantPin>),
     Edit { strokes: Vec<(u64, Change)>, embeds: Vec<EmbedChange> },
     Paper {
         edits: Vec<(u64, PaperSpec, PaperSpec)>,
@@ -41,11 +42,13 @@ pub enum UndoAction {
         index: usize,
         slot: Option<Page>,
         removed_bookmarks: Vec<(usize, DocumentBookmark)>,
+        removed_pin: Option<AssistantPin>,
     },
     PageDeleted {
         index: usize,
         slot: Option<Page>,
         removed_bookmarks: Vec<(usize, DocumentBookmark)>,
+        removed_pin: Option<AssistantPin>,
     },
     PageMoved {
         from: usize,
@@ -90,7 +93,13 @@ impl History {
                 _ => false,
             }),
             UndoAction::PageInserted { slot, .. } | UndoAction::PageDeleted { slot, .. } =>
-                slot.iter().any(|page| page.scene.embeds.iter().any(|embed| shows(&embed.content))),
+                slot.iter().any(|page| page.paper.image_asset_id == Some(asset)
+                    || page.scene.embeds.iter().any(|embed| shows(&embed.content))),
+            UndoAction::Paper { edits, default_change } => {
+                let uses = |spec: &PaperSpec| spec.image_asset_id == Some(asset);
+                edits.iter().any(|(_, before, after)| uses(before) || uses(after))
+                    || default_change.iter().any(|(before, after)| uses(before) || uses(after))
+            }
             _ => false,
         })
     }
@@ -119,15 +128,31 @@ impl Session {
         }
     }
 
+    fn replay_embed(&mut self, change: &mut EmbedChange, forward: bool) {
+        let leaving = match change {
+            EmbedChange::Shown { id, before, after } => Some((*id, if forward { before } else { after })),
+            EmbedChange::Added(_, _, e) if !forward => Some((e.id, &mut e.content)),
+            EmbedChange::Removed(_, _, e) if forward => Some((e.id, &mut e.content)),
+            _ => None,
+        };
+        if let Some((id, content)) = leaving.filter(|(_, c)| matches!(c, EmbedContent::Web { .. })) {
+            if let Some((scene, index)) = self.find_embed(id) {
+                *content = self.embed_list_mut(scene)[index].content.clone();
+            }
+        }
+        self.apply_embed_change(change, forward);
+    }
+
     pub(crate) fn apply_undo_action(&mut self, action: &mut UndoAction, forward: bool) {
         let inserted = matches!(action, UndoAction::PageInserted { .. });
         match action {
+            UndoAction::AssistantPin(pin) => std::mem::swap(pin, &mut self.document.assistant_pin),
             UndoAction::Edit { strokes, embeds } => {
                 self.apply_stroke_changes(strokes, forward);
                 if forward {
-                    for change in embeds.iter() { self.apply_embed_change(change, true); }
+                    for change in embeds.iter_mut() { self.replay_embed(change, true); }
                 } else {
-                    for change in embeds.iter().rev() { self.apply_embed_change(change, false); }
+                    for change in embeds.iter_mut().rev() { self.replay_embed(change, false); }
                 }
             }
             UndoAction::Paper { edits, default_change } => {
@@ -153,8 +178,8 @@ impl Session {
                     *default_paper = if forward { after.clone() } else { before.clone() };
                 }
             }
-            UndoAction::PageInserted { index, slot, removed_bookmarks }
-            | UndoAction::PageDeleted { index, slot, removed_bookmarks } => {
+            UndoAction::PageInserted { index, slot, removed_bookmarks, removed_pin }
+            | UndoAction::PageDeleted { index, slot, removed_bookmarks, removed_pin } => {
                 let target = if forward == inserted {
                     let page = slot.take().expect(if forward {
                         "slot missing on redo insert"
@@ -164,6 +189,7 @@ impl Session {
                     let Space::Pages { pages, .. } = &mut self.document.space else { return; };
                     let at = (*index).min(pages.len());
                     pages.insert(at, page);
+                    if let Some(pin) = removed_pin.take() { self.document.assistant_pin = Some(pin); }
                     self.restore_bookmarks(&std::mem::take(removed_bookmarks));
                     at
                 } else {
@@ -172,6 +198,7 @@ impl Session {
                     let removed = pages.remove(*index);
                     let target = (*index).min(pages.len().saturating_sub(1));
                     self.scene_events.push(SceneEvent::PageRemoved(removed.id));
+                    *removed_pin = self.document.assistant_pin.take_if(|pin| pin.page_id == removed.id);
                     *removed_bookmarks = self.remove_bookmarks_for_page(removed.id);
                     *slot = Some(removed);
                     target

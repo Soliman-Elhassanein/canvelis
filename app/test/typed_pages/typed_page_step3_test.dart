@@ -935,7 +935,7 @@ void main() {
     final id = core.addTypedPage(
       name: 'Wave notes',
       text: 'Before\n![gone](asset:999)\n![rel](missing.png)\nAfter',
-      images: const [999],
+      images: const [],
       paperWidthMm: PageSizePreset.a4.shortMm,
       paperHeightMm: PageSizePreset.a4.longMm,
       rect: [100, 80, size.width, size.height],

@@ -1,11 +1,17 @@
+use std::sync::Arc;
+
 use canvas_format::{DocumentClass, DocumentStroke, DocumentTile, ParsedDocument};
 use canvas_model::asset::ImageAsset;
 use canvas_model::coords::{cell_scale, Camera, CanvasPos, LEVEL_SCALE};
 use canvas_model::embed::{Embed, EmbedPlace, TextEmbed, TypedPageEmbed};
+use canvas_model::mind_map::MapContent;
 use canvas_model::order::OrderKey;
 use canvas_model::paper::{CoverKind, PaperSpec, SpaceKind, PX_PER_MM};
 use canvas_model::stroke::BrushKind;
 
+use crate::ExportMap;
+
+pub(super) const MAX_MAP_PREVIEW_POINTS: usize = 600;
 const REF_WIDTH: f64 = 1000.0;
 const REF_HEIGHT: f64 = 1292.0;
 
@@ -108,6 +114,7 @@ pub struct PreviewEmbed {
     pub image: Option<u32>,
     pub text: Option<TextEmbed>,
     pub page: Option<TypedPageEmbed>,
+    pub mind_map: Option<ExportMap>,
     pub sound: Option<(String, u64)>,
     pub page_images: Vec<(u32, u32)>,
     pub page_width: f64,
@@ -156,13 +163,21 @@ fn asset_bytes(assets: &[ImageAsset], id: Option<u32>) -> Option<Vec<u8>> {
     assets.iter().find(|a| a.id == target).map(|a| a.bytes.to_vec())
 }
 
-fn preview_embeds(
+struct PreviewLayers {
+    strokes: Vec<PreviewStroke>,
+    embeds: Vec<PreviewEmbed>,
+    embed_images: Vec<Vec<u8>>,
+}
+
+fn preview_layers(
     embeds: &[Embed],
     assets: &[ImageAsset],
     camera: &Camera,
     [w, h]: [f64; 2],
-    stroke_orders: &[&OrderKey],
-) -> (Vec<PreviewEmbed>, Vec<Vec<u8>>) {
+    candidates: Vec<Candidate<'_>>,
+    budget: usize,
+    kind: SpaceKind,
+) -> PreviewLayers {
     const MAX_IMAGES: usize = 16;
     const MAX_BYTES: usize = 32 * 1024 * 1024;
     let mut reference = PreviewOrigin::new(&camera.pos);
@@ -171,15 +186,19 @@ fn preview_embeds(
             let height = embed.content.pdf_window(width).map_or(height, |size| size[1]);
             let (right, bottom) = (x + width, y + height);
             let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
+            if embed.content.mind_map().is_some() && (x / w >= right / w || y / h >= bottom / h) {
+                return None;
+            }
             (x < w && y < h && right > 0.0 && bottom > 0.0
                 && right.is_finite() && bottom.is_finite()).then_some((embed, PreviewEmbed {
                 left: x / w, top: y / h, right: right / w, bottom: bottom / h, image: None,
                 text: embed.content.text().cloned(),
                 page: embed.content.page().cloned(),
+                mind_map: None,
                 sound: embed.sound_label(),
                 page_images: Vec::new(),
                 page_width: window,
-                ink_from: stroke_orders.partition_point(|&order| order < &embed.order) as u32,
+                ink_from: 0,
             }))
         }).collect();
     let mut image_ids = Vec::new();
@@ -206,7 +225,17 @@ fn preview_embeds(
             }
             None
         };
-        if let Some(asset_id) = embed.content.asset_id() {
+        let target = [preview.left * w, preview.top * h, preview.right * w, preview.bottom * h];
+        if let Some(map) = ExportMap::from_content(&embed.content, target, [w, h], true) {
+            for asset_id in map.photos().rev() {
+                if let Some(idx) = take_asset(asset_id) {
+                    if !preview.page_images.contains(&(asset_id, idx)) {
+                        preview.page_images.push((asset_id, idx));
+                    }
+                }
+            }
+            preview.mind_map = Some(map);
+        } else if let Some(asset_id) = embed.content.asset_id() {
             preview.image = take_asset(asset_id);
         } else if let Some(page) = embed.content.page() {
             for &asset_id in &page.images {
@@ -216,7 +245,19 @@ fn preview_embeds(
             }
         }
     }
-    (visible.into_iter().map(|(_, preview)| preview).collect(), images)
+    let map_points = if visible.iter().any(|(_, preview)| preview.mind_map.is_some()) {
+        let paper_cost = candidates.iter().map(Candidate::cost).sum::<usize>();
+        let available = budget - paper_cost.min(budget / 2);
+        sample_maps(&mut visible, available.min(MAX_MAP_PREVIEW_POINTS))
+    } else {
+        0
+    };
+    let (strokes, stroke_orders) = decimate_candidates(candidates, budget - map_points, kind);
+    let embeds = visible.into_iter().map(|(embed, mut preview)| {
+        preview.ink_from = stroke_orders.partition_point(|&order| order < &embed.order) as u32;
+        preview
+    }).collect();
+    PreviewLayers { strokes, embeds, embed_images: images }
 }
 
 struct PreviewOrigin<'a> {
@@ -404,6 +445,44 @@ fn collect_candidates<'a>(
     candidates
 }
 
+fn sample_maps(visible: &mut [(&Embed, PreviewEmbed)], budget: usize) -> usize {
+    let cost: usize = visible.iter().filter_map(|(_, preview)| preview.mind_map.as_ref())
+        .flat_map(ExportMap::items)
+        .map(|item| match item {
+            MapContent::Ink { points, .. } => points.len(),
+            _ => 0,
+        }).sum();
+    if cost <= budget { return cost; }
+    let mut used = 0;
+    let mut credit = 0;
+    for map in visible.iter_mut().filter_map(|(_, preview)| preview.mind_map.as_mut()) {
+        let topics = &mut Arc::make_mut(&mut map.map).topics;
+        for placed in &map.geometry.topics {
+            let Some(topic) = topics.iter_mut().find(|t| t.id == placed.id) else { continue };
+            if !topic.items.iter().any(|i| matches!(i.content, MapContent::Ink { .. })) { continue; }
+            Arc::make_mut(topic).items.retain_mut(|item| {
+                let MapContent::Ink { style, points } = &mut item.content else { return true };
+                let count = points.len();
+                credit += count as u64 * budget as u64;
+                let keep = (credit / cost as u64).min(count as u64) as usize;
+                if keep == 0 || (style.fill_opacity > 0 && keep < count) { return false; }
+                credit -= keep as u64 * cost as u64;
+                used += keep;
+                if keep == count { return true; }
+                let span = if keep == 2 && points.first() == points.last() { count / 2 + 1 } else { count };
+                if let Some(dash) = &mut style.dash {
+                    dash.solid_from = dash.solid_from.and_then(|start| {
+                        sample_indices(span, keep).position(|i| i >= start as usize).map(|i| i as u32)
+                    });
+                }
+                *points = sample_indices(span, keep).map(|i| points[i]).collect();
+                true
+            });
+        }
+    }
+    used
+}
+
 fn sample_indices(count: usize, keep: usize) -> impl ExactSizeIterator<Item = usize> {
     (0..keep).map(move |i| (i as u64 * (count - 1) as u64 / (keep - 1).max(1) as u64) as usize)
 }
@@ -573,9 +652,9 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
                     (scale.max(f64::MIN_POSITIVE), screen)
                 })
             };
-            let (strokes, stroke_orders) = decimate_candidates(candidates, budget, meta.space_kind);
-            let (embeds, embed_images) =
-                preview_embeds(&meta.embeds, &meta.assets, &camera, [REF_WIDTH, REF_HEIGHT], &stroke_orders);
+            let PreviewLayers { strokes, embeds, embed_images } = preview_layers(
+                &meta.embeds, &meta.assets, &camera, [REF_WIDTH, REF_HEIGHT], candidates, budget, meta.space_kind,
+            );
             PreviewOut {
                 ok: true,
                 newer_version: false,
@@ -619,12 +698,10 @@ pub fn preview_strokes(bytes: &[u8], max_points: u32) -> PreviewOut {
                 view_level: 0,
                 zoom: 1.0,
             };
-            let (strokes, stroke_orders) = decimate_candidates(candidates, budget, meta.space_kind);
-            let (embeds, embed_images) = if meta.cover == CoverKind::None {
-                preview_embeds(&first.embeds, &meta.assets, &page_camera, [page_w_px, page_h_px], &stroke_orders)
-            } else {
-                (Vec::new(), Vec::new())
-            };
+            let visible = if meta.cover == CoverKind::None { first.embeds.as_slice() } else { &[] };
+            let PreviewLayers { strokes, embeds, embed_images } = preview_layers(
+                visible, &meta.assets, &page_camera, [page_w_px, page_h_px], candidates, budget, meta.space_kind,
+            );
             PreviewOut {
                 ok: true,
                 newer_version: false,
@@ -1030,7 +1107,10 @@ mod tests {
     fn preview_image_caps_favor_the_front_and_keep_boxes_for_the_rest() {
         let embeds: Vec<_> = (1..=17).map(|id| pinned_preview(id, id, f64::from(id))).collect();
         let assets: Vec<_> = (1..=17).map(|id| preview_asset(id, vec![id as u8].into())).collect();
-        let (rects, images) = preview_embeds(&embeds, &assets, &Camera::default(), [REF_WIDTH, REF_HEIGHT], &[]);
+        let PreviewLayers { embeds: rects, embed_images: images, .. } = preview_layers(
+            &embeds, &assets, &Camera::default(),
+            [REF_WIDTH, REF_HEIGHT], vec![], 0, SpaceKind::Infinite,
+        );
         assert_eq!(images.len(), 16);
         assert_eq!(images[0], [17]);
         assert_eq!(rects[0].image, None);
@@ -1038,9 +1118,61 @@ mod tests {
 
         let large: std::sync::Arc<[u8]> = vec![0; 16 * 1024 * 1024].into();
         let assets: Vec<_> = (1..=3).map(|id| preview_asset(id, large.clone())).collect();
-        let (rects, images) = preview_embeds(&embeds[..3], &assets, &Camera::default(), [REF_WIDTH, REF_HEIGHT], &[]);
+        let PreviewLayers { embeds: rects, embed_images: images, .. } = preview_layers(
+            &embeds[..3], &assets, &Camera::default(),
+            [REF_WIDTH, REF_HEIGHT], vec![], 0, SpaceKind::Infinite,
+        );
         assert_eq!(images.iter().map(Vec::len).sum::<usize>(), 32 * 1024 * 1024);
         assert_eq!(rects.iter().map(|r| r.image).collect::<Vec<_>>(), [None, Some(1), Some(0)]);
+    }
+
+    #[test]
+    fn preview_skips_map_when_projected_edges_coincide() {
+        use canvas_model::mind_map::{MapEdit, MindMap};
+        let mut map = MindMap::default();
+        let content = MapContent::Photo { asset_id: 1, rect: [0., 0., 32., 32.] };
+        map.apply(MapEdit::Add { topic: 1, content }).unwrap();
+        let mut pinned = pinned_preview(1, 1, 0.);
+        pinned.content = canvas_model::embed::EmbedContent::MindMap(map.into());
+        pinned.place = EmbedPlace::Pinned { origin: CanvasPos::default(), size: [200., 120.], window: 200. };
+        let camera = Camera { view_level: -4, ..Camera::default() };
+        let layers = preview_layers(
+            &[pinned], &[preview_asset(1, vec![1].into())], &camera, [800., 600.], vec![], 600, SpaceKind::Infinite,
+        );
+        assert!(layers.embeds.is_empty());
+        assert!(layers.embed_images.is_empty());
+    }
+
+    #[test]
+    fn map_thumbnails_share_front_image_slots_and_bound_dash_samples() {
+        use canvas_model::embed::EmbedContent;
+        use canvas_model::mind_map::{MapEdit, MindMap};
+        use canvas_model::stroke::{Point, StrokeStyle};
+
+        let mut map = MindMap::default();
+        for asset_id in 1..=17 {
+            let content = MapContent::Photo { asset_id, rect: [0., 0., 40., 20.] };
+            map.apply(MapEdit::Add { topic: 1, content }).unwrap();
+        }
+        let dash = canvas_model::dash::Dash { solid_from: Some(1199), ..Default::default() };
+        let style = StrokeStyle { dash: Some(dash), ..StrokeStyle::DEFAULT_PEN };
+        let points = (0..1200).map(|i| Point { x: i as f32 / 10., y: 1., width: 2. }).collect();
+        map.apply(MapEdit::Add { topic: 1, content: MapContent::Ink { style, points } }).unwrap();
+        let mut pinned = pinned_preview(1, 1, 0.);
+        pinned.content = EmbedContent::MindMap(map.into());
+        pinned.place = EmbedPlace::Pinned { origin: CanvasPos::default(), size: [200., 120.], window: 200. };
+        let assets: Vec<_> = (1..=18).map(|id| preview_asset(id, vec![id as u8].into())).collect();
+        let layers = preview_layers(
+            &[pinned, pinned_preview(2, 18, 0.)], &assets, &Camera::default(),
+            [REF_WIDTH, REF_HEIGHT], vec![], 200_000, SpaceKind::Infinite,
+        );
+        assert_eq!(layers.embed_images.len(), 16);
+        assert_eq!(layers.embeds[1].image, Some(0));
+        assert_eq!(layers.embeds[0].page_images, (3..=17).rev().map(|id| (id, 18 - id)).collect::<Vec<_>>());
+        let rendered = layers.embeds[0].mind_map.as_ref().unwrap();
+        let MapContent::Ink { style, points } = rendered.items().next_back().unwrap() else { panic!() };
+        assert_eq!(points.len(), 600);
+        assert_eq!(style.dash.unwrap().solid_from, Some(599));
     }
 
     #[test]
@@ -1060,7 +1192,10 @@ mod tests {
             order: OrderKey::default(),
             damaged: false,
         };
-        let (rects, images) = preview_embeds(&[page], &[preview_asset(9, png.as_slice().into())], &Camera::default(), [REF_WIDTH, REF_HEIGHT], &[]);
+        let PreviewLayers { embeds: rects, embed_images: images, .. } = preview_layers(
+            &[page], &[preview_asset(9, png.as_slice().into())], &Camera::default(),
+            [REF_WIDTH, REF_HEIGHT], vec![], 0, SpaceKind::Infinite,
+        );
         assert_eq!(rects.len(), 1);
         assert_eq!(rects[0].page_images, vec![(9, 0)]);
         assert_eq!(rects[0].page.as_ref().unwrap().paper_mm, Some([210.0, 297.0]));

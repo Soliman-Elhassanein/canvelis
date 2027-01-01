@@ -11,6 +11,7 @@ import 'drag_backdrop.dart';
 import 'edge_slices.dart';
 import 'embed_images.dart';
 import 'frame_presenter.dart';
+import 'frame_owner.dart' show FrameReason;
 import 'live_run_bands.dart';
 import 'paper_cache.dart';
 import 'paper_painter.dart';
@@ -715,7 +716,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
 
   @override
   List<Object?> get ownInputs => [
-    pixelRatio, deskColor, embeds.damagedSurface, embeds.theme.shadow, selectionInk, pageInk, pagePaper, pageSheet, pageLine, pageSubtleInk, pageWidthMm, pageHeightMm, texts.typed,
+    pixelRatio, overlap, deskColor, embeds.damagedSurface, embeds.theme.shadow, selectionInk, pageInk, pagePaper, pageSheet, pageLine, pageSubtleInk, pageWidthMm, pageHeightMm, texts.typed,
     for (final MapEntry(:key, :value) in assets.entries) ...[key, value],
   ];
 
@@ -743,6 +744,11 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
     bool deviceAligned, {
     bool selectionChrome = true,
   }) {
+    if (!embeds.prepareMaps(frame, screenFrame, pixelRatio: ratio)) {
+      screenFrame = null;
+      embeds.frames?.changed(FrameReason.image);
+      return;
+    }
     _frame = frame;
     _replayCards = frame.replay == null ? null : ReplayCards(frame);
     _above.clear();
@@ -854,7 +860,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
           [
             for (final embed in frame.floatingEmbeds)
               (embed.id, embed.picture, embed.name, embed.state, embed.damaged, embed.pageWidth, embed.rect.join(',')),
-            for (final embed in frame.pinned) (embed.id, embed.picture, embed.textStamp, embed.selected),
+            for (final embed in frame.pinned) (embed.id, embed.picture, embed.textStamp, embed.mapRevision, embed.selected),
           ],
         ),
       );
@@ -1992,7 +1998,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
       ..drawRect(rect.translate(0, 2.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.07))
       ..drawRect(rect.translate(0, 1.0), ui.Paint()..color = Colors.black.withValues(alpha: 0.05));
     if (!roundEmbeds) return;
-    for (final embed in page.pinnedEmbeds.where((embed) => !embed.text && !_isPatched(embed))) {
+    for (final embed in page.pinnedEmbeds.where((embed) => !embed.text && !embed.mindMap && !_isPatched(embed))) {
       paintCardShadow(canvas, embed.card, viewport, embeds.theme);
     }
   }
@@ -2091,6 +2097,14 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
   }
 
   void _paintCard(ui.Canvas canvas, EmbedFrame frame, {required bool shadows, bool onDesk = false}) {
+    if (frame.mindMap) {
+      if (canvas is VelloCanvas) {
+        canvas.refused ??= 'mind map';
+        return;
+      }
+      embeds.paintMap(canvas, frame, pixelRatio, overlap);
+      return;
+    }
     if (frame.text) {
       _paintTexts(canvas, [if (frame.id != texts.typed) frame]);
       return;
@@ -2150,7 +2164,7 @@ class FlutterPresenter implements FramePresenter, ScreenFramePresenter, ScreenSt
         continue;
       }
       if (overPdf != null && (!frame.pictureRect.overlaps(overPdf) || frame.pdf && livePages.contains(frame.id))) {
-        if (roundEmbeds && shadows) paintCardShadow(canvas, frame.card, viewport, embeds.theme);
+        if (roundEmbeds && shadows && !frame.mindMap) paintCardShadow(canvas, frame.card, viewport, embeds.theme);
       } else {
         _paintCard(canvas, frame, shadows: shadows, onDesk: deskSheet != null && !_within(frame.pictureRect, deskSheet));
       }
@@ -2511,7 +2525,7 @@ class CanvasPainter extends CustomPainter {
           CustomPainterSemantics(
             rect: rect,
             properties: SemanticsProperties(
-              image: !embed.text && !embed.page,
+              image: !embed.text && !embed.page && !embed.mindMap,
               label: embed.text || embed.page ? textOf?.call(embed) : '${item.kind.title}, ${item.name}, pinned, $place',
               textDirection: direction,
               selected: embed.selected,
@@ -2552,7 +2566,7 @@ class CanvasPainter extends CustomPainter {
     final (now, before) = (_pinned, other._pinned);
     return textDirection == other.textDirection && now.length == before.length && now.indexed.every((entry) {
       final (embed, old) = (entry.$2, before[entry.$1]);
-      return embed.id == old.id && embed.name == old.name && embed.textStamp == old.textStamp &&
+      return embed.id == old.id && embed.name == old.name && embed.textStamp == old.textStamp && embed.mapRevision == old.mapRevision &&
           embed.selected == old.selected && embed.pictureRect == old.pictureRect;
     });
   }
@@ -2568,12 +2582,14 @@ extension ScreenExport on FlutterPresenter {
       ..pageWidthMm = pageWidthMm
       ..pageHeightMm = pageHeightMm
       ..assets = assets;
+    if (decoded == null) copy.embeds.copyMapsFrom(embeds);
     _ink.copyTo(copy._ink);
     return copy;
   }
 
   void paintExportScreen(ui.Canvas canvas, FrameOut frame, {double pixelRatio = 2, bool selectionChrome = false}) {
     _alive();
+    if (!embeds.prepareMaps(frame, null, pixelRatio: pixelRatio)) throw StateError('Missing map snapshot');
     final outputPixels = (viewport.width * pixelRatio).ceil() * (viewport.height * pixelRatio).ceil();
     final maxPixels = math.max(1 << 21, outputPixels * 16);
     _paperCache.beginFrame();

@@ -24,6 +24,7 @@
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
+#include "include/cef_context_menu_handler.h"
 #include "include/cef_parser.h"
 #include "include/cef_v8.h"
 #include "include/wrapper/cef_closure_task.h"
@@ -167,6 +168,7 @@ std::map<int, CefRefPtr<Page>>& Pages();
 
 class Page : public CefClient,
              public CefResourceRequestHandler,
+             public CefContextMenuHandler,
              public CefDownloadHandler,
              public CefRenderHandler,
              public CefLifeSpanHandler,
@@ -182,6 +184,43 @@ class Page : public CefClient,
         start_url_(std::move(start_url)), start_referer_(std::move(start_referer)) {}
 
   bool sign_in = false;
+  bool selection_action = false;
+
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override {
+    return selection_action ? this : nullptr;
+  }
+
+  bool SelectionMenu(CefRefPtr<CefFrame> frame, CefRefPtr<CefContextMenuParams> params) const {
+    return selection_action && frame && frame->IsMain() && frame->IsFocused() && !params->IsEditable() &&
+           (params->GetTypeFlags() & CM_TYPEFLAG_SELECTION) && params->GetXCoord() == selection_x_ &&
+           params->GetYCoord() == selection_y_ && selection_x_ >= 0 && selection_x_ < width_ &&
+           selection_y_ >= 0 && selection_y_ < height_ && popup_.empty() && !styling_ && !stretched_;
+  }
+
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefContextMenuParams> params,
+                           CefRefPtr<CefMenuModel> menu) override {
+    const int press = std::exchange(selection_press_, 0);
+    selection_menu_ = 0;
+    if (press && SelectionMenu(frame, params) && menu->AddItem(MENU_ID_USER_FIRST, "Add selection to assistant")) {
+      selection_menu_ = press;
+    }
+  }
+
+  bool OnContextMenuCommand(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefContextMenuParams> params,
+                            int command, CefContextMenuHandler::EventFlags) override {
+    const int press = std::exchange(selection_menu_, 0);
+    if (command != MENU_ID_USER_FIRST) return false;
+    if (press && SelectionMenu(frame, params)) {
+      auto values = CefDictionaryValue::Create();
+      values->SetInt("press", press);
+      Say("selectionAction", id_, values);
+    }
+    return true;
+  }
+
+  void OnContextMenuDismissed(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>) override {
+    selection_menu_ = 0;
+  }
 
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return visual ? this : nullptr; }
   bool CanDownload(CefRefPtr<CefBrowser>, const CefString&, const CefString&) override { return false; }
@@ -264,6 +303,11 @@ class Page : public CefClient,
     if (visual && what != "taken" && what != "size" && what != "move" && what != "press" && what != "wheel" &&
         what != "touch" && what != "focus" && what != "close" && what != "key") return;
     auto host = browser_->GetHost();
+    if (selection_action && (what == "go" || what == "back" || what == "forward" || what == "reload" ||
+        what == "size" || what == "hide" || what == "rest" || what == "key" || what == "wheel" ||
+        what == "touch" || what == "close" || (what == "focus" && !with->GetBool("on")))) {
+      selection_press_ = selection_menu_ = 0;
+    }
     if (what == "taken") {
       if (frame_.Taken()) host->Invalidate(PET_VIEW);
     } else if (what == "size") {
@@ -293,7 +337,14 @@ class Page : public CefClient,
       host->SendMouseMoveEvent(Mouse(with), with->GetBool("left"));
     } else if (what == "press") {
       const int button = with->GetInt("button");
-      host->SendMouseClickEvent(Mouse(with), button == 1 ? MBT_RIGHT : button == 2 ? MBT_MIDDLE : MBT_LEFT,
+      const auto mouse = Mouse(with);
+      if (selection_action && !with->GetBool("up")) {
+        selection_menu_ = 0;
+        selection_press_ = button == 1 ? with->GetInt("selectionPress") : 0;
+        selection_x_ = mouse.x;
+        selection_y_ = mouse.y;
+      }
+      host->SendMouseClickEvent(mouse, button == 1 ? MBT_RIGHT : button == 2 ? MBT_MIDDLE : MBT_LEFT,
                                 with->GetBool("up"), with->GetInt("count"));
     } else if (what == "wheel") {
       host->SendMouseWheelEvent(Mouse(with), with->GetInt("dx"), with->GetInt("dy"));
@@ -365,6 +416,7 @@ class Page : public CefClient,
   }
 
   void OnTextSelectionChanged(CefRefPtr<CefBrowser>, const CefString& text, const CefRange&) override {
+    selection_press_ = selection_menu_ = 0;
     auto values = CefDictionaryValue::Create();
     values->SetString("text", text);
     Say("selection", id_, values);
@@ -439,6 +491,7 @@ class Page : public CefClient,
   }
 
   void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
+    selection_press_ = selection_menu_ = 0;
     if (frame->IsMain()) {
       ++document_;
       styling_ = false;
@@ -472,6 +525,7 @@ class Page : public CefClient,
   }
 
   void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) override {
+    selection_press_ = selection_menu_ = 0;
     if (!frame->IsMain()) return;
     auto values = CefDictionaryValue::Create();
     values->SetString("url", url);
@@ -513,6 +567,7 @@ class Page : public CefClient,
   }
 
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool, bool) override {
+    selection_press_ = selection_menu_ = 0;
     const std::string url = request->GetURL();
     if (visual) {
       if (frame->IsMain()) return !url.starts_with("data:text/html") || std::exchange(opened_, true);
@@ -522,6 +577,7 @@ class Page : public CefClient,
   }
 
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override {
+    selection_press_ = selection_menu_ = 0;
     FinishStyling(document_);
     Say("crashed", id_);
   }
@@ -625,6 +681,10 @@ class Page : public CefClient,
   int height_;
   double scale_;
   Frame frame_;
+  int selection_press_ = 0;
+  int selection_menu_ = 0;
+  int selection_x_ = 0;
+  int selection_y_ = 0;
   int document_ = 0;
   bool styling_ = false;
   bool stretched_ = false;
@@ -889,6 +949,7 @@ void Handle(std::string line) {
       ? new Page(id, with->GetInt("width"), with->GetInt("height"), scale, url, referer)
       : new Page(id, with->GetInt("width"), with->GetInt("height"), scale);
   page->sign_in = !visual && with->GetBool("signIn");
+  page->selection_action = !visual && !page->sign_in && with->GetBool("selectionAction");
   Pages()[id] = page;
   CefWindowInfo window;
   window.SetAsWindowless(0);

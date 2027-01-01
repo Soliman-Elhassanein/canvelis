@@ -159,7 +159,7 @@ impl Session {
         self.move_embed(id, found, Some(pid), place, picture)
     }
 
-    pub(super) fn pinned_place(&self, [x, y, w, h]: [f64; 4], window: f64) -> Option<(u64, EmbedPlace)> {
+    pub(crate) fn pinned_place(&self, [x, y, w, h]: [f64; 4], window: f64) -> Option<(u64, EmbedPlace)> {
         let center = [x + w / 2.0, y + h / 2.0];
         let [vw, vh] = self.view.viewport;
         let (pid, shift) = match &self.document.space {
@@ -340,15 +340,24 @@ impl Session {
         {
             return false;
         }
-        let infinite_zoom = self.document.infinite_zoom;
         let Some((Some(page_id), index)) = self.find_embed(id) else { return false; };
         let embed = &self.embed_list_mut(Some(page_id))[index];
         let EmbedPlace::Pinned { origin, size, .. } = &embed.place else {
             return false;
         };
         let size = window_size(embed, *size);
+        let origin = origin.clone();
+        self.frame_panel(page_id, &origin, size, [width, height], offset);
+        self.show_recorder(id);
+        self.select_embeds(&[id]);
+        true
+    }
+
+    pub(crate) fn frame_panel(
+        &mut self, page_id: u64, origin: &CanvasPos, size: [f64; 2], [width, height]: [f64; 2], offset: [f64; 2],
+    ) {
         let mut scale = (width / size[0]).min(height / size[1]) * 0.85;
-        if !infinite_zoom {
+        if !self.document.infinite_zoom {
             let maximum = cell_scale(origin.level, 0, NORMAL_MAX_MAG);
             if maximum > 0.0 {
                 scale = scale.min(maximum);
@@ -364,8 +373,5 @@ impl Session {
         self.view.needs_initial_fit = false;
         self.view.camera = camera;
         self.view.framed_embed_view = Some(self.view.camera.clone());
-        self.show_recorder(id);
-        self.select_embeds(&[id]);
-        true
     }
 }

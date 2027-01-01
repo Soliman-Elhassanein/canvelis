@@ -18,6 +18,19 @@ void main() {
     text: text, selection: TextSelection(baseOffset: start, extentOffset: end ?? text.length),
   );
 
+  test('the typing revision count follows text changes only', () {
+    final page = TypedText(isPage: true, text: 'abc def', color: 0xff000000, size: 20, width: 300, wrap: 0);
+    addTearDown(page.dispose);
+    final editor = page.typing;
+    final before = editor.revisions;
+    editor.selection = const TextSelection(baseOffset: 0, extentOffset: 3);
+    expect(editor.revisions, before);
+    editor.text = 'abd def';
+    editor.text = 'abc def';
+    expect(editor.text, 'abc def');
+    expect(editor.revisions, greaterThan(before + 1));
+  });
+
   test('page ownership follows the remaining reference across formula and fence changes', () {
     const dollars = r'$$';
     const picture = '![photo](asset:42)';

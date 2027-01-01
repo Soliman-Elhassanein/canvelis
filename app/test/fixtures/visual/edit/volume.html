@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Volume control</title>
+<style>
+body { font-family: sans-serif; margin: 24px; }
+h1 { font-size: 18px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Volume control</h1>
+<p>Drag the slider or type a percentage.</p>
+<label>Level <input id="level" type="range" min="0" max="100" value="35"></label>
+</main>
+<script>
+const ceiling = 100;
+function shown(level) {
+  return Math.min(level, ceiling);
+}
+</script>
+</body>
+</html>

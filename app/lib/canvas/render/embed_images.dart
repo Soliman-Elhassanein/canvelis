@@ -7,11 +7,13 @@ import 'package:flutter/foundation.dart' show Listenable, mapEquals;
 import 'package:flutter/material.dart' show IconData, Icons;
 import 'package:flutter/painting.dart';
 
-import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, FloatingEmbedOut;
+import '../../settings.dart' show HighlighterOverlap;
+import '../../src/rust/api.dart' show EmbedFrame, EmbedKind, EmbedListItem, FloatingEmbedOut, FrameOut, MindMapOut;
 import '../../theme/brand.dart';
 import 'frame_owner.dart';
 import 'picture_memory.dart';
-import 'pinned_card.dart' show fitsVisualViewport, paintVisualFrame;
+import 'mind_map.dart';
+import 'pinned_card.dart' show PinnedCard, PinnedInFrame, fitsVisualViewport, paintVisualFrame;
 import 'vello_scheduler.dart';
 
 extension PinnedPicture on EmbedFrame {
@@ -21,6 +23,7 @@ extension PinnedPicture on EmbedFrame {
 
 extension EmbedKindName on EmbedKind {
   String get noun => switch (this) {
+    EmbedKind.mindMap => 'mind map',
     EmbedKind.image => 'image',
     EmbedKind.pdf => 'PDF',
     EmbedKind.web => 'website',
@@ -31,6 +34,7 @@ extension EmbedKindName on EmbedKind {
   };
 
   IconData get icon => switch (this) {
+    EmbedKind.mindMap => Icons.account_tree_outlined,
     EmbedKind.image => Icons.image_outlined,
     EmbedKind.pdf => Icons.picture_as_pdf_outlined,
     EmbedKind.web => Icons.language,
@@ -98,6 +102,109 @@ class EmbedImages implements PictureHolder, Listenable {
   bool Function(ui.Canvas canvas, int id, ui.Rect rect)? paintPdfOverflow;
   void Function(ui.Canvas canvas, int id, ui.Rect rect, ui.Size viewport, double ratio)? paintColumn;
 
+  MindMapOut? Function(int id, BigInt revision)? readMindMap;
+  final _maps = <(int, BigInt), MindMapOut>{};
+  final _shownMaps = Expando<MindMapOut>();
+  final _drawings = <(int, BigInt), ({ui.Picture picture, Map<int, ui.Image> photos, HighlighterOverlap overlap})>{};
+  int _drawingBytes = 0;
+  final _mapSizes = <int, ui.Size>{};
+
+  MindMapOut? mapOf(EmbedFrame card) {
+    final revision = card.mapRevision;
+    return revision == null ? null : _shownMaps[card] ?? _maps[(card.id, revision)];
+  }
+
+  void copyMapsFrom(EmbedImages source) => _maps.addAll(source._maps);
+
+  bool prepareMaps(FrameOut frame, FrameOut? visible, {double pixelRatio = 1}) {
+    if (_maps.isEmpty && frame.pinnedEmbeds.isEmpty && frame.pages.every((page) => page.pinnedEmbeds.isEmpty)) return true;
+    final keep = <(int, BigInt)>{};
+    final revision = frame.assistantRevision;
+    _mapSizes.clear();
+    var ready = true;
+    for (final source in [frame, ?visible]) {
+      for (final card in source.pinned) {
+        if (!card.mindMap) continue;
+        final stamp = card.mapRevision;
+        final current = identical(source, frame);
+        if (stamp == null) {
+          if (current) ready = false;
+          continue;
+        }
+        final key = (card.id, stamp);
+        final map = mapOf(card) ?? (current && revision != null ? readMindMap?.call(card.id, revision) : null);
+        if (map == null) {
+          if (current) ready = false;
+          continue;
+        }
+        keep.add(key);
+        _maps[key] = map;
+        _shownMaps[card] = map;
+        final ratio = card.pageZoom * pixelRatio;
+        for (final photo in mapPhotos(map)) {
+          final size = mapRect(photo.rect).size * ratio;
+          if (size.longestSide > (_mapSizes[photo.assetId]?.longestSide ?? 0)) _mapSizes[photo.assetId] = size;
+        }
+      }
+    }
+    _maps.removeWhere((key, _) => !keep.contains(key));
+    for (final key in _drawings.keys.where((key) => !keep.contains(key)).toList()) {
+      _dropDrawing(key);
+    }
+    return ready;
+  }
+
+  void _dropDrawing((int, BigInt) key) {
+    final drawing = _drawings.remove(key)!;
+    _drawingBytes -= drawing.picture.approximateBytesUsed;
+    drawing.picture.dispose();
+  }
+
+  void paintMap(ui.Canvas canvas, EmbedFrame card, double pixelRatio, HighlighterOverlap overlap) {
+    final map = mapOf(card);
+    if (map == null) throw StateError('Missing displayed mind map');
+    final key = (card.id, card.mapRevision!);
+    final scale = card.pictureRect.width / map.bounds.$3;
+    if (!scale.isFinite || scale <= 0) return;
+    final photos = <int, ui.Image>{};
+    for (final photo in mapPhotos(map)) {
+      final side = mapRect(photo.rect).longestSide * scale;
+      final image = lookup(photo.assetId, side, pixelRatio);
+      final prior = photos[photo.assetId];
+      if (image != null && (prior == null || image.width > prior.width || image.height > prior.height)) {
+        photos[photo.assetId] = image;
+      }
+    }
+    var held = _drawings[key];
+    if (held != null && (held.overlap != overlap || !mapEquals(held.photos, photos))) {
+      _dropDrawing(key);
+      held = null;
+    }
+    final area = ui.Offset.zero & mapRect(map.bounds).size;
+    final ui.Picture picture;
+    if (held == null) {
+      final recorder = ui.PictureRecorder();
+      paintMindMap(ui.Canvas(recorder, area), area, map, overlap: overlap, image: (id, _) => photos[id]);
+      picture = recorder.endRecording();
+    } else {
+      picture = held.picture;
+    }
+    canvas
+      ..save()
+      ..translate(card.pictureRect.left, card.pictureRect.top)
+      ..scale(scale)
+      ..drawPicture(picture)
+      ..restore();
+    if (held != null) return;
+    final size = picture.approximateBytesUsed;
+    if (!memory.hidden && memory.used + size <= memory.limit && _maps.containsKey(key)) {
+      _drawings[key] = (picture: picture, photos: photos, overlap: overlap);
+      _drawingBytes += size;
+    } else {
+      picture.dispose();
+    }
+  }
+
   final _listeners = <void Function()>[];
 
   void pdfPageChanged() => _tell(FrameReason.pdfPage);
@@ -129,11 +236,20 @@ class EmbedImages implements PictureHolder, Listenable {
 
   void _drop((int, int) key) {
     final image = _images.remove(key)!;
+    for (final entry in _drawings.entries.toList()) {
+      if (identical(entry.value.photos[key.$1], image)) _dropDrawing(entry.key);
+    }
     _bytes -= image.width * image.height * 4;
     image.dispose();
   }
 
   void follow(Map<int, ui.Size> inView, {Set<int> listed = const {}}) {
+    if (_mapSizes.isNotEmpty) {
+      inView = {...inView};
+      for (final MapEntry(:key, :value) in _mapSizes.entries) {
+        if (value.longestSide > (inView[key]?.longestSide ?? 0)) inView[key] = value;
+      }
+    }
     _listed = listed;
     if (!mapEquals(inView, _inView) || memory.photoLimit != _limit) {
       _inView = inView;
@@ -227,12 +343,17 @@ class EmbedImages implements PictureHolder, Listenable {
       : Kept.spare;
 
   @override
-  int get bytes => _bytes + _making;
+  int get bytes => _bytes + _making + _drawingBytes;
 
   @override
   void letGo(Kept rank, int bytes) {
     _pressure++;
-    final most = _bytes - bytes;
+    final target = this.bytes - bytes;
+    for (final key in _drawings.keys.toList()) {
+      if (this.bytes <= target) return;
+      _dropDrawing(key);
+    }
+    final most = target - _making;
     for (final (id, size) in _images.keys.toList()) {
       if (_bytes <= most) return;
       final kept = switch (_rankOf(id)) {
@@ -511,6 +632,12 @@ class EmbedImages implements PictureHolder, Listenable {
     _rise?.cancel();
     onChanged = null;
     _work.close();
+    for (final key in _drawings.keys.toList()) {
+      _dropDrawing(key);
+    }
+    _maps.clear();
+    _mapSizes.clear();
+    readMindMap = null;
     _listeners.clear();
     _pending.clear();
     for (final image in _images.values) {

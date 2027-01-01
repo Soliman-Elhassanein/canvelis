@@ -379,6 +379,11 @@ class _PageWriter {
     final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
     final clip = rect.intersect(visible);
     if (clip.isEmpty) return;
+    if (embed.mindMap case final map?) {
+      texts.drawMap(map, rect, clip, (box, at, scale, area, blend) => _text(ops, box, at, scale, area, blend: blend),
+          overlap: overlap);
+      return;
+    }
     if (embed.text != null || embed.page != null || embed.sound != null) {
       if (texts.of(embed) case final box?) _text(ops, box, rect.topLeft, rect.width / embed.pageWidth, visible);
       return;
@@ -393,7 +398,13 @@ class _PageWriter {
     }
   }
 
-  void _text(_Ops ops, TextBoxOut box, ui.Offset at, double scale, ui.Rect visible) {
+  void _text(_Ops ops, TextBoxOut box, ui.Offset at, double scale, ui.Rect visible,
+      {ui.BlendMode blend = ui.BlendMode.srcOver}) {
+    final mode = switch (blend) {
+      ui.BlendMode.darken => 'Darken',
+      ui.BlendMode.multiply => 'Multiply',
+      _ => 'Normal',
+    };
     ui.Offset place(ui.Offset point) => at + point * scale;
     ops
       ..raw('q\n')
@@ -403,7 +414,7 @@ class _PageWriter {
       final argb = shape.color.toARGB32();
       final stroked = shape.stroke > 0;
       stroked ? ops.stroke(argb) : ops.fill(argb);
-      ops.raw('/${_state(fill: shape.color.a, line: shape.color.a)} gs\n');
+      ops.raw('/${_state(fill: shape.color.a, line: shape.color.a, blend: mode)} gs\n');
       if (stroked) ops.raw('${fine(shape.stroke * scale)} w\n');
       for (final (step, to) in pathOf(shape)) {
         final points = to.map(place).map((point) => '${fine(point.dx)} ${fine(point.dy)} ').join();

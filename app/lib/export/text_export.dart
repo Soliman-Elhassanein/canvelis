@@ -6,10 +6,12 @@ import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/widgets.dart' show StringCharacters;
 
+import '../canvas/render/mind_map.dart';
 import '../canvas/render/text_box.dart';
 import '../canvas/render/recorder_rest.dart';
 import '../canvas/render/text_marks.dart';
 import '../canvas/render/typed_page_layout.dart';
+import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' as core;
 import '../src/rust/export.dart';
 
@@ -48,7 +50,7 @@ class TextWordOut {
 }
 
 typedef TextBoxOut = ({String plain, List<TextShape> shapes, List<TextWordOut> words, List<({int assetId, Rect place})> images});
-typedef TextBoxKey = ({int stamp, double width, String text, bool page, BigInt? samples});
+typedef TextBoxKey = ({int stamp, double width, String text, bool page, ({bool heading, double size, Color ink, bool centered})? label, BigInt? samples});
 
 class ExportTexts {
   const ExportTexts({this.boxes = const {}, this.fonts = const [], this.pictures = const []});
@@ -58,12 +60,37 @@ class ExportTexts {
   final List<ExportImage> pictures;
 
   static TextBoxKey _keyOf(ExportEmbed embed) => embed.sound != null
-      ? (stamp: 0, width: embed.pageWidth, text: embed.sound!.$1, page: false, samples: embed.sound!.$2)
+      ? (stamp: 0, width: embed.pageWidth, text: embed.sound!.$1, page: false, samples: embed.sound!.$2, label: null)
       : embed.page != null
-      ? (stamp: embed.page!.stamp, width: embed.pageWidth, text: embed.page!.text, page: true, samples: null)
-      : (stamp: embed.text!.stamp, width: embed.pageWidth, text: embed.text!.text, page: false, samples: null);
+      ? (stamp: embed.page!.stamp, width: embed.pageWidth, text: embed.page!.text, page: true, samples: null, label: null)
+      : (stamp: embed.text!.stamp, width: embed.pageWidth, text: embed.text!.text, page: false, samples: null, label: null);
 
   TextBoxOut? of(ExportEmbed embed) => boxes[_keyOf(embed)];
+
+  static TextBoxKey _label(MapLabel label) => (stamp: 0, width: label.clip.width, text: label.text,
+      page: false, samples: null, label: (heading: label.heading, size: label.size, ink: label.ink, centered: label.centered));
+
+  void drawMap(core.MindMapOut map, Rect rect, Rect visible,
+      void Function(TextBoxOut, Offset, double, Rect, ui.BlendMode) draw, {HighlighterOverlap overlap = HighlighterOverlap.blend}) {
+    final scale = rect.width / map.bounds.$3;
+    if (!scale.isFinite || scale <= 0) return;
+    final area = (visible.topLeft - rect.topLeft) / scale & (visible.size / scale);
+    for (final layer in mapLayers(map, visible: area, overlap: overlap)) {
+      final target = (rect.topLeft + layer.clip.topLeft * scale) & (layer.clip.size * scale);
+      final clip = target.intersect(visible);
+      if (clip.isEmpty) continue;
+      switch (layer) {
+        case MapLabel():
+          if (boxes[_label(layer)] case final box?) draw(box, target.topLeft, scale, clip, ui.BlendMode.srcOver);
+        case MapPicture():
+          draw((plain: '', shapes: const [], words: const [], images: [(assetId: layer.assetId, place: layer.clip)]),
+              rect.topLeft, scale, clip, ui.BlendMode.srcOver);
+        case MapShapes():
+          draw((plain: '', shapes: layer.shapes.toList(), words: const [], images: const []),
+              rect.topLeft, scale, clip, layer.blend);
+      }
+    }
+  }
 }
 
 typedef PathStep = (String step, List<Offset> to);
@@ -102,14 +129,22 @@ String fine(double value) {
 Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines}) async {
   final embeds = <TextBoxKey, ({ExportEmbed embed, double scale})>{};
   for (final embed in geometry.pages.expand((page) => page.embeds)) {
-    if (embed.text == null && embed.page == null && embed.sound == null) continue;
     final scale = (embed.right - embed.left) / embed.pageWidth;
-    embeds.update(ExportTexts._keyOf(embed), (kept) => scale > kept.scale ? (embed: embed, scale: scale) : kept,
-        ifAbsent: () => (embed: embed, scale: scale));
+    void keep(TextBoxKey key) {
+      if (!embeds.containsKey(key) || embeds[key]!.scale < scale) embeds[key] = (embed: embed, scale: scale);
+    }
+    if (embed.mindMap case final map?) {
+      for (final label in mapLayers(map).whereType<MapLabel>()) {
+        keep(ExportTexts._label(label));
+      }
+    } else if (embed.text != null || embed.page != null || embed.sound != null) {
+      keep(ExportTexts._keyOf(embed));
+    }
   }
   if (embeds.isEmpty) return const ExportTexts();
   final imgById = {for (final image in geometry.images) image.assetId: image};
   final watch = Stopwatch()..start();
+  final labels = <TextBlock>[];
   final layouts = <TextBoxLayout>[];
   final pageLayouts = <TypedPageLayout>[];
   final boxes = <TextBoxKey, TextBoxOut>{};
@@ -119,6 +154,16 @@ Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines
       if (watch.elapsedMilliseconds > 8) {
         await Future<void>.delayed(Duration.zero);
         watch.reset();
+      }
+      if (key.label case (:final heading, :final size, :final ink, :final centered)) {
+        final block = mapTextBlock(key.text, key.width, heading: heading, size: size, ink: ink, centered: centered);
+        labels.add(block);
+        final words = _wordsOf(block).toList();
+        for (final word in words) {
+          drawn[word] = (block: block, origin: Offset.zero);
+        }
+        boxes[key] = (plain: key.text, shapes: const [], words: words, images: const []);
+        continue;
       }
       if (embed.page case final page?) {
         final layout = TypedPageLayout.light(
@@ -189,6 +234,9 @@ Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines
     }
     return ExportTexts(boxes: boxes, fonts: shaped.fonts, pictures: pictures);
   } finally {
+    for (final label in labels) {
+      label.painter.dispose();
+    }
     for (final layout in layouts) {
       layout.dispose();
     }

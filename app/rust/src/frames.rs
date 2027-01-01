@@ -22,6 +22,7 @@ use crate::stroke::Mesh;
 
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct FrameRead {
+    pub(crate) assistant_revision: Option<u64>,
     minimized_recorders: Arc<HashSet<u32>>,
     pub(crate) replay: Option<u64>,
     events: Vec<SceneEvent>,
@@ -36,6 +37,7 @@ impl FrameRead {
         #[cfg(test)]
         assert_published(session);
         Self {
+            assistant_revision: None,
             minimized_recorders: Arc::clone(&session.view.minimized_recorders),
             replay: None,
             events: session.take_scene_events(),
@@ -217,6 +219,32 @@ impl PatchCache {
 
 type EmbedMarks<'a> = (u64, &'a [u32], Option<([f64; 2], f64, [f64; 2])>, &'a HashSet<u32>);
 
+struct MapKey {
+    map: std::sync::Weak<canvas_model::mind_map::MindMap>,
+    revision: u64,
+    seen: bool,
+}
+
+#[derive(Default)]
+struct MapKeys {
+    entries: HashMap<u32, MapKey>,
+}
+
+impl MapKeys {
+    fn key(&mut self, id: u32, content: &canvas_model::embed::EmbedContent) -> Option<u64> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let canvas_model::embed::EmbedContent::MindMap(map) = content else { return None; };
+        let current = Arc::downgrade(map);
+        if let Some(key) = self.entries.get_mut(&id).filter(|key| key.map.ptr_eq(&current)) {
+            key.seen = true;
+            return Some(key.revision);
+        }
+        let revision = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.entries.insert(id, MapKey { map: current, revision, seen: true });
+        Some(revision)
+    }
+}
+
 fn pinned_frames(
     scene: &Scene,
     assets: &[canvas_model::asset::ImageAsset],
@@ -224,7 +252,7 @@ fn pinned_frames(
     pid: u64,
     marks: EmbedMarks,
     tiles: &[VisibleTile],
-    patched: &HashSet<u32>,
+    (patched, keys): (&HashSet<u32>, &mut MapKeys),
 ) -> Vec<EmbedFrame> {
     let (marked, ids, drag, minimized) = marks;
     let mut tile_pos = 0_usize;
@@ -239,7 +267,7 @@ fn pinned_frames(
         let ink_from = patched.contains(&embed.id).then_some(tile_pos as u32);
         let bar_ink_from = (tile_pos != 0).then_some(tile_pos as u32);
         let see_through = match embed.content.kind() {
-            canvas_model::embed::EmbedKind::Text => true,
+            canvas_model::embed::EmbedKind::Text | canvas_model::embed::EmbedKind::MindMap => true,
             canvas_model::embed::EmbedKind::Image if !embed.damaged => embed
                 .content
                 .asset_id()
@@ -248,6 +276,7 @@ fn pinned_frames(
             _ => false,
         };
         EmbedFrame {
+            map_revision: keys.key(embed.id, &embed.content),
             sound: match embed.content {
                 canvas_model::embed::EmbedContent::Sound { key, samples } => Some((key, samples)),
                 _ => None,
@@ -317,6 +346,7 @@ type Producer = crate::lock_hooks::Paused<MeshProducer>;
 
 #[derive(Default)]
 pub(crate) struct Frames {
+    maps: MapKeys,
     pub(crate) replay: crate::replay::Replay,
     #[cfg(test)]
     planned_tiles: usize,
@@ -522,6 +552,7 @@ impl Frames {
         #[cfg(test)]
         { self.planned_tiles += plan.scenes.iter().map(|s| s.tiles.len()).sum::<usize>(); }
         let mut frame = self.compose(&read, frame_interval_us, &mut plan, reuse);
+        self.maps.entries.retain(|_, key| std::mem::take(&mut key.seen));
         frame.replay = self.replay.visible(&plan.scenes, read.view.viewport);
         if let Some(shown) = &mut frame.replay {
             self.replay.order_cards(shown, 0, &read.document.scene, &frame.pinned_embeds);
@@ -589,6 +620,10 @@ impl Frames {
             ChangedInk { left, top, right, bottom, only_added: area.only_added }
         });
         let FrameRead { document, view, interaction, .. } = &read;
+        let assistant_pin = canvas_editor::project_assistant_pin(document, view).map(|pin| crate::api::AssistantPinOut {
+            rect: pin.rect.map(Into::into),
+            logical_width: pin.logical_width,
+        });
         let [width, height] = view.viewport;
         let drag = interaction.drag.as_ref().map(|drag| (drag.pivot, drag.scale, drag.moved));
         let marks: EmbedMarks = (interaction.selection_page, &interaction.selected_embeds, drag, &read.minimized_recorders);
@@ -604,7 +639,7 @@ impl Frames {
             let tiles: Vec<VisibleTile> = plan.scenes.iter_mut().flat_map(|scene| scene.tiles.drain(..)).map(VisibleTile::from).collect();
             let patched = self.patches.resolve(0, &document.scene);
             let pinned_embeds = pinned_frames(&document.scene, &document.assets, (&view.camera, view.viewport), 0, marks,
-                if reuse { &self.sheets[0].1 } else { &tiles }, &patched);
+                if reuse { &self.sheets[0].1 } else { &tiles }, (&patched, &mut self.maps));
             let paper = &document.default_paper;
             let infinite_pattern = (paper.pattern != PaperPattern::Blank)
                 .then(|| infinite_pattern(&view.camera, [width, height], paper.effective_spacing_mm()).into());
@@ -612,6 +647,8 @@ impl Frames {
                 self.active_stroke_frame(live, &view.camera, width, height, frame_interval_us);
             let selection = self.selection_out(read);
             return FrameOut {
+                assistant_revision: read.assistant_revision,
+                assistant_pin,
                 replay: None,
                 tile_list: None,
                 tiles_changed_only: false,
@@ -671,7 +708,7 @@ impl Frames {
             let tiles: Vec<VisibleTile> = scene_plan.tiles.drain(..).map(VisibleTile::from).collect();
             let patched = self.patches.resolve(page.id, &page.scene);
             let pinned_embeds = pinned_frames(&page.scene, &document.assets, (page_cam, [width, height]), page.id, marks,
-                if reuse { &self.sheets[i + 1].1 } else { &tiles }, &patched);
+                if reuse { &self.sheets[i + 1].1 } else { &tiles }, (&patched, &mut self.maps));
             let screen_bound = |v: f64, fallback: f64| {
                 if v.is_finite() { v.clamp(-1e6, width.max(height) + 1e6) as f32 } else { fallback as f32 }
             };
@@ -738,6 +775,8 @@ impl Frames {
 
         let selection = self.selection_out(read);
         FrameOut {
+            assistant_revision: read.assistant_revision,
+            assistant_pin,
             replay: None,
             tile_list: None,
             tiles_changed_only: false,

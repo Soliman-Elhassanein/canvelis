@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use canvas_model::asset::{may_be_see_through, ImageAsset, MAX_IMAGE_ASSETS, MAX_TOTAL_ASSET_BYTES};
+use canvas_model::asset::{may_be_see_through, ImageAsset, MAX_IMAGE_ASSET_BYTES};
 use canvas_model::coords::{cell_scale, normalize_scale_to_camera, Camera, CanvasPos, NORMAL_MAX_MAG, NORMAL_MIN_MAG};
 use canvas_model::document::{Document, DocumentRevision, DocumentSnapshot, Page, Space};
 use canvas_model::figure::ShapeKind;
@@ -95,6 +95,7 @@ pub struct Session {
     pub(crate) next_embed_id: u64,
     pub(crate) missing_asset_ids: HashSet<u32>,
     pub(crate) next_asset_id: u32,
+    source_revisions: HashMap<u32, u64>,
     published: Arc<DocumentSnapshot>,
     pub(crate) scene_events: Vec<SceneEvent>,
     #[cfg(test)]
@@ -141,6 +142,7 @@ impl Default for Session {
             next_embed_id: 1,
             missing_asset_ids: HashSet::new(),
             next_asset_id: 1,
+            source_revisions: HashMap::new(),
             published: Arc::new(DocumentSnapshot {
                 revision: DocumentRevision::next(),
                 space_kind: SpaceKind::Infinite,
@@ -153,6 +155,7 @@ impl Default for Session {
                 pages: Vec::new(),
                 floating_embeds: Vec::new(),
                 assets: Vec::new(),
+                assistant_pin: None,
                 bookmarks: Vec::new(),
                 laser: Arc::default(),
             }),
@@ -304,31 +307,17 @@ impl Session {
         }
     }
 
-    pub(crate) fn check_paper_asset(&self, id: Option<u32>, len: usize) -> Result<(), String> {
-        let paper = paper_asset_ids(&self.document.space);
-        if len > canvas_model::asset::MAX_IMAGE_ASSET_BYTES {
-            return Err("Images must be at most 4 MiB".into());
-        }
-        if id.is_some_and(|id| paper.contains(&id)) { return Ok(()); }
-        if paper.len() >= MAX_IMAGE_ASSETS {
-            return Err(format!("Maximum of {MAX_IMAGE_ASSETS} images reached"));
-        }
-        let total: usize = self.document.assets.iter().filter(|a| paper.contains(&a.id)).map(|a| a.bytes.len()).sum();
-        if len > MAX_TOTAL_ASSET_BYTES.saturating_sub(total) {
-            return Err("Total image size in this canvas is too large".into());
-        }
-        Ok(())
-    }
-
     pub(crate) fn register_asset_internal(&mut self, item: &IntakeItem, paper: bool) -> Result<u32, String> {
         let mut matches = self.document.assets.iter().filter(|a| a.sha256 == item.sha256);
         let mut existing = matches.next();
         if matches.next().is_some() {
             let referenced = if paper { paper_asset_ids(&self.document.space) } else { self.embed_image_ids() };
-            existing = self.document.assets.iter().find(|a| a.sha256 == item.sha256 && referenced.contains(&a.id)).or(existing);
+            let other = if paper { self.embed_image_ids() } else { paper_asset_ids(&self.document.space) };
+            existing = self.document.assets.iter().filter(|a| a.sha256 == item.sha256)
+                .min_by_key(|a| (!referenced.contains(&a.id), !other.contains(&a.id)));
         }
-        if paper {
-            self.check_paper_asset(existing.map(|a| a.id), item.bytes.len())?;
+        if paper && item.bytes.len() > MAX_IMAGE_ASSET_BYTES {
+            return Err("Images must be at most 4 MiB".into());
         }
         if let Some(asset) = existing { return Ok(asset.id); }
         let id = self.allocate_asset_id();
@@ -486,18 +475,44 @@ impl Session {
             pages,
             floating_embeds,
             assets,
+            assistant_pin: self.document.assistant_pin.clone(),
             bookmarks: self.document.bookmarks.clone(),
             laser: self.laser.samples.clone(),
         }
     }
 
     pub fn publish(&mut self) {
-        self.published = Arc::new(self.document_now());
+        let next = Arc::new(self.document_now());
+        if !self.source_revisions.is_empty() {
+            let previous: HashMap<_, _> = self.published.all_embeds()
+                .filter_map(|embed| Some((embed.id, (embed, *self.source_revisions.get(&embed.id)?))))
+                .collect();
+            self.source_revisions = next.all_embeds().filter_map(|embed| {
+                let &(old, revision) = previous.get(&embed.id)?;
+                let unchanged = old.name == embed.name && old.damaged == embed.damaged && old.content == embed.content;
+                unchanged.then_some((embed.id, revision))
+            }).collect();
+        }
+        self.published = next;
         self.interaction.select.forget_rest();
         #[cfg(test)]
         {
             self.publishes += 1;
         }
+    }
+
+    pub fn canvas_generation(&self) -> u64 {
+        self.canvas_generation
+    }
+
+    pub fn source_revision(&mut self, id: u32) -> Option<u64> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        if let Some(&revision) = self.source_revisions.get(&id) { return Some(revision); }
+        let embed = self.published.all_embeds().find(|embed| embed.id == id)?;
+        if embed.damaged { return None; }
+        let revision = NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1)).ok()?;
+        self.source_revisions.insert(id, revision);
+        Some(revision)
     }
 
     pub fn snapshot(&self) -> Arc<DocumentSnapshot> {
@@ -574,6 +589,8 @@ impl Session {
     }
 
     pub(crate) fn reset_canvas_state(&mut self) {
+        self.source_revisions.clear();
+        self.document.assistant_pin = None;
         self.view.minimized_recorders = Arc::default();
         self.recording = None;
         self.laser = Default::default();
@@ -615,6 +632,7 @@ impl Session {
         self.next_asset_id = document.assets.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1).max(1);
         self.document.assets = document.assets;
         self.reset_canvas_state();
+        self.document.assistant_pin = document.assistant_pin;
         self.document.bookmarks = document.bookmarks;
         self.laser = crate::laser::LaserTrack::load(document.laser);
 

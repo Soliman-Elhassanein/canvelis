@@ -149,7 +149,7 @@ class EmbedsList extends StatefulWidget {
                             images: images,
                             id: item.picture,
                             damaged: item.damaged,
-                            icon: item.kind == EmbedKind.text || item.kind == EmbedKind.page || item.kind == EmbedKind.sound ? item.kind.icon : null,
+                            icon: item.kind == EmbedKind.text || item.kind == EmbedKind.page || item.kind == EmbedKind.sound || item.kind == EmbedKind.mindMap ? item.kind.icon : null,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -197,7 +197,7 @@ class EmbedsList extends StatefulWidget {
                 visible ? FloatingState.closed : FloatingState.open,
               ),
             ),
-          if (item.kind != EmbedKind.sound)
+          if (item.kind != EmbedKind.sound && item.kind != EmbedKind.mindMap)
             action(
               item.floating ? Icons.push_pin : Icons.open_in_new,
               item.floating ? 'Pin to canvas' : 'Float on screen',

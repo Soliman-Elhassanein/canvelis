@@ -2,6 +2,8 @@ import 'dart:developer' show log;
 
 import 'package:flutter/foundation.dart';
 
+import 'browser_excerpt.dart';
+
 const quietMedia = '''
 (() => {
   const quiet = (event) => event.target.pause();
@@ -45,6 +47,10 @@ abstract class WebPage extends ChangeNotifier {
   bool get choosingFiles => false;
   bool get disposed => _disposed;
   WebTrouble? get trouble => _trouble;
+
+  VoidCallback? onSelectionAction;
+
+  BrowserExcerpt? takeVerifiedSelection() => null;
 
   void go(String address);
   void back();

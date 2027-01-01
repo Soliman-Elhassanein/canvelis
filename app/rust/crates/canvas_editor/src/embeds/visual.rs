@@ -90,7 +90,7 @@ impl Session {
         if !self.embeds_idle() || !valid_picture(picture) { return false; }
         let Some((scene, index)) = self.find_embed(id) else { return false; };
         let EmbedContent::Visual { picture: old, .. } = self.embed_list_mut(scene)[index].content else { return false; };
-        let Ok(asset) = self.register_asset_internal(picture, false) else { return false; };
+        let Some(asset) = self.register_refresh(id, picture) else { return false; };
         if old == Some(asset) { return false; }
         let embed = &mut self.embed_list_mut(scene)[index];
         let previous = embed.content.clone();

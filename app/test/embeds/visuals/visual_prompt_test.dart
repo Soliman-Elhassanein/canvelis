@@ -1076,7 +1076,8 @@ void main() {
       await shot('done');
       await _tap(tester, find.byTooltip('Close prompt'));
       await revealControl(tester, find.byTooltip('Change it'));
-      await _tap(tester, find.byTooltip('Change it'));
+      windows.ask(id);
+      await frames(tester);
       windows.prompt!.client = client;
       await tester.enterText(find.byType(TextField), 'Count in twos');
       await frames(tester);
@@ -1398,7 +1399,7 @@ void main() {
   }, skip: !Platform.isLinux);
 
   for (final earlyPan in [false, true]) {
-    testWidgets('pencil reveals a tall pinned prompt once unless panned early $earlyPan', (tester) async {
+    testWidgets('opening a draft reveals a tall pinned prompt once unless panned early $earlyPan', (tester) async {
       await _open(tester, 820, floating: true);
       await finished(tester);
       await _tap(tester, find.byTooltip('Close prompt'));
@@ -1411,7 +1412,7 @@ void main() {
       final bottom = tester.getBottomLeft(visual).dy;
       expect(bottom, greaterThan(area.bottom - 20));
       await revealControl(tester, find.byTooltip('Change it'));
-      await tester.tap(find.byTooltip('Change it'));
+      tester.widget<VisualBox>(visual).windows.ask(id);
       if (earlyPan) {
         await tester.pump();
         core.pan(dx: 0, dy: -25);

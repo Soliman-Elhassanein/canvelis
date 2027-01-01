@@ -44,6 +44,7 @@ class CanvasPointerInput {
     required this.mayPaste,
     required this.canPaste,
     required this.paste,
+    required this.spacePans,
     required this.dismissCompact,
     required this.pressTaken,
     required this.pages,
@@ -56,6 +57,7 @@ class CanvasPointerInput {
   final bool Function(PointerDownEvent) mayPaste;
   final Future<bool> Function() canPaste;
   final Future<void> Function(Offset at) paste;
+  final bool Function() spacePans;
   final bool Function() dismissCompact;
   final bool Function(PointerDownEvent event) pressTaken;
   final PagePresses pages;
@@ -65,7 +67,7 @@ class CanvasPointerInput {
   late final _pointers = CanvasPointers(elsewhere: pages.covers);
   late final _hold = HoldToPaste(
     canPaste: canPaste,
-    stillWanted: () => _host.mounted() && ModalRoute.of(_host.context())?.isCurrent != false,
+    stillWanted: () => _host.mounted() && _host.route?.isCurrent != false,
     open: (at) async {
       _cancelInput();
       final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
@@ -73,7 +75,8 @@ class CanvasPointerInput {
     },
   );
 
-  bool get _hand => _host.controller.handSelected && !_host.pointing;
+  int? _spacePan;
+  bool get _hand => _spacePan != null || _host.controller.handSelected && !_host.pointing;
   Tool get _tool => _host.controller.tool.bridge;
   bool get _selecting => !_hand && _tool == Tool.select;
 
@@ -207,6 +210,7 @@ class CanvasPointerInput {
       if (pages.takeTouchFor(event) case final first?) _down(first);
       if (pressTaken(event)) return;
     }
+    if (!held && !_host.pointing && event.buttons == kPrimaryButton && spacePans()) _spacePan = event.pointer;
     final press = _pointers.down(event, hand: _hand, selectTool: _tool == Tool.select);
     if (press == CanvasPress.ignore) return;
     if (press == CanvasPress.quickSelect) {
@@ -307,6 +311,7 @@ class CanvasPointerInput {
     }
     _enqueue(event, event is PointerUpEvent ? InputKind.up : InputKind.cancel, nowUs(),
         holdAction: action);
+    if (_spacePan == event.pointer) _spacePan = null;
     if (release.quick) return;
     _hold.track(event);
     if (release.selectHand && !_hand) activate(null);

@@ -1,8 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use canvas_model::coords::Camera;
 use canvas_model::embed::{Embed, EmbedContent, EmbedKind, EmbedPlace, FloatingState, TextEmbed, TypedPageEmbed};
+use canvas_model::mind_map::{MapContent, MindMap};
 use canvas_model::order::OrderKey;
 use canvas_model::pdf::PdfEmbed;
 use canvas_model::scene::ScreenInstance;
@@ -26,6 +27,7 @@ pub enum ClipContent {
     Text(Arc<TextEmbed>),
     Visual { versions: Arc<[Arc<str>]>, shown: u8, picture: Option<IntakeItem> },
     Sound { key: u64, samples: u64 },
+    MindMap { map: Arc<MindMap>, images: Vec<(u32, IntakeItem)> },
     Page { text: String, images: Vec<(u32, Option<IntakeItem>)>, paper_mm: Option<[f64; 2]> },
 }
 
@@ -39,6 +41,7 @@ impl ClipContent {
             Self::Text(_) => EmbedKind::Text,
             Self::Sound { .. } => EmbedKind::Sound,
             Self::Page { .. } => EmbedKind::Page,
+            Self::MindMap { .. } => EmbedKind::MindMap,
         }
     }
 }
@@ -119,6 +122,10 @@ impl Session {
             EmbedContent::Pdf(pdf) => ClipContent::Pdf(Arc::clone(pdf)),
             EmbedContent::Text(text) => ClipContent::Text(Arc::clone(text)),
             EmbedContent::Sound { key, samples } => ClipContent::Sound { key: *key, samples: *samples },
+            EmbedContent::MindMap(map) => ClipContent::MindMap {
+                map: map.clone(),
+                images: map.asset_ids().into_iter().map(|id| Some((id, picture(id)?))).collect::<Option<_>>()?,
+            },
             EmbedContent::Page(page) => ClipContent::Page {
                 text: page.text.clone(),
                 images: page.images.iter().map(|&id| (id, picture_any(id))).collect(),
@@ -131,7 +138,8 @@ impl Session {
             EmbedContent::Web { picture: None, .. } => return None,
         };
         let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
-        let raised = raised || matches!(content, ClipContent::Image(_) | ClipContent::Text(_) | ClipContent::Sound { .. } | ClipContent::Page { .. });
+        let raised = raised || matches!(content, ClipContent::Image(_) | ClipContent::Text(_) | ClipContent::Sound { .. }
+            | ClipContent::Page { .. } | ClipContent::MindMap { .. });
         Some(Clip::Embed { source_id: embed.id, name: embed.name.clone(), rect, window, content, raised })
     }
 
@@ -146,21 +154,28 @@ impl Session {
             let size = [width / cam.zoom, height / cam.zoom];
             if !point.iter().all(|v| v.is_finite()) || !canvas_model::embed::valid_size(size) { return None; }
             let origin = cam.screen_to_canvas(point[0], point[1], w, h).at_level(cam.view_level);
-            places.push(PlacedClip { name, place: EmbedPlace::Pinned { origin, size, window: *window }, content });
+            let place = EmbedPlace::Pinned { origin, size, window: *window };
+            if let ClipContent::MindMap { map, images } = content {
+                if !EmbedContent::MindMap(map.clone()).fits(&place)
+                    || !images.iter().map(|(id, _)| *id).eq(map.asset_ids())
+                    || images.iter().any(|(_, item)| !super::web::valid_picture(item) || canvas_model::asset::sha256(&item.bytes) != item.sha256)
+                {
+                    return None;
+                }
+            }
+            places.push(PlacedClip { name, place, content });
         }
         if !places.is_empty() {
             if !self.can_add_embeds(places.iter().map(|clip| clip.content.kind())) { return None; }
-            let budget = self.add_budget();
-            let mut hashes: HashSet<_> = budget.hashes.into_iter().collect();
-            let bytes: usize = places.iter()
+            let incoming = places.iter()
                 .flat_map(|clip| match clip.content {
                     ClipContent::Image(asset) | ClipContent::Visual { picture: asset, .. } | ClipContent::Web { picture: asset, .. } =>
                         asset.as_ref().into_iter().collect::<Vec<_>>(),
+                    ClipContent::MindMap { images, .. } => images.iter().map(|(_, asset)| asset).collect(),
                     ClipContent::Page { images, .. } => images.iter().filter_map(|(_, asset)| asset.as_ref()).collect(),
                     ClipContent::Pdf(_) | ClipContent::Text(_) | ClipContent::Sound { .. } => Vec::new(),
-                })
-                .filter(|a| hashes.insert(a.sha256.to_vec())).map(|a| a.bytes.len()).sum();
-            if bytes > budget.bytes_left as usize { return None; }
+                });
+            if !self.images_fit(incoming) { return None; }
         }
         Some(places)
     }
@@ -188,6 +203,20 @@ impl Session {
             ClipContent::Pdf(pdf) => EmbedContent::Pdf(Arc::clone(pdf)),
             ClipContent::Text(text) => EmbedContent::Text(Arc::clone(text)),
             ClipContent::Sound { key, samples } => EmbedContent::Sound { key: *key, samples: *samples },
+            ClipContent::MindMap { map, images } => {
+                let ids: HashMap<_, _> = images.iter().map(|(old, item)| (*old, self.clip_asset(Some(item)))).collect();
+                let mut copy = map.clone();
+                if ids.iter().any(|(old, new)| old != new) {
+                    for topic in &mut Arc::make_mut(&mut copy).topics {
+                        for item in &mut Arc::make_mut(topic).items {
+                            if let MapContent::Photo { asset_id, .. } = &mut item.content {
+                                *asset_id = ids[asset_id];
+                            }
+                        }
+                    }
+                }
+                EmbedContent::MindMap(copy)
+            }
             ClipContent::Page { text, images, paper_mm } => {
                 let mut map = HashMap::new();
                 let mut new_images = Vec::with_capacity(images.len());

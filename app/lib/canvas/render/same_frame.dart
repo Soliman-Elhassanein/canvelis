@@ -8,6 +8,8 @@ bool sameFrame(FrameOut last, FrameOut next) =>
     next.changed == null &&
     last.mark == next.mark &&
     listEquals(last.replay, next.replay) &&
+    last.assistantRevision == next.assistantRevision &&
+    last.assistantPin == next.assistantPin &&
     last.presentationEpoch == next.presentationEpoch &&
     last.viewRevision == next.viewRevision &&
     last.rested == next.rested &&
@@ -88,6 +90,7 @@ bool _sameEmbed(EmbedFrame last, EmbedFrame next) =>
     last.id == next.id &&
     last.name == next.name &&
     last.assetId == next.assetId &&
+    last.mapRevision == next.mapRevision &&
     last.textStamp == next.textStamp &&
     last.sound == next.sound &&
     last.kind == next.kind &&

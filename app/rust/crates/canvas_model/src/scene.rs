@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -663,6 +663,19 @@ fn inside_rect(bounds: [f32; 4], rect: [f64; 4]) -> bool {
         && f64::from(bounds[2]) <= rect[2] && f64::from(bounds[3]) <= rect[3]
 }
 
+type MapShields = HashMap<u32, Vec<[f64; 4]>>;
+
+fn map_shields<'a>(cache: &'a mut MapShields, embed: &Embed, [w, h]: [f64; 2]) -> Option<&'a [[f64; 4]]> {
+    let map = embed.content.mind_map()?;
+    Some(cache.entry(embed.id).or_insert_with(|| {
+        map.geometry().map(|g| g.projected([0., 0., w, h]).collect()).unwrap_or_default()
+    }))
+}
+
+fn contains([x, y, w, h]: [f64; 4], [px, py]: [f64; 2]) -> bool {
+    px >= x && px <= x + w && py >= y && py <= y + h
+}
+
 fn shift_shields(shields: &[[f64; 4]], bounds: [f32; 4], offset: [f32; 2], out: &mut Vec<[f64; 4]>) {
     out.clear();
     for &r in shields {
@@ -1113,7 +1126,7 @@ impl Scene {
         changes
     }
 
-    fn tile_shields(&self, tile: &TileData, camera: Option<&Camera>, visible: &impl Fn(u32) -> bool, out: &mut Vec<[f64; 4]>) {
+    fn tile_shields(&self, maps: &mut MapShields, tile: &TileData, camera: Option<&Camera>, visible: &impl Fn(u32) -> bool, out: &mut Vec<[f64; 4]>) {
         out.clear();
         if self.embeds.last().is_none_or(|e| e.order <= tile.order) { return; }
         let start = self.embeds.partition_point(|e| e.order <= tile.order);
@@ -1129,11 +1142,20 @@ impl Scene {
             if rect.iter().any(|v| v.is_nan()) || !(rect[0] < rect[2] && rect[1] < rect[3]) || !overlaps(tile.bounds, rect) {
                 continue;
             }
-            out.push(rect);
+            if let Some(topics) = map_shields(maps, embed, *size) {
+                for &[x, y, w, h] in topics {
+                    let corner = |at| origin.shifted_from_level(at, origin.level).relative_to(&tile.origin, tile.origin.level, 1.0);
+                    let [l, t] = corner([x, y]);
+                    let [r, b] = corner([x + w, y + h]);
+                    if l < r && t < b && overlaps(tile.bounds, [l, t, r, b]) { out.push([l, t, r, b]); }
+                }
+            } else {
+                out.push(rect);
+            }
         }
     }
 
-    fn shield_at(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], tile_order: &OrderKey, visible: &impl Fn(u32) -> bool) -> bool {
+    fn shield_at(&self, maps: &mut MapShields, camera: &Camera, viewport: [f64; 2], at: [f64; 2], tile_order: &OrderKey, visible: &impl Fn(u32) -> bool) -> bool {
         if self.embeds.last().is_none_or(|e| &e.order <= tile_order) { return false; }
         let start = self.embeds.partition_point(|e| &e.order <= tile_order);
         let at_pos = camera.screen_to_canvas(at[0], at[1], viewport[0], viewport[1]);
@@ -1144,6 +1166,10 @@ impl Scene {
             let tl = at_pos.relative_to(origin, camera.view_level, camera.zoom);
             let br = at_pos.relative_to(&origin.shifted_from_level(*size, origin.level), camera.view_level, camera.zoom);
             if tl[0] >= 0.0 && br[0] <= 0.0 && tl[1] >= 0.0 && br[1] <= 0.0 {
+                if let Some(topics) = map_shields(maps, embed, *size) {
+                    let point = at_pos.relative_to(origin, origin.level, 1.0);
+                    if !topics.iter().any(|&topic| contains(topic, point)) { continue; }
+                }
                 return true;
             }
         }
@@ -1159,6 +1185,7 @@ impl Scene {
         let mut picked = Vec::new();
         if polygon.len() < 3 { return picked; }
         let mut scratch = Vec::new();
+        let mut maps = MapShields::new();
         let mut shields = Vec::new();
         let covers = FillCover::collect(self, camera, true);
         for (position, id) in self.drawing_ids().enumerate() {
@@ -1168,7 +1195,7 @@ impl Scene {
             let area = local.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
                 |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
             if !overlaps(tile.bounds, area) { continue; }
-            self.tile_shields(tile, None, &visible, &mut shields);
+            self.tile_shields(&mut maps, tile, None, &visible, &mut shields);
             if shields.iter().any(|&r| inside_rect(tile.bounds, r)) { continue; }
             for (index, stroke) in tile.strokes.iter().enumerate() {
                 if !overlaps(stroke.bounds, area) || shields.iter().any(|&r| inside_rect(stroke.bounds, r)) { continue; }
@@ -1204,6 +1231,7 @@ impl Scene {
     pub fn pick_at_with_visibility(&self, camera: &Camera, viewport: [f64; 2], at: [f64; 2], radius_px: f64,
         visible: impl Fn(u32) -> bool) -> Option<(usize, usize)> {
         let mut scratch = Vec::new();
+        let mut maps = MapShields::new();
         let mut shields = Vec::new();
         let mut local_shields = Vec::new();
         for id in self.drawing_ids().rev() {
@@ -1211,8 +1239,8 @@ impl Scene {
             let eraser = Eraser { a: p, b: p, radius: radius_px / scale };
             if !(p.iter().all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
             if !overlaps(self.tiles[id].bounds, eraser.bounds()) { continue; }
-            if self.shield_at(camera, viewport, at, &self.tiles[id].order, &visible) { continue; }
-            self.tile_shields(&self.tiles[id], Some(camera), &visible, &mut shields);
+            if self.shield_at(&mut maps, camera, viewport, at, &self.tiles[id].order, &visible) { continue; }
+            self.tile_shields(&mut maps, &self.tiles[id], Some(camera), &visible, &mut shields);
             for (index, stroke) in self.tiles[id].strokes.iter().enumerate().rev() {
                 if !large_enough(stroke.bounds, scale) || !overlaps(stroke.bounds, eraser.bounds()) { continue; }
                 if !shields.is_empty() {
@@ -1661,6 +1689,7 @@ impl Scene {
             (region.clip(a, b, [-radius; 2]) == Some((0., 1.))).then_some((cover.position, cover.index))
         });
         let mut scratch = Vec::new();
+        let mut maps = MapShields::new();
         let mut shields = Vec::new();
         let mut local_shields = Vec::new();
         for pos in barrier.map_or(0, |(position, _)| position)..self.tiles.len() {
@@ -1671,7 +1700,7 @@ impl Scene {
             let eraser = Eraser { a, b, radius: radius_px / scale };
             if !(a.iter().chain(&b).all(|v| v.is_finite()) && eraser.radius.is_finite()) { continue; }
             if !overlaps(tile.bounds, eraser.bounds()) { continue; }
-            self.tile_shields(tile, Some(camera), &visible, &mut shields);
+            self.tile_shields(&mut maps, tile, Some(camera), &visible, &mut shields);
             let before = changes.len();
             let mut index = barrier.filter(|&(position, _)| position == pos).map_or(0, |(_, index)| index);
             'strokes: while index < self.tiles[id].strokes.len() {
@@ -1734,7 +1763,7 @@ impl Scene {
                     } else if mode == EraseMode::Stroke {
                         local.hits_visible(points, shields).then(Vec::new)
                     } else {
-                        local.cut_with(points, shields, |piece, segment, fraction| {
+                        local.cut_visible(points, shields, |piece, segment, fraction| {
                             keep(None, piece).cut_timing(stroke, segment, fraction)
                         })
                     }
@@ -1963,7 +1992,9 @@ impl Scene {
     pub fn embed_at_with_visibility(&self, camera: &Camera, viewport: [f64; 2], [px, py]: [f64; 2],
         visible: impl Fn(u32) -> bool) -> Option<u32> {
         self.visible_embeds(camera, viewport).into_iter().rev()
-            .find(|(e, [x, y, w, h])| px >= *x && px <= x + w && py >= *y && py <= y + h && visible(e.id))
+            .find(|(e, rect)| contains(*rect, [px, py]) && visible(e.id) && e.content.mind_map().is_none_or(|map| {
+                map.geometry().is_ok_and(|g| g.projected(*rect).any(|r| contains(r, [px, py])))
+            }))
             .map(|(embed, _)| embed.id)
     }
 

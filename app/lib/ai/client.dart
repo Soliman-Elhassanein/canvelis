@@ -3,12 +3,243 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'answer.dart';
+import 'chat.dart';
+import 'chat_media.dart';
+import 'map_request.dart';
+import 'reference_read.dart';
+import 'reference_turn.dart';
 import 'service.dart';
+import 'visual_proposal.dart';
 
 class AiClient {
-  const AiClient({this.timeout = const Duration(seconds: 60), this.silence = const Duration(minutes: 5)});
+  const AiClient({
+    this.timeout = const Duration(seconds: 60),
+    this.silence = const Duration(minutes: 5),
+    this.chatDeadline = const Duration(minutes: 5),
+  });
   final Duration timeout;
   final Duration silence;
+  final Duration chatDeadline;
+
+  Stream<ChatEvent> chat(
+    ChatRequest request, {
+    String key = '',
+    String? address,
+    ReferenceRequest? references,
+    MapRequest? map,
+    WritingRequest? writing,
+    ChatMedia? media,
+    bool Function()? guard,
+  }) {
+    if (guard != null && (references != null || media != null || map != null || writing != null)) {
+      return Stream.error(AiFault.referenceChanged);
+    }
+    if (references != null || media != null || map != null ||
+        writing != null && ReferenceTurn.supports(request.service, request.model)) {
+      return _scoped(request, key, address, references: references, media: media, map: map, writing: writing);
+    }
+    if (writing != null) {
+      request = ChatRequest(request.question, service: request.service, model: request.model,
+          instructions: '${writing.instructions(false)}\n${request.instructions ?? ''}');
+    }
+    bool current() => writing?.current() ?? guard?.call() ?? true;
+    final controller = StreamController<ChatEvent>(sync: true);
+    controller.onListen = () async {
+      await Future<void>.value();
+      if (!controller.hasListener) return;
+      final client = HttpClient()..userAgent = null;
+      final deadline = Timer(chatDeadline, () {
+        client.close(force: true);
+        if (controller.hasListener) controller.addError(AiFault.timeout);
+        unawaited(controller.close());
+      });
+      controller.onCancel = () {
+        deadline.cancel();
+        client.close(force: true);
+      };
+      try {
+        final endpoint = address ?? request.service.address;
+        if (key.trim().isEmpty && !request.service.customAddress) throw AiFault.wrongKey;
+        final body = request.body(endpoint);
+        final response = await _open(
+          client,
+          request.service,
+          key,
+          endpoint,
+          body,
+          guard: current,
+          cancelled: () => !controller.hasListener || controller.isClosed,
+        );
+        final reader = ChatReader(request, endpoint, key);
+        await for (final (error, data) in _events(_bounded(response, 2 * 1024 * 1024))) {
+          if (!controller.hasListener || controller.isClosed) return;
+          if (!current()) throw AiFault.referenceChanged;
+          final event = reader.accept(data, error);
+          if (event is ChatAnswer) deadline.cancel();
+          if (writing != null) {
+            if (event is! ChatAnswer) continue;
+            final proposal = writing.structured(event);
+            if (key.isNotEmpty && proposal.text.contains(key)) throw AiFault.malformed;
+            controller.add(proposal);
+            return;
+          }
+          if (event is ChatAnswer) {
+            if (reader.tail.isNotEmpty) controller.add(ChatDelta(reader.tail));
+            if (!controller.hasListener) return;
+          }
+          if (event != null) controller.add(event);
+          if (event is ChatAnswer || !controller.hasListener) return;
+        }
+        throw AiFault.malformed;
+      } catch (error) {
+        if (controller.hasListener && !controller.isClosed) {
+          controller.addError(_fault(error));
+        }
+      } finally {
+        deadline.cancel();
+        client.close(force: true);
+        await controller.close();
+      }
+    };
+    return controller.stream;
+  }
+
+  Stream<ChatAnswer> editVisual(
+    ChatRequest request,
+    VisualTransaction transaction, {
+    required Future<bool> Function(String code) validate,
+    ChatMedia? media,
+    String key = '',
+    String? address,
+  }) => _scoped(request, key, address, transaction: transaction, validate: validate, media: media);
+
+  Stream<ChatAnswer> _scoped(
+    ChatRequest request,
+    String key,
+    String? address, {
+    ReferenceRequest? references,
+    MapRequest? map,
+    WritingRequest? writing,
+    ChatMedia? media,
+    VisualTransaction? transaction,
+    Future<bool> Function(String code)? validate,
+  }) {
+    final controller = StreamController<ChatAnswer>(sync: true);
+    final cancelled = Completer<void>();
+    VisualEdit? owner;
+    Completer<void>? resumed;
+    controller.onResume = () {
+      resumed?.complete();
+      resumed = null;
+    };
+    void revoke() {
+      references?.cancel();
+      owner?.cancel();
+      if (!cancelled.isCompleted) cancelled.complete();
+    }
+
+    controller.onCancel = revoke;
+    controller.onListen = () async {
+      try {
+        if (transaction != null) owner = VisualEdit(transaction);
+      } catch (error) {
+        await Future<void>.value();
+        if (controller.hasListener) controller.addError(_fault(error));
+        await controller.close();
+        return;
+      }
+      final edit = owner;
+      await Future<void>.value();
+      if (!controller.hasListener) return;
+      final client = HttpClient()..userAgent = null;
+      final elapsed = Stopwatch()..start();
+      final deadline = Timer(chatDeadline, () {
+        revoke();
+        client.close(force: true);
+        if (controller.hasListener) controller.addError(AiFault.timeout);
+        unawaited(controller.close());
+      });
+      controller.onCancel = () {
+        revoke();
+        deadline.cancel();
+        client.close(force: true);
+      };
+      try {
+        final endpoint = address ?? request.service.address;
+        final turn = ReferenceTurn(request, references, key, edit: edit, media: media, map: map, writing: writing);
+        if (key.trim().isEmpty) throw AiFault.wrongKey;
+        bool stopped() => cancelled.isCompleted || elapsed.elapsed >= chatDeadline;
+        var remaining = 128 * 1024;
+        while (!stopped()) {
+          final body = turn.body();
+          final response = await _open(
+            client,
+            request.service,
+            key,
+            endpoint,
+            body,
+            cancelled: () => !turn.valid || stopped(),
+            media: media,
+          );
+          final bytes = <int>[];
+          await for (final chunk in response.timeout(silence)) {
+            remaining -= chunk.length;
+            if (remaining < 0) throw AiFault.referenceLimit;
+            bytes.addAll(chunk);
+          }
+          if (stopped()) break;
+          ChatAnswer? acceptedAnswer;
+          void accept() => acceptedAnswer = turn.accept(utf8.decode(bytes));
+          if (media == null) {
+            accept();
+          } else {
+            await media.handoff(() => !stopped() && turn.valid, accept);
+          }
+          var answer = acceptedAnswer;
+          final candidate = edit?.proposal;
+          if (edit != null) {
+            if (candidate == null) continue;
+            if (!edit.valid) throw AiFault.referenceChanged;
+            if (stopped()) break;
+            final accepted = await Future.any([validate!(candidate.code), cancelled.future.then((_) => false)]);
+            if (stopped()) break;
+            if (!edit.valid || !identical(candidate, edit.proposal)) throw AiFault.referenceChanged;
+            if (!accepted) {
+              turn.repair(candidate);
+              continue;
+            }
+            answer = turn.reviewed();
+          }
+          if (answer == null) continue;
+          while (controller.isPaused && !stopped()) {
+            final ready = resumed = Completer<void>();
+            await Future.any([ready.future, cancelled.future]);
+          }
+          if (stopped()) break;
+          if (!turn.valid) throw AiFault.referenceChanged;
+          if (stopped()) break;
+          if (candidate != null) edit!.publish(candidate);
+          deadline.cancel();
+          controller.add(answer);
+          return;
+        }
+        throw AiFault.timeout;
+      } catch (error) {
+        if (controller.hasListener && !controller.isClosed) {
+          final stale = (error == AiFault.timeout || error is TimeoutException || error is SocketException) &&
+              !(edit?.valid ?? references?.valid ?? map?.current() ?? writing?.current() ?? true);
+          revoke();
+          controller.addError(stale ? AiFault.referenceChanged : _fault(error));
+        }
+      } finally {
+        revoke();
+        deadline.cancel();
+        client.close(force: true);
+        await controller.close();
+      }
+    };
+    return controller.stream;
+  }
 
   Stream<VisualEvent> generate(
     VisualRequest request, {
@@ -91,19 +322,37 @@ class AiClient {
     AnswerReader reader,
     StreamController<VisualEvent> controller,
   ) async {
-    final data = <String>[];
-    await for (final line in response.timeout(silence).transform(utf8.decoder).transform(const LineSplitter())) {
+    await for (final (_, data) in _events(response)) {
       if (!controller.hasListener) throw AiFault.malformed;
-      if (line.startsWith('data:')) {
-        data.add(line.substring(5).trimLeft());
-      } else if (line.isEmpty && data.isNotEmpty) {
-        final event = reader.accept(data.join('\n'));
-        data.clear();
-        if (event is VisualAnswer) return event;
-        if (event != null) controller.add(event);
-      }
+      final event = reader.accept(data);
+      if (event is VisualAnswer) return event;
+      if (event != null) controller.add(event);
     }
     throw reader.endFault;
+  }
+
+  Stream<List<int>> _bounded(HttpClientResponse response, int remaining) {
+    return response.map((bytes) {
+      remaining -= bytes.length;
+      if (remaining < 0) throw AiFault.tooLarge;
+      return bytes;
+    });
+  }
+
+  Stream<(bool, String)> _events(Stream<List<int>> response) async* {
+    bool error = false;
+    final data = <String>[];
+    await for (final line in response.timeout(silence).transform(utf8.decoder).transform(const LineSplitter())) {
+      if (line.startsWith('data:')) {
+        data.add(line.substring(5).trimLeft());
+      } else if (line.startsWith('event:')) {
+        error = line.substring(6).trim() == 'error';
+      } else if (line.isEmpty) {
+        if (data.isNotEmpty || error) yield (error, data.join('\n'));
+        error = false;
+        data.clear();
+      }
+    }
   }
 
   Future<void> checkKey(AiService service, String key, {String? address, Future<void>? cancel}) async {
@@ -125,14 +374,18 @@ class AiClient {
     AiService service,
     String key,
     String? address,
-    Map<String, Object>? request,
-  ) async {
+    Map<String, Object>? request, {
+    bool Function()? cancelled,
+    bool Function()? guard,
+    ChatMedia? media,
+  }) async {
     final base = Uri.tryParse(address ?? service.address);
     if (base == null || base.host.isEmpty || base.userInfo.isNotEmpty || base.hasQuery || base.hasFragment) {
       throw AiFault.address;
     }
     final local = const {'localhost', '127.0.0.1', '::1'}.contains(base.host);
     if (base.scheme != 'https' && !(local && base.scheme == 'http')) throw AiFault.address;
+    if (media != null && !local && address != service.address) throw AiFault.address;
     final claude = service == AiService.claude;
     final route = request == null
         ? 'models'
@@ -141,25 +394,46 @@ class AiClient {
         : 'chat/completions';
     final uri = base.replace(path: '${base.path.replaceFirst(RegExp(r'/+$'), '')}/$route');
     final http = await client.openUrl(request == null ? 'GET' : 'POST', uri).timeout(timeout);
-    http.followRedirects = false;
-    if (claude) http.headers.set('anthropic-version', '2026-10-21');
-    if (key.isNotEmpty) {
-      if (claude) {
-        http.headers.set('x-api-key', key);
-      } else {
-        http.headers.set('Authorization', 'Bearer $key');
+    if (media != null) http.done.ignore();
+    final bytes = request == null ? null : utf8.encode(jsonEncode(request));
+    late Future<HttpClientResponse> sent;
+    void dispatch() {
+      if (cancelled?.call() == true) throw AiFault.timeout;
+      http.followRedirects = false;
+      if (claude) http.headers.set('anthropic-version', '2026-10-21');
+      if (key.isNotEmpty) {
+        if (claude) {
+          http.headers.set('x-api-key', key);
+        } else {
+          http.headers.set('Authorization', 'Bearer $key');
+        }
       }
+      if (bytes != null) {
+        http.headers.contentType = ContentType.json;
+        if (guard?.call() == false) throw AiFault.referenceChanged;
+        http.add(bytes);
+      }
+      sent = http.close().timeout(request == null ? timeout : silence);
+      if (media != null) sent.ignore();
     }
-    if (request != null) {
-      http.headers.contentType = ContentType.json;
-      http.add(utf8.encode(jsonEncode(request)));
+
+    try {
+      if (media == null) {
+        dispatch();
+      } else {
+        await media.handoff(() => cancelled?.call() != true, dispatch);
+      }
+    } catch (_) {
+      http.done.ignore();
+      http.abort();
+      rethrow;
     }
-    final response = await http.close().timeout(request == null ? timeout : silence);
+    final response = await sent;
     if (response.statusCode != 200) {
       if (response.statusCode >= 300 && response.statusCode < 400) throw AiFault.address;
       Object? error;
       try {
-        final body = jsonDecode(await utf8.decoder.bind(response.timeout(timeout)).join());
+        final body = jsonDecode(await utf8.decoder.bind(_bounded(response, 64 * 1024).timeout(timeout)).join());
         if (body is Map) error = body['error'];
       } on FormatException {
         error = null;
@@ -171,6 +445,9 @@ class AiClient {
 
   AiFault _fault(Object error) => switch (error) {
     AiFault fault => fault,
+    ReferenceFailure.stale => AiFault.referenceChanged,
+    ReferenceFailure.limit => AiFault.referenceLimit,
+    ReferenceFailure.denied => AiFault.malformed,
     TimeoutException() => AiFault.timeout,
     SocketException() => AiFault.offline,
     HandshakeException() => AiFault.address,

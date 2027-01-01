@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
+import '../canvas/app/canvas_session.dart';
+import '../canvas/app/map_requests.dart';
 import '../canvas/app/values.dart' show CanvasTool;
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/flutter_presenter.dart';
@@ -48,6 +50,8 @@ class CanvasHost {
   CanvasHost({
     required this.frames,
     required this.toasts,
+    required this.editingSource,
+    required this.changeVisual,
     required this.controller,
     required this.engine,
     required this.prefs,
@@ -60,8 +64,13 @@ class CanvasHost {
     required this.settle,
     required this.spaceChanged,
     required this.closePopovers,
+    required this.writableRevision,
+    required this.mapRoom,
+    required this.mapChanged,
   });
 
+  final ValueChanged<int> editingSource;
+  final bool Function(int, String) changeVisual;
   final FrameOwner frames;
   final CanvasController controller;
   final RustEngine engine;
@@ -73,11 +82,32 @@ class CanvasHost {
   late final CanvasInput input;
   late final CanvasFeed feed;
 
+  ModalRoute<dynamic>? route;
   final BuildContext Function() context;
   final bool Function() mounted;
-  final VoidCallback settle;
+  final bool Function() settle;
   final VoidCallback spaceChanged;
   final VoidCallback closePopovers;
+  final BigInt? Function() writableRevision;
+  final MapRoom Function() mapRoom;
+  final ValueChanged<MapTopicRef> mapChanged;
+
+  CanvasSession? _document;
+  CanvasSession get document {
+    if (_document case final document? when document.open) return document;
+    return _document = CanvasSession(
+      engine,
+      controller,
+      shown: writableRevision,
+      room: mapRoom,
+      changed: mapChanged,
+    );
+  }
+
+  void closeDocument() {
+    _document?.close();
+    _document = null;
+  }
 
   final space = CanvasSpace();
   final announcer = LiveAnnouncer();
@@ -109,8 +139,7 @@ class CanvasHost {
   }
 
   void navigate(bool Function() action) {
-    settle();
-    if (action()) frames.changed(FrameReason.view);
+    if (settle() && action()) frames.changed(FrameReason.view);
   }
 
   void announce(String text) {
@@ -153,6 +182,7 @@ class CanvasHost {
   );
 
   void dispose() {
+    closeDocument();
     announcer.dispose();
     focus.dispose();
   }

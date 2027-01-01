@@ -111,12 +111,43 @@ class AddImages {
 
   void added(List<int> ids) => onAdded?.call(ids);
 
+  static Future<bool> addRendered(Future<Uint8List?> Function() render, bool Function() current) async {
+    final intake = AddImages();
+    try {
+      final budget = intake.capture();
+      final bytes = await render();
+      if (bytes == null || !current()) return false;
+      final item = (await intake._take(ImageBytes(bytes), budget))?.item;
+      return item != null && current() && intake.commit([item]).added.length == 1;
+    } finally {
+      intake._ticket?.dispose();
+    }
+  }
+
   Future<void> run(List<String> paths) async {
     if (paths.isEmpty) return;
     await _run(() => [for (final path in paths) ImagePath(path)]);
   }
 
   Future<void> runTransfer(Future<List<ImageInput>> Function() read) => _run(read);
+
+  Future<(core.IntakeItem, ui.Size)?> takeForMap(ImageInput input) async {
+    final item = (await _take(input, core.pageImageBudget()))?.item;
+    if (item == null || _cancelled) return null;
+    if (input is! ImageBytes) return (item, const ui.Size(144, 108));
+    final buffer = await ui.ImmutableBuffer.fromUint8List(input.bytes);
+    try {
+      final info = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        final ratio = math.min(144 / info.width, 108 / info.height);
+        return (item, ui.Size(info.width * ratio, info.height * ratio));
+      } finally {
+        info.dispose();
+      }
+    } finally {
+      buffer.dispose();
+    }
+  }
 
   Future<List<(String, int)>> takeForPage(List<ImageInput> inputs) async {
     if (inputs.isEmpty) return const [];

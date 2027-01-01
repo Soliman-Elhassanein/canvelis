@@ -9,9 +9,14 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show HardwareKeyboard, LogicalKeyboardKey;
 
+import '../ai/chat_skills.dart';
 import '../ai/client.dart';
+import '../ai/map_request.dart';
+import '../ai/reference_read.dart';
+import '../ai/visual_proposal.dart';
+import '../ai/writing.dart';
 import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/helper_page.dart';
 import '../canvas/adapters/rust_engine.dart';
@@ -20,6 +25,8 @@ import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/autosave.dart';
 import '../canvas/app/canvas_controller.dart';
+import '../canvas/app/canvas_session.dart' show CanvasSession;
+import '../canvas/app/map_requests.dart' show MapRect, MapRoom, MapTopicRef;
 import '../canvas/app/ports.dart';
 import '../canvas/app/values.dart';
 import '../canvas/render/embed_images.dart';
@@ -28,11 +35,13 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/renderer_policy.dart';
+import '../canvas/render/same_frame.dart';
 import '../canvas/render/vello_scheduler.dart';
 import '../canvas/render/vello_texture.dart';
 import '../canvas_feed.dart';
 import '../canvas_folder.dart';
 import '../canvas_prefs.dart';
+import '../embeds/add_images.dart';
 import '../embeds/embed_clipboard.dart';
 import '../embeds/web_window.dart';
 import '../export/export_runner.dart';
@@ -45,11 +54,17 @@ import '../pdf_links.dart';
 import '../input.dart';
 import '../records.dart';
 import '../live_performance.dart';
+import '../screens/answer_actions.dart';
+import '../screens/answer_render.dart';
+import '../screens/assistant_chat.dart';
+import '../screens/assistant_panel.dart';
+import '../screens/map_target.dart';
 import '../screens/canvas_commands.dart';
 import '../screens/performance_overlay.dart';
 import '../screens/canvas_controls.dart' show canvasViewSection;
 import '../screens/canvas_layout.dart';
 import '../screens/canvas_overlays.dart';
+import '../screens/assistant_pick.dart';
 import '../screens/canvas_picker.dart';
 import '../screens/canvas_shortcuts.dart';
 import '../screens/canvas_toast.dart';
@@ -62,7 +77,7 @@ import '../screens/settings_sheet.dart';
 import '../screens/unsaved_leave_dialog.dart';
 import '../screens/tool_controls.dart' show CompactPanel, TextInsertKind;
 import '../settings.dart';
-import '../src/rust/api.dart' show FrameOut, Tool;
+import '../src/rust/api.dart' show FloatingState, FrameOut, Tool;
 import '../storage_access.dart';
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
@@ -73,6 +88,7 @@ import 'canvas_status_bar.dart';
 import 'drawing.dart';
 import 'embeds.dart';
 import 'laser.dart';
+import 'mind_maps.dart';
 import 'minimap.dart';
 import 'navigation.dart';
 import 'pages.dart';
@@ -82,7 +98,19 @@ import 'selection.dart';
 import 'texts.dart';
 import 'view_options.dart';
 
+class MapDraftPending implements Exception {}
+
+class CanvasRoutes extends NavigatorObserver with ChangeNotifier {
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) => notifyListeners();
+}
+
 class CanvasScreen extends StatefulWidget {
+  static bool pick(BuildContext context, AssistantPick request) =>
+      context.findAncestorStateOfType<_CanvasScreenState>()?._beginPick(request) ?? false;
+
+  static void cancelPick(BuildContext context) => context.findAncestorStateOfType<_CanvasScreenState>()?._endPick();
+
   const CanvasScreen({
     super.key,
     this.records,
@@ -96,9 +124,12 @@ class CanvasScreen extends StatefulWidget {
     this.canvasPath,
     this.pdfRoot,
     this.settings,
+    this.skills,
+    this.routes,
     this.onBack,
     this.onRename,
     this.onUpdateSettings,
+    this.onSaveAi,
     this.onEnqueueSettings,
     this.onPickFolder,
     this.updates,
@@ -130,9 +161,12 @@ class CanvasScreen extends StatefulWidget {
   final String? canvasPath;
   final String? pdfRoot;
   final DeviceSettings? settings;
+  final ChatSkillLibrary? skills;
+  final CanvasRoutes? routes;
   final VoidCallback? onBack;
   final VoidCallback? onRename;
   final Future<DeviceSettings> Function(DeviceSettings updated)? onUpdateSettings;
+  final Future<DeviceSettings> Function(DeviceSettings updated)? onSaveAi;
 
   final Future<DeviceSettings> Function(DeviceSettings updated)? onEnqueueSettings;
 
@@ -148,6 +182,9 @@ class CanvasScreen extends StatefulWidget {
   final SealedPage Function(String code) startVisual;
   final ValueChanged<Future<void> Function()?>? onRegisterQuitFlush;
 
+  @visibleForTesting
+  static CanvasSession sessionOf(State<CanvasScreen> state) => (state as _CanvasScreenState)._host.document;
+
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
 }
@@ -160,6 +197,14 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   late final CanvasHost _host;
   late final CanvasController _controller;
   late final CanvasRecorder _recorder;
+  late final _maps = CanvasMindMaps(
+    _host,
+    askMap: _askMap,
+    releaseEmbed: _releaseMap,
+    controls: () => _embeds.openControls,
+    selectionHolds: (at) =>
+        _selection.onePicture == null && (_selection.onHandle(at) || _selection.box?.contains(at) == true),
+  );
   late final CanvasFeed _feed;
   late final CanvasPrefs _prefs;
   late final FrameOwner _frames = FrameOwner(
@@ -187,40 +232,47 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     inkSelected: () => _selection.hasInk,
     selectedText: () => _texts.activeTextId ?? _selection.onePicture?.id ?? _embeds.actions.focused,
     onBoxColor: (id, color, {required background}) => _texts.recolor(id, color, background: background),
+    brushChanging: () => _maps.interrupt(),
     toolChanging: () {
+      if (!_maps.finish()) return false;
       _texts.finish(restore: false);
       _pointers.toolChanging();
       _navigation.resetPinchExit();
+      return true;
     },
   );
-  Future<void> _openAiSettings(AiClient client) => showSettingsSheet(
-    context: context,
-    initialSection: SettingsSection.ai,
-    aiClient: client,
-    visualWords: _embeds.visualWords,
-    initialSettings: _prefs.settings,
-    viewportWidth: MediaQuery.sizeOf(context).width,
-    updates: widget.updates,
-    onPickFolder: widget.onPickFolder ?? () async => null,
-    pickImagePath: widget.pickImageFile,
-    onSettingsChanged: (next) async {
-      if (next.canvasFolder != _settings.canvasFolder) {
-        _embeds.settlePdfs();
-        await _embeds.savePdfs();
-        if (!mounted) return _settings;
-        if (_embeds.pdfWindows.unsaved) throw const SettingsSaveException("Your PDF marks aren't saved yet.");
-      }
-      final write = widget.onEnqueueSettings ?? widget.onUpdateSettings;
-      final saved = write == null ? next : await write(next);
-      if (mounted) {
-        _adoptSettings(saved);
-        _frames.changed(FrameReason.tools);
-      }
-      return saved;
-    },
-  );
+  Future<void> _openAiSettings(AiClient client) {
+    if (!_maps.finish()) return Future.value();
+    return showSettingsSheet(
+      context: context,
+      initialSection: SettingsSection.ai,
+      aiClient: client,
+      visualWords: _embeds.visualWords,
+      initialSettings: _prefs.settings,
+      viewportWidth: MediaQuery.sizeOf(context).width,
+      updates: widget.updates,
+      onPickFolder: widget.onPickFolder ?? () async => null,
+      pickImagePath: widget.pickImageFile,
+      onSettingsChanged: (next) async {
+        if (next.canvasFolder != _settings.canvasFolder) {
+          _embeds.settlePdfs();
+          await _embeds.savePdfs();
+          if (!mounted) return _settings;
+          if (_embeds.pdfWindows.unsaved) throw const SettingsSaveException("Your PDF marks aren't saved yet.");
+        }
+        final write = widget.onSaveAi ?? widget.onEnqueueSettings ?? widget.onUpdateSettings;
+        final saved = write == null ? next : await write(next);
+        if (mounted) {
+          _adoptSettings(saved);
+          _frames.changed(FrameReason.tools);
+        }
+        return saved;
+      },
+    );
+  }
 
   void _adoptSettings(DeviceSettings settings) {
+    _maps.interrupt();
     _prefs.adopt(settings);
     _updatePdfLinks();
   }
@@ -230,7 +282,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _embeds.closeSearch();
       _embeds.pdfWindows.libraryChanged(sameCanvas: sameCanvas);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+        if (!mounted || _host.route?.isCurrent != true) return;
         if (FocusScope.of(context).hasPrimaryFocus) _host.focus.requestFocus();
       });
     }
@@ -247,6 +299,14 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     openList: () => _openInspector(InspectorSection.embeds),
     closeInspector: _closeInspector,
     startPage: widget.startPage,
+    onExcerpt: (excerpt) {
+      final panel = _assistant.currentState;
+      if (!mounted || panel == null || _covered || _copyArea != null) {
+        excerpt?.dispose();
+        return;
+      }
+      unawaited(panel.reviewBrowser(excerpt));
+    },
     startVisual: widget.startVisual,
     canvasInput: (event, {draw = false}) {
       final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
@@ -256,7 +316,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       } else if (local is PointerSignalEvent) {
         _pointers.signal(local);
       } else if (local is PointerMoveEvent) {
-        if (!_host.input.lockPan) {
+        if (!_host.input.lockPan && _maps.finish()) {
           _controller.pan(local.localDelta.dx, local.localDelta.dy);
           _frames.changed(FrameReason.view);
         }
@@ -279,6 +339,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     editPage: _texts.editPage,
     reopenPage: _texts.reopenIfTyping,
     convertTextToPage: _texts.convertToPage,
+    askMap: _askMap,
+    openMap: () => _maps.openMap,
+    leaveTopic: _maps.finish,
     pasteText: (at, text) => _texts.paste(at, text),
     dropText: (at, text) => _texts.drop(at, text),
     joinText: (id, text) => _texts.join(id, text),
@@ -315,6 +378,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       return info == null ? null : (info.$1, info.$2);
     },
     imageOf: (id, side) => _host.images.lookup(id, side, _feed.pixelRatio),
+    focusAssistant: _focusAssistant,
   );
   late final CanvasMinimap _minimap = CanvasMinimap(_host);
   late final CanvasNavigation _navigation = CanvasNavigation(
@@ -333,9 +397,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _host,
     activate: _drawing.switchTool,
     selectionBox: () => _selection.box,
-    mayPaste: _embeds.mayPaste,
+    mayPaste: (event) => _embeds.mayPaste(event) && _maps.mayHoldForPaste(event.localPosition),
     canPaste: _embeds.canPaste,
     paste: _embeds.pasteAt,
+    spacePans: () => _canvasHasKeys && HardwareKeyboard.instance.isLogicalKeyPressed(LogicalKeyboardKey.space),
     dismissCompact: () {
       final open = _drawing.popoverOpen || _inspector != null;
       _drawing.closePopovers();
@@ -352,6 +417,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     pictureName: () => _embeds.selectedName,
     accepts: (event) => !_pointers.held && !_host.input.drawing && _embeds.accepts(event),
   );
+  var _assistant = GlobalKey<AssistantPanelState>();
   final _statusBar = CanvasStatusBar();
   late final CanvasViewOptions _view = CanvasViewOptions(_host, canvasIdHex: () => widget.canvasIdHex);
 
@@ -365,7 +431,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   bool get _picking => _snapshots != null;
 
   Future<int?> _pick() {
-    if (_picking) return Future.value();
+    if (_picking || !_maps.finish()) return Future.value();
     final result = _pickResult = Completer<int?>();
     unawaited(_preparePick());
     return result.future;
@@ -437,6 +503,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   };
 
   void _pointed(PointerEvent event) {
+    if (_assistantPick != null) {
+      if (event is PointerUpEvent || event is PointerCancelEvent) _embeds.pointSearch(event);
+      return;
+    }
     _embeds.pointSearch(event);
     if (event is PointerDownEvent) _pointers.otherPointerDown(event);
     _frames.pointed();
@@ -457,9 +527,20 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       highlighting: () => _controller.tool == CanvasTool.highlight,
       writers: () => (enqueue: widget.onEnqueueSettings, update: widget.onUpdateSettings),
     );
-    final images = EmbedImages((id) => _rust.imageAssetBytes(id), frames: _frames);
+    final images = EmbedImages((id) => _rust.imageAssetBytes(id), frames: _frames)..readMindMap = _rust.mindMap;
     final records = widget.records ?? RunRecords.unlessRelease();
     _host = CanvasHost(
+      editingSource: (id) => _assistant.currentState?.revoke(id),
+      changeVisual: (id, name) {
+        final panel = _assistant.currentState;
+        if (panel == null || _leaving || _covered || _host.route?.isCurrent != true) return false;
+        try {
+          return panel.changeVisual(id, name, _reference(id, name));
+        } on ReferenceFailure {
+          _host.toasts.show('This Visual is no longer available.');
+          return false;
+        }
+      },
       toasts: widget.toasts ?? CanvasToasts(),
       frames: _frames,
       controller: _controller,
@@ -477,6 +558,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       mounted: () => mounted,
       settle: _settle,
       spaceChanged: _spaceChanged,
+      mapRoom: _mapRoom,
+      mapChanged: _mapChanged,
+      writableRevision: () => !mounted || _leaving || _covered || !_placementReady
+          ? null
+          : _feed.visibleFrame?.assistantRevision,
       closePopovers: () => _drawing.closePopovers(),
     );
     unawaited(_embeds.findSystemClipboard());
@@ -494,6 +580,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         _texts,
         _embeds,
         _selection,
+        _maps,
         frames: _frames,
         drawing: _drawing,
         monitor: () => _feed.performance,
@@ -505,6 +592,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       ),
       palmRejection: _settings.palmRejection,
       fingerToPan: _settings.fingerToPan,
+      claimsTouch: (sample) => _maps.claims(Offset(sample.x, sample.y)),
       notifyFirstPen: widget.settings != null && !_settings.penPopupShown,
       onFirstPenLift: _drawing.firstPenLifted,
       onPanEnd: _pages.panEnded,
@@ -537,9 +625,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _openDirect();
   }
 
-  void _beforeSave() {
+  bool _beforeSave() {
+    if (!_maps.keep()) return false;
     _texts.keep();
     unawaited(_embeds.savePdfs());
+    return true;
   }
 
   void _saveLater() => _saves.want(const [], save: [widget.autosave!]);
@@ -556,6 +646,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   void didChangeDependencies() {
     super.didChangeDependencies();
     _drawing.scaled(AppScale.of(context));
+    if (!TickerMode.valuesOf(context).enabled) _maps.interrupt();
     _frames
       ..shown = TickerMode.valuesOf(context).enabled
       ..changed(FrameReason.window);
@@ -564,10 +655,34 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void didUpdateWidget(CanvasScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.canvasPath != widget.canvasPath || oldWidget.canvasIdHex != widget.canvasIdHex) {
-      _texts.clearCopiedImage();
+    if (widget.routes != oldWidget.routes) {
+      oldWidget.routes?.removeListener(_endPick);
+      _endPick();
     }
-    if (oldWidget.canvasPath != widget.canvasPath || oldWidget.autosave != widget.autosave) {
+    if (oldWidget.autosave != widget.autosave || oldWidget.canvasIdHex != widget.canvasIdHex ||
+        widget.canvasIdHex == null && oldWidget.canvasPath != widget.canvasPath) {
+      _endPick();
+      _assistant.currentState?.cancelImport();
+      _assistant.currentState?.cancelPlacement();
+      _assistant = GlobalKey<AssistantPanelState>();
+      _maps.replaceDocument();
+      _host.closeDocument();
+    }
+    if (oldWidget.autosave != widget.autosave) {
+      final old = oldWidget.autosave;
+      if (old != null && old.beforeSave == _beforeSave) {
+        old.beforeSave = null;
+        old.saveLater = null;
+      }
+      _saves.want(const []);
+      _controller.replaceAutosave(widget.autosave);
+      widget.autosave
+        ?..beforeSave = _beforeSave
+        ..saveLater = _saveLater;
+    }
+    if (oldWidget.canvasPath != widget.canvasPath || oldWidget.autosave != widget.autosave ||
+        oldWidget.canvasIdHex != widget.canvasIdHex) {
+      _texts.clearCopiedImage();
       _feed.invalidatePresentation(inkRemoved: true);
       _rust.invalidateTiles();
     }
@@ -576,6 +691,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       widget.onRegisterQuitFlush?.call(_flushForQuit);
     }
     if (widget.settings != null && widget.settings != oldWidget.settings) {
+      _maps.interrupt();
       _prefs.adopt(widget.settings!);
       _host.input.palmRejection = _settings.palmRejection;
       _host.input.fingerToPan = _settings.fingerToPan;
@@ -585,12 +701,14 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _frames.changed(FrameReason.tools);
   }
 
-  void _settle() {
+  bool _settle() {
+    if (!_maps.finish()) return false;
     _pointers.cancelHold();
     _pointers.drain();
     _host.ink.clear();
     _pages.resetPull();
     _frames.changed(FrameReason.ink);
+    return _maps.finish();
   }
 
   void _spaceChanged() {
@@ -603,20 +721,26 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   Future<void> _handleBack({VoidCallback? afterSave}) async {
+    if (_assistantPick != null) return _endPick();
+    if (_assistant.currentState?.cancelDrag() == true) return;
     if (_copyArea != null) return _cancelArea();
     if (_picking) return _finishPick(null);
     final onBack = afterSave ?? widget.onBack;
     if (onBack == null || _leaving) return;
+    final document = _maps.document;
+    bool current() => mounted && _maps.document == document && !_maps.busyForPick;
     _leaving = true;
     try {
       _pointers.drain();
+      if (!await _maps.finishForNavigation() || !current()) return;
       _texts.finish();
       _embeds.settlePdfs();
       _host.ink.clear();
       await _recorder.stop();
+      if (!current()) return;
       await _embeds.settleBeforeClose();
-      if (!mounted) return;
-      Future<UnsavedLeaveAction?> ask() async => mounted ? askLeaveUnsaved(context) : null;
+      if (!current()) return;
+      Future<UnsavedLeaveAction?> ask() async => mounted && current() ? askLeaveUnsaved(context) : null;
       final leave = await _controller.saveBeforeLeaving(
         ask,
         failed: (error, stack, {required retry}) => logFailure(
@@ -624,7 +748,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             error,
             stack),
       );
-      if (!mounted || !leave || !await _embeds.mayLeavePdfs(ask) || !mounted) return;
+      if (!current() || !leave || !await _embeds.mayLeavePdfs(ask) || !current()) return;
       _prefs.saveWaitingBrushes();
       onBack();
     } finally {
@@ -633,6 +757,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   void _openInspector(InspectorSection section) {
+    if (!_maps.finish()) return;
     _drawing.closePopovers();
     _showSection(section);
   }
@@ -789,10 +914,291 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     );
   }
 
+  final _contentContacts = <int>{};
+  bool _routeCurrent = false;
+  (AssistantPick, Key)? _assistantPick;
+  bool get _covered => _picking || _assistantPick != null;
+
+  bool get _busyForPlacement => _contentContacts.isNotEmpty || _picking || _copyArea != null || _pointers.held || _host.input.drawing ||
+      _feed.drawingReleasePending || _host.pointing || _rust.gestureActive() || _texts.typing || _maps.busyForPick ||
+      _drawing.popoverOpen || _inspector != null || _recorder.recording || _embeds.busyForPick ||
+      _feed.lastFrame?.selection != null;
+
+  bool get _pickReady => !_host.ink.enabled && _placementReady;
+
+  bool get _placementReady {
+    if (_host.route?.isCurrent != true || _busyForPlacement) return false;
+    final shown = _feed.visibleFrame;
+    final current = _feed.lastFrame;
+    if (shown == null || current == null) return false;
+    if (_host.presenter case final ScreenFramePresenter screen) {
+      if (!identical(screen.screenFrame, shown)) return false;
+    }
+    return identical(shown, current) || sameFrame(shown, current);
+  }
+
+  void _releaseMap(int id) {
+    if (_embeds.actions.selected != id) return;
+    _embeds.actions.hideActions(id);
+    _controller.clearSelection();
+  }
+
+  void _askMap([int id = 0, int? topic]) {
+    final owner = _assistant;
+    final panel = owner.currentState;
+    final revision = _feed.visibleFrame?.assistantRevision;
+    if (panel == null || revision == null || _leaving || _covered) return;
+    final map = id == 0 ? null : _rust.mindMap(id, revision);
+    final root = topic ?? map?.root ?? 0;
+    final source = id == 0 ? BigInt.zero : _rust.sourceRevision(id);
+    if (source == null || id != 0 && map == null || _maps.busyForPick) {
+      _host.toasts.show('Finish editing the map and try again.');
+      return;
+    }
+    final headings = id == 0 ? null : _rust.mapBranchHeadings(id, source, root);
+    if (id != 0 && headings == null) {
+      _host.toasts.show('Select a smaller branch and try again.');
+      return;
+    }
+    bool current() => mounted && !_leaving && owner == _assistant &&
+        TickerMode.valuesOf(context).enabled && _host.route?.isCurrent == true &&
+        (id == 0 || !_maps.busyForPick && _rust.sourceRevision(id) == source);
+    bool apply(String changes) {
+      final shown = _feed.visibleFrame?.assistantRevision;
+      if (!current() || shown == null || _covered || !_placementReady ||
+          _rust.applyMapProposal(shown, id, source, root, changes) == null) {
+        return false;
+      }
+      _controller.edited();
+      _frames.changed(FrameReason.image);
+      return true;
+    }
+    _drawing.clearPopovers();
+    if (id != 0) _releaseMap(id);
+    String title(int topicId) {
+      final heading = map?.topics.where((item) => item.id == topicId).firstOrNull?.heading;
+      return heading != null && heading.isNotEmpty ? heading : '#$topicId';
+    }
+    final label = map == null
+        ? 'New mind map'
+        : root == map.root
+        ? 'Map · ${title(root)} #$id'
+        : 'Branch · ${title(root)} · ${title(map.root)} #$id/$root';
+    panel.askMap(MapTarget(
+      label,
+      MapRequest(headings, current),
+      (changes) => current() ? _rust.previewMapProposal(id, source, root, changes) : null,
+      apply,
+    ));
+  }
+
+  List<Rect> _panels() => [
+    ?_host.rectInStack(_assistant.currentState?.frameContext),
+    ?_drawing.paletteBounds(),
+    ?_assistant.currentState?.widget.minimap,
+  ];
+
+  MapRoom _mapRoom() {
+    MapRect sides(Rect rect) => (rect.left, rect.top, rect.width, rect.height);
+    final actions = _embeds.actions;
+    final windows = [
+      for (final embed in actions.floating)
+        if (embed.state == FloatingState.open) ?actions.shownFit(embed.id)?.rect,
+    ];
+    return (area: sides(actions.area), panels: [for (final panel in [..._panels(), ...windows]) sides(panel)]);
+  }
+
+  void _mapChanged(MapTopicRef topic) {
+    _frames.changed(FrameReason.image);
+    _maps.show(topic);
+  }
+
+  Future<void> _addAnswer(AnswerTarget target, String source, bool Function() visible) async {
+    final owner = _assistant;
+    final revision = _feed.visibleFrame?.assistantRevision;
+    bool current() => mounted && !_leaving && owner == _assistant && visible() && TickerMode.valuesOf(context).enabled &&
+        _assistantPick == null && _placementReady && _feed.visibleFrame?.assistantRevision == revision;
+    if (revision == null || !current()) {
+      _host.toasts.show('Finish the current canvas action first.');
+      return;
+    }
+    if (source.trim().isEmpty) {
+      _host.toasts.show('The answer is empty.');
+      return;
+    }
+    switch (target) {
+      case AnswerTarget.source:
+      case AnswerTarget.page:
+        _texts.addAnswer(revision, source, page: target == AnswerTarget.page, avoid: _panels());
+        return;
+      case AnswerTarget.image:
+        if (!await AddImages.addRendered(() async => (await renderAnswer(source))?.bytes, current)) {
+          if (mounted && owner == _assistant && visible()) _host.toasts.show('Could not add the rendered image.');
+          return;
+        }
+        if (!mounted || owner != _assistant) return;
+      case AnswerTarget.map:
+        if (_rust.addPopulatedMindMap(revision, answerHeadings(source)) == null) {
+          _host.toasts.show('Could not add this mind map here.');
+          return;
+        }
+      case AnswerTarget.visual:
+        final area = _embeds.actions.area;
+        if (!area.isFinite || area.isEmpty) {
+          _host.toasts.show('Move the canvas into view first.');
+          return;
+        }
+        final rect = Rect.fromCenter(center: area.center, width: area.width.clamp(0.0, 440.0).toDouble(),
+            height: area.height.clamp(0.0, 360.0).toDouble());
+        if (_rust.addAnswerVisual(revision, answerVisual(source), (rect.left, rect.top, rect.width, rect.height)) == null) {
+          _host.toasts.show('Could not add the Visual here.');
+          return;
+        }
+    }
+    _controller.edited();
+    _frames.changed(FrameReason.image);
+  }
+
+  void _focusAssistant(WritingTarget target) {
+    _assistant.currentState?.startWriting(target);
+  }
+
+  NamedReference _captureReference(int id, String name) {
+    if (!mounted || _assistantPick == null || !_pickReady) throw ReferenceFailure.stale;
+    return _reference(id, name);
+  }
+
+  NamedReference _reference(int id, String name) {
+    final owner = _assistant;
+    final revision = _rust.sourceRevision(id);
+    if (revision == null) throw ReferenceFailure.stale;
+    return NamedReference.capture(
+      _rust,
+      id,
+      name,
+      current: () =>
+          mounted &&
+          identical(owner, _assistant) &&
+          _texts.activeTextId != id &&
+          !_embeds.editingSource(id) &&
+          _rust.sourceRevision(id) == revision,
+    );
+  }
+
+  bool _visualReady(int id) {
+    if (!mounted || _leaving || _covered || !TickerMode.valuesOf(context).enabled || !_placementReady) return false;
+    final viewport = _feed.viewport;
+    return viewport != null && _embeds.pickCards()?.any((card) =>
+        card.id == id && !card.damaged && card.rect.overlaps(Offset.zero & viewport)) == true;
+  }
+
+  VisualEditRequest? _authorizeEdit(int id, String name) {
+    if (!mounted || !Platform.isLinux) return null;
+    final owner = _assistant;
+    final visual = _rust.visual(id);
+    final revision = _rust.sourceRevision(id);
+    if (visual == null || revision == null || visual.$1.isEmpty) return null;
+    bool current() =>
+        mounted &&
+        identical(owner, _assistant) &&
+        _texts.activeTextId != id &&
+        !_embeds.editingSource(id) &&
+        _rust.sourceRevision(id) == revision &&
+        _rust.visual(id) == visual;
+    if (!current()) return null;
+    try {
+      final capture = NamedReference.capture(_rust, id, name, current: current);
+      final references = ReferenceRequest([capture], active: () => mounted && identical(owner, _assistant));
+      final transaction = VisualTransaction(
+        id: references.manifest.single['id']!,
+        name: name,
+        source: visual.$1,
+        read: references.invoke,
+        current: () => references.valid && current(),
+      );
+      return VisualEditRequest(
+        id: id,
+        name: name,
+        transaction: transaction,
+        ready: () => _visualReady(id),
+        validate: _checkVisualEdit,
+        apply: (proposal) => _applyVisualEdit(id, visual, transaction, proposal),
+        release: () {
+          capture.revoke();
+          references.cancel();
+        },
+      );
+    } on ReferenceFailure {
+      return null;
+    }
+  }
+
+  Future<bool> _checkVisualEdit(String code) async {
+    if (code.isEmpty) return false;
+    final page = _embeds.startVisual(code);
+    final loaded = Completer<bool>();
+    void finish(bool valid) {
+      if (!loaded.isCompleted) loaded.complete(valid);
+    }
+    void check() {
+      if (page.error != null || page.trouble != null) finish(false);
+    }
+    page.measured = (_, _) => finish(true);
+    page.addListener(check);
+    try {
+      page.resize(360, 480, 1);
+      final measured = await loaded.future.timeout(const Duration(seconds: 4), onTimeout: () => false);
+      return measured && page.error == null && page.trouble == null;
+    } finally {
+      page.measured = null;
+      page.removeListener(check);
+      page.dispose();
+    }
+  }
+
+  Future<bool> _applyVisualEdit(
+    int id,
+    (String, int, int) visual,
+    VisualTransaction transaction,
+    VisualProposal proposal,
+  ) async {
+    if (!_visualReady(id) || _rust.visual(id) != visual || _embeds.editingSource(id) || _texts.activeTextId == id) {
+      return false;
+    }
+    final String code;
+    try {
+      code = transaction.confirm(proposal);
+    } catch (_) {
+      return false;
+    }
+    if (!_rust.saveVisual(id, code, first: false)) return false;
+    _controller.edited();
+    _embeds.runApprovedVisual(id, code);
+    return true;
+  }
+
+  bool _beginPick(AssistantPick request) {
+    if (_assistantPick != null || !_pickReady || !_maps.finish()) return false;
+    _assistantPick = (request, UniqueKey());
+    widget.routes?.addListener(_endPick);
+    _frames.changed(FrameReason.tools);
+    return true;
+  }
+
+  void _endPick() {
+    final request = _assistantPick;
+    if (request == null) return;
+    widget.routes?.removeListener(_endPick);
+    _assistantPick = null;
+    _frames.changed(FrameReason.tools);
+    request.$1.done();
+  }
+
   Object? _copyArea;
 
   void _startArea() {
-    if (_picking || _copyArea != null || _pointers.held || _rust.gestureActive()) return;
+    if (_assistantPick != null) return;
+    if (_picking || _copyArea != null || _pointers.held || _rust.gestureActive() || !_maps.finish()) return;
     _texts.finish();
     _drawing.closePopovers();
     _copyArea = Object();
@@ -902,6 +1308,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   void _searchCanvas() {
+    if (!_maps.finish()) return;
     _embeds.closeSearch();
     _texts.finish();
     _drawing.closePopovers();
@@ -923,6 +1330,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   void _openCommandBar() {
+    if (!_maps.finish()) return;
     _texts.finish();
     _drawing.closePopovers();
     final pages = _host.space.pages;
@@ -970,12 +1378,35 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     ));
   }
 
+  bool _changeAssistantPin(AssistantPinAction action, BigInt revision, Rect shown, double width) {
+    if (_leaving || _pointers.held || _host.input.drawing || _rust.gestureActive() ||
+        _feed.visibleFrame?.assistantRevision != revision || _feed.lastFrame?.assistantRevision != revision) {
+      return false;
+    }
+    if (action == AssistantPinAction.reveal && _maps.busyForPick) return false;
+    final rect = (shown.left, shown.top, shown.width, shown.height);
+    final changed = switch (action) {
+      AssistantPinAction.pin => _controller.setAssistantPin(revision, rect, width),
+      AssistantPinAction.move => _controller.moveAssistantPin(revision, rect, width),
+      AssistantPinAction.resize => _controller.resizeAssistantPin(revision, rect, width),
+      AssistantPinAction.clear => _controller.clearAssistantPin(revision),
+      AssistantPinAction.reveal => _controller.revealAssistantPin(revision),
+    };
+    if (changed) _frames.changed(FrameReason.view);
+    return changed;
+  }
+
   void _undo() {
+    if (!_maps.finish()) return;
     if (_texts.typing) return _texts.undo();
     _afterHistory(_controller.undo());
   }
 
-  void _redo() => _texts.typing ? _texts.redo() : _afterHistory(_controller.redo());
+  void _redo() {
+    if (!_maps.finish()) return;
+    if (_texts.typing) return _texts.redo();
+    _afterHistory(_controller.redo());
+  }
 
   void _afterHistory(bool stepped) {
     if (!stepped) return;
@@ -988,9 +1419,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _drawing.closePopovers();
   }
 
+  bool get _canvasHasKeys => _host.focus.hasPrimaryFocus || _maps.holdsKeys;
+
   bool _pressTaken(PointerDownEvent event) {
     if (_selection.pulling) return true;
     _embeds.unfocus();
+    if (!_pointers.held && _maps.secondaryDown(event)) return true;
     if (_embeds.accepts(event) && _texts.pressTaken(event)) {
       _embeds.pressTaken(event, event.localPosition, alone: !_pointers.held, draws: false);
       return true;
@@ -1010,6 +1444,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   Future<void> _paste() async {
+    if (_assistantPick != null) return;
+    if (_maps.active) return _maps.paste();
     if (_texts.activePageId != null && await _texts.pasteCopiedImages()) return;
     if (mounted) await _embeds.paste(_pointers.hover);
   }
@@ -1059,6 +1495,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   );
 
   void _closeOrClear() {
+    if (_assistant.currentState?.cancelDrag() == true) return;
     if (_embeds.actions.cancelWindowDrag()) return;
     if (_embeds.closeSearch()) return;
     if (_pointers.dropShape()) return;
@@ -1077,6 +1514,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   @override
   void didChangeMetrics() {
+    _endPick();
     _cancelArea();
     _finishPick(null);
     _frames.changed(FrameReason.window);
@@ -1087,7 +1525,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     if (event.viewId == View.of(context).viewId && event.state == ui.ViewFocusState.unfocused) {
       if (_host.pointing) _pointers.drain();
       _recorder.background(inactive: true);
+      _assistant.currentState?.cancelDrag();
       _embeds.actions.cancelWindowDrag();
+      _endPick();
       _cancelArea();
       _finishPick(null);
     }
@@ -1106,7 +1546,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final away = state != AppLifecycleState.resumed;
-    if (!away) _statusBar.resume();
+    if (!away) {
+      _maps.pause(false);
+      _statusBar.resume();
+    }
     if (SchedulerBinding.instance.framesEnabled && _feed.memory.hidden) {
       _feed.memory.resume();
       _frames.changed(FrameReason.window);
@@ -1114,10 +1557,14 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     if (away) _feed.performance?.flush();
     _feed.pause(away: away);
     if (away) {
+      _assistant.currentState?.cancelDrag();
       _embeds.actions.cancelWindowDrag();
+      _endPick();
       _cancelArea();
       _finishPick(null);
       _pointers.drain();
+      if (!_maps.finish()) _controller.typed();
+      _maps.pause(true);
       _recorder.background(inactive: state == AppLifecycleState.inactive);
       if (state != AppLifecycleState.inactive) _texts.finish();
       _embeds.settlePdfs();
@@ -1133,23 +1580,35 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   Future<void> _flushForQuit() async {
     _pointers.drain();
+    final document = _maps.document;
+    bool current() => mounted && _maps.document == document && !_maps.busyForPick;
+    if (!await _maps.finishForNavigation() || !current()) throw MapDraftPending();
     _texts.finish();
     _embeds.settlePdfs();
     try {
       await _recorder.stop();
+      if (!current()) throw MapDraftPending();
       await _embeds.settleBeforeClose();
+      if (!current()) throw MapDraftPending();
       await Future.wait([_controller.flush(), _embeds.savePdfs()]).timeout(_quitSaveTimeout);
+    } on MapDraftPending {
+      rethrow;
     } catch (error, stack) {
       logFailure('Saving the canvas on quit failed; closing anyway', error, stack);
     }
     if (!kIsWeb && Platform.isLinux) _prefs.saveWaitingBrushes();
     await failuresWritten();
+    if (!current()) throw MapDraftPending();
   }
 
   @override
   Future<ui.AppExitResponse> didRequestAppExit() async {
     if (widget.onRegisterQuitFlush != null) return ui.AppExitResponse.exit;
-    await _flushForQuit();
+    try {
+      await _flushForQuit();
+    } on MapDraftPending {
+      return ui.AppExitResponse.cancel;
+    }
     return ui.AppExitResponse.exit;
   }
 
@@ -1169,8 +1628,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _frames.close();
     _pointers.cancelHold();
     _embeds.cancelIntake();
+    _maps.pause(true);
     _pointers.drain();
     _pointers.dispose();
+    _maps.dispose();
     _host.toasts.removeListener(_refreshTools);
     if (widget.toasts == null) _host.toasts.dispose();
     _host.dispose();
@@ -1197,6 +1658,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _host.images.dispose();
     _feed.dispose();
     _pages.dispose();
+    widget.routes?.removeListener(_endPick);
+    _assistantPick = null;
     super.dispose();
   }
 
@@ -1211,14 +1674,23 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     if (_statusBar.supported) {
       _statusBar.follow(landscape: MediaQuery.orientationOf(context) == Orientation.landscape, keyboard: keyboardShown);
     }
-    final screen = Actions(
+    Widget canvasKeys(Widget child) => Actions(
       actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => _paste())},
       child: CanvasShortcuts(
-        bindings: _picking || _copyArea != null ? const {} : _shortcuts,
-        areaKeys: _picking ? const [] : _copyArea == null ? AppShortcuts.effective(AppShortcuts.copyArea, _settings.shortcutOverrides).keys
+        bindings: _covered || _copyArea != null ? const {} : _shortcuts,
+        areaKeys: _covered ? const [] : _copyArea == null ? AppShortcuts.effective(AppShortcuts.copyArea, _settings.shortcutOverrides).keys
             : const [SingleActivator(LogicalKeyboardKey.escape)],
         onAreaKey: _copyArea == null ? _startArea : _cancelArea,
-        child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: leaveTypingAlone, child: Scaffold(
+        child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: (node, event) {
+          final result = _covered ? KeyEventResult.ignored : _maps.canvasKey(event);
+          if (result == KeyEventResult.ignored && event.logicalKey == LogicalKeyboardKey.space && _canvasHasKeys) {
+            return KeyEventResult.handled;
+          }
+          return result == KeyEventResult.ignored ? leaveTypingAlone(node, event) : result;
+        }, child: child),
+      ),
+    );
+    final screen = Scaffold(
       backgroundColor: BrandTokens.of(context).surface,
       body: LayoutBuilder(builder: (context, constraints) {
         final viewport = constraints.biggest;
@@ -1290,7 +1762,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         final dropRegion = _embeds.acceptsDrops
             ? _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds)
             : null;
-        final cursor = _drawing.cursor(
+        final cursor = _maps.placing ? (kind: null, cursor: SystemMouseCursors.precise) : _drawing.cursor(
           context,
           overlayOpen: _inspector != null,
           grabbing: _pointers.grabbing,
@@ -1320,6 +1792,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         ));
         final floating = <Widget>[
           _embeds.floatingLayer(
+            picking: _assistantPick != null,
             onCopyPage: (id, {required cut}) {
               _controller.selectImages([id]);
               if (cut) {
@@ -1341,6 +1814,18 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               Positioned.fromRect(rect: fit.rect, child: _embeds.textDrop(id, fit.rect.size)),
             ],
         ];
+        final popover = _assistantPick == null ? _drawing.popover(layout, onSearch: _searchCanvas, picking: _picking, onPickColor: _pick, paperColor: _paperColor(frame),
+              onAddRecorder: kIsWeb ? null : _recorder.add,
+              onAskMindMap: _askMap,
+              onAddMindMap: () {
+                _texts.finish(restore: false);
+                if (_texts.typing) return;
+                if (_controller.handSelected || _controller.tool != CanvasTool.draw || _host.pointing) _drawing.activate(Tool.draw);
+                _maps.arm();
+              },
+              onAddImage: _embeds.add, onAddPdf: _embeds.addPdf, onCopyArea: _startArea,
+              onAddWebsite: _embeds.addWebsite, onAddVisual: _embeds.addVisual, onEmbeds: _embeds.openList) : null;
+        final raiseMore = popover is DockMoreSlot && !_covered && !_picking && _copyArea == null;
         final content = Stack(key: _host.stackKey, children: [
           _pointers.surface(
             cursor: _pointers.temporarilyErasing ? SystemMouseCursors.none : cursor.cursor,
@@ -1373,12 +1858,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             if (_feed.recordingAbove case final above?)
               Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
-          if (!_texts.typing) ?dropRegion,
-          if (!_pointers.temporarilyErasing) ?_embeds.inkOverlay(),
-          ?_recorder.layer(_feed.visibleFrame, frame, tokens.accent),
+          if (!_texts.typing && _assistantPick == null) ?dropRegion,
+          if (_assistantPick == null && !_pointers.temporarilyErasing) ?_embeds.inkOverlay(),
+          if (_assistantPick == null) ?_recorder.layer(_feed.visibleFrame, frame, tokens.accent),
           ?_pages.pullSlot(layout),
-          if (!_picking) _drawing.brushCursor(_pointers.position, cursor.kind, erasing: _pointers.temporarilyErasing),
-          if (!_picking) ?_drawing.ring,
+          if (!_covered) _drawing.brushCursor(_pointers.position, cursor.kind, erasing: _pointers.temporarilyErasing),
+          if (!_covered) ?_drawing.ring,
           _embeds.pinnedEmbeds(viewport,
               recorder: _recorder.box,
               onPillDown: _texts.pressTaken,
@@ -1391,12 +1876,17 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               ],
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
-          if (!_picking) ?_embeds.pinnedPrompt(keyboardShown: keyboardShown),
+          if (!_covered) ?_embeds.pinnedPrompt(keyboardShown: keyboardShown),
+          if (!_covered) ?_maps.layer(layout.clearArea, [
+            ?_drawing.paletteBounds(),
+            if (layout.gaugeVisible) layout.gaugeBounds,
+            if (map != null) layout.minimapBounds,
+          ], labels: layout.gaugeVisible ? layout.gaugeLabelBounds : null),
           ?_texts.field(viewport, layout.floatingArea),
-          if (_texts.typing) ?dropRegion,
+          if (_texts.typing && _assistantPick == null) ?dropRegion,
           if (!layout.embedsOverTools || _host.pointing) ...floating,
           ?_pointers.laserSurface(cursor.cursor),
-          if (!_picking) ...[
+          if (!_covered) ...[
           if (!compact) _view.topBar(
             layout,
             title: widget.title,
@@ -1405,6 +1895,10 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             onBookmarks: _bookmarks.show,
             onCopyArea: _startArea,
             onSearch: _searchCanvas,
+            onAssistant: () {
+              _closeInspector();
+              _assistant.currentState!.toggle();
+            },
             onEmbeds: _embeds.openList,
             onPages: _host.space.pages ? () => _openInspector(InspectorSection.pages) : null,
             onHelp: () => _openInspector(InspectorSection.help),
@@ -1428,7 +1922,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (dockBehindEmbeds) compactDock,
           ],
           if (layout.embedsOverTools && !_host.pointing) ...floating,
-          if (!_picking) ...[
+          if (!_covered) ...[
           ..._navigation.pinchExit(context, layout, atMin: gauge.atMin),
           if (map != null)
             _minimap.overlay(
@@ -1443,11 +1937,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (compact && !dockBehindEmbeds) compactDock,
           if (!compact) _drawing.palette(layout),
           ],
-          ?_drawing.popover(layout, onSearch: _searchCanvas, picking: _picking, onPickColor: _pick, paperColor: _paperColor(frame),
-              onAddRecorder: kIsWeb ? null : _recorder.add,
-              onAddImage: _embeds.add, onAddPdf: _embeds.addPdf, onCopyArea: _startArea,
-              onAddWebsite: _embeds.addWebsite, onAddVisual: _embeds.addVisual, onEmbeds: _embeds.openList),
-          if (!_picking) ...[
+          if (!raiseMore) ?popover,
+          if (!_covered) ...[
           ?(_embeds.inkHint(layout) ?? (compact ? null : _drawing.menuHint(layout))),
           if (_inspector case final section?)
             Positioned(
@@ -1477,18 +1968,40 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           ],
         ]);
         final canvasView = Stack(fit: StackFit.expand, children: [
-          ExcludeFocus(excluding: _picking, child: IgnorePointer(ignoring: _picking, child: RepaintBoundary(
+          ExcludeFocus(excluding: _covered, child: IgnorePointer(ignoring: _covered, child: RepaintBoundary(
             key: _content,
             child: DecoratedBox(decoration: BoxDecoration(color: _picking ? BrandTokens.of(context).surface : null), child: PageSnapshots(
-              images: _prepared ? _snapshots! : const {}, child: content,
+              images: _prepared ? _snapshots! : const {},
+              child: Listener(
+                onPointerDown: (e) => _contentContacts.add(e.pointer),
+                onPointerUp: (e) => _contentContacts.remove(e.pointer),
+                onPointerCancel: (e) => _contentContacts.remove(e.pointer),
+                onPointerPanZoomStart: (e) => _contentContacts.add(e.pointer),
+                onPointerPanZoomEnd: (e) => _contentContacts.remove(e.pointer),
+                child: content,
+              ),
             )),
           ))),
-          if (!_picking && _copyArea == null) ?_recorder.laserLayer(frame, LaserOverlay.replay),
+          if (!_covered && _copyArea == null) ?_recorder.laserLayer(frame, LaserOverlay.replay),
           Positioned.fill(child: Offstage(
-            offstage: _picking || _copyArea != null,
+            offstage: _covered || _copyArea != null,
             child: LaserOverlay(trail: _laser),
           )),
           if (_copyArea != null) CopyArea(key: ObjectKey(_copyArea), cancel: _cancelArea, copy: _copyPicture),
+          if (_assistantPick case (final request, final session))
+            AssistantPickSurface(
+              key: session, request: request, boundary: _content, finish: _endPick,
+              sourceRevision: _rust.sourceRevision,
+              cards: () => mounted && _assistantPick?.$2 == session && _pickReady ? _embeds.pickCards() : null,
+              reading: (id) => mounted ? _embeds.pdfWindows.excerptSource(id) : null,
+              changed: reasons.any((reason) => !reason.leavesCanvas),
+              pan: (delta) {
+                if (_host.input.lockPan || _assistantPick?.$2 != session) return;
+                _controller.pan(delta.dx, delta.dy);
+                _frames.changed(FrameReason.view);
+              },
+              canCapture: () => _direct?.usedInLastPaint != true && _feed.onDevicePixel,
+            ),
           if (_picking) CanvasPicker(boundary: _content, prepared: _prepared,
               canvasChanged: reasons.any((reason) => !reason.leavesCanvas),
               navigate: (sample) {
@@ -1498,34 +2011,78 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               fitAll: _navigation.fitAll,
               finish: _finishPick, failed: _pickFailed),
         ]);
-        return Stack(fit: StackFit.expand, children: [
-          canvasView,
-          if (_settings.performance.overlay && _feed.performance != null && !_picking && _copyArea == null)
+        final pin = _feed.visibleFrame?.assistantPin;
+        final bounds = pin?.rect;
+        return CallbackShortcuts(
+          bindings: {if (_assistantPick != null) const SingleActivator(LogicalKeyboardKey.escape): _endPick},
+          child: Stack(fit: StackFit.expand, children: [
+          canvasKeys(canvasView),
+          AssistantPanel(
+            key: _assistant,
+            minimap: map == null ? null : layout.minimapBounds,
+            controls: _embeds.openControls,
+            capture: _captureReference,
+            editTarget: Platform.isLinux ? _authorizeEdit : null,
+            addAnswer: _addAnswer,
+            settings: _settings,
+            openSettings: () => _openAiSettings(const AiClient()),
+            routes: widget.routes,
+            clipboard: _embeds.external ? EmbedClipboard.system : null,
+            acceptsDrops: _embeds.acceptsDrops,
+            revision: _feed.visibleFrame?.assistantRevision,
+            pin: pin == null ? null : (
+              rect: bounds == null ? null : Rect.fromLTWH(bounds.$1, bounds.$2, bounds.$3, bounds.$4),
+              width: pin.logicalWidth,
+            ),
+            changePin: _changeAssistantPin,
+            skills: widget.skills,
+            pick: (request) => CanvasScreen.pick(_assistant.currentContext!, request),
+            cancelPick: () => CanvasScreen.cancelPick(_assistant.currentContext!),
+            notice: _host.toasts.show,
+            layout: layout,
+            hidden: _picking || _copyArea != null || _inspector != null || compact,
+            focusCanvas: _host.focus.requestFocus,
+            applyWriting: _texts.applyWriting,
+          ),
+          if (raiseMore) popover,
+          if (_settings.performance.overlay && _feed.performance != null && !_covered && _copyArea == null)
             InkOverlay(display: _feed.performance!.display, metrics: _settings.performance.metrics),
-          ?_recorder.indicator(layout, covered: _picking || _host.pointing),
-        ]);
+          ?_recorder.indicator(layout, covered: _covered || _host.pointing),
+        ]));
       }),
-    ))));
+    );
 
-    if (widget.onBack == null) return screen;
     return PopScope(
-      canPop: false,
+      canPop: widget.onBack == null && _assistantPick == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_handleBack());
       },
-      child: screen,
+      child: Builder(builder: (context) {
+        _host.route = ModalRoute.of(context);
+        final current = _host.route?.isCurrent != false;
+        if (current != _routeCurrent) {
+          _routeCurrent = current;
+          if (!current) {
+            _endPick();
+            _maps.interrupt();
+          }
+          if (_maps.busyForPick) _frames.changed(FrameReason.tools);
+        }
+        return screen;
+      }),
     );
   }
 }
 
 class _CanvasInputSink implements InputSink {
-  _CanvasInputSink(this._controller, this._ink, this._texts, this._embeds, this._selection,
+  _CanvasInputSink(this._controller, this._ink, this._texts, this._embeds, this._selection, this._maps,
       {required this.frames, required this.drawing, required this.monitor, required this.laser, required this.redTrail, required this.pixelRatio, this.onZoom, required this.onPan});
 
   final CanvasController _controller;
   final InkLayer _ink;
   final CanvasTexts _texts;
   final CanvasEmbeds _embeds;
+  final CanvasMindMaps _maps;
   final CanvasSelection _selection;
   final FrameOwner frames;
   final CanvasDrawing drawing;
@@ -1566,6 +2123,7 @@ class _CanvasInputSink implements InputSink {
     if (laser() case final trail?) return trail.clear();
     LibrarySearch.drawing = false;
     _touched();
+    _maps.cancel();
     _embeds.cancelInk();
     _texts.cancel();
     _selection.releasePull();
@@ -1580,7 +2138,7 @@ class _CanvasInputSink implements InputSink {
     if (laser() case final trail?) return trail.start(Offset(sample.x, sample.y), red: redTrail());
     LibrarySearch.drawing = true;
     if (sample.device == InputDevice.pen) _lastPen = sample;
-    if (_embeds.beginInk(_point(sample))) return;
+    if (_maps.down(sample) || _embeds.beginInk(_point(sample))) return;
     _touched();
     if (_texts.chosen) return _texts.down(_point(sample));
     monitor()?.meter.beginStroke();
@@ -1592,6 +2150,7 @@ class _CanvasInputSink implements InputSink {
   @override
   void move(InputSample sample) {
     if (laser() case final trail?) return trail.move(Offset(sample.x, sample.y));
+    if (_maps.move(sample)) return;
     if (_lastPen case final rest? when sample.holdAction == PenHoldAction.erase) {
       _embeds.cancelInk();
       monitor()?.meter.cancelStroke();
@@ -1620,6 +2179,11 @@ class _CanvasInputSink implements InputSink {
     }
     LibrarySearch.drawing = false;
     _touched();
+    if (_maps.up(sample)) {
+      _endStroke();
+      if (sample.kind == InputKind.up) drawing.eraseReleased();
+      return;
+    }
     if (_texts.chosen) return _texts.up(cancelled: sample.kind == InputKind.cancel);
     if (sample.kind == InputKind.cancel &&
         (_controller.tool == CanvasTool.select || _controller.tool == CanvasTool.shape || _embeds.startedOnPage)) {
@@ -1636,6 +2200,7 @@ class _CanvasInputSink implements InputSink {
     if (laser() case final trail?) return trail.clear();
     LibrarySearch.drawing = false;
     _touched();
+    _maps.cancel();
     _texts.up(cancelled: true);
     if (_selection.pulling) {
       _selection.finishPull(nowUs());
@@ -1647,6 +2212,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void pan(double dx, double dy) {
+    if (!_maps.settleView()) return;
     frames.changed(FrameReason.view);
     final (x, y) = _steps.take(dx, dy, pixelRatio(), camera: _controller.navigationRevision);
     if (x != 0 || y != 0) onPan(x, y);
@@ -1657,6 +2223,7 @@ class _CanvasInputSink implements InputSink {
   @override
   void zoom(double x, double y, double factor) {
     frames.changed(FrameReason.view);
+    if (!_maps.settleView()) return;
     _controller.zoomAt(x, y, factor);
     if (laser() != null) _controller.edited();
     onZoom?.call();

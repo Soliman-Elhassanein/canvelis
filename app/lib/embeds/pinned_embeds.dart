@@ -149,7 +149,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     } else if (widget.onCorner(embed, event)) {
       return;
     }
-    final proportional = embed.kind == EmbedKind.sound && corner == EmbedCorner.lowerRight;
+    final proportional = (embed.kind == EmbedKind.sound || embed.kind == EmbedKind.mindMap) && corner == EmbedCorner.lowerRight;
     _pull = _Pull(embed, corner, event.pointer, event.localPosition, widget.onResize, proportional ? embed.pictureRect : first);
   }
 
@@ -186,7 +186,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
       child: widget.controls(EmbedCornerMark(
         corner,
         name: embed.kind.noun,
-        proportional: embed.fullLength || embed.kind == EmbedKind.sound,
+        proportional: embed.fullLength || embed.kind == EmbedKind.sound || embed.kind == EmbedKind.mindMap,
         onDown: (event) => _pullDown(embed, corner, event, first),
         onMove: _pullMove,
         onEnd: _pullEnd,
@@ -236,7 +236,7 @@ class _PinnedEmbedsState extends State<PinnedEmbeds> {
     if (!EmbedPill.fits(first ?? _inUse.shownRect(embed), recorder: embed.kind == EmbedKind.sound)) return const SizedBox.shrink();
     final open = embed.id == widget.openPill;
     final pdfs = _inUse.pdfs;
-    final tools = !open || embed.kind == EmbedKind.image || embed.kind == EmbedKind.sound ? null : embed.fullLength
+    final tools = !open || embed.kind == EmbedKind.image || embed.kind == EmbedKind.sound || embed.kind == EmbedKind.mindMap ? null : embed.fullLength
         ? PdfBar(reading: pdfs.pinnedReading(embed.id), tool: pdfs.toolOf(embed.id), collapse: () => widget.onLength!(embed))
         : _barOf(embed);
     Widget drag(Widget child) => Listener(

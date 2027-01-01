@@ -13,7 +13,9 @@ class CanvasController {
 
   final CanvasEngine _engine;
 
-  final Autosave? _autosave;
+  Autosave? _autosave;
+
+  void replaceAutosave(Autosave? next) => _autosave = next;
 
   CanvasTool _tool = CanvasTool.draw;
   bool _handSelected = false;
@@ -249,6 +251,25 @@ class CanvasController {
   }
 
   bool floatImage(int id) => _editedIf(_engine.floatEmbed(id));
+
+  int? addMindMap(BigInt revision, String name, {(double, double)? at}) {
+    final id = _engine.addMindMap(revision, name, at: at);
+    if (id != null) edited();
+    return id;
+  }
+
+  bool setAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>
+      _editedIf(_engine.setAssistantPin(revision, shown, logicalWidth));
+
+  bool moveAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>
+      _editedIf(_engine.moveAssistantPin(revision, shown, logicalWidth));
+
+  bool resizeAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>
+      _editedIf(_engine.resizeAssistantPin(revision, shown, logicalWidth));
+
+  bool clearAssistantPin(BigInt revision) => _editedIf(_engine.clearAssistantPin(revision));
+
+  bool revealAssistantPin(BigInt revision) => _engine.revealAssistantPin(revision);
 
   bool pinImage(int id, List<double> shown, {double? width}) => _pinned(id, _engine.pinEmbed(id, shown, width: width));
 

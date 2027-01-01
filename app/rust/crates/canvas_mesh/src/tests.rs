@@ -84,6 +84,7 @@ fn parts(scene: &Scene, camera: &Camera, width: f64, height: f64, hidden: &[(usi
         pages: Vec::new(),
         floating_embeds: Vec::new(),
         assets: Vec::new(),
+        assistant_pin: None,
         bookmarks: Vec::new(),
         laser: Default::default(),
     };

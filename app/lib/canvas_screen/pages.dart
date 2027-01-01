@@ -56,6 +56,7 @@ class CanvasPages {
   }
 
   void append() {
+    if (!_host.settle()) return;
     _host.controller.appendPage();
     _host.spaceChanged();
   }
@@ -91,6 +92,7 @@ class CanvasPages {
     engine: _host.engine,
     canvasTitle: title(),
     assetImages: paperImages,
+    settle: _host.settle,
     onMutated: _host.spaceChanged,
     revision: _host.space.revision,
     onOpenCanvasOptions: openPaper,

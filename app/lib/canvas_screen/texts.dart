@@ -10,6 +10,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import '../ai/writing.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/values.dart';
 import '../canvas/render/frame_owner.dart';
@@ -21,7 +22,7 @@ import '../canvas/render/typed_page_layout.dart';
 import '../embeds/embed_clipboard.dart' show EmbedClipboard, PageClipboard;
 import '../embeds/floating_layer.dart';
 import '../embeds/text_typing.dart';
-import '../src/rust/api.dart' show PageFrameOut, Tool;
+import '../src/rust/api.dart' show PageFrameOut, Tool, TypedPageOut;
 import '../theme/brand.dart' show BrandTokens, darkTextColor, lightTextColor;
 import 'canvas_host.dart';
 
@@ -39,6 +40,7 @@ class CanvasTexts {
     required this.pageClipboard,
     required this.imageInfo,
     required this.imageOf,
+    required this.focusAssistant,
   });
 
   static const _pressLift = 16.0;
@@ -57,6 +59,7 @@ class CanvasTexts {
   final bool Function(int id) isWide;
   final PageImageInfo Function(int assetId) imageInfo;
   final ui.Image? Function(int assetId, double side) imageOf;
+  final ValueChanged<WritingTarget> focusAssistant;
 
   final PageClipboard pageClipboard;
   TypedText? _typed;
@@ -222,6 +225,87 @@ class CanvasTexts {
     }
     activateSelect();
     _host.controller.selectImages([added.id!]);
+    _host.frames.changed(FrameReason.text);
+  }
+
+  static Iterable<Rect> _clearOf(Rect room, Rect cover) sync* {
+    if (!room.overlaps(cover)) {
+      yield room;
+      return;
+    }
+    yield Rect.fromLTRB(room.left, room.top, cover.left, room.bottom);
+    yield Rect.fromLTRB(cover.right, room.top, room.right, room.bottom);
+    yield Rect.fromLTRB(room.left, room.top, room.right, cover.top);
+    yield Rect.fromLTRB(room.left, cover.bottom, room.right, room.bottom);
+  }
+
+  static Rect _answerBox(TypedText typed, Offset at, Rect room, List<Rect> avoid) {
+    final original = at & typed.box;
+    if (!avoid.any(original.overlaps)) return original;
+    var spaces = [Rect.fromLTRB(room.left, at.dy, room.right, room.bottom)];
+    for (final cover in avoid) {
+      if (cover.isEmpty) continue;
+      spaces = [
+        for (final space in spaces)
+          for (final part in _clearOf(space, cover.inflate(_edgeGap - textBoxPadding.left)))
+            if (part.width >= _leastRoom && part.height >= textBoxSize + textBoxPadding.vertical) part,
+      ];
+    }
+    if (spaces.isEmpty) return original;
+    final fitting = spaces.where((space) => space.width >= original.width && space.height >= original.height);
+    final area = fitting.firstOrNull ?? spaces.reduce((a, b) => a.width * a.height >= b.width * b.height ? a : b);
+    if (typed.wrap > area.width) typed.wrap = area.width;
+    final box = typed.box;
+    final x = at.dx.clamp(area.left, math.max(area.left, area.right - box.width)).toDouble();
+    return Offset(x, area.top) & box;
+  }
+
+  void addAnswer(BigInt revision, String source, {required bool page, required List<Rect> avoid}) {
+    if (typing) {
+      _host.toasts.show('Finish editing before adding an answer.');
+      return;
+    }
+    if (source.length > mostTypedLetters) {
+      _host.toasts.show('This answer is too long to edit on the canvas.');
+      return;
+    }
+    final frame = _host.feed.lastFrame!;
+    var room = _area;
+    if (frame.infinitePaper == null) {
+      room = Rect.zero;
+      for (final page in frame.pages) {
+        final visible = _area.intersect(_pageRect(page));
+        if (!visible.isEmpty && visible.width * visible.height > room.width * room.height) room = visible;
+      }
+    }
+    if (room.isEmpty) {
+      _host.toasts.show('Move a page into view first.');
+      return;
+    }
+    final at = room.topLeft + Offset(math.min(16.0, room.width / 4), math.min(page ? 16.0 : 48.0, room.height / 4));
+    final int? id;
+    if (page) {
+      if (source.split('\n').any((line) => parseImageLine(line)?.assetId != null)) {
+        _host.toasts.show('Use editable source for answers with local image references.');
+        return;
+      }
+      final box = _pageSize(source, room.width);
+      final x = math.max(at.dx, room.center.dx - box.width / 2);
+      id = _host.engine.addAnswerPage(revision, source, (x, at.dy, box.width, box.height));
+    } else {
+      final typed = _newBox(at, source);
+      try {
+        final box = _answerBox(typed, at, room, avoid);
+        id = _host.engine.addAnswerText(revision, typed.content, (box.left, box.top, box.width, box.height));
+      } finally {
+        typed.dispose();
+      }
+    }
+    if (id == null) {
+      _host.toasts.show('Could not add the answer here.');
+      return;
+    }
+    _host.controller.edited();
     _host.frames.changed(FrameReason.text);
   }
 
@@ -430,6 +514,7 @@ class CanvasTexts {
 
   void _open(TypedText typed, {bool placing = false}) {
     _placing = placing;
+    if (typed.id case final id?) _host.editingSource(id);
     _typed = typed;
     _followed = null;
     var previous = typed.typing.text;
@@ -523,6 +608,147 @@ class CanvasTexts {
     editPage(id, wide: wide, selection: selection, placing: _placing);
   }
 
+  void _askAssistant() {
+    final target = _captureWriting();
+    if (target != null) focusAssistant(target);
+  }
+
+  WritingTarget? _captureWriting() {
+    final typed = _typed;
+    if (typed == null) return null;
+    final value = typed.typing.value;
+    final selection = value.selection;
+    if (!selection.isValid || selection.isCollapsed) {
+      _host.toasts.show('Select some text first, then ask.');
+      return null;
+    }
+    final source = value.text;
+    final start = selection.start;
+    final end = selection.end;
+    if (start < 0 || end > source.length || source.substring(start, end).trim().isEmpty) {
+      _host.toasts.show('Select some text first, then ask.');
+      return null;
+    }
+    final page = typed.isPage;
+    final id = finish(restore: false);
+    if (id == null) return null;
+    _host.frames.changed(FrameReason.text);
+    final revision = _host.engine.sourceRevision(id);
+    final stored = page ? _host.engine.typedPage(id)?.text : _host.engine.textEmbed(id)?.text;
+    if (revision == null || stored != source) return null;
+    return WritingTarget(
+      id: id,
+      page: page,
+      name: '${page ? 'Page' : 'Text box'} · selection',
+      source: source,
+      start: start,
+      end: end,
+      current: () => _typed?.id != id && _host.engine.sourceRevision(id) == revision,
+    );
+  }
+
+  String? applyWriting(WritingTarget target, WritingApply apply, String answer) {
+    final id = target.id;
+    if (id == null) return 'This text is no longer on the canvas.';
+    if (typing) {
+      finish();
+      if (typing) return "Canvelis couldn't store this text.";
+    }
+    if (!target.current()) return 'The text changed while you waited. Select it again.';
+    return target.page ? _applyPageWriting(target, apply, answer, id) : _applyBoxWriting(target, apply, answer, id);
+  }
+
+  String? _applyBoxWriting(WritingTarget target, WritingApply apply, String answer, int id) {
+    const failed = "Canvelis couldn't change this text box.";
+    final typed = _boxOf(id);
+    if (typed == null) return failed;
+    final result = writingEdit(
+      captured: target.source,
+      current: typed.typing.text,
+      start: target.start,
+      end: target.end,
+      answer: answer,
+      apply: apply,
+      most: mostTypedLetters,
+    );
+    switch (result) {
+      case WritingRefused(:final refusal):
+        typed.dispose();
+        return writingRefusalMessage(refusal, 'text box');
+      case WritingChanged():
+        typed.typing.text = result.text;
+        final Size(:width, :height) = typed.box;
+        final content = typed.content;
+        typed.dispose();
+        if (_host.controller.changeText(id, content, width: width, height: height) != true) return failed;
+        _host.frames.changed(FrameReason.text);
+        return null;
+    }
+  }
+
+  String? _applyPageWriting(WritingTarget target, WritingApply apply, String answer, int id) {
+    const failed = "Canvelis couldn't change this page.";
+    final content = _host.engine.typedPage(id);
+    final frame = _host.feed.lastFrame;
+    if (content == null || frame == null) return failed;
+    final width = frame.floatingEmbeds.where((embed) => embed.id == id).firstOrNull?.pageWidth ??
+        frame.pinned.where((embed) => embed.id == id).firstOrNull?.pageWidth;
+    if (width == null) return failed;
+    final result = writingEdit(
+      captured: target.source,
+      current: content.text,
+      start: target.start,
+      end: target.end,
+      answer: answer,
+      apply: apply,
+      most: mostTypedLetters,
+      protected: [
+        for (final line in textLines(content.text))
+          if (line.kind == TextLineKind.image) (line.start, line.end),
+      ],
+    );
+    switch (result) {
+      case WritingRefused(:final refusal):
+        return writingRefusalMessage(refusal, 'page');
+      case WritingChanged():
+        final height = _pageHeight(content, result.text, width);
+        if (_host.controller.changeTypedPage(
+              id,
+              result.text,
+              referencedAssetIds(result.text, owned: content.images),
+              width: width,
+              height: height,
+            ) != true) {
+          return failed;
+        }
+        _host.frames.changed(FrameReason.text);
+        return null;
+    }
+  }
+
+  double _pageHeight(TypedPageOut content, String text, double width) {
+    final context = _host.context();
+    final t = BrandTokens.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final paginated = content.paperWidthMm != null && content.paperHeightMm != null;
+    final layout = TypedPageLayout()
+      ..update(
+        text,
+        width: width,
+        ink: t.ink,
+        paper: paginated ? t.desk : (dark ? t.desk : Colors.white),
+        sheetColor: dark ? t.surface : (paginated ? t.sheetPlain : Colors.white),
+        lineColor: t.line,
+        subtleInk: t.graphite,
+        paperWidthMm: content.paperWidthMm,
+        paperHeightMm: content.paperHeightMm,
+        imageInfo: imageInfo,
+      );
+    final height = layout.box.height;
+    layout.dispose();
+    return height;
+  }
+
   void convertToPage(int id) {
     finish();
     final content = _host.engine.textEmbed(id);
@@ -594,34 +820,13 @@ class CanvasTexts {
       _full();
       return;
     }
-    final context = _host.context();
-    final t = BrandTokens.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final paginated = content.paperWidthMm != null && content.paperHeightMm != null;
-    final layout = TypedPageLayout()
-      ..update(
-        nextText,
-        width: width,
-        ink: t.ink,
-        paper: paginated ? t.desk : (dark ? t.desk : Colors.white),
-        sheetColor: dark ? t.surface : (paginated ? t.sheetPlain : Colors.white),
-        lineColor: t.line,
-        subtleInk: t.graphite,
-        paperWidthMm: content.paperWidthMm,
-        paperHeightMm: content.paperHeightMm,
-        imageInfo: imageInfo,
-      );
-    final height = layout.box.height;
-    layout.dispose();
+    final height = _pageHeight(content, nextText, width);
     final owned = [...content.images, ...inserted.map((item) => item.$2)];
     _host.controller.changeTypedPage(id, nextText, referencedAssetIds(nextText, owned: owned), width: width, height: height);
     _host.frames.changed(FrameReason.text);
   }
 
-  int? addImportedPage({required String name, required String text, required List<int> images}) {
-    finish();
-    if (typing) return null;
-    final room = _area.isEmpty ? 720.0 : _area.width;
+  Size _pageSize(String text, double room) {
     final width = math.min(typedPageDefaultWidth, math.max(240.0, room - 28));
     final context = _host.context();
     final t = BrandTokens.of(context);
@@ -640,6 +845,14 @@ class CanvasTexts {
       );
     final height = layout.box.height;
     layout.dispose();
+    return Size(width, height);
+  }
+
+  int? addImportedPage({required String name, required String text, required List<int> images}) {
+    finish();
+    if (typing) return null;
+    final room = _area.isEmpty ? 720.0 : _area.width;
+    final Size(:width, :height) = _pageSize(text, room);
     final x = _area.isEmpty ? 24.0 : _area.left + math.max(12.0, (_area.width - width) / 2);
     final y = _area.isEmpty ? 80.0 : _area.top + 16.0;
     final id = _host.controller.addTypedPage(name, text, images, x: x, y: y, width: width, height: height);
@@ -780,6 +993,7 @@ class CanvasTexts {
     onDone: _done,
     onFull: _full,
     imageOf: typed.isPage ? imageOf : null,
+    onAsk: _host.compact ? null : _askAssistant,
   );
 
   void dispose() => _typed?.dispose();

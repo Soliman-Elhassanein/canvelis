@@ -25,6 +25,7 @@ minisign-verify = "=0.3.0"
 num-bigint = "0.4"
 num-traits = "0.2"
 sha2 = "=0.11.3"
+serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.150"
@@ -34,11 +35,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 adblock = { version = "=0.14.0", optional = true, default-features = false, features = ["content-blocking"] }
-serde_json = "1"
 
 [dev-dependencies]
 adblock = { version = "=0.14.0", default-features = false, features = ["content-blocking"] }
-serde_json = "1"
 canvelis_core = { path = ".", features = ["lock-hooks"] }
 
 [features]

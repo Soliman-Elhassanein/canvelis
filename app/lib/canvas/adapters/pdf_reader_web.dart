@@ -24,3 +24,7 @@ Future<List<List<PdfMark>>> readPdfMarks(String path, List<int> pages, {bool pat
 Future<void> changePdf(String path, List<PdfChange> changes) async => _missing();
 Future<PdfStamp> savePdf(String path, List<PdfChange> changes, {Object? owner}) async => _missing();
 Stream<String> libraryPdfPages(String path, {bool portable = false}) => _missing();
+
+Object? pdfSelectionRevision(String path) => null;
+Future<bool Function()?> preparePdfSelection(String path, PdfStamp expected, {required bool Function() wanted}) async => null;
+Future<PdfPageText?> plainPdfText(String path, int page, {bool Function()? wanted}) async => null;

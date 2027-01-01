@@ -499,7 +499,7 @@ class LibrarySearch {
                 core.EmbedKind.image => SearchKind.image,
                 core.EmbedKind.visual => SearchKind.visual,
                 core.EmbedKind.web => SearchKind.web,
-                core.EmbedKind.text || core.EmbedKind.page || core.EmbedKind.sound => null,
+                core.EmbedKind.text || core.EmbedKind.page || core.EmbedKind.sound || core.EmbedKind.mindMap => null,
               };
               if (kind == null || !kinds.contains(kind)) continue;
               hits.addAll(_Source(item.id, item.name, []).matches(entry, kind, needle, activeId, 'active'));

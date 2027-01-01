@@ -10,6 +10,7 @@ import 'package:flutter/material.dart' show Colors;
 
 import '../canvas/adapters/failure_log.dart';
 import '../canvas/render/flutter_presenter.dart';
+import '../canvas/render/mind_map.dart';
 import '../canvas/render/vello_screen_ink.dart';
 import '../canvas/render/vello_tiles.dart' show VelloInk;
 import '../canvas/render/frame_presenter.dart';
@@ -111,6 +112,7 @@ Future<Uint8List> screenPng(
   final isolated = presenter.createExportPresenter();
   final styleAssets = <int, ui.Image>{};
   try {
+    if (!isolated.embeds.prepareMaps(frame, null, pixelRatio: 2)) throw StateError('Missing map snapshot');
     isolated.viewport = viewport;
     isolated.pixelRatio = 2;
     isolated.roundEmbeds = false;
@@ -130,6 +132,13 @@ Future<Uint8List> screenPng(
     for (final embed in [...frame.pinnedEmbeds, for (final page in frame.pages) ...page.pinnedEmbeds]) {
       if (embed.damaged || embed.text || embed.kind == core.EmbedKind.sound || embed.kind == core.EmbedKind.visual && embed.assetId == 0) continue;
       final side = math.max(embed.rect[2], embed.rect[3]);
+      if (embed.mindMap) {
+        for (final photo in mapPhotos(isolated.embeds.mapOf(embed)!)) {
+          final shown = mapRect(photo.rect).longestSide * embed.pageZoom;
+          sizes[photo.assetId] = math.max(sizes[photo.assetId] ?? 0, shown);
+        }
+        continue;
+      }
       if (embed.page) {
         final typed = core.typedPage(id: embed.id);
         if (typed != null) {
@@ -389,6 +398,10 @@ Future<Uint8List> geometryPng(geo.ExportGeometry geometry, (int, int) size, High
     final page = geometry.pages.single;
     for (final embed in page.embeds) {
       if (ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom).overlaps(area)) {
+        if (embed.mindMap case final map?) {
+          needed.addAll(mapPhotos(map).map((photo) => photo.assetId));
+          continue;
+        }
         needed.add(embed.assetId);
         if (embed.page case final typed?) needed.addAll(typed.images);
       }
@@ -545,6 +558,10 @@ Future<void> paintExportPage(
   Future<void> paintEmbed(geo.ExportEmbed embed, ui.Paint paint) async {
     final rect = ui.Rect.fromLTRB(embed.left, embed.top, embed.right, embed.bottom);
     if (crop != null && !rect.overlaps(crop)) return;
+    if (embed.mindMap case final map?) {
+      paintMindMap(canvas, rect, map, overlap: overlap, image: (id, _) => images[id]);
+      return;
+    }
     if (embed.sound case final sound?) {
       paintRecorderRest(canvas, sound, rect);
       return;
@@ -663,7 +680,7 @@ Future<void> paintExportPage(
   await layer(null);
 }
 
-Future<Uint8List> canvelisCopy() => core.saveDocument(canvasId: LocalStore.newCanvasId());
+Future<Uint8List> canvelisCopy() => core.exportDocumentCopy(canvasId: LocalStore.newCanvasId());
 
 String exportFileName(String path, {String? fallback}) {
   if (isContentUri(path)) return fallback ?? 'Canvas';

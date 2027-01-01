@@ -109,6 +109,11 @@ class CanvasChromeLayout {
 
   late final EdgeInsets minimapInsets = _minimapInsets();
 
+  late final Rect minimapBounds = minimapCorner.inscribe(
+    CanvasMinimapOverlay.compactSizeForWidth(viewport.width),
+    (minimapInsets + const EdgeInsets.all(6)).deflateRect(Offset.zero & viewport),
+  );
+
   EdgeInsets _minimapInsets() {
     final map = CanvasMinimapOverlay.compactSizeForWidth(viewport.width);
     final beside = (viewport.width - leftSafe - rightSafe - CanvasDock.length) / 2;
@@ -129,6 +134,16 @@ class CanvasChromeLayout {
   late final bool gaugeVisible = gaugePosition != ZoomGaugePosition.off && gaugeHeight >= 4 * DepthGauge.width;
 
   late final double gaugeReach = gaugeVisible ? gaugeInset + DepthGauge.width + 6 + 48 : 0.0;
+
+  Rect _besideGauge(double reach) =>
+      Rect.fromLTWH(gaugeOnLeft ? 0 : viewport.width - reach, gaugeTop, reach, gaugeHeight);
+  late final Rect gaugeBounds = _besideGauge(gaugeInset + DepthGauge.width);
+  late final Rect gaugeLabelBounds = _besideGauge(gaugeReach);
+
+  Rect get clearArea {
+    final area = Rect.fromLTRB(clearLeft, clearTop, viewport.width - clearRight, viewport.height - clearBottom);
+    return inspectorOpen ? area.intersect(floatingArea) : area;
+  }
 
   late final EdgeInsets paletteInsets = EdgeInsets.fromLTRB(leftSafe, _paletteTop, rightSafe, bottomSafe);
   late final Size paletteField = Size(

@@ -4,6 +4,7 @@ import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/tool_controls.dart';
+import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/screens/desktop_window.dart';
 import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -84,6 +85,350 @@ void main() {
   const phone = Size(375, 740);
 
   const compact = DeviceSettings(compact: true, penPopupShown: true, seenHints: quietHints);
+
+  for (final size in [phone, const Size(820, 1024), desktop]) {
+    testWidgets('assistant keeps its draft and size while the canvas stays writable at ${size.width}', (tester) async {
+      await open(tester, size, const DeviceSettings(penPopupShown: true, seenHints: quietHints), onBack: () {});
+      final toggle = find.byTooltip('Assistant');
+      final draft = find.byKey(const ValueKey('assistant-draft'));
+      final handle = find.byKey(const ValueKey('assistant-resize'));
+      expect(draft, findsNothing);
+      await tester.tap(toggle);
+      await tester.pump();
+      await tester.enterText(draft, 'Compare these notes');
+      await tester.pump();
+      final initial = tester.getBottomRight(handle);
+      await tester.drag(handle, const Offset(-64, -52));
+      await tester.pump();
+      final resized = tester.getBottomRight(handle);
+      expect(resized.dx, lessThan(initial.dx));
+      expect(resized.dy, lessThan(initial.dy));
+      expect(core.debugSessionStats().strokeCount, BigInt.zero);
+      final pen = await tester.startGesture(const Offset(160, 200), kind: PointerDeviceKind.stylus);
+      await tester.pump();
+      await pen.moveBy(const Offset(36, 48));
+      await tester.pump();
+      await pen.up();
+      await tester.pump();
+      expect(core.debugSessionStats().strokeCount, BigInt.one);
+      expect(draft, findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(draft, findsNothing);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(find.text('Compare these notes'), findsOneWidget);
+      expect(tester.getBottomRight(handle), resized);
+      if (size == desktop) {
+        await tester.tap(find.byTooltip('Screenshot'));
+        await tester.pumpAndSettle();
+        expect(draft, findsNothing);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Compare these notes'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('embed-pill-assistant')));
+        await tester.pumpAndSettle();
+        expect(tester.getBottomRight(handle), resized);
+      }
+      if (find.byTooltip('Minimize assistant').evaluate().isEmpty) {
+        await tester.tap(find.byKey(const ValueKey('embed-pill-assistant')));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byTooltip('Minimize assistant'));
+      await tester.pump();
+      expect(draft, findsNothing);
+    });
+  }
+
+  for (final width in [360.0, 375.0]) {
+    testWidgets('desktop header keeps Back and assistant reachable at $width', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 812);
+      addTearDown(tester.view.reset);
+      core.newCanvas();
+      await tester.pumpWidget(MaterialApp(theme: CanvelisTheme.light(), home: DesktopWindow.wrap(
+        CanvasScreen(inkLayer: false, onBack: () {}, settings: const DeviceSettings(penPopupShown: true, seenHints: quietHints)),
+      )));
+      await tester.pump();
+      for (final label in ['Back', 'Assistant', 'More', 'Help', 'Close window']) {
+        expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+      }
+    }, variant: TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.windows}));
+  }
+
+  const tablet = Size(820, 1024);
+  const quiet = DeviceSettings(penPopupShown: true, seenHints: quietHints);
+  final assistantField = find.byKey(const ValueKey('assistant-draft'));
+
+  for (final size in [phone, tablet, desktop]) {
+    testWidgets('model and context stay above the draft in every placement at ${size.width}', (tester) async {
+      await open(tester, size, quiet);
+      await tester.tap(find.byTooltip('Assistant'));
+      await tester.pumpAndSettle();
+      final model = find.byKey(const ValueKey('assistant-model'));
+      final usage = find.byKey(const ValueKey('assistant-usage'));
+      void check() {
+        expect(model.hitTestable(), findsOneWidget);
+        expect(usage.hitTestable(), findsOneWidget);
+        expect(tester.getBottomLeft(model).dy, lessThanOrEqualTo(tester.getTopLeft(assistantField).dy + .01));
+        expect(find.textContaining('Claude · '), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      check();
+      await tester.drag(find.text('Assistant'), size == phone ? const Offset(0, -100) : const Offset(-120, 60));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byKey(const ValueKey('assistant-resize')), const Offset(-240, -48));
+      await tester.pumpAndSettle();
+      check();
+      await tester.tap(find.byTooltip('Pin to canvas'));
+      await tester.pumpAndSettle();
+      check();
+      await tester.tap(usage);
+      await tester.pump();
+      expect(find.textContaining('estimated tokens'), findsOneWidget);
+    });
+
+    testWidgets('assistant floats, resizes, restores and docks at ${size.width}', (tester) async {
+      await open(tester, size, quiet);
+      await tester.tap(find.byTooltip('Assistant'));
+      await tester.pump();
+      await tester.enterText(assistantField, 'Same draft');
+      final handle = find.byKey(const ValueKey('assistant-resize'));
+      final dock = find.byTooltip('Dock assistant');
+      final title = find.text('Assistant');
+      final origin = tester.getBottomRight(handle);
+      final shift = size == phone ? const Offset(0, -100) : const Offset(-120, 60);
+      await tester.drag(title, shift);
+      await tester.pump();
+      expect(dock.hitTestable(), findsOneWidget);
+      expect(tester.getBottomRight(handle), origin + shift);
+      await tester.drag(handle, const Offset(-30, -40));
+      await tester.pump();
+      final resized = tester.getBottomRight(handle);
+      expect(resized, origin + shift - const Offset(30, 40));
+      final zoom = core.zoomReadout();
+      core.pan(dx: 48, dy: 80);
+      core.zoomAt(x: 100, y: 120, factor: 2);
+      await tester.pump();
+      expect(core.zoomReadout(), isNot(zoom));
+      expect(tester.getBottomRight(handle), resized);
+      for (final target in [title, handle]) {
+        final gesture = await tester.startGesture(tester.getCenter(target));
+        await gesture.moveBy(const Offset(20, 24));
+        await tester.pump();
+        expect(tester.getBottomRight(handle), isNot(resized));
+        await gesture.cancel();
+        await tester.pump();
+        expect(tester.getBottomRight(handle), resized);
+      }
+      await tester.tap(find.byTooltip('Minimize assistant'));
+      await tester.pump();
+      expect(assistantField, findsNothing);
+      expect(find.byKey(const ValueKey('assistant-frame')), findsNothing);
+      await tester.tap(find.byTooltip('Assistant'));
+      await tester.pump();
+      expect(tester.getBottomRight(handle), resized);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(assistantField, findsNothing);
+      await tester.tap(find.byTooltip('Assistant'));
+      await tester.pumpAndSettle();
+      expect(tester.getBottomRight(handle), resized);
+      await tester.tap(dock);
+      await tester.pump();
+      expect(dock, findsNothing);
+      expect(tester.getBottomRight(handle), origin);
+      expect(find.text('Same draft'), findsOneWidget);
+      expect(core.debugSessionStats().strokeCount, BigInt.zero);
+    });
+  }
+
+  for (final size in [phone, tablet, desktop]) {
+    testWidgets('assistant pin follows the camera, history and restore at ${size.width}', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
+      await open(tester, size, quiet, pages: size == tablet);
+      Future<void> tap(String label) async {
+        await tester.tap(find.byTooltip(label));
+        await tester.pumpAndSettle();
+      }
+      Future<void> refresh() async {
+        tester.element(find.byType(CanvasScreen)).markNeedsBuild();
+        await tester.pumpAndSettle();
+      }
+      final panel = find.byKey(const ValueKey('assistant-frame'));
+      final handle = find.byKey(const ValueKey('assistant-resize'));
+      await tap('Assistant');
+      await tester.enterText(assistantField, 'Pinned draft');
+      await tester.drag(find.text('Assistant'), size == phone ? const Offset(0, -100) : const Offset(-120, 60));
+      await tester.pumpAndSettle();
+      final start = tester.getRect(panel);
+      await tap('Pin to canvas');
+      expect(find.byTooltip('Float on screen'), findsOneWidget);
+      expect((tester.getTopLeft(panel) - start.topLeft).distance, lessThan(.01));
+      await tester.drag(find.text('Assistant'), const Offset(22, 35));
+      await tester.pumpAndSettle();
+      final moved = tester.getRect(panel);
+      expect((moved.topLeft - start.topLeft - const Offset(22, 35)).distance, lessThan(.01));
+      await tester.drag(handle, const Offset(-18, -26));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(panel).width, closeTo(moved.width - 18, .01));
+      core.undo();
+      await refresh();
+      expect(tester.getSize(panel).width, closeTo(moved.width, .01));
+      core.redo();
+      await refresh();
+      final resized = tester.getRect(panel);
+      expect(resized.width, closeTo(moved.width - 18, .01));
+      final drag = await tester.startGesture(tester.getCenter(find.text('Assistant')));
+      await drag.moveBy(const Offset(40, 60));
+      await tester.pump();
+      core.pan(dx: 10, dy: 20);
+      await refresh();
+      final afterPan = tester.getRect(panel);
+      final shift = size == tablet ? Offset.zero : const Offset(10, 20);
+      expect((afterPan.topLeft - resized.topLeft - shift).distance, lessThan(.01));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(panel), afterPan);
+      core.zoomAt(x: resized.left, y: resized.top, factor: 1.2);
+      await refresh();
+      expect(tester.getSize(panel).width, closeTo(resized.width * 1.2, .01));
+      if (size == desktop) {
+        final zoomed = tester.getRect(panel);
+        await tester.drag(handle, const Offset(-24, -36));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(panel).width, closeTo(zoomed.width - 24, .01));
+      }
+      await tap('Minimize assistant');
+      if (size == tablet) {
+        expect(core.duplicatePage(index: 0), isTrue);
+        expect(core.deletePage(index: 0), isNull);
+        await refresh();
+        core.undo();
+        expect(core.jumpToPage(index: 1, fitMode: 0), isTrue);
+      } else {
+        core.pan(dx: 5000, dy: 5000);
+      }
+      await refresh();
+      await tap('Assistant');
+      expect(find.text('Pinned draft'), findsOneWidget);
+      await tap('Float on screen');
+      expect(find.byTooltip('Pin to canvas'), findsOneWidget);
+      await tap('Pin to canvas');
+      if (size == desktop) {
+        final pinned = tester.getRect(panel);
+        final bytes = (await tester.runAsync(() => core.saveDocument(canvasId: List.filled(16, 1))))!;
+        expect(String.fromCharCodes(bytes), isNot(contains('Pinned draft')));
+        await open(tester, size, quiet);
+        await tester.runAsync(() => core.openDocument(bytes: bytes));
+        await refresh();
+        await tap('Assistant');
+        expect(find.text('Pinned draft'), findsNothing);
+        expect(find.byTooltip('Float on screen'), findsOneWidget);
+        expect(tester.getRect(panel), pinned);
+        await tester.enterText(assistantField, 'Fresh draft');
+      }
+      await tap('Dock assistant');
+      expect(find.byTooltip('Float on screen'), findsNothing);
+      expect(find.byTooltip('Dock assistant'), findsNothing);
+      expect(find.text(size == desktop ? 'Fresh draft' : 'Pinned draft'), findsOneWidget);
+      expect(core.debugSessionStats().strokeCount, BigInt.zero);
+    });
+  }
+
+  testWidgets('assistant cancels detachment on Escape and ignores a late release', (tester) async {
+    await open(tester, desktop, quiet);
+    await tester.tap(find.byTooltip('Assistant'));
+    await tester.pump();
+    final title = find.text('Assistant');
+    final start = tester.getTopLeft(title);
+    final drag = await tester.startGesture(tester.getCenter(title));
+    await drag.moveBy(const Offset(-100, 100));
+    await tester.pump();
+    expect(tester.getTopLeft(title), isNot(start));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+    expect(tester.getTopLeft(title), start);
+    expect(find.byTooltip('Dock assistant'), findsNothing);
+  });
+
+  testWidgets('assistant yields to settings tabs and returns with the draft', (tester) async {
+    await open(tester, tablet, quiet);
+    await tester.tap(find.byTooltip('Assistant'));
+    await tester.pump();
+    await tester.enterText(assistantField, 'Notes');
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    final paper = find.byKey(const ValueKey('inspector-section-paper'));
+    expect(paper.hitTestable(), findsOneWidget);
+    await tester.tap(paper);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('inspector-body-paper')), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Notes'), findsOneWidget);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Assistant'));
+    await tester.pumpAndSettle();
+    expect(find.text('Notes'), findsOneWidget);
+    expect(paper, findsNothing);
+  });
+
+  for (final key in [LogicalKeyboardKey.keyZ, LogicalKeyboardKey.keyV]) {
+    testWidgets('assistant handles Ctrl+${key.keyLabel} without changing ink then returns shortcuts', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async => call.method == 'Clipboard.getData' ? {'text': 'pasted'} : null);
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      Future<void> control(LogicalKeyboardKey key) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+      }
+
+      await open(tester, tablet, quiet);
+      await tester.tap(find.byTooltip('Assistant'));
+      await tester.pump();
+      await tester.dragFrom(const Offset(160, 200), const Offset(36, 48), kind: PointerDeviceKind.stylus);
+      await tester.pump();
+      expect(core.debugSessionStats().strokeCount, BigInt.one);
+      await tester.enterText(assistantField, 'Draft');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      final draft = tester.widget<TextField>(assistantField).controller!;
+      expect(draft.selection.extentOffset, 4);
+      await tester.enterText(assistantField, 'Draft edit');
+      await tester.pump(const Duration(seconds: 1));
+      await control(key);
+      expect(core.debugSessionStats().strokeCount, BigInt.one);
+      expect(draft.text, key == LogicalKeyboardKey.keyZ ? 'Draft' : 'Draft editpasted');
+      if (key == LogicalKeyboardKey.keyV) {
+        final input = find.descendant(of: assistantField, matching: find.byType(EditableText));
+        Actions.invoke(tester.element(input), const PasteTextIntent(SelectionChangedCause.keyboard));
+        await tester.pump();
+        expect(draft.text, 'Draft editpastedpasted');
+        final pen = await tester.startGesture(const Offset(230, 200), kind: PointerDeviceKind.stylus);
+        await tester.pump();
+        await pen.moveBy(const Offset(36, 48));
+        await tester.pump();
+        await pen.up();
+      } else {
+        await tester.tap(find.byKey(const ValueKey('embed-pill-assistant')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Minimize assistant'));
+      }
+      await tester.pumpAndSettle();
+      final strokes = key == LogicalKeyboardKey.keyV ? BigInt.two : BigInt.one;
+      expect(core.debugSessionStats().strokeCount, strokes);
+      await control(LogicalKeyboardKey.keyZ);
+      expect(core.debugSessionStats().strokeCount, strokes - BigInt.one);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  }
 
   testWidgets('the canvas header uses the app logo and keeps Back on the mark', (tester) async {
     var backs = 0;
@@ -707,21 +1052,40 @@ void main() {
   });
 
   testWidgets('the top toolbar leaves the title row exactly when the drawn title comes too close', (tester) async {
+    await open(tester, const Size(1144, 700), docked(ToolPosition.top), title: 'n', onBack: () {});
+    expect(dockRect(tester).top, greaterThan(header(tester).options.bottom));
+    const width = 1240.0;
     for (final (textScale, boldText, back) in [(1.0, false, true), (1.5, false, true), (1.0, true, false)]) {
       final seen = <bool>{};
       for (var length = 1; length <= 48; length++) {
         final why = '$length letters, text $textScale, bold $boldText, back $back';
-        await open(tester, const Size(1144, 700), docked(ToolPosition.top), title: 'n' * length,
+        await open(tester, const Size(width, 700), docked(ToolPosition.top), title: 'n' * length,
             onBack: back ? () {} : null, textScale: textScale, boldText: boldText);
         final dock = dockRect(tester);
         final title = header(tester).title;
-        final free = (1144 - CanvasDock.length) / 2 - title.right;
+        final free = (width - CanvasDock.length) / 2 - title.right;
         expect(dock.top == title.top, free >= 12, reason: '$why leaves $free');
         seen.add(dock.top == title.top);
       }
       expect(seen, {true, false});
     }
   });
+
+  for (final width in [820.0, 1280.0]) {
+    testWidgets('docked assistant clears map and excludes overlapping gauge labels at $width', (tester) async {
+      await open(tester, Size(width, 812), docked(ToolPosition.bottom, gauge: ZoomGaugePosition.right));
+      await tester.tap(find.byTooltip('Assistant'));
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const ValueKey('assistant-frame'));
+      final map = find.byKey(const ValueKey('minimap-card'));
+      expect(tester.getRect(panel).overlaps(tester.getRect(map)), isFalse);
+      final gauge = tester.widget<DepthGauge>(find.byType(DepthGauge));
+      expect(gauge.avoid!.overlaps(tester.renderObject<RenderBox>(panel)), isTrue);
+      await tester.tap(find.byTooltip('Assistant'));
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+    });
+  }
 
   testWidgets('toggling the minimap keeps the zoom gauge in place', (tester) async {
     final gauge = find.byKey(const ValueKey('depth-gauge'));

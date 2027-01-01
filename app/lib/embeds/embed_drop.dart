@@ -38,12 +38,12 @@ class CanvasDropRegion extends StatefulWidget {
     required this.area,
     required this.paletteBounds,
     required this.onDrop,
-    required this.onText,
+    this.onText,
     required this.images,
   });
 
   final bool images;
-  final void Function(Offset, String) onText;
+  final void Function(Offset, String)? onText;
   final Rect area;
   final Rect? Function() paletteBounds;
   final Future<void> Function(Offset, Future<List<ImageInput>> Function())
@@ -68,7 +68,7 @@ class _CanvasDropRegionState extends State<CanvasDropRegion> {
     if (session.items.any((item) => item.canProvide(Formats.fileUri))) {
       return widget.images ? (point, false) : null;
     }
-    return session.items.any((item) => item.canProvide(Formats.plainText))
+    return widget.onText != null && session.items.any((item) => item.canProvide(Formats.plainText))
         ? (point, true)
         : null;
   }
@@ -92,7 +92,7 @@ class _CanvasDropRegionState extends State<CanvasDropRegion> {
     if (progress == null) return;
     final value = await result.future;
     if (mounted && value != null && value.isNotEmpty) {
-      widget.onText(point, value);
+      widget.onText?.call(point, value);
     }
   }
 

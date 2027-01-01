@@ -108,6 +108,8 @@ const _still = Transform(scale: 1, translateX: 0, translateY: 0);
 
 FrameOut infinite(
   List<VisibleTile> tiles, {
+  BigInt? assistantRevision,
+  AssistantPinOut? assistantPin,
   BigInt? presentationEpoch,
   List<EmbedFrame> images = const [],
   SelectionOut? selection,
@@ -119,6 +121,8 @@ FrameOut infinite(
   InkMark? mark,
   ChangedInk? changed,
 }) => FrameOut(
+  assistantRevision: assistantRevision,
+  assistantPin: assistantPin,
   presentationEpoch: presentationEpoch,
   changed: changed,
   mark: mark ?? markOf(tiles),

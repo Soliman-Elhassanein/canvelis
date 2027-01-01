@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'map_requests.dart';
 import 'pdf_layout.dart';
 import 'pdf_marks.dart';
 import 'pdf_pages.dart';
@@ -64,6 +65,13 @@ abstract interface class CanvasEngine {
   bool setFloatingEmbedState(int id, FloatingImageState state);
   bool floatEmbed(int id);
 
+  int? addMindMap(BigInt revision, String name, {(double, double)? at});
+
+  bool setAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth);
+  bool moveAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth);
+  bool resizeAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth);
+  bool clearAssistantPin(BigInt revision);
+  bool revealAssistantPin(BigInt revision);
   bool pinEmbed(int id, List<double> shown, {double? width});
   bool pinWeb(int id, List<double> shown, Uint8List png, {double? width});
   int? cloneEmbed(int id);
@@ -109,6 +117,13 @@ abstract interface class CanvasEngine {
 
   String? renameBookmark(int index, String name);
   bool deleteBookmark(int index);
+}
+
+abstract interface class MapEngine {
+  BigInt canvasGeneration();
+  BigInt? sourceRevision(int id);
+  List<MapRow>? mapBranch(MapTopicRef branch);
+  MapCheck checkMap(BigInt generation, MapTopicRef? branch, List<MapStep> steps, MapSpace space);
 }
 
 abstract interface class CanvasStore {

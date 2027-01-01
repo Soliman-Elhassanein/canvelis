@@ -45,7 +45,8 @@ class VisualBar extends StatelessWidget {
     }
     return Row(mainAxisSize: MainAxisSize.min, children: [
       if (Platform.isLinux) ...[
-        PdfHeaderButton(Icons.edit_outlined, 'Change it', () => windows.ask(id), width: 40, selected: windows.prompt?.target == id),
+        if (windows.change case final change?)
+          PdfHeaderButton(Icons.edit_outlined, 'Change it', () => change(id, title.name), width: 40),
         PdfHeaderButton(Icons.code, 'See the code', () => windows.edit(id), width: 40),
       ],
       if (!floating || active) FilledButton(

@@ -35,12 +35,9 @@ class PdfWorker {
     _busy = true;
     while (_urgent.isNotEmpty || _patient.isNotEmpty) {
       final job = (_urgent.isNotEmpty ? _urgent : _patient).removeAt(0);
-      if (job.wanted?.call() == false) {
-        job.done.completeError(const PdfJobDropped());
-        continue;
-      }
       try {
-        final reply = await _ask(job.work);
+        if (job.wanted?.call() == false) throw const PdfJobDropped();
+        final reply = await _ask(job);
         if (reply.error case final error?) {
           job.done.completeError(error, reply.stack);
         } else {
@@ -53,7 +50,7 @@ class PdfWorker {
     _busy = false;
   }
 
-  Future<_Reply> _ask(Object? Function() work) async {
+  Future<_Reply> _ask(_Job job) async {
     final isolate = _isolate ??= await _start();
     final answer = RawReceivePort();
     final reply = Completer<_Reply>();
@@ -62,7 +59,8 @@ class PdfWorker {
       reply.complete(message! as _Reply);
     };
     try {
-      isolate.send((work, answer.sendPort));
+      if (job.wanted?.call() == false) throw const PdfJobDropped();
+      isolate.send((job.work, answer.sendPort));
     } catch (_) {
       answer.close();
       rethrow;

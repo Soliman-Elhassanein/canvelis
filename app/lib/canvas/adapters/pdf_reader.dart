@@ -15,6 +15,7 @@ import '../app/pdf_marks.dart';
 import '../app/pdf_pages.dart';
 import '../app/pdf_text.dart';
 import 'pdf_annotations.dart';
+import 'pdf_digest.dart';
 import 'pdf_engine.dart';
 import 'pdf_marks_file.dart';
 import 'pdf_worker.dart';
@@ -161,12 +162,12 @@ T _asked<T>(T Function() work) {
 Future<PdfBook> readPdfBook(String path, {String? password}) =>
     PdfWorker.shared.run(() => _asked(() => withDocument(path, password, _bookOf)));
 
-final _owners = <String, ({Object? owner, Object request})>{};
+final _owners = <String, ({Object? owner, Object request, Object revision})>{};
 
 Future<PdfContents> openPdf(String path, {String? password, bool portable = false, Object? owner}) async {
   final request = Object();
   final previous = _owners[path];
-  _owners[path] = (owner: owner, request: request);
+  _owners[path] = (owner: owner, request: request, revision: Object());
   final uri = path.startsWith('content://');
   String? descriptor;
   try {
@@ -305,7 +306,19 @@ Future<List<List<PdfMark>>> readPdfMarks(String path, List<int> pages, {bool pat
       ];
     }, patient: patient, wanted: wanted);
 
-Future<void> changePdf(String path, List<PdfChange> changes) => PdfWorker.shared.run(() {
+Object? pdfSelectionRevision(String path) => _owners[path]?.revision;
+
+void _invalidateSelection(String path) {
+  final lease = _owners[path];
+  if (lease != null) _owners[path] = (owner: lease.owner, request: lease.request, revision: Object());
+}
+
+Future<void> changePdf(String path, List<PdfChange> changes) {
+  _invalidateSelection(path);
+  return _applyPdfChanges(path, changes);
+}
+
+Future<void> _applyPdfChanges(String path, List<PdfChange> changes) => PdfWorker.shared.run(() {
   final open = _documentAt(path);
   open.pending = netChanges([...open.pending, ...changes]);
   if (changes.any((change) => change.mark.origin != null)) return open.refresh();
@@ -317,6 +330,7 @@ Future<void> changePdf(String path, List<PdfChange> changes) => PdfWorker.shared
 Future<PdfStamp> savePdf(String path, List<PdfChange> changes, {Object? owner}) async {
   final lease = _owners[path];
   if (lease == null || owner != null && lease.owner != owner) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
+  _invalidateSelection(path);
   if (!path.startsWith('content://')) return _saveDocument(path, changes, null);
   final file = await storageAccessChannel.invokeMethod<String>('openPdf', path);
   if (file == null) throw const PdfSaveFailed(PdfSaveProblem.cannotOpen);
@@ -402,17 +416,22 @@ List<PdfMatch> _search(_OpenDocument open, String typed, List<int> pages) {
   return matches;
 }
 
-PdfPageText _textOf(pdf.FPDF_PAGE page, {bool geometry = true}) => using((arena) {
+PdfPageText _textOf(pdf.FPDF_PAGE page, {bool geometry = true, int? excerptLimit}) => using((arena) {
   final text = pdfium.FPDFText_LoadPage(page);
   if (text == nullptr) return PdfPageText(Uint32List(0), Float32List(0));
   try {
     final frame = PdfFrame.of(page);
     final count = math.max(0, pdfium.FPDFText_CountChars(text));
+    if (excerptLimit != null && count > excerptLimit) return PdfPageText(Uint32List(0), Float32List(0));
     final chars = Uint32List(count);
     final boxes = Float32List(geometry ? count * 4 : 0);
     final box = arena<pdf.FS_RECTF>();
     for (var i = 0; i < count; i++) {
       chars[i] = pdfium.FPDFText_GetUnicode(text, i);
+      if (excerptLimit != null && chars[i] > 32 &&
+          (pdfium.FPDFText_IsGenerated(text, i) != 0 || pdfium.FPDFText_HasUnicodeMapError(text, i) != 0)) {
+        return PdfPageText(Uint32List(0), Float32List(0));
+      }
       if (!geometry || pdfium.FPDFText_GetLooseCharBox(text, i, box) == 0) continue;
       final part = frame.partOf(box.ref.left, box.ref.top, box.ref.right, box.ref.bottom);
       boxes[i * 4] = part.left;
@@ -513,4 +532,90 @@ Stream<String> libraryPdfPages(String path, {bool portable = false}) async* {
       await _endBook(id);
     }
   }
+}
+
+Future<bool Function()?> preparePdfSelection(String path, PdfStamp expected, {required bool Function() wanted}) async {
+  final revision = pdfSelectionRevision(path);
+  bool current() => revision != null && pdfSelectionRevision(path) == revision && wanted();
+  if (!current() || !await _matchesReader(path, expected, current) || !current()) return null;
+  return () =>
+      current() &&
+      PdfLinks.regularFile(path) &&
+      pdfStamp(path, maxLength: expected.length) == expected &&
+      PdfLinks.regularFile(path);
+}
+
+Future<bool> _matchesReader(String path, PdfStamp expected, bool Function() wanted) => PdfWorker.shared.run(() {
+  final open = _documentAt(path);
+  return open.file == path && open.stamp == expected && open.pending.isEmpty &&
+      PdfLinks.regularFile(path) && pdfStamp(path, maxLength: expected.length) == expected;
+}, wanted: wanted);
+
+final _unverifiedText = RegExp(
+  r'/[^\x00\t\n\f\r ()<>\[\]/%]*#|'
+  r'/(?:ToUnicode|Differences|ActualText|ObjStm|Filter|Encrypt|FontFile|Type0|Type3|CIDFont|ExtGState|OC|'
+  r'SMask|CharProcs|FontDescriptor|Widths|Encoding(?![ \t\r\n]*/WinAnsiEncoding\b)|Symbol|ZapfDingbats)',
+);
+
+Future<PdfPageText?> plainPdfText(String path, int page, {bool Function()? wanted}) => PdfWorker.shared.run(() {
+  final open = _documentAt(path);
+  final length = open.stamp.length;
+  if (open.file != path || open.pending.isNotEmpty || length <= 0 || length > 256 * 1024) return null;
+  return using((arena) {
+    final buffer = arena<Uint8>(length);
+    final bytes = buffer.asTypedList(length);
+    open.source.setPositionSync(0);
+    if (open.source.readIntoSync(bytes) != length) return null;
+    final digest = pdfDigest(arena);
+    digest.add(bytes);
+    if (digest.finish() != open.stamp.digest || _unverifiedText.hasMatch(String.fromCharCodes(bytes))) return null;
+    final document = pdfium.FPDF_LoadMemDocument64(buffer.cast(), length, nullptr);
+    if (document == nullptr) return null;
+    try {
+      final handle = loadPdfPage(document, page);
+      try {
+        return _plainPage(handle);
+      } finally {
+        pdfium.FPDF_ClosePage(handle);
+      }
+    } finally {
+      pdfium.FPDF_CloseDocument(document);
+    }
+  });
+}, wanted: wanted);
+
+bool _standardFont(pdf.FPDF_PAGEOBJECT object, Pointer<Char> name) {
+  final font = pdfium.FPDFTextObj_GetFont(object);
+  if (font == nullptr || pdfium.FPDFFont_GetIsEmbedded(font) != 0) return false;
+  final count = pdfium.FPDFFont_GetBaseFontName(font, name, 64);
+  if (count < 2 || count > 64) return false;
+  final family = String.fromCharCodes(name.cast<Uint8>().asTypedList(count - 1));
+  return const {'Helvetica', 'Courier', 'Times-Roman'}.contains(family);
+}
+
+PdfPageText? _plainPage(pdf.FPDF_PAGE handle) {
+  final count = pdfium.FPDFPage_CountObjects(handle);
+  if (!PdfFrame.of(handle).upright || count < 1 || count > 2048 || pdfium.FPDFPage_GetAnnotCount(handle) != 0) return null;
+  return using((arena) {
+    final rgba = arena<UnsignedInt>(4);
+    final matrix = arena<pdf.FS_MATRIX>();
+    final name = arena<Char>(64);
+    for (var i = 0; i < count; ++i) {
+      final object = pdfium.FPDFPage_GetObject(handle, i);
+      if (object == nullptr || pdfium.FPDFPageObj_GetType(object) != pdf.FPDF_PAGEOBJ_TEXT ||
+          !_standardFont(object, name) ||
+          pdfium.FPDFPageObj_GetMatrix(object, matrix) == 0 ||
+          matrix.ref.a <= 0 || matrix.ref.d <= 0 || matrix.ref.b != 0 || matrix.ref.c != 0 ||
+          pdfium.FPDFPageObj_CountMarks(object) != 0 ||
+          pdfium.FPDFTextObj_GetTextRenderMode(object) != pdf.FPDF_TEXT_RENDERMODE.FPDF_TEXTRENDERMODE_FILL ||
+          pdfium.FPDFPageObj_GetFillColor(object, rgba, rgba + 1, rgba + 2, rgba + 3) == 0 ||
+          rgba[3] != 255 || rgba[0] > 64 || rgba[1] > 64 || rgba[2] > 64) {
+        return null;
+      }
+      final clip = pdfium.FPDFPageObj_GetClipPath(object);
+      if (clip != nullptr && pdfium.FPDFClipPath_CountPaths(clip) > 0) return null;
+    }
+    final text = _textOf(handle, excerptLimit: 16000);
+    return text.turned || text.length == 0 ? null : text;
+  });
 }

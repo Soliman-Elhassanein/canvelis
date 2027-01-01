@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Heart rate</title>
+<style>
+body { font-family: sans-serif; margin: 24px; background: #f7f4f9; color: #221a26; }
+main { max-width: 420px; margin: 0 auto; }
+h1 { font-size: 20px; }
+label { display: block; margin: 16px 0 4px; }
+output { font-variant-numeric: tabular-nums; }
+p { line-height: 1.5; }
+</style>
+</head>
+<body>
+<main>
+<h1>Heart rate</h1>
+<p>The heart beats faster during exercise. This animation shows the pulse a trained helper should watch for.</p>
+<label>Maximum <input id="max" type="range" min="40" max="120" value="120"></label>
+<p>Manual timing: <output id="shown">120</output> bpm</p>
+<p>Resting rate stays near 60 bpm. Recovery returns there after exercise.</p>
+</main>
+<script>
+const limit = 120;
+function clamp(rate) {
+  return Math.min(rate, limit);
+}
+function beat(bpm) {
+  const safe = clamp(bpm);
+  document.getElementById('shown').textContent = safe;
+  return safe;
+}
+beat(120);
+</script>
+</body>
+</html>

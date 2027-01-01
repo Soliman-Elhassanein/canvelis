@@ -13,6 +13,13 @@ use canvas_model::scene::{Scene, TileData, TileStroke};
 use canvas_model::shape::Mesh;
 use canvas_model::stroke::BrushKind;
 
+mod map_ink;
+mod maps;
+pub use maps::ExportMap;
+
+#[cfg(test)]
+mod map_tests;
+
 pub mod glyphs;
 pub mod preview;
 
@@ -137,6 +144,7 @@ pub struct ExportEmbed {
     pub pdf_window_height: Option<f64>,
     pub text: Option<TextEmbed>,
     pub page: Option<TypedPageEmbed>,
+    pub mind_map: Option<ExportMap>,
     pub sound: Option<(String, u64)>,
     pub page_width: f64,
     pub left: f64,
@@ -429,14 +437,18 @@ fn source_embeds<'a>(plan: &'a Plan<'a>, source: &'a Source<'a>) -> impl Iterato
         if !rect.iter().all(|v| v.is_finite()) || !overlaps(rect, frame) {
             return None;
         }
+        if embed.content.mind_map().is_some() && (x.max(0.) >= rect[2].min(plan.size[0]) || y.max(0.) >= rect[3].min(plan.size[1])) {
+            return None;
+        }
         let pdf = (embed.content.kind() == EmbedKind::Pdf).then_some(embed.id);
         let (EmbedPlace::Pinned { window, .. } | EmbedPlace::Floating { window, .. }) = embed.place;
         Some((embed, ExportEmbed {
-            asset_id: embed.content.asset_id().unwrap_or(if matches!(embed.content.kind(), EmbedKind::Visual | EmbedKind::Page | EmbedKind::Sound) { 0 } else { !embed.id }),
+            asset_id: embed.content.asset_id().unwrap_or(if matches!(embed.content.kind(), EmbedKind::Visual | EmbedKind::Page | EmbedKind::Sound | EmbedKind::MindMap) { 0 } else { !embed.id }),
             pdf,
             pdf_window_height,
             text: embed.content.text().cloned(),
             page: embed.content.page().cloned(),
+            mind_map: None,
             sound: embed.sound_label(),
             page_width: window,
             left: rect[0],
@@ -566,7 +578,13 @@ pub fn geometry(
         let mut group = None;
         let mut run_floor = 0;
         for source in &plan.sources {
-            let mut waiting = source_embeds(plan, source).peekable();
+            let mut waiting = source_embeds(plan, source).map(|(raw, mut embed, deep)| {
+                if !embed.damaged {
+                    let target = [embed.left, embed.top, embed.right, embed.bottom];
+                    embed.mind_map = ExportMap::from_content(&raw.content, target, plan.size, false);
+                }
+                (raw, embed, deep)
+            }).peekable();
             for tile in source.scene.drawing_tiles() {
                 while let Some((_, mut embed, _)) = waiting.next_if(|(raw, ..)| raw.order <= tile.order) {
                     embed.ink_from = strokes.len() as u32;
@@ -629,8 +647,9 @@ pub fn geometry(
         .flat_map(|p| p.sheets.iter().map(|s| &s.paper).chain(p.infinite_paper.iter().map(|i| &i.paper)))
         .filter(|paper| paper.pattern == PaperPattern::CustomImage)
         .filter_map(|paper| paper.image_asset_id)
-        .chain(pages.iter().flat_map(|page| &page.embeds).filter(|embed| !embed.damaged && embed.pdf.is_none() && embed.text.is_none() && embed.page.is_none() && embed.sound.is_none()).map(|embed| embed.asset_id))
+        .chain(pages.iter().flat_map(|page| &page.embeds).filter(|embed| !embed.damaged && embed.pdf.is_none() && embed.text.is_none() && embed.page.is_none() && embed.mind_map.is_none() && embed.sound.is_none()).map(|embed| embed.asset_id))
         .chain(pages.iter().flat_map(|page| &page.embeds).flat_map(|embed| embed.page.iter().flat_map(|p| p.images.iter().copied())))
+        .chain(pages.iter().flat_map(|page| &page.embeds).filter_map(|e| e.mind_map.as_ref()).flat_map(ExportMap::photos))
         .collect();
     let images = snapshot.document.assets.iter().filter(|a| used.contains(&a.id)).map(|a| ExportImage {
         asset_id: a.id,

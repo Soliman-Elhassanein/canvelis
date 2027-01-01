@@ -1,3 +1,5 @@
+mod assistant;
+pub use assistant::{project_assistant_pin, AssistantProjection};
 pub mod embeds;
 mod history;
 mod laser;

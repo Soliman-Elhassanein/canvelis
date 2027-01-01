@@ -28,6 +28,7 @@ class CanvasTopBar extends StatelessWidget {
     required this.onBookmarks,
     required this.onCopyArea,
     required this.onSearch,
+    required this.onAssistant,
     required this.onEmbeds,
     required this.onPages,
     required this.onHelp,
@@ -43,7 +44,7 @@ class CanvasTopBar extends StatelessWidget {
   });
 
   static const actionSize = 48.0;
-  static double optionsWidth(bool pages) => actionSize * (pages ? 7 : 6);
+  static double optionsWidth(bool pages) => actionSize * (pages ? 8 : 7);
 
   static TextStyle titleStyle(BuildContext context) => Theme.of(context).textTheme.bodyMedium!.copyWith(
     fontSize: 15,
@@ -63,6 +64,7 @@ class CanvasTopBar extends StatelessWidget {
   final VoidCallback onBookmarks;
   final VoidCallback onCopyArea;
   final VoidCallback onSearch;
+  final VoidCallback onAssistant;
   final VoidCallback onEmbeds;
   final VoidCallback? onPages;
   final VoidCallback onHelp;
@@ -82,8 +84,10 @@ class CanvasTopBar extends StatelessWidget {
     final available = width - (windowControls ? DesktopWindowButtons.width : 0);
     final brand = !topDock && available >= 620;
     final narrow = available < 300;
+    final tight = onBack != null && available < actionSize * 4 + 10;
     Widget action(String key, String label, IconData icon, VoidCallback? press) => IconButton(
       key: ValueKey(key),
+      style: tight ? IconButton.styleFrom(minimumSize: const Size(40, actionSize), tapTargetSize: MaterialTapTargetSize.shrinkWrap) : null,
       tooltip: label,
       icon: Icon(icon, size: 20, semanticLabel: label == 'More' ? 'Canvas settings' : label),
       onPressed: press,
@@ -140,7 +144,7 @@ class CanvasTopBar extends StatelessWidget {
                     else if (brand)
                       Padding(padding: const EdgeInsets.symmetric(horizontal: 9), child: EndlessSheet.header),
                     if (brand) ...[
-                      const Wordmark(size: 23),
+                      const Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Wordmark(size: 23))),
                       SizedBox(height: 22, child: VerticalDivider(width: 36, color: t.line)),
                     ],
                     Flexible(child: Padding(
@@ -165,6 +169,7 @@ class CanvasTopBar extends StatelessWidget {
                 ],
                 if (!narrow) action('header-bookmarks', 'Open bookmarks', Icons.bookmark_border, onBookmarks),
                 if (!narrow && onPages != null) action('header-pages', 'Pages', Icons.article_outlined, onPages),
+                action('header-assistant', 'Assistant', Icons.auto_awesome_outlined, onAssistant),
                 action('inspector-button', 'More', Icons.tune, onMore),
                 action('header-help', 'Help', Icons.help_outline, onHelp),
               ]),
@@ -1545,6 +1550,8 @@ class DockMoreOptionsPopover extends StatefulWidget {
     this.onAddPdf,
     this.onAddWebsite,
     this.onAddVisual,
+    this.onAddMindMap,
+    this.onAskMindMap,
     required this.onPage,
     this.onAddRecorder,
     this.onCopyArea,
@@ -1562,6 +1569,8 @@ class DockMoreOptionsPopover extends StatefulWidget {
   final VoidCallback? onAddPdf;
   final VoidCallback? onAddWebsite;
   final VoidCallback? onAddVisual;
+  final VoidCallback? onAddMindMap;
+  final VoidCallback? onAskMindMap;
   final ValueChanged<PageSizePreset?> onPage;
   final VoidCallback? onAddRecorder;
   final VoidCallback? onCopyArea;
@@ -1579,6 +1588,7 @@ class DockMoreOptionsPopover extends StatefulWidget {
 
 class _DockMoreOptionsPopoverState extends State<DockMoreOptionsPopover> {
   bool _pageOpen = false;
+  bool _mapOpen = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1618,6 +1628,18 @@ class _DockMoreOptionsPopoverState extends State<DockMoreOptionsPopover> {
             addRow('dock-add-pdf', 'Add PDF', widget.onAddPdf),
             addRow('dock-add-website', 'Add website', widget.onAddWebsite),
             addRow('dock-add-visual', 'Add visual', widget.onAddVisual),
+            if (widget.onAddMindMap != null)
+              addRow('dock-map', 'Add mind map', () => setState(() => _mapOpen = !_mapOpen), expanded: _mapOpen),
+            if (_mapOpen)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 16),
+                child: addRow('map-blank', 'Start with a blank map', widget.onAddMindMap),
+              ),
+            if (_mapOpen && widget.onAskMindMap != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 16),
+                child: addRow('map-ask', 'Ask AI', widget.onAskMindMap),
+              ),
             addRow('dock-page', 'Page', () => setState(() => _pageOpen = !_pageOpen), expanded: _pageOpen),
             if (_pageOpen)
               Padding(

@@ -26,7 +26,7 @@ typedef _Place = ({double top, double end});
 const visualCodeBytes = 200000;
 
 class VisualWindows {
-  VisualWindows({required this.pinnedRect, required this.engine, required this.prefs, required this.edited, required this.frames, required this.accepts,
+  VisualWindows({this.change, this.editingSource, required this.pinnedRect, required this.engine, required this.prefs, required this.edited, required this.frames, required this.accepts,
     required this.openAiSettings, required this.start, required this.focusCanvas, required this.hand, required this.canvasInput});
 
   final Future<void> Function(AiClient) openAiSettings;
@@ -34,6 +34,8 @@ class VisualWindows {
   final Rect? Function(int) pinnedRect;
   final VoidCallback focusCanvas;
   final CanvasPrefs prefs;
+  final ValueChanged<int>? editingSource;
+  final bool Function(int, String)? change;
   final VoidCallback edited;
   final FrameOwner frames;
   final bool Function(PointerDownEvent) accepts;
@@ -341,6 +343,7 @@ class VisualWindows {
     closePrompt();
     cancel();
     if (id != target) unawaited(rest());
+    editingSource?.call(target);
     prompt = visual.$1.isEmpty ? entry(target) : _makeDraft(target);
     if (visual.$1.isNotEmpty) prompt!.revealAt = pinnedRect(target);
     if (focusWords) prompt!.wordsFocus.requestFocus();
@@ -377,6 +380,7 @@ class VisualWindows {
     final visual = engine.visual(target);
     if (visual == null) return;
     unawaited(rest());
+    editingSource?.call(target);
     editing = target;
     draft.text = visual.$1;
     codeFocus.requestFocus();
@@ -414,6 +418,11 @@ class VisualWindows {
   }
 
   void use(int target) => _run(target, null);
+
+  void runApproved(int target, String code) {
+    _fresh.remove(target);
+    _run(target, code);
+  }
 
   void _run(int target, String? approval, {SealedPage? measured}) {
     final visual = engine.visual(target);

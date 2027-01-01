@@ -13,6 +13,11 @@ impl Session {
         embed_lists(&self.document.space, &self.document.floating_embeds).flat_map(|(_, list)| list).find(|e| e.id == id).and_then(|e| e.content.text())
     }
 
+    pub fn add_text_box(&mut self, text: TextEmbed, rect: [f64; 4]) -> Option<u32> {
+        if !text.is_valid() || self.interaction.embeds.typed.is_some() { return None; }
+        self.add_pinned("Text", "", EmbedContent::Text(Arc::new(text)), rect)
+    }
+
     pub fn start_text(&mut self, x: f64, y: f64) -> bool {
         self.interaction.embeds.text_at = None;
         self.interaction.embeds.typed = None;
@@ -134,7 +139,7 @@ impl Session {
             Arc::make_mut(&mut document).laser = self.laser.samples.clone();
         }
         if let Some((id, text, images, [width, height])) = self.interaction.embeds.typed_page.clone() {
-            if let Some((scene, index)) = self.find_embed(id) {
+            if let (Some((scene, index)), Some(used)) = (self.find_embed(id), self.checked_images(Some(id), &images)) {
                 let saved = Arc::make_mut(&mut document);
                 let embed = match scene {
                     None => &mut saved.floating_embeds[index],
@@ -143,6 +148,7 @@ impl Session {
                 if let Some((content, place)) = Self::changed_page(embed, text, images, width, height) {
                     embed.content = content;
                     embed.place = place;
+                    saved.assets = self.document.assets.iter().filter(|a| used.contains(&a.id)).cloned().collect();
                 }
             }
         }

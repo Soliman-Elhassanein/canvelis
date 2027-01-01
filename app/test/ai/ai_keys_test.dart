@@ -43,6 +43,35 @@ void main() {
     expect(values, isEmpty);
   });
 
+  test('restore the previous credential when saving settings fails, blocking concurrent reads and writes', () async {
+    String? value = 'previous';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'read') return value;
+      value = call.arguments['value'] as String?;
+      return null;
+    });
+    final keys = AiKeys();
+    const service = AiService.openAI;
+    final writes = keys.pendingWrites(service);
+    await expectLater(
+      keys.save(
+        service,
+        null,
+        commit: () async {
+          expect(writes.value, 1);
+          expect(value, isNull);
+          await expectLater(keys.read(service), throwsA(AiFault.storage));
+          await expectLater(keys.save(service, 'other'), throwsA(AiFault.storage));
+          throw AiFault.saveFailed;
+        },
+      ),
+      throwsA(AiFault.saveFailed),
+    );
+    expect(writes.value, 0);
+    expect(value, 'previous');
+    expect((await keys.read(service)).key, 'previous');
+  });
+
   test('missing keyring keeps the key only in memory and redacts diagnostics', () async {
     messenger.setMockMethodCallHandler(
       channel,
@@ -54,7 +83,7 @@ void main() {
       () => IOOverrides.runZoned(
         () async {
           final keys = AiKeys();
-          expect((await keys.read(AiService.claude)).memoryOnly, true);
+          await expectLater(keys.read(AiService.claude), throwsA(AiFault.storage));
           expect(await keys.save(AiService.claude, secret), false);
           final saved = await AiKeys().read(AiService.claude);
           expect(saved.key, secret);

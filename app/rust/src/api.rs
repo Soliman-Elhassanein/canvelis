@@ -2,9 +2,12 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use canvas_editor::embeds::images::{self, AddAt};
+use canvas_editor::embeds::MindMapPlace;
 use canvas_editor::pages::{CanvasConfig, CoverRequest, PageSummary, SpaceInfo};
 use canvas_editor::Session;
 use canvas_format::{DocumentClass, ParsedDocument};
+use canvas_model::document::DocumentRevision;
+use canvas_model::view::ViewState;
 pub use canvas_model::embed::{EmbedKind, FloatingState, TextEmbed};
 pub use canvas_model::figure::ShapeKind;
 use canvas_model::paper::{CoverKind, PaperSpec};
@@ -19,6 +22,7 @@ use crate::export::{
 };
 use crate::frames::{FrameRead, Frames};
 use crate::intake;
+use crate::map_proposal::{Fault, Proposal};
 use crate::pdf_copy;
 use crate::pdf_use;
 pub use canvas_editor::embeds::images::intake::{AddBudget, DecodeImage, SkipReason};
@@ -232,6 +236,7 @@ impl From<PageSummary> for PageSummaryOut {
 
 #[derive(Clone, Debug)]
 pub struct EmbedFrame {
+    pub map_revision: Option<u64>,
     pub sound: Option<(u64, u64)>,
     pub id: u32,
     pub name: String,
@@ -356,6 +361,8 @@ pub struct ChangedInk {
 #[derive(Clone, Debug)]
 #[flutter_rust_bridge::frb]
 pub struct FrameOut {
+    pub assistant_revision: Option<u64>,
+    pub assistant_pin: Option<AssistantPinOut>,
     pub replay: Option<Vec<ReplayGroup>>,
     pub tile_list: Option<u64>,
     #[frb(default = false)]
@@ -785,7 +792,7 @@ pub fn select_embeds(ids: Vec<u32>) { session().select_embeds(&ids); }
 pub enum _FloatingState { Open, Minimized, Closed }
 
 #[flutter_rust_bridge::frb(mirror(EmbedKind))]
-pub enum _EmbedKind { Image, Pdf, Web, Text, Visual, Page, Sound }
+pub enum _EmbedKind { Image, Pdf, Web, Text, Visual, Page, MindMap, Sound }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypedPageOut {
@@ -827,7 +834,7 @@ pub fn typed_page_stamp(id: u32) -> Option<u32> {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn page_image_budget() -> AddBudget {
-    session().add_budget()
+    AddBudget { embeds_left: 1, bytes_left: canvas_model::embed::MAX_EMBED_BYTES as u32, hashes: Vec::new() }
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -1014,8 +1021,7 @@ pub fn renew_web(id: u32, address: String, png: Vec<u8>) -> bool {
 }
 
 fn web_picture(png: Vec<u8>) -> Option<images::IntakeItem> {
-    let budget = AddBudget { embeds_left: 1, ..session().add_budget() };
-    intake_bytes(png, budget, Some(Vec::new())).ok()?.item.map(|picture| picture.0)
+    intake_bytes(png, page_image_budget(), Some(Vec::new())).ok()?.item.map(|picture| picture.0)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -1052,6 +1058,9 @@ pub fn go_to_embed(id: u32, width: f64, height: f64, offset: Option<(f64, f64)>)
     let (dx, dy) = offset.unwrap_or_default();
     session().go_to_embed(id, width, height, [dx, dy])
 }
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn source_revision(id: u32) -> Option<u64> { session().source_revision(id) }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn list_embeds() -> Vec<EmbedListItem> { session().list_embeds() }
@@ -1281,7 +1290,23 @@ pub fn zoom_gauge() -> ZoomGaugeOut { session().zoom_gauge() }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_prediction(on: bool) { session().set_prediction(on); }
 #[flutter_rust_bridge::frb(sync)]
-pub fn set_tool(tool: Tool) { session().set_tool(tool); }
+pub fn set_tool(tool: Tool) { update_brush(|session| session.set_tool(tool)); }
+
+fn update_brush(change: impl FnOnce(&mut Session)) {
+    let mut session = session();
+    let settings = |session: &Session| {
+        let tools = &session.tools;
+        (tools.tool, tools.pen_kind, tools.pen, tools.highlighter, tools.smoothing)
+    };
+    let before = settings(&session);
+    change(&mut session);
+    if before != settings(&session) {
+        if let Some(frame) = DISPLAYED_FRAME.lock().unwrap().as_mut() {
+            frame.turn = None;
+        }
+    }
+}
+
 #[flutter_rust_bridge::frb(sync)]
 pub fn dash_sample(width: f32, length: f32) -> Vec<f32> {
     let points = [0.0, length].map(|x| canvas_model::stroke::Point { x, y: 0.0, width });
@@ -1292,16 +1317,17 @@ pub fn dash_sample(width: f32, length: f32) -> Vec<f32> {
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_pen_kind(ballpoint: bool, dashed: bool) {
     use canvas_model::stroke::PenKind;
-    session().tools.pen_kind = if dashed { PenKind::Dashed } else if ballpoint { PenKind::Ballpoint } else { PenKind::Fountain };
+    let kind = if dashed { PenKind::Dashed } else if ballpoint { PenKind::Ballpoint } else { PenKind::Fountain };
+    update_brush(|session| session.tools.pen_kind = kind);
 }
 #[flutter_rust_bridge::frb(sync)]
-pub fn set_pen_style(color: u32, width_px: f32) { session().set_pen_style(color, width_px); }
+pub fn set_pen_style(color: u32, width_px: f32) { update_brush(|session| session.set_pen_style(color, width_px)); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_highlighter_style(color: u32, width_px: f32) {
-    session().set_highlighter_style(color, width_px);
+    update_brush(|session| session.set_highlighter_style(color, width_px));
 }
 #[flutter_rust_bridge::frb(sync)]
-pub fn set_smoothing(strength: f64) { session().set_smoothing(strength); }
+pub fn set_smoothing(strength: f64) { update_brush(|session| session.set_smoothing(strength)); }
 #[flutter_rust_bridge::frb(sync)]
 pub fn undo() { edit_history(Session::undo); }
 #[flutter_rust_bridge::frb(sync)]
@@ -1450,6 +1476,7 @@ pub fn frame(width: f64, height: f64, frame_interval_us: u64, held: Option<u64>,
     let mut frame = on_frame_path(
         |session| {
             let mut read = FrameRead::for_frame(session, width, height);
+            read.assistant_revision = Some(displayed_frame_revision(session));
             read.replay = replay.and_then(|(id, key)| session.sound(id).filter(|s| s.0 == key && key != 0).map(|s| s.0));
             read
         },
@@ -1460,13 +1487,24 @@ pub fn frame(width: f64, height: f64, frame_interval_us: u64, held: Option<u64>,
 }
 
 pub fn save_document(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
-    let (document, camera) = {
+    document_bytes(&canvas_id, false)
+}
+
+pub fn export_document_copy(canvas_id: Vec<u8>) -> Result<Vec<u8>, String> {
+    document_bytes(&canvas_id, true)
+}
+
+fn document_bytes(canvas_id: &[u8], export: bool) -> Result<Vec<u8>, String> {
+    let (mut document, camera) = {
         let session = session();
         (session.snapshot_to_save(), session.view.camera.clone())
     };
     #[cfg(feature = "lock-hooks")]
     crate::lock_hooks::pause(crate::lock_hooks::Stage::Serialize);
-    canvas_format::serialize(&document, &camera, &canvas_id)
+    if export && document.assistant_pin.is_some() {
+        std::sync::Arc::make_mut(&mut document).assistant_pin = None;
+    }
+    canvas_format::serialize(&document, &camera, canvas_id)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -2025,4 +2063,431 @@ pub fn search_document(path: String) -> Result<SearchDocument, String> {
 pub fn active_search_sources() -> Vec<SearchSource> {
     let doc = session().snapshot_to_save();
     search_sources(&doc.bookmarks, doc.all_embeds())
+}
+
+#[derive(Clone, Debug)]
+pub struct AssistantPinOut {
+    pub rect: Option<(f64, f64, f64, f64)>,
+    pub logical_width: f64,
+}
+
+struct DisplayedFrame {
+    turn: Option<MapTurnState>,
+    revision: u64,
+    document: DocumentRevision,
+    view: ViewState,
+}
+
+impl DisplayedFrame {
+    fn matches(&self, session: &Session) -> bool {
+        self.document == session.snapshot().revision && self.view == session.view()
+    }
+}
+
+static DISPLAYED_FRAME: Mutex<Option<DisplayedFrame>> = Mutex::new(None);
+
+fn displayed_frame_revision(session: &Session) -> u64 {
+    let mut frame = DISPLAYED_FRAME.lock().unwrap();
+    if let Some(current) = frame.as_ref().filter(|current| current.matches(session)) {
+        return current.revision;
+    }
+    let revision = frame.as_ref().map_or(1, |last| last.revision.wrapping_add(1));
+    *frame = Some(DisplayedFrame { turn: None, revision, document: session.snapshot().revision, view: session.view() });
+    revision
+}
+
+fn with_assistant_frame(revision: u64, apply: impl FnOnce(&mut Session) -> bool) -> bool {
+    displayed_session(revision).is_some_and(|mut session| apply(&mut session))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_assistant_pin(revision: u64, shown: (f64, f64, f64, f64), logical_width: f64) -> bool {
+    with_assistant_frame(revision, |session| session.set_assistant_pin(shown.into(), logical_width))
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn move_assistant_pin(revision: u64, shown: (f64, f64, f64, f64), logical_width: f64) -> bool {
+    with_assistant_frame(revision, |session| session.move_assistant_pin(shown.into(), logical_width))
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn resize_assistant_pin(revision: u64, shown: (f64, f64, f64, f64), logical_width: f64) -> bool {
+    with_assistant_frame(revision, |session| session.resize_assistant_pin(shown.into(), logical_width))
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn clear_assistant_pin(revision: u64) -> bool {
+    with_assistant_frame(revision, Session::clear_assistant_pin)
+}
+#[flutter_rust_bridge::frb(sync)]
+pub fn reveal_assistant_pin(revision: u64) -> bool {
+    with_assistant_frame(revision, Session::reveal_assistant_pin)
+}
+
+pub use canvas_model::mind_map::{BranchSide, MapLayout};
+use canvas_model::mind_map::{MindMap, MapEdit, MAX_MAP_POINTS};
+use std::sync::{Arc, Weak};
+
+#[flutter_rust_bridge::frb(mirror(BranchSide))]
+pub enum _BranchSide { Left, Right }
+
+#[flutter_rust_bridge::frb(mirror(MapLayout))]
+pub enum _MapLayout { TwoSided, Horizontal, Vertical }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MindMapOut {
+    pub root: u32,
+    pub layout: MapLayout,
+    pub bounds: (f64, f64, f64, f64),
+    pub topics: Vec<MapTopicOut>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[flutter_rust_bridge::frb]
+pub struct MapTopicOut {
+    pub id: u32,
+    pub heading: String,
+    pub heading_at: (f64, f64),
+    #[frb(default = 20.0)]
+    pub heading_size: f64,
+    #[frb(default = false)]
+    pub centered: bool,
+    pub rect: (f64, f64, f64, f64),
+    pub connector_endpoints: Option<((f64, f64), (f64, f64))>,
+    pub side: BranchSide,
+    pub manual: Option<(f64, f64)>,
+    pub collapsed: bool,
+    pub child_count: u32,
+    pub children: Vec<u32>,
+    pub items: Vec<MapItemOut>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapItemOut {
+    pub id: u32,
+    pub content: MapContentData,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapContentData {
+    pub text: Option<MapTextData>,
+    pub photo: Option<MapPhotoData>,
+    pub ink: Option<MapInkData>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapTextData {
+    pub text: String,
+    pub rect: (f64, f64, f64, f64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapPhotoData {
+    pub asset_id: u32,
+    pub rect: (f64, f64, f64, f64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapInkData {
+    pub color: u32,
+    pub highlighter: bool,
+    pub fill_opacity: u8,
+    pub dash: Option<MapDashData>,
+    pub points: Vec<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapDashData {
+    pub phase: f64,
+    pub solid_from: Option<u32>,
+    pub fitted: bool,
+}
+
+pub enum MapEditKind {
+    Insert, Heading, MoveHeading, Resize, Place, Reparent, Duplicate, Delete, Collapse, Layout, Add, Replace, Remove,
+}
+
+pub struct MapEditIn {
+    pub kind: MapEditKind,
+    pub topic: Option<u32>,
+    pub parent: Option<u32>,
+    pub index: Option<u32>,
+    pub side: Option<BranchSide>,
+    pub text: Option<String>,
+    pub at: Option<(f64, f64)>,
+    pub size: Option<(f64, f64)>,
+    pub collapsed: Option<bool>,
+    pub layout: Option<MapLayout>,
+    pub item: Option<u32>,
+    pub content: Option<MapContentData>,
+}
+
+#[flutter_rust_bridge::frb(opaque)]
+pub struct MindMapTurn(u64);
+
+struct MapTurnState {
+    token: u64,
+    id: u32,
+    expected: Weak<MindMap>,
+    tool: Tool,
+}
+
+fn displays(session: &Session, revision: u64) -> bool {
+    DISPLAYED_FRAME.lock().unwrap().as_ref().is_some_and(|frame| frame.revision == revision && frame.matches(session))
+}
+
+fn displayed_session(revision: u64) -> Option<MutexGuard<'static, Session>> {
+    let session = session();
+    displays(&session, revision).then_some(session)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_mind_map(revision: u64, name: String, at: Option<(f64, f64)>) -> Option<u32> {
+    if name.len() > canvas_model::embed::MAX_NAME_BYTES { return None; }
+    displayed_session(revision)?.add_mind_map_at(&name, MindMap::default(), at.map(Into::into))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_answer_text(
+    revision: u64, text: String, color: u32, size: f64, wrap: f64, background: Option<u32>,
+    rect: (f64, f64, f64, f64),
+) -> Option<u32> {
+    let text = TextEmbed::new(text, color, size, wrap).with_background(background);
+    displayed_session(revision)?.add_text_box(text, rect.into())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_answer_page(revision: u64, text: String, rect: (f64, f64, f64, f64)) -> Option<u32> {
+    if text.trim().is_empty() { return None; }
+    displayed_session(revision)?.add_typed_page("Answer", text, vec![], None, rect.into())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_answer_visual(revision: u64, code: String, rect: (f64, f64, f64, f64)) -> Option<u32> {
+    if code.trim().is_empty() { return None; }
+    displayed_session(revision)?.add_visual("Visual", &code, rect.into()).ok()
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn add_populated_mind_map(revision: u64, headings: Vec<String>) -> Option<u32> {
+    let map = crate::map_bridge::populated(headings)?;
+    displayed_session(revision)?.add_mind_map("Mind map", map)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn map_branch_headings(id: u32, source: u64, root: u32) -> Option<String> {
+    let map = crate::map_proposal::target(&mut session(), id, source)?;
+    crate::map_proposal::headings(&map, root)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn preview_map_proposal(id: u32, source: u64, root: u32, changes: String) -> Option<String> {
+    Some(crate::map_proposal::resolve(&mut session(), id, source, root, &changes).ok()?.1.preview)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn apply_map_proposal(revision: u64, id: u32, source: u64, root: u32, changes: String) -> Option<u32> {
+    let mut session = displayed_session(revision)?;
+    let (original, proposal) = crate::map_proposal::resolve(&mut session, id, source, root, &changes).ok()?;
+    if id == 0 {
+        session.add_mind_map("Mind map", proposal.map)
+    } else {
+        session.edit_mind_map(id, &original, proposal.edits, &[]).map(|_| id)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapProblem { Busy, Stale, Request, Size, Heading, Repeated, Topic, Place, Room }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapPreviewTopic {
+    pub heading: String,
+    pub rect: (f64, f64, f64, f64),
+    pub parent: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MapSpace {
+    pub at: Option<(f64, f64)>,
+    pub area: Option<(f64, f64, f64, f64)>,
+    pub panels: Vec<(f64, f64, f64, f64)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapLanding {
+    pub page: Option<u32>,
+    pub rect: (f64, f64, f64, f64),
+}
+
+pub struct MapCheck {
+    pub topics: Vec<MapPreviewTopic>,
+    pub landing: Option<MapLanding>,
+    pub approval: Option<MapApproval>,
+    pub problem: Option<MapProblem>,
+    pub change: Option<u32>,
+}
+
+#[flutter_rust_bridge::frb(opaque)]
+pub struct MapApproval {
+    generation: u64,
+    waiting: Mutex<Option<MapWrite>>,
+}
+
+enum MapWrite {
+    Create { map: MindMap, place: MindMapPlace, clear: bool },
+    Edit { id: u32, source: u64, edits: Vec<MapEdit>, topic: u32 },
+}
+
+fn map_landing(session: &Session, map: &MindMap, space: MapSpace) -> Result<MindMapPlace, MapProblem> {
+    let MapSpace { at, area, panels } = space;
+    let place = session.mind_map_place(map, at.map(Into::into)).ok_or(MapProblem::Place)?;
+    if !session.mind_map_fits(map, &place) { return Err(MapProblem::Place); }
+    if at.is_some() { return Ok(place); }
+    let [width, height] = session.view.viewport;
+    let area = area.map_or([0., 0., width, height], Into::into);
+    let panels: Vec<[f64; 4]> = panels.into_iter().map(Into::into).collect();
+    if !panels.iter().chain([&area]).flatten().all(|side| side.is_finite()) { return Err(MapProblem::Place); }
+    session.clear_mind_map_place(map, area, &panels).ok_or(MapProblem::Room)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn canvas_generation() -> u64 { session().canvas_generation() }
+
+fn checked_map(
+    session: &mut Session, id: u32, source: u64, root: u32, changes: &str, space: MapSpace,
+) -> Result<MapCheck, Fault> {
+    let (original, Proposal { map, edits, .. }) = crate::map_proposal::resolve(session, id, source, root, changes)?;
+    let topics = crate::map_proposal::preview_topics(&map, if id == 0 { original.root } else { root })?;
+    let (write, landing) = if id == 0 {
+        let clear = space.at.is_none();
+        let place = map_landing(session, &map, space)?;
+        let landing = MapLanding { page: session.mind_map_page(&place).map(|page| page as u32), rect: place.rect.into() };
+        (MapWrite::Create { map, place, clear }, Some(landing))
+    } else {
+        let topic = edits.iter().find_map(|edit| match edit {
+            MapEdit::Heading { id, .. } => Some(*id),
+            _ => None,
+        }).unwrap_or(root);
+        (MapWrite::Edit { id, source, edits, topic }, None)
+    };
+    let approval = MapApproval { generation: session.canvas_generation(), waiting: Mutex::new(Some(write)) };
+    Ok(MapCheck { topics, landing, approval: Some(approval), problem: None, change: None })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn check_map(
+    generation: u64, id: u32, source: u64, root: u32, changes: String, space: MapSpace,
+) -> MapCheck {
+    let mut session = session();
+    let checked = if session.canvas_generation() == generation {
+        checked_map(&mut session, id, source, root, &changes, space)
+    } else {
+        Err(MapProblem::Stale.into())
+    };
+    checked.unwrap_or_else(|Fault { problem, change }| {
+        MapCheck { topics: vec![], landing: None, approval: None, problem: Some(problem), change }
+    })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn apply_map(approval: &MapApproval, revision: u64) -> (Option<(u32, u64, u32)>, Option<MapProblem>) {
+    let mut session = session();
+    let mut waiting = approval.waiting.lock().unwrap();
+    let current = session.canvas_generation() == approval.generation && match &*waiting {
+        Some(MapWrite::Edit { id, source, .. }) => session.source_revision(*id) == Some(*source),
+        Some(MapWrite::Create { .. }) => true,
+        None => false,
+    };
+    if !current {
+        *waiting = None;
+        return (None, Some(MapProblem::Stale));
+    }
+    if !displays(&session, revision) || !session.idle() || session.interaction.embeds.is_dragging() {
+        return (None, Some(MapProblem::Busy));
+    }
+    let applied = match &*waiting {
+        Some(MapWrite::Create { place, clear: true, .. }) if session.mind_map_covers(place) => {
+            return (None, Some(MapProblem::Room));
+        }
+        Some(MapWrite::Create { map, place, .. }) => {
+            session.add_mind_map_in("Mind map", map.clone(), place.clone()).map(|id| (id, map.root))
+        }
+        Some(MapWrite::Edit { id, edits, topic, .. }) => session.mind_map(*id).cloned()
+            .and_then(|map| session.edit_mind_map(*id, &map, edits.clone(), &[])).map(|_| (*id, *topic)),
+        None => None,
+    };
+    let Some((id, topic)) = applied else { return (None, Some(MapProblem::Place)); };
+    *waiting = None;
+    let source = session.source_revision(id).unwrap_or_default();
+    (Some((id, source, topic)), None)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn mind_map(id: u32, revision: u64) -> Option<MindMapOut> {
+    let map = displayed_session(revision)?.mind_map(id)?.clone();
+    Some(crate::map_bridge::visible(&map, map.geometry().ok()?))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn mind_map_hit(revision: u64, x: f64, y: f64) -> Option<(u32, u32)> {
+    let session = displayed_session(revision)?;
+    let [width, height] = session.view.viewport;
+    if !(0.0..width).contains(&x) || !(0.0..height).contains(&y) { return None; }
+    Some(session.mind_map_hit(x, y).unwrap_or((0, 0)))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn begin_mind_map_edit(id: u32, revision: u64) -> Option<MindMapTurn> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let session = displayed_session(revision)?;
+    if !session.idle() || session.interaction.embeds.is_dragging() { return None; }
+    let expected = Arc::downgrade(session.mind_map(id)?);
+    let token = NEXT.fetch_add(1, Ordering::Relaxed);
+    DISPLAYED_FRAME.lock().unwrap().as_mut()?.turn = Some(MapTurnState { token, id, expected, tool: session.tools.tool });
+    Some(MindMapTurn(token))
+}
+
+fn take_map_turn(turn: &MindMapTurn, session: &Session) -> Option<(u32, Arc<MindMap>)> {
+    let mut displayed = DISPLAYED_FRAME.lock().unwrap();
+    let frame = displayed.as_mut()?;
+    if frame.turn.as_ref()?.token != turn.0 { return None; }
+    let state = frame.turn.take()?;
+    if !frame.matches(session) || !session.idle() || session.tools.tool != state.tool { return None; }
+    let expected = state.expected.upgrade()?;
+    Arc::ptr_eq(session.mind_map(state.id)?, &expected).then_some((state.id, expected))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn cancel_mind_map_edit(turn: &MindMapTurn) {
+    let _ = take_map_turn(turn, &session());
+}
+
+fn commit_map(turn: &MindMapTurn, images: Vec<IntakeItem>, build: impl FnOnce(&Session, &MindMap) -> Option<Vec<MapEdit>>) -> Option<u32> {
+    let mut session = session();
+    let (id, expected) = take_map_turn(turn, &session)?;
+    let edits = build(&session, &expected)?;
+    if edits.is_empty() { return None; }
+    let images: Vec<_> = images.into_iter().map(|item| item.0).collect();
+    session.edit_mind_map(id, &expected, edits, &images)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn edit_mind_map(turn: &MindMapTurn, edits: Vec<MapEditIn>, images: Vec<IntakeItem>) -> Option<u32> {
+    let count = images.len();
+    commit_map(turn, images, |_, _| crate::map_bridge::batch(edits, count))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn ink_mind_map(turn: &MindMapTurn, topic: u32, scale: f64, samples: Vec<(f64, f64, Option<f32>, u64)>) -> Option<u32> {
+    commit_map(turn, vec![], |session, _| {
+        if samples.len() > MAX_MAP_POINTS { return None; }
+        let samples: Vec<_> = samples.into_iter().map(|(x, y, pressure, time)| ([x, y], pressure, time)).collect();
+        Some(vec![session.mind_map_ink(topic, scale, &samples)?])
+    })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn erase_mind_map(turn: &MindMapTurn, topic: u32, scale: f64, path: Vec<(f64, f64)>) -> Option<u32> {
+    commit_map(turn, vec![], |session, map| {
+        if path.len() > MAX_MAP_POINTS { return None; }
+        let path: Vec<_> = path.into_iter().map(Into::into).collect();
+        session.mind_map_erase(map, topic, scale, &path)
+    })
 }

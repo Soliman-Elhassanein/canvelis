@@ -21,13 +21,21 @@ import '../src/rust/api.dart' show Tool;
 import 'canvas_host.dart';
 
 class CanvasDrawing {
-  CanvasDrawing(this._host, {required this.inkSelected, required this.selectedText, required this.onBoxColor, required this.toolChanging});
+  CanvasDrawing(
+    this._host, {
+    required this.inkSelected,
+    required this.selectedText,
+    required this.onBoxColor,
+    required this.toolChanging,
+    required this.brushChanging,
+  });
 
   final CanvasHost _host;
   final bool Function() inkSelected;
   final int? Function() selectedText;
   final void Function(int id, int? color, {required bool background}) onBoxColor;
-  final VoidCallback toolChanging;
+  final bool Function() toolChanging;
+  final VoidCallback brushChanging;
 
   final toolsFocus = FocusNode(debugLabel: 'Compact tools');
   ({Tool? tool, bool laser}) _previous = (tool: Tool.draw, laser: false);
@@ -64,10 +72,12 @@ class CanvasDrawing {
     onBoxColor: onBoxColor,
     activate: activate,
     brushChanged: () {
+      brushChanging();
       _applyBrushes();
       _syncInk();
     },
     feelChanged: ({required prediction}) {
+      brushChanging();
       _applyStrokeFeel();
       if (prediction) unawaited(_host.ink.setPrediction(_host.prefs.prediction));
     },
@@ -187,7 +197,7 @@ class CanvasDrawing {
   }
 
   void switchTool(Tool? tool, {bool laser = false}) {
-    toolChanging();
+    if (!toolChanging()) return;
     _applyTool(tool, laser: laser);
   }
 
@@ -277,7 +287,7 @@ class CanvasDrawing {
   Widget _styleRegion(Widget child, {bool enabled = true}) =>
       TapRegion(enabled: enabled, groupId: #drawingStyle, onTapOutside: (_) {
         if (panel == CompactPanel.map || panel == CompactPanel.gauge) return;
-        if (ModalRoute.of(_host.context())?.isCurrent ?? true) closePopovers();
+        if (_host.route?.isCurrent ?? true) closePopovers();
       }, child: child);
 
   Tool get eraserTool => _host.settings.eraserMode.tool;
@@ -385,7 +395,7 @@ class CanvasDrawing {
 
   Widget? popover(CanvasChromeLayout layout, {required Future<int?> Function() onPickColor, required bool picking,
       required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
-      required VoidCallback onCopyArea, required VoidCallback onAddWebsite, required VoidCallback? onAddVisual, required VoidCallback? onAddRecorder,
+      required VoidCallback onCopyArea, required VoidCallback onAddWebsite, required VoidCallback? onAddVisual, required VoidCallback onAddMindMap, required VoidCallback onAskMindMap, required VoidCallback? onAddRecorder,
       required VoidCallback onSearch, required VoidCallback onEmbeds}) {
     if (panel != null) return null;
     if (_tools.moreOpen) {
@@ -410,6 +420,8 @@ class CanvasDrawing {
             });
           },
           onAddPdf: onAddPdf,
+          onAddMindMap: onAddMindMap,
+          onAskMindMap: onAskMindMap,
           onAddWebsite: onAddWebsite,
           onAddVisual: onAddVisual == null ? null : () {
             selectHand();
@@ -434,7 +446,7 @@ class CanvasDrawing {
         redTrail: _host.redTrail,
         onRedTrail: (value) {
           if (value == _host.redTrail) return;
-          toolChanging();
+          if (!toolChanging()) return;
           _host.redTrail = value;
           _host.frames.changed(FrameReason.tools);
         },

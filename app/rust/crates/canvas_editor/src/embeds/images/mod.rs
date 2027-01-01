@@ -1,9 +1,12 @@
 pub mod intake;
+mod references;
+
+pub(crate) use references::References;
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use canvas_model::asset::{validate_image_params, ImageMime};
+use canvas_model::asset::{validate_image_params, ImageAsset, ImageMime, MAX_IMAGE_ASSETS};
 use canvas_model::coords::{cell_scale, CanvasPos};
 use canvas_model::document::Space;
 use canvas_model::embed::{
@@ -15,6 +18,8 @@ use super::embed_lists;
 use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
 use intake::{AddBudget, SkipReason};
+
+const MAX_STORED_IMAGES: usize = MAX_IMAGE_ASSETS + MAX_EMBEDS;
 
 pub enum AddAt {
     Center,
@@ -65,23 +70,81 @@ impl AddOutcome {
 }
 
 pub(crate) fn embed_asset_ids<'a>(embeds: impl IntoIterator<Item = &'a Embed>) -> HashSet<u32> {
-    embeds.into_iter().flat_map(|e| e.content.asset_ids().iter().copied()).collect()
+    embeds.into_iter().flat_map(|e| e.content.asset_ids()).collect()
+}
+
+#[derive(Default)]
+struct IntakeBudget {
+    stored: HashSet<[u8; 32]>,
+    embedded: HashSet<[u8; 32]>,
+    slots: usize,
+    bytes: usize,
+}
+
+impl IntakeBudget {
+    fn remaining(assets: &[ImageAsset], images: &HashSet<u32>, paper: &HashSet<u32>) -> Result<Self, String> {
+        let mut budget = IntakeBudget {
+            stored: HashSet::new(), embedded: HashSet::new(), slots: MAX_STORED_IMAGES, bytes: MAX_EMBED_BYTES,
+        };
+        for asset in assets {
+            let embedded = images.contains(&asset.id);
+            if embedded {
+                budget.bytes = budget.bytes.checked_sub(asset.bytes.len()).ok_or("Total image size in this canvas is too large")?;
+                budget.embedded.insert(asset.sha256);
+            }
+            if embedded || paper.contains(&asset.id) {
+                budget.slots = budget.slots.checked_sub(1).ok_or("Too many images in this canvas")?;
+                budget.stored.insert(asset.sha256);
+            }
+        }
+        Ok(budget)
+    }
+
+    fn accept(&mut self, item: &IntakeItem) -> Result<(), SkipReason> {
+        if self.embedded.contains(&item.sha256) { return Ok(()); }
+        if !self.stored.contains(&item.sha256) && self.slots == 0 { return Err(SkipReason::EmbedLimit); }
+        if item.bytes.len() > self.bytes { return Err(SkipReason::ByteLimit); }
+        if self.stored.insert(item.sha256) { self.slots -= 1; }
+        self.embedded.insert(item.sha256);
+        self.bytes -= item.bytes.len();
+        Ok(())
+    }
 }
 
 impl Session {
-    pub fn add_budget(&self) -> AddBudget {
-        let images = self.embed_image_ids();
-        let mut bytes_left = MAX_EMBED_BYTES;
-        let mut hashes = Vec::new();
-        for a in self.document.assets.iter().filter(|a| images.contains(&a.id)) {
-            bytes_left -= a.bytes.len();
-            hashes.push(a.sha256.to_vec());
+    pub(super) fn with_staged_images<T>(&mut self, apply: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let assets = self.document.assets.len();
+        let next = self.next_asset_id;
+        let result = apply(self);
+        if result.is_none() {
+            self.document.assets.truncate(assets);
+            self.next_asset_id = next;
         }
-        AddBudget { embeds_left: (MAX_EMBEDS - self.embed_count().others) as u32, bytes_left: bytes_left as u32, hashes }
+        result
+    }
+
+    pub fn add_budget(&self) -> AddBudget {
+        let budget = self.intake_budget();
+        AddBudget {
+            embeds_left: (MAX_EMBEDS - self.embed_count().others) as u32,
+            bytes_left: budget.bytes as u32,
+            hashes: budget.embedded.into_iter().map(|hash| hash.to_vec()).collect(),
+        }
     }
 
     pub(crate) fn embed_image_ids(&self) -> HashSet<u32> {
         embed_asset_ids(embed_lists(&self.document.space, &self.document.floating_embeds).flat_map(|(_, list)| list))
+    }
+
+    fn intake_budget(&self) -> IntakeBudget {
+        let images = self.embed_image_ids();
+        let paper = crate::session::paper_asset_ids(&self.document.space);
+        IntakeBudget::remaining(&self.document.assets, &images, &paper).unwrap_or_default()
+    }
+
+    pub(super) fn images_fit<'a>(&self, mut incoming: impl Iterator<Item = &'a IntakeItem>) -> bool {
+        let mut budget = self.intake_budget();
+        incoming.all(|item| budget.accept(item).is_ok())
     }
 
     pub fn begin_add_images(&self, at: AddAt) -> AddTicket {
@@ -129,26 +192,23 @@ impl Session {
         if !canvas_model::embed::valid_size(area) || !ticket.zoom.is_finite() || ticket.zoom <= 0.0 {
             return AddOutcome::empty(AddStatus::Failed);
         }
-        let mut budget = self.add_budget();
+        let mut budget = self.intake_budget();
+        let mut embeds_left = MAX_EMBEDS - self.embed_count().others;
         let mut accepted = Vec::new();
         let mut outcome = AddOutcome::empty(AddStatus::Added);
         let (mut over_count, mut over_bytes) = (0, 0);
         let mut width = 0.0_f64;
         let mut height = 0.0_f64;
         for item in items {
-            if budget.embeds_left == 0 {
+            if embeds_left == 0 {
                 over_count += 1;
                 continue;
             }
-            if !budget.hashes.iter().any(|h| h.as_slice() == item.sha256) {
-                if item.bytes.len() > budget.bytes_left as usize {
-                    over_bytes += 1;
-                    continue;
-                }
-                budget.hashes.push(item.sha256.to_vec());
-                budget.bytes_left -= item.bytes.len() as u32;
+            if let Err(reason) = budget.accept(item) {
+                if reason == SkipReason::ByteLimit { over_bytes += 1; } else { over_count += 1; }
+                continue;
             }
-            budget.embeds_left -= 1;
+            embeds_left -= 1;
             let w = f64::from(item.width_px);
             let h = f64::from(item.height_px);
             let scale = (48.0 / w.max(h)).max(1.0);

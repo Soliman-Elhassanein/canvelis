@@ -1,0 +1,52 @@
+enum MapGrant { read, edit, create }
+
+enum MapStatus { ready, applied, cancelled, stale, refused, unsupported, invalid, busy, noRoom, failed }
+
+enum MapProblem { busy, stale, request, size, heading, repeated, topic, place, room }
+
+typedef MapFault = ({MapProblem problem, int? topic});
+
+final class MapResult<T> {
+  const MapResult(this.status, {this.value, this.fault});
+
+  final MapStatus status;
+  final T? value;
+  final MapFault? fault;
+}
+
+final class MapDraft {
+  const MapDraft(this.heading, [this.children = const []]);
+
+  final String heading;
+  final List<MapDraft> children;
+}
+
+enum MapAction { root, add, rename }
+
+typedef MapStep = ({MapAction action, int target, String heading});
+
+typedef MapTopicRef = ({int map, BigInt source, int topic});
+
+typedef MapRow = ({int id, int? parent, String heading, bool collapsed});
+
+typedef MapPreviewTopic = ({String heading, MapRect rect, int? parent});
+
+typedef MapRect = (double, double, double, double);
+
+typedef MapRoom = ({MapRect area, List<MapRect> panels});
+
+typedef MapSpace = ({(double, double)? at, MapRoom? room});
+
+typedef MapLanding = ({int? page, MapRect rect});
+
+typedef MapCheck = ({
+  List<MapPreviewTopic> topics,
+  MapLanding? landing,
+  MapApproval? approval,
+  MapProblem? problem,
+  int? topic,
+});
+
+abstract interface class MapApproval {
+  (MapTopicRef?, MapProblem?) apply(BigInt revision);
+}

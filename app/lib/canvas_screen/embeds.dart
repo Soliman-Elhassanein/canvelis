@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../ai/client.dart';
+import '../canvas/adapters/browser_excerpt.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/adapters/sealed_page.dart';
 import '../canvas/adapters/web_page.dart';
@@ -22,6 +23,8 @@ import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_box.dart';
+import '../canvas/render/retained_ink.dart' show pageRect;
+import '../screens/assistant_pick.dart';
 import '../canvas/render/typed_page_layout.dart';
 import '../canvas/render/vello_texture.dart' show inkMoved;
 import '../canvas_feed.dart' show inputDeviceOf;
@@ -95,6 +98,7 @@ class CanvasEmbeds {
     required this.openList,
     required this.closeInspector,
     required this.startPage,
+    this.onExcerpt,
     required this.startVisual,
     required this.canvasInput,
     required this.openAiSettings,
@@ -107,6 +111,9 @@ class CanvasEmbeds {
     required this.editPage,
     required this.reopenPage,
     required this.convertTextToPage,
+    required this.askMap,
+    required this.openMap,
+    required this.leaveTopic,
     required this.pasteText,
     required this.dropText,
     required this.joinText,
@@ -141,6 +148,7 @@ class CanvasEmbeds {
   final VoidCallback openList;
   final VoidCallback closeInspector;
   final WebPage Function(String address) startPage;
+  final ValueChanged<BrowserExcerpt?>? onExcerpt;
   final Future<void> Function(AiClient) openAiSettings;
   final SealedPage Function(String code) startVisual;
   final void Function(PointerEvent, {bool draw}) canvasInput;
@@ -153,6 +161,9 @@ class CanvasEmbeds {
   final void Function(int id, {Offset? at, Offset? local, bool wide}) editPage;
   final void Function(int id, {required bool wide}) reopenPage;
   final ValueChanged<int> convertTextToPage;
+  final ValueChanged<int> askMap;
+  final int? Function() openMap;
+  final bool Function() leaveTopic;
   final void Function(Offset, String) pasteText;
   final void Function(Offset, String) dropText;
   final void Function(int id, String text) joinText;
@@ -375,6 +386,49 @@ class CanvasEmbeds {
   bool _lettingGo = false;
   final _closingReadings = <PdfReading>{};
   final _menus = EmbedMenus();
+  bool editingSource(int id) => _visuals.editing == id || _visuals.prompt?.target == id;
+
+  void runApprovedVisual(int id, String code) {
+    _websites.release();
+    _windows.release();
+    _visuals.runApproved(id, code);
+  }
+
+  bool get busyForPick => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EmbedNameField>() != null ||
+      _wideId != null || _inUse.id != null || _visuals.id != null || _visuals.prompt != null || _visuals.editing != null ||
+      _windows.hasPopups || _searchId != null || actions.layerMenu != null || actions.actionsFor != null ||
+      actions.selected != null;
+
+  List<PickCard>? pickCards() {
+    final shown = _host.feed.visibleFrame;
+    if (shown == null || busyForPick) return null;
+    final cards = <PickCard>[];
+    void pinned(EmbedFrame e, [Rect? clip]) {
+      final rect = _inUse.shownRect(e);
+      final visible = clip == null ? rect : rect.intersect(clip);
+      if (!visible.isEmpty) {
+        cards.add((id: e.id, name: e.name, kind: e.kind, damaged: e.damaged, rect: visible));
+      }
+    }
+    for (final e in shown.pinnedEmbeds) {
+      pinned(e);
+    }
+    for (final page in shown.pages) {
+      for (final e in page.pinnedEmbeds) {
+        pinned(e, pageRect(page));
+      }
+    }
+    for (final e in actions.floating) {
+      if (e.state != FloatingState.open) continue;
+      final fit = actions.shownFit(e.id);
+      if (fit == null) return null;
+      final rect = e.kind.windowed ? fit.windowContent : fit.rect;
+      if (e.kind == EmbedKind.visual && _visuals.draftRect(e.id, rect, fit.zoom) != rect) return null;
+      cards.add((id: e.id, name: e.name, kind: e.kind, damaged: e.damaged, rect: rect));
+    }
+    return cards;
+  }
+
   EmbedControls get openControls => _menus.controls;
 
   void _letGoOnZoom({required bool newSelection}) {
@@ -394,7 +448,7 @@ class CanvasEmbeds {
     _visuals.leaveDraft();
     if (actions.focused != null || actions.actionsFor != null || actions.layerMenu != null) actions.clearFocus();
     onCanvasZoom(clearSelection: !newSelection);
-    if (!_host.focus.hasFocus && ModalRoute.of(_host.context())?.isCurrent != false) _host.focus.requestFocus();
+    if (!_host.focus.hasFocus && _host.route?.isCurrent != false) _host.focus.requestFocus();
   }
 
   Rect? _popupWindowRect(PdfReading reading) {
@@ -492,6 +546,7 @@ class CanvasEmbeds {
       if (event.kind != PointerDeviceKind.mouse) _mouse = null;
       if (event.kind == PointerDeviceKind.touch) _fingers.add(event.pointer);
       _outside = null;
+      if (_searchId != null && AssistantPickTrigger.hit(event)) return;
       _pressedPdf = _pdfAt(event.position);
       if (_searchId == null || _pressedPdf == _searchId || event.buttons == kMiddleMouseButton || _fingers.length > 1) return;
       if (_host.controller.handSelected || event.kind == PointerDeviceKind.touch) {
@@ -809,6 +864,7 @@ class CanvasEmbeds {
   }
 
   bool _keepsNote(PdfReading reading, PointerDownEvent press) {
+    if (AssistantPickTrigger.hit(press)) return true;
     if (reading.columnView case final rect?) {
       final canvas = _host.stackKey.currentContext!.findRenderObject()! as RenderBox;
       return reading.marking.pressesOpenNote(canvas.globalToLocal(press.position) - rect.topLeft);
@@ -881,6 +937,7 @@ class CanvasEmbeds {
     engine: _host.engine,
     controller: _host.controller,
     start: startPage,
+    onExcerpt: onExcerpt,
     sites: _DeviceMicrophoneSites(_host),
     accepts: accepts,
     frames: _host.frames,
@@ -889,7 +946,17 @@ class CanvasEmbeds {
   List<EmbedFrame> _pinned = const [];
   ({PointerDownEvent event, Offset at, bool draws})? _lastPress;
 
-  late final _visuals = VisualWindows(
+  late final VisualWindows _visuals = VisualWindows(
+    editingSource: _host.editingSource,
+    change: (id, name) {
+      if (!_host.changeVisual(id, name)) return false;
+      if (_visuals.id == id) unawaited(_visuals.rest());
+      if (actions.selected == id) {
+        actions.hideActions(id);
+        _host.controller.clearSelection();
+      }
+      return true;
+    },
     pinnedRect: (id) => _pinned.where((e) => e.id == id).firstOrNull?.pictureRect,
     start: startVisual,
     hand: () => _host.controller.handSelected,
@@ -1089,9 +1156,17 @@ class CanvasEmbeds {
     return false;
   }
 
+  String? _mapName(EmbedFrame embed) {
+    if (!embed.mindMap || embed.name != 'Mind map') return null;
+    final map = _host.images.mapOf(embed);
+    final heading = map?.topics.where((topic) => topic.id == map.root).firstOrNull?.heading.trim();
+    return heading == null || heading.isEmpty ? null : heading.split('\n').first;
+  }
+
   EmbedTitle _title(int id, String name) => EmbedTitle(
     key: ValueKey('embed-title-$id'),
     name: name.isEmpty ? (actions.item(id)?.name ?? 'Page') : name,
+    onStart: () => _host.editingSource(id),
     onRename: (next) => actions.rename(id, next),
   );
 
@@ -1254,6 +1329,7 @@ class CanvasEmbeds {
   ));
 
   void _togglePill(EmbedFrame embed) {
+    if (openMap() == embed.id && !leaveTopic()) return;
     if (actions.actionsFor == embed.id) {
       actions.hideActions(embed.id);
       if (actions.selected == embed.id) _host.controller.clearSelection();
@@ -1291,7 +1367,7 @@ class CanvasEmbeds {
       },
       pill: (embed, drag, tools, top) => EmbedPill(
         id: embed.id,
-        title: _title(embed.id, embed.name),
+        title: _title(embed.id, _mapName(embed) ?? embed.name),
         rect: _inUse.shownRect(embed),
         area: Rect.fromLTRB(
           math.max(_layout.clearLeft, _layout.floatingArea.left - 48),
@@ -1300,19 +1376,29 @@ class CanvasEmbeds {
           _layout.floatingArea.bottom,
         ),
         palette: palette,
-        open: actions.actionsFor == embed.id,
+        open: actions.actionsFor == embed.id || openMap() == embed.id,
         toggle: () => _togglePill(embed),
+        dismiss: openMap() == embed.id ? () {} : null,
         drag: drag,
         tools: tools,
         kind: embed.kind,
         fullLength: embed.fullLength,
-        minimize: () => actions.setFloating(embed.id, FloatingImageState.minimized),
+        minimize: embed.kind == EmbedKind.mindMap ? null : () => actions.setFloating(embed.id, FloatingImageState.minimized),
         deleteLabel: 'Delete 1 ${embed.kind.noun}',
-        pin: embed.kind == EmbedKind.sound ? null : (pinned: true, press: () => actions.float(embed.id)),
+        pin: embed.kind == EmbedKind.sound || embed.kind == EmbedKind.mindMap ? null : (pinned: true, press: () => actions.float(embed.id)),
         actions: (anchor) => [
+          if (embed.kind == EmbedKind.mindMap)
+            (Icons.auto_awesome_outlined, 'Ask AI', () {
+              if (actions.selected == embed.id || openMap() == embed.id && leaveTopic()) askMap(embed.id);
+            }),
           if (embed.page) (Icons.download_outlined, 'Save as .md', () => onSavePageMarkdown(embed.id)),
           if (embed.text) (Icons.article_outlined, 'Convert to page', () => convertTextToPage(embed.id)),
-          ...selectionActions,
+          for (final (icon, label, press) in selectionActions)
+            (icon, label, openMap() != embed.id ? press : () {
+              if (!leaveTopic()) return;
+              _host.controller.selectImages([embed.id]);
+              press();
+            }),
           (Icons.layers, 'Layer', () => actions.toggleLayerMenu(embed.id, _host.rectInStack(anchor)!)),
         ],
       ),
@@ -1517,7 +1603,7 @@ class CanvasEmbeds {
       for (final embed in frame.floatingEmbeds)
         if (embed.kind.windowed) embed.picture,
       if (listOpen)
-        for (final item in _host.engine.listEmbeds()) if (item.kind != EmbedKind.text && item.kind != EmbedKind.page && item.kind != EmbedKind.sound) item.picture,
+        for (final item in _host.engine.listEmbeds()) if (item.kind != EmbedKind.text && item.kind != EmbedKind.page && item.kind != EmbedKind.sound && item.kind != EmbedKind.mindMap) item.picture,
     });
     final floating = {for (final embed in frame.floatingEmbeds) embed.id};
     if (_wideId case final id?) {
@@ -1532,6 +1618,7 @@ class CanvasEmbeds {
       for (final embed in visibleFrame.pinned)
         if (!floating.contains(embed.id) && switch (embed.kind) {
           EmbedKind.image || EmbedKind.visual || EmbedKind.text || EmbedKind.page || EmbedKind.sound => true,
+          EmbedKind.mindMap => embed.selected || embed.id == openMap(),
           EmbedKind.pdf => _host.engine.pdfEmbed(embed.id) != null,
           EmbedKind.web => _host.engine.webAddress(embed.id) != null,
         })
@@ -1621,6 +1708,7 @@ class CanvasEmbeds {
   ));
 
   Widget floatingLayer({
+    required bool picking,
     required void Function(int id, {required bool cut}) onCopyPage,
     required Rect? Function() paletteBounds,
     required Color paper,
@@ -1688,7 +1776,7 @@ class CanvasEmbeds {
       },
       onDelete: actions.delete,
       titleOf: _title,
-      controls: (child, opacity) => _host.quiet(child, opacity: opacity),
+      controls: (child, opacity) => picking ? const SizedBox.shrink() : _host.quiet(child, opacity: opacity),
       paletteBounds: paletteBounds(),
       onLayer: actions.toggleLayerMenu,
       composer: _host.pictures?.composer,
