@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../canvas/adapters/rust_engine.dart';
+import '../kit/buttons.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show CanvasSpaceInfo, CoverSpecOut, PaperPattern, PaperSpecOut, SpaceKind;
 import 'image_pick_slot.dart';
@@ -237,28 +238,28 @@ class _CanvasOptionsBodyState extends State<_CanvasOptionsBody> {
                           ),
                         ),
                       ),
-                      OutlinedButton(
+                      KitAction(
+                        'Current page', () => setState(() => _applyAllPages = false),
                         key: const ValueKey('paper-scope-current'),
-                        onPressed: () => setState(() => _applyAllPages = false),
+                        tone: KitTone.outlined,
                         style: selectedButtonStyle(
                           context,
                           selected: !_applyAllPages,
                           minimumSize: const Size(64, 48),
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                         ),
-                        child: const Text('Current page'),
                       ),
                       const SizedBox(width: 6),
-                      OutlinedButton(
+                      KitAction(
+                        'All pages', () => setState(() => _applyAllPages = true),
                         key: const ValueKey('paper-scope-all'),
-                        onPressed: () => setState(() => _applyAllPages = true),
+                        tone: KitTone.outlined,
                         style: selectedButtonStyle(
                           context,
                           selected: _applyAllPages,
                           minimumSize: const Size(64, 48),
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                         ),
-                        child: const Text('All pages'),
                       ),
                     ],
                   ),

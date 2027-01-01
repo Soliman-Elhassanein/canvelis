@@ -12,6 +12,7 @@ import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/trash_store.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -281,6 +282,31 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   }));
+
+  for (final width in [375.0, 820.0, 1280.0]) {
+    testWidgets('Close search is a 48 px button in the middle of its corner and one tap leaves search at $width',
+        (tester) => _onLinux(() async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = Size(width, 820);
+      addTearDown(tester.view.reset);
+      final store = SettingsStore(directory: settingsDir.path);
+      final settings = DeviceSettings(canvasFolder: folder.path, penPopupShown: true);
+      await tester.runAsync(() => store.save(settings));
+      await tester.pumpWidget(buildApp(store, settings, trashStore: TrashStore()));
+      await pumpUntilFound(tester, find.byTooltip('Search'));
+      await tester.tap(find.byTooltip('Search'));
+      final close = find.byTooltip('Close search');
+      await pumpUntilFound(tester, close);
+      expect(tester.getRect(close), const Rect.fromLTWH(4, 4, 48, 48));
+      await tester.tapAt(const Offset(2, 28));
+      await tester.pump(kDoubleTapTimeout);
+      expect(close, findsOneWidget);
+      await tester.tap(close);
+      await pumpUntilGone(tester, close);
+      expect(find.byTooltip('Search'), findsOneWidget);
+    }));
+  }
 
   testWidgets('subfolder search defaults to whole library, Search all toggles scope, Esc restores view',
       (tester) => _onLinux(() async {

@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import '../canvas_folder.dart';
 import 'library_results.dart';
+import '../kit/buttons.dart';
+import '../kit/surfaces.dart';
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
 
@@ -230,38 +232,35 @@ class _CommandBarState extends State<_CommandBar> {
         ));
       }
       final selected = i == _selected;
-      rows.add(Semantics(
+      rows.add(KitPress(
         button: true,
         selected: selected,
         label: '${_group(item.kind)}: ${item.label}',
-        excludeSemantics: true,
-        child: InkWell(
-          key: ValueKey('command-result-$i'),
-          onTap: () => _run(i),
-          onHover: (inside) {
-            if (inside) setState(() => _selected = i);
-          },
-          child: FocusRing(child: Container(
-            constraints: const BoxConstraints(minHeight: 32),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            color: selected ? t.selected : null,
-            child: Row(children: [
-              Icon(_icon(item.kind), size: 18, color: selected ? t.accent : t.graphite),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(item.label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: t.ink)),
+        key: ValueKey('command-result-$i'),
+        press: () => _run(i),
+        hover: (inside) {
+          if (inside) setState(() => _selected = i);
+        },
+        child: FocusRing(child: Container(
+          constraints: const BoxConstraints(minHeight: 32),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          color: selected ? t.selected : null,
+          child: Row(children: [
+            Icon(_icon(item.kind), size: 18, color: selected ? t.accent : t.graphite),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(item.label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: t.ink)),
+            ),
+            if (item.detail case final detail?)
+              Flexible(
+                child: item.kind == CommandKind.bookmark
+                    ? ZoomLabel(detail, style: TextStyle(fontSize: 12, color: t.graphite))
+                    : Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: t.graphite)),
               ),
-              if (item.detail case final detail?)
-                Flexible(
-                  child: item.kind == CommandKind.bookmark
-                      ? ZoomLabel(detail, style: TextStyle(fontSize: 12, color: t.graphite))
-                      : Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: t.graphite)),
-                ),
-            ]),
-          )),
-        ),
+          ]),
+        )),
       ));
     }
     final area = widget.area;
@@ -273,13 +272,9 @@ class _CommandBarState extends State<_CommandBar> {
             : EdgeInsets.fromLTRB(area.left, area.top, width - area.right, MediaQuery.sizeOf(context).height - area.bottom),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600, maxHeight: 520),
-          child: Material(
+          child: KitSurface(
+            KitLook.command,
             key: const ValueKey('command-bar'),
-            color: t.surface,
-            elevation: 12,
-            shadowColor: t.shadow.withValues(alpha: 0.4),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: t.line)),
-            clipBehavior: Clip.antiAlias,
             child: Focus(
               onKeyEvent: _onKey,
               child: Column(mainAxisSize: MainAxisSize.min, children: [

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../canvas/app/pdf_marks.dart';
+import '../kit/buttons.dart';
+import '../kit/surfaces.dart';
 import '../theme/brand.dart';
 import 'pdf_comments.dart';
 import 'pdf_reading.dart';
@@ -119,11 +121,10 @@ class PdfPopup extends StatelessWidget {
             mark(PdfTextMarkKind.strikeOut), selected: kind == PdfTextMarkKind.strikeOut),
       ],
       if (edit is PdfTextMark && (kind == PdfTextMarkKind.highlight || edit.comment.isNotEmpty))
-        TextButton.icon(
-          onPressed: reading.marking.editComment,
-          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
+        KitAction(
+          edit.comment.isEmpty ? 'Add note' : 'Edit note', reading.marking.editComment,
           icon: const Icon(Icons.add_comment_outlined, size: 20),
-          label: Text(edit.comment.isEmpty ? 'Add note' : 'Edit note'),
+          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
         ),
       if (edit == null)
         PdfHeaderButton(Icons.add_comment, 'Add note', reading.marking.addNote)
@@ -243,11 +244,7 @@ class _NoteCardState extends State<_NoteCard> {
                 ),
               ),
               if (widget.remove case final remove?) PdfHeaderButton.remove(context, remove),
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(84, 44)),
-                onPressed: _done,
-                child: const Text('Done'),
-              ),
+              KitAction('Done', _done, tone: KitTone.filled, size: const Size(84, 44)),
             ]),
           ]),
         ),

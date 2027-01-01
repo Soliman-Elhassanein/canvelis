@@ -15,9 +15,9 @@ extension _Toolbar on _CanvasesScreenState {
       child: Material(
         color: t.desk,
         borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          onTap: _enterSearch,
-          borderRadius: BorderRadius.circular(14),
+        child: KitPress(
+          press: _enterSearch,
+          radius: BorderRadius.circular(14),
           child: SizedBox(height: 42, child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 13),
             child: Row(children: [
@@ -46,8 +46,7 @@ extension _Toolbar on _CanvasesScreenState {
       titleSpacing: inset,
       title: Row(children: [
         if (parent != null)
-          IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back, semanticLabel: 'Back to parent folder'),
-            onPressed: () => _openFolder(parent))
+          KitIconAction(Icons.arrow_back, 'Back', () => _openFolder(parent), spoken: 'Back to parent folder')
         else
           EndlessSheet.header,
         if (available >= 250) ...[
@@ -65,15 +64,16 @@ extension _Toolbar on _CanvasesScreenState {
           SizedBox(width: math.max(18, (available - 460) / 2 - 192 - inset)),
         ],
         if (available < 820)
-          IconButton(tooltip: 'Open file', icon: const Icon(Icons.file_open_outlined), onPressed: widget.onOpenFile)
+          KitIconAction(Icons.file_open_outlined, 'Open file', widget.onOpenFile)
         else
-          Tooltip(message: 'Open file', child: TextButton.icon(
+          KitAction(
+            'Open file', widget.onOpenFile,
+            icon: const Icon(Icons.file_open_outlined, size: 18),
             style: TextButton.styleFrom(foregroundColor: t.ink),
-            onPressed: widget.onOpenFile, icon: const Icon(Icons.file_open_outlined, size: 18), label: const Text('Open file'),
-          )),
+            tooltip: 'Open file',
+          ),
         SizedBox(height: 22, child: VerticalDivider(width: 16, color: t.line)),
-        IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined, semanticLabel: 'Settings'),
-          onPressed: () => _openSettings(width)),
+        KitIconAction(Icons.settings_outlined, 'Settings', () => _openSettings(width), spoken: 'Settings'),
         if (desktop) const DesktopWindowButtons(),
         SizedBox(width: desktop ? 4 : inset),
       ],
@@ -134,23 +134,26 @@ class _CreateButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Tooltip(message: 'New canvas', child: InkWell(
-          onTap: create, overlayColor: t.actionOverlay,
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14),
+        KitPress(
+          press: create,
+          overlay: t.actionOverlay,
+          tooltip: 'New canvas',
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             child: SizedBox(height: 48, child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.add, color: t.onAction, size: 19),
               const SizedBox(width: 7),
               Text('New canvas', style: TextStyle(color: t.onAction, fontSize: 14, fontWeight: FontWeight.w600)),
-            ]))),
-        )),
+            ])),
+          ),
+        ),
         Container(width: 1, height: 48, color: t.onAction.withValues(alpha: .3)),
-        IconButton(
+        KitIconAction(
+          Icons.keyboard_arrow_down, 'New canvas setup', setup,
           key: const ValueKey('new-canvas-setup-button'),
-          tooltip: 'New canvas setup',
+          iconSize: 20,
           color: t.onAction,
           constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-          icon: const Icon(Icons.keyboard_arrow_down, size: 20),
-          onPressed: setup,
         ),
       ]),
     );

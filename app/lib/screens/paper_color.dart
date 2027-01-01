@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/buttons.dart';
+import '../kit/segments.dart';
 import '../settings.dart';
 import '../theme/brand.dart';
 import 'color_picker_panel.dart';
@@ -39,15 +41,14 @@ class PaperColorRow extends StatelessWidget {
           borderRadius: BorderRadius.circular(9),
           child: Row(
             children: [
-              TextButton(
-                onPressed: () => onChanged(defaultColor),
+              KitAction(
+                'Default', () => onChanged(defaultColor),
                 style: TextButton.styleFrom(
                   minimumSize: const Size(68, 32),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   foregroundColor: t.ink,
                   textStyle: const TextStyle(fontSize: 12),
                 ),
-                child: const Text('Default'),
               ),
               MenuAnchor(
                 style: MenuStyle(
@@ -66,9 +67,9 @@ class PaperColorRow extends StatelessWidget {
                   child: Material(
                     borderRadius: BorderRadius.circular(8),
                     color: t.accent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => menu.isOpen ? menu.close() : menu.open(),
+                    child: KitPress(
+                      press: () => menu.isOpen ? menu.close() : menu.open(),
+                      radius: BorderRadius.circular(8),
                       child: SizedBox(
                         height: 32,
                         width: 56,
@@ -195,21 +196,17 @@ class _ColorsState extends State<_Colors> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SegmentedButton<bool>(
-            showSelectedIcon: false,
+          KitSegments<bool>(
+            stretch: true,
             style: SegmentedButton.styleFrom(
               minimumSize: const Size(0, 32),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               selectedBackgroundColor: t.accent,
               selectedForegroundColor: Theme.of(context).colorScheme.onPrimary,
             ),
-            expandedInsets: EdgeInsets.zero,
-            segments: const [
-              ButtonSegment(value: false, label: Text('Swatches')),
-              ButtonSegment(value: true, label: Text('Spectrum')),
-            ],
-            selected: {spectrum},
-            onSelectionChanged: (s) => switchTab(s.first),
+            options: const {false: 'Swatches', true: 'Spectrum'},
+            selected: spectrum,
+            choose: switchTab,
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -220,9 +217,9 @@ class _ColorsState extends State<_Colors> {
                   label: "${row.pattern ? 'Line' : 'Paper'} color ${entry.value}",
                   button: true,
                   selected: entry.key == color,
-                  child: InkWell(
-                    onTap: () => apply(entry.key),
-                    customBorder: const CircleBorder(),
+                  child: KitPress(
+                    press: () => apply(entry.key),
+                    border: const CircleBorder(),
                     child: Container(
                       margin: const EdgeInsets.all(2),
                       width: 30,
@@ -236,13 +233,12 @@ class _ColorsState extends State<_Colors> {
                     ),
                   ),
                 ),
-              IconButton(
-                tooltip: 'Add custom color',
+              KitIconAction(
+                Icons.add, 'Add custom color', () => switchTab(true),
+                iconSize: 19,
                 style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                 constraints: const BoxConstraints.tightFor(width: 34, height: 34),
                 padding: EdgeInsets.zero,
-                icon: const Icon(Icons.add, size: 19),
-                onPressed: () => switchTab(true),
               ),
             ],
           ),
@@ -317,9 +313,9 @@ class _ColorsState extends State<_Colors> {
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
-            child: FilledButton(
-              onPressed: valid ? () => apply(color, save: save) : null,
-              child: Text(save ? 'Add color' : 'Apply'),
+            child: KitAction(
+              save ? 'Add color' : 'Apply', valid ? () => apply(color, save: save) : null,
+              tone: KitTone.filled,
             ),
           ),
         ],

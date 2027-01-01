@@ -9,11 +9,7 @@ extension _Search on _CanvasesScreenState {
       foregroundColor: BrandTokens.of(context).ink,
       elevation: 0,
       scrolledUnderElevation: 1,
-      leading: IconButton(
-        tooltip: 'Close search',
-        icon: const Icon(Icons.arrow_back, semanticLabel: 'Close search'),
-        onPressed: _exitSearch,
-      ),
+      leading: Center(child: KitIconAction(Icons.arrow_back, 'Close search', _exitSearch, spoken: 'Close search')),
       title: Focus(
         onKeyEvent: _searchKey,
         child: TextField(
@@ -35,14 +31,13 @@ extension _Search on _CanvasesScreenState {
       actions: [
         SearchFilters(excluded: _excluded, change: _filters),
         if (_searchController.text.isNotEmpty)
-          IconButton(
-            tooltip: 'Clear search',
-            icon: const Icon(Icons.close, semanticLabel: 'Clear search'),
-            onPressed: () {
+          KitIconAction(
+            Icons.close, 'Clear search', () {
               _searchController.clear();
               unawaited(_runSearch());
               _searchFocusNode.requestFocus();
             },
+            spoken: 'Clear search',
           ),
         if (DesktopWindow.present(context)) const DesktopWindowButtons(),
         const SizedBox(width: 4),
@@ -75,29 +70,27 @@ extension _Search on _CanvasesScreenState {
                   Semantics(
                     toggled: _searchAll,
                     label: 'Search all folders',
-                    child: Tooltip(
-                      message: 'Search all folders',
-                      child: InkWell(
-                        onTap: () => _setSearchScope(!_searchAll),
-                        borderRadius: BorderRadius.circular(8),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 48),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const SizedBox(width: 8),
-                              Text(
-                                'Search all',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                  color: BrandTokens.of(context).ink,
-                                ),
+                    child: KitPress(
+                      press: () => _setSearchScope(!_searchAll),
+                      radius: BorderRadius.circular(8),
+                      tooltip: 'Search all folders',
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(width: 8),
+                            Text(
+                              'Search all',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                color: BrandTokens.of(context).ink,
                               ),
-                              const SizedBox(width: 6),
-                              CompactSwitch(value: _searchAll, onChanged: _setSearchScope),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(width: 6),
+                            CompactSwitch(value: _searchAll, onChanged: _setSearchScope),
+                          ],
                         ),
                       ),
                     ),
@@ -145,10 +138,10 @@ extension _Search on _CanvasesScreenState {
               ),
               if (!emptyQuery && local) ...[
                 const SizedBox(height: 14),
-                OutlinedButton(
-                  onPressed: () => _setSearchScope(true),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(96, 48)),
-                  child: const Text('Search all folders'),
+                KitAction(
+                  'Search all folders', () => _setSearchScope(true),
+                  tone: KitTone.outlined,
+                  size: const Size(96, 48),
                 ),
               ],
             ],

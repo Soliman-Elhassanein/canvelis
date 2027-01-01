@@ -1,5 +1,6 @@
 import 'package:canvelis/embeds/text_typing.dart';
-import 'package:canvelis/screens/instant_dropdown.dart';
+import 'package:canvelis/kit/instant_dropdown.dart';
+import 'package:canvelis/kit/surfaces.dart';
 import 'package:canvelis/screens/themes.dart';
 import 'package:canvelis/screens/unsaved_leave_dialog.dart';
 import 'package:canvelis/settings.dart';

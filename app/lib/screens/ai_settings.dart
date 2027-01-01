@@ -6,6 +6,8 @@ import '../ai/client.dart';
 import '../ai/keys.dart';
 import '../ai/labels.dart';
 import '../ai/service.dart';
+import '../kit/buttons.dart';
+import '../kit/chip.dart';
 import '../settings.dart';
 import '../theme/brand.dart';
 
@@ -227,13 +229,12 @@ class _AiSettingsState extends State<AiSettings> {
           runSpacing: 6,
           children: [
             for (final entry in aiNames.entries)
-              ChoiceChip(
-                label: Text(entry.value),
+              KitChoice(
+                entry.value,
                 selected: entry.key == service,
-                showCheckmark: false,
-                onSelected: busy
+                choose: busy
                     ? null
-                    : (_) => select(entry.key, entry.key == AiService.claude ? defaultModel : '', ''),
+                    : () => select(entry.key, entry.key == AiService.claude ? defaultModel : '', ''),
               ),
           ],
         ),
@@ -259,8 +260,8 @@ class _AiSettingsState extends State<AiSettings> {
           Row(
             children: [
               const Expanded(child: Text('Key saved')),
-              TextButton(onPressed: busy ? null : editKey, child: const Text('Change')),
-              TextButton(onPressed: busy ? null : () => save(remove: true), child: const Text('Remove')),
+              KitAction('Change', busy ? null : editKey),
+              KitAction('Remove', busy ? null : () => save(remove: true)),
             ],
           )
         else
@@ -290,7 +291,7 @@ class _AiSettingsState extends State<AiSettings> {
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
           child: Align(
             alignment: Alignment.centerRight,
-            child: FilledButton(onPressed: busy ? null : save, child: const Text('Check and save')),
+            child: KitAction('Check and save', busy ? null : save, tone: KitTone.filled),
           ),
         ),
       ],

@@ -58,19 +58,22 @@ extension _Desk on _CanvasesScreenState {
       final padding = EdgeInsets.symmetric(horizontal: inset);
       final title = Text(currentLabel, maxLines: 1, overflow: TextOverflow.ellipsis,
         style: TextStyle(fontFamily: 'InstrumentSerif', color: t.ink, fontSize: (box.maxWidth * .031).clamp(35, 46)));
-      final actions = trash ? OutlinedButton.icon(
-        onPressed: _busyAction || _loading || _trashed.isEmpty ? null : _confirmEmptyTrash,
-        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: t.danger),
+      final actions = trash ? KitAction(
+        'Empty Trash', _busyAction || _loading || _trashed.isEmpty ? null : _confirmEmptyTrash,
+        tone: KitTone.outlined,
         icon: const Icon(Icons.delete_forever_outlined, size: 19),
-        label: const Text('Empty Trash'),
+        danger: true,
+        size: const Size(48, 48),
       ) : Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Tooltip(message: 'New folder', child: OutlinedButton.icon(
+        KitAction(
+          'New folder', _busyAction ? null : _promptNewFolder,
+          tone: KitTone.outlined,
+          icon: const Icon(Icons.create_new_folder_outlined, size: 18),
           style: OutlinedButton.styleFrom(backgroundColor: t.surface, foregroundColor: t.ink,
             minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12),
             side: BorderSide(color: t.line), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-          onPressed: _busyAction ? null : _promptNewFolder,
-          icon: const Icon(Icons.create_new_folder_outlined, size: 18), label: const Text('New folder'),
-        )),
+          tooltip: 'New folder',
+        ),
         _CreateButton(create: _busyAction ? null : _createCanvas,
           setup: _busyAction ? null : () => _createCanvas(setup: true)),
       ]);
@@ -136,10 +139,10 @@ extension _Desk on _CanvasesScreenState {
             itemBuilder: (context, index) {
               if (trash) return _trashCard(_trashed[index], cell);
               if (index == canvases.length) {
-                return CustomPaint(painter: _PaperOutline(t.grip), child: TextButton(
+                return CustomPaint(painter: _PaperOutline(t.grip), child: KitAction(
+                  'Custom paper', _busyAction ? null : () => _createCanvas(setup: true),
                   style: TextButton.styleFrom(foregroundColor: t.graphite,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-                  onPressed: _busyAction ? null : () => _createCanvas(setup: true),
                   child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                     Icon(Icons.add, size: 26), SizedBox(height: 8), Text('Custom paper'),
                   ]),
@@ -185,8 +188,11 @@ extension _Desk on _CanvasesScreenState {
     final t = BrandTokens.of(context);
     Widget tab(String name, IconData icon, bool active, VoidCallback select) {
       final color = active ? t.actionFill : t.graphite;
-      return Tooltip(message: name, child: Semantics(selected: active, button: true, child: InkWell(
-        onTap: select,
+      return KitPress(
+        press: select,
+        button: true,
+        selected: active,
+        tooltip: name,
         child: Container(
           height: 48, alignment: Alignment.center,
           decoration: BoxDecoration(border: Border(bottom: BorderSide(width: 2, color: active ? color : Colors.transparent))),
@@ -197,7 +203,7 @@ extension _Desk on _CanvasesScreenState {
               style: TextStyle(fontSize: phone ? 13 : 14, color: color, fontWeight: FontWeight.w600)),
           ]),
         ),
-      )));
+      );
     }
     final tabs = SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
       tab('All canvases', Icons.grid_view_outlined, _tab == _LibraryTab.all, () => _switchTab(_LibraryTab.all)),
@@ -226,12 +232,13 @@ extension _Desk on _CanvasesScreenState {
         decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), border: Border.all(color: t.line)),
         child: Row(children: [
           for (final list in [false, true])
-            IconButton(
-              tooltip: list ? 'List view' : 'Grid view',
-              isSelected: _listView == list,
+            KitIconAction(
+              list ? Icons.view_list_outlined : Icons.grid_view,
+              list ? 'List view' : 'Grid view',
+              () => _setView(list: list),
+              iconSize: 18,
+              selected: _listView == list,
               padding: EdgeInsets.zero,
-              onPressed: () => _setView(list: list),
-              icon: Icon(list ? Icons.view_list_outlined : Icons.grid_view, size: 18),
             ),
         ]),
       ),
@@ -332,27 +339,25 @@ class _DeskCardState extends State<_DeskCard> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: widget.isError ? t.danger : _hover ? Color.lerp(t.line, t.accent, .4)! : t.line)),
       clipBehavior: Clip.antiAlias,
-      child: Tooltip(
-        message: widget.expiry != null ? widget.title : folder ? 'Open folder ${widget.title}' : 'Open ${widget.title}',
-        child: InkWell(
-          onHover: (hover) => setState(() => _hover = hover),
-          hoverColor: Colors.transparent,
-          onTap: () => widget.onOpen(context),
-          child: widget.horizontal ? Padding(
-            padding: const EdgeInsets.only(left: 14, right: 6),
-            child: Row(children: [
-              if (folder)
-                CustomPaint(size: const Size.square(31), painter: _FolderIcon(t.accent, t.selected))
-              else
-                ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(width: 85, height: 55, child: widget.preview)),
-              const SizedBox(width: 15),
-              Expanded(child: info),
-            ]),
-          ) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Expanded(child: widget.preview!),
-            SizedBox(height: widget.expiry == null ? 74 : 94, child: Padding(padding: const EdgeInsets.only(left: 16, right: 6), child: info)),
+      child: KitPress(
+        press: () => widget.onOpen(context),
+        hoverColor: Colors.transparent,
+        hover: (hover) => setState(() => _hover = hover),
+        tooltip: widget.expiry != null ? widget.title : folder ? 'Open folder ${widget.title}' : 'Open ${widget.title}',
+        child: widget.horizontal ? Padding(
+          padding: const EdgeInsets.only(left: 14, right: 6),
+          child: Row(children: [
+            if (folder)
+              CustomPaint(size: const Size.square(31), painter: _FolderIcon(t.accent, t.selected))
+            else
+              ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(width: 85, height: 55, child: widget.preview)),
+            const SizedBox(width: 15),
+            Expanded(child: info),
           ]),
-        ),
+        ) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: widget.preview!),
+          SizedBox(height: widget.expiry == null ? 74 : 94, child: Padding(padding: const EdgeInsets.only(left: 16, right: 6), child: info)),
+        ]),
       ),
     );
   }

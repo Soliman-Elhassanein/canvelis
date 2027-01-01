@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
 import '../screens/color_picker_panel.dart';
 import '../theme/brand.dart' show highlightColor;
 import 'markdown_edit.dart';
@@ -49,14 +50,14 @@ class FormatToolbar extends StatelessWidget {
 
   List<Widget> _actions() {
     Widget button(String label, IconData icon, VoidCallback press) =>
-        IconButton(tooltip: label, onPressed: press, icon: Icon(icon, size: 20));
+        KitIconAction(icon, label, press, iconSize: 20);
     return [
-      if (onAsk != null) TextButton(onPressed: onAsk, child: const Text('Ask AI')),
-      TextButton(onPressed: () {
+      if (onAsk != null) KitAction('Ask AI', onAsk),
+      KitAction('Copy', () {
         copyText();
         field.hideToolbar();
-      }, child: const Text('Copy')),
-      TextButton(onPressed: pasteText, child: const Text('Paste')),
+      }),
+      KitAction('Paste', pasteText),
       for (final (label, icon, action) in [
         ('Bold', Icons.format_bold, InlineFormat.bold),
         ('Italic', Icons.format_italic, InlineFormat.italic),
@@ -102,10 +103,10 @@ class FormatToolbar extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (!expanded) ...actions.take(5),
-                IconButton(
-                  tooltip: expanded ? labels.backButtonTooltip : labels.moreButtonTooltip,
-                  icon: Icon(expanded ? Icons.arrow_back : Icons.more_vert),
-                  onPressed: () => moreFor.value = expanded ? null : selection,
+                KitIconAction(
+                  expanded ? Icons.arrow_back : Icons.more_vert,
+                  expanded ? labels.backButtonTooltip : labels.moreButtonTooltip,
+                  () => moreFor.value = expanded ? null : selection,
                 ),
                 if (expanded) ...actions.skip(5),
               ]),

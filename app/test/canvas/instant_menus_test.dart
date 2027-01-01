@@ -12,7 +12,7 @@ import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvases.dart';
 import 'package:canvelis/screens/command_bar.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
-import 'package:canvelis/screens/instant_dropdown.dart';
+import 'package:canvelis/kit/instant_dropdown.dart';
 import 'package:canvelis/screens/new_canvas_screen.dart';
 import 'package:canvelis/screens/pages_panel.dart';
 import 'package:canvelis/settings.dart';
@@ -91,10 +91,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('gauge-menu')));
     await tester.pump();
 
-    expect(find.byType(PopupMenuItem<GaugeAction>), findsNWidgets(2));
+    expect(find.bySubtype<PopupMenuItem<GaugeAction>>(), findsNWidgets(2));
     for (final label in ['Fit everything', 'Previous view']) {
       _expectImmediateFrame(tester, find.text(label));
-      final row = find.widgetWithText(PopupMenuItem<GaugeAction>, label);
+      final row = find.ancestor(of: find.text(label), matching: find.bySubtype<PopupMenuItem<GaugeAction>>());
       expect(tester.getSize(row).height, 32);
     }
 

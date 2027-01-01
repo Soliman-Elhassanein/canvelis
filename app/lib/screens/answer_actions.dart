@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/buttons.dart';
+import '../kit/menus.dart';
 import 'answer_render.dart';
 
 enum AnswerTarget {
@@ -40,8 +42,8 @@ class AnswerActions extends StatelessWidget {
   Widget build(BuildContext context) => Wrap(
     crossAxisAlignment: WrapCrossAlignment.center,
     children: [
-      TextButton.icon(
-        onPressed: () async {
+      KitAction(
+        'Copy', () async {
           try {
             await Clipboard.setData(ClipboardData(text: source));
           } catch (_) {
@@ -49,18 +51,16 @@ class AnswerActions extends StatelessWidget {
           }
         },
         icon: const Icon(Icons.copy, size: 16),
-        label: const Text('Copy'),
       ),
-      PopupMenuButton<AnswerTarget>(
-        popUpAnimationStyle: AnimationStyle.noAnimation,
-        tooltip: 'Add to canvas',
-        onSelected: (target) {
+      KitMenuButton<AnswerTarget>(
+        label: 'Add to canvas',
+        choose: (target) {
           if (context.mounted) add(target);
         },
-        itemBuilder: (_) => [
+        items: (_) => [
           for (final target in AnswerTarget.values)
             if (target != AnswerTarget.image || canRenderAnswer(source))
-              PopupMenuItem(value: target, child: Text(target.label)),
+              KitMenuItem(value: target, height: kMinInteractiveDimension, child: Text(target.label)),
         ],
         child: const Padding(
           padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),

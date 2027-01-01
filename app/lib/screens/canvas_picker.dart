@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../input.dart';
+import '../kit/buttons.dart';
 import '../theme/brand.dart';
 
 class CanvasPicker extends StatefulWidget {
@@ -277,7 +278,7 @@ class _CanvasPickerState extends State<CanvasPicker> {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(child: Text('Pick from canvas', style: TextStyle(color: t.ink))),
                 const SizedBox(width: 16),
-                TextButton(onPressed: () => _finish(null), child: Text('Cancel',
+                KitAction('Cancel', () => _finish(null), child: Text('Cancel',
                     style: TextStyle(color: t.ink, decoration: TextDecoration.underline))),
               ]),
             ),

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
+import '../kit/surfaces.dart';
 import '../src/rust/api.dart' show BookmarkOut;
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
@@ -34,7 +37,7 @@ class _NameDialogState extends State<_NameDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => KitDialog(
     insetPadding: const EdgeInsets.all(20),
     constraints: const BoxConstraints.tightFor(width: 316),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
@@ -48,15 +51,15 @@ class _NameDialogState extends State<_NameDialog> {
       onSubmitted: (_) => _submit(),
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-      FilledButton(
+      KitAction('Cancel', () => Navigator.of(context).pop(false)),
+      KitAction(
+        'Save', _submit,
         key: const ValueKey('bookmark-save-button'),
-        onPressed: _submit,
+        tone: KitTone.filled,
         style: FilledButton.styleFrom(
           minimumSize: const Size(76, 48),
           shape: const StadiumBorder(),
         ),
-        child: const Text('Save'),
       ),
     ],
   );
@@ -85,8 +88,10 @@ class BookmarksSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          OutlinedButton.icon(
-            onPressed: onHome,
+          KitAction(
+            'Home', onHome,
+            tone: KitTone.outlined,
+            icon: const Icon(Icons.home_outlined, size: 20),
             style: OutlinedButton.styleFrom(
               alignment: AlignmentDirectional.centerStart,
               minimumSize: const Size(0, 40),
@@ -96,21 +101,14 @@ class BookmarksSection extends StatelessWidget {
               side: BorderSide(color: BrandTokens.of(context).line),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            icon: const Icon(Icons.home_outlined, size: 20),
-            label: const Text('Home', style: TextStyle(fontWeight: FontWeight.w600)),
+            child: const Text('Home', style: TextStyle(fontWeight: FontWeight.w600)),
           ),
           for (final item in items)
-            Card(
-              elevation: 0,
+            KitCard(
               margin: const EdgeInsets.only(top: 6),
-              color: BrandTokens.of(context).surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-                side: BorderSide(color: BrandTokens.of(context).line),
-              ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => onJumpBookmark(item.index),
+              child: KitPress(
+                press: () => onJumpBookmark(item.index),
+                radius: BorderRadius.circular(10),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
                   child: Padding(
@@ -145,28 +143,20 @@ class BookmarksSection extends StatelessWidget {
                             ),
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'Rename ${item.name}',
-                          onPressed: () => showDialog<bool>(
+                        KitIconAction(
+                          Icons.edit_outlined, 'Rename ${item.name}', () => showDialog<bool>(
                             context: context,
                             builder: (_) => _NameDialog(item.name, (name) => onRenameBookmark(item.index, name)),
                           ),
-                          icon: Icon(
-                            Icons.edit_outlined,
-                            size: 20,
-                            color: BrandTokens.of(context).ink,
-                            semanticLabel: 'Rename ${item.name}',
-                          ),
+                          iconSize: 20,
+                          iconColor: BrandTokens.of(context).ink,
+                          spoken: 'Rename ${item.name}',
                         ),
-                        IconButton(
-                          tooltip: 'Delete ${item.name}',
-                          onPressed: () => onDeleteBookmark(item.index),
-                          icon: Icon(
-                            Icons.delete_outline,
-                            size: 20,
-                            color: BrandTokens.of(context).ink,
-                            semanticLabel: 'Delete ${item.name}',
-                          ),
+                        KitIconAction(
+                          Icons.delete_outline, 'Delete ${item.name}', () => onDeleteBookmark(item.index),
+                          iconSize: 20,
+                          iconColor: BrandTokens.of(context).ink,
+                          spoken: 'Delete ${item.name}',
                         ),
                       ],
                     ),

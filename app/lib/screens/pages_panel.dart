@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
+import '../kit/buttons.dart';
+import '../kit/menus.dart';
 import '../settings.dart' show paperPatternLabel;
 import '../src/rust/api.dart' show CanvasSpaceInfo, PageSummaryOut;
 import 'cover_painter.dart';
@@ -141,10 +143,11 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
             children: [
               Row(
                 children: [
-                  IconButton(
-                    tooltip: 'Previous page',
-                    icon: const Icon(Icons.chevron_left, semanticLabel: 'Previous page'),
-                    onPressed: active > 0 ? () => _jump(active - 1, fitMode: 1) : null,
+                  KitIconAction(
+                    Icons.chevron_left,
+                    'Previous page',
+                    active > 0 ? () => _jump(active - 1, fitMode: 1) : null,
+                    spoken: 'Previous page',
                   ),
                   Expanded(
                     child: Text(
@@ -157,10 +160,11 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                       ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Next page',
-                    icon: const Icon(Icons.chevron_right, semanticLabel: 'Next page'),
-                    onPressed: active + 1 < count ? () => _jump(active + 1, fitMode: 1) : null,
+                  KitIconAction(
+                    Icons.chevron_right,
+                    'Next page',
+                    active + 1 < count ? () => _jump(active + 1, fitMode: 1) : null,
+                    spoken: 'Next page',
                   ),
                 ],
               ),
@@ -179,28 +183,28 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton.icon(
+                    child: KitAction(
+                      'Fit page', count > 0 ? () => _jump(active, fitMode: 1) : null,
                       key: const ValueKey('pages-fit-page-button'),
-                      onPressed: count > 0 ? () => _jump(active, fitMode: 1) : null,
+                      tone: KitTone.outlined,
+                      icon: const Icon(Icons.fit_screen_outlined, size: 18),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(0, 48),
                         foregroundColor: BrandTokens.of(context).ink,
                       ),
-                      icon: const Icon(Icons.fit_screen_outlined, size: 18),
-                      label: const Text('Fit page'),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: OutlinedButton.icon(
+                    child: KitAction(
+                      'Fit width', count > 0 ? () => _jump(active, fitMode: 2) : null,
                       key: const ValueKey('pages-fit-width-button'),
-                      onPressed: count > 0 ? () => _jump(active, fitMode: 2) : null,
+                      tone: KitTone.outlined,
+                      icon: const Icon(Icons.swap_horiz, size: 18),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(0, 48),
                         foregroundColor: BrandTokens.of(context).ink,
                       ),
-                      icon: const Icon(Icons.swap_horiz, size: 18),
-                      label: const Text('Fit width'),
                     ),
                   ),
                 ],
@@ -269,14 +273,11 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
                         ),
                       ),
                       if (widget.onOpenCanvasOptions != null)
-                        TextButton(
-                          onPressed: () {
+                        KitAction(
+                          'Edit', () {
                             widget.onOpenCanvasOptions!();
                           },
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(56, 48),
-                          ),
-                          child: const Text('Edit'),
+                          size: const Size(56, 48),
                         ),
                     ],
                   ),
@@ -314,25 +315,25 @@ class _PagesPanelBodyState extends State<_PagesPanelBody> {
           child: Row(
             children: [
               Expanded(
-                child: FilledButton.icon(
+                child: KitAction(
+                  'Add after', () => _addPage(afterActive: true),
                   key: const ValueKey('pages-add-after-button'),
-                  onPressed: () => _addPage(afterActive: true),
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+                  tone: KitTone.filled,
                   icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add after'),
+                  size: const Size(0, 48),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: OutlinedButton.icon(
+                child: KitAction(
+                  'Add at end', () => _addPage(afterActive: false),
                   key: const ValueKey('pages-add-end-button'),
-                  onPressed: () => _addPage(afterActive: false),
+                  tone: KitTone.outlined,
+                  icon: const Icon(Icons.playlist_add, size: 18),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 48),
                     foregroundColor: BrandTokens.of(context).ink,
                   ),
-                  icon: const Icon(Icons.playlist_add, size: 18),
-                  label: const Text('Add at end'),
                 ),
               ),
             ],
@@ -379,9 +380,9 @@ class _PageRowTile extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Semantics(selected: active, child: InkWell(
-              onTap: onTap,
-              borderRadius: const BorderRadius.horizontal(left: Radius.circular(10)),
+            child: Semantics(selected: active, child: KitPress(
+              press: onTap,
+              radius: const BorderRadius.horizontal(left: Radius.circular(10)),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 64),
                 child: Padding(
@@ -429,30 +430,22 @@ class _PageRowTile extends StatelessWidget {
               ),
             )),
           ),
-          PopupMenuButton<_PageMenuAction>(
+          KitMenuButton<_PageMenuAction>(
             key: ValueKey('page-menu-${page.pageNumber - 1}'),
-            tooltip: 'Page ${page.pageNumber} actions',
-            popUpAnimationStyle: AnimationStyle.noAnimation,
+            label: 'Page ${page.pageNumber} actions',
             icon: Icon(Icons.more_vert, color: BrandTokens.of(context).graphite),
-            onSelected: onAction,
-            itemBuilder: (_) => [
-              const PopupMenuItem(height: 32, value: _PageMenuAction.addAfter, child: Text('Add page after')),
-              const PopupMenuItem(height: 32, value: _PageMenuAction.duplicate, child: Text('Duplicate')),
-              PopupMenuItem(
-                height: 32,
-                value: _PageMenuAction.moveUp,
-                enabled: canMoveUp,
-                child: const Text('Move up'),
-              ),
-              PopupMenuItem(
-                height: 32,
+            choose: onAction,
+            items: (_) => [
+              KitMenuItem(value: _PageMenuAction.addAfter, child: Text('Add page after')),
+              KitMenuItem(value: _PageMenuAction.duplicate, child: Text('Duplicate')),
+              KitMenuItem(value: _PageMenuAction.moveUp, enabled: canMoveUp, child: const Text('Move up')),
+              KitMenuItem(
                 value: _PageMenuAction.moveDown,
                 enabled: canMoveDown,
                 child: const Text('Move down'),
               ),
               const PopupMenuDivider(height: 7),
-              PopupMenuItem(
-                height: 32,
+              KitMenuItem(
                 value: _PageMenuAction.delete,
                 enabled: canDelete,
                 child: Builder(builder: (context) => Text(

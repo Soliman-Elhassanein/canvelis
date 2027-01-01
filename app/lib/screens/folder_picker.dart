@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../canvas_folder.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
 import '../library_paths.dart';
 import 'canvases/breadcrumbs.dart';
 import '../theme/brand.dart';
@@ -126,7 +128,7 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
     final breadcrumbs = CanvasFolder.breadcrumbs(widget.rootPath, _browsingPath);
     final confirmDisabled = _isSameAsCurrentParent || _isInsideBlocked;
 
-    return AlertDialog(
+    return KitDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       title: Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       content: ConstrainedBox(
@@ -166,17 +168,11 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          style: TextButton.styleFrom(
-            minimumSize: const Size(68, 48),
-          ),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: confirmDisabled ? null : () => Navigator.of(context).pop(_browsingPath),
-          style: FilledButton.styleFrom(minimumSize: const Size(96, 48)),
-          child: Text(widget.confirmLabel),
+        KitAction('Cancel', () => Navigator.of(context).pop(), size: const Size(68, 48)),
+        KitAction(
+          widget.confirmLabel, confirmDisabled ? null : () => Navigator.of(context).pop(_browsingPath),
+          tone: KitTone.filled,
+          size: const Size(96, 48),
         ),
       ],
     );
@@ -227,9 +223,9 @@ class _FolderPickerDialogState extends State<FolderPickerDialog> {
                   borderRadius: BorderRadius.circular(10),
                   side: BorderSide(color: BrandTokens.of(context).line),
                 ),
-                child: InkWell(
-                  onTap: blocked ? null : () => _openFolder(folder.path),
-                  borderRadius: BorderRadius.circular(10),
+                child: KitPress(
+                  press: blocked ? null : () => _openFolder(folder.path),
+                  radius: BorderRadius.circular(10),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 54),
                     child: Padding(

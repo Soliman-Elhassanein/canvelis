@@ -2,6 +2,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
+
 enum PictureOrigin { imported, handwriting, snapshot }
 
 class AssistantReference {
@@ -55,7 +58,7 @@ Future<void> reviewContext(
     builder: (context, refresh) {
       final one = item;
       final count = items.length + (headings?.length ?? 0);
-      return AlertDialog(
+      return KitDialog(
         scrollable: true,
         title: Text(
           one == null ? 'Context ($count)' : 'Reference ${items.indexOf(one) + 1} of ${items.length}',
@@ -79,19 +82,17 @@ Future<void> reviewContext(
                 Wrap(
                   children: [
                     if (ref.id case final id?)
-                      TextButton(
-                        onPressed: () {
+                      KitAction(
+                        'Locate', () {
                           Navigator.pop(dialog);
                           locate(id);
                         },
-                        child: const Text('Locate'),
                       ),
-                    TextButton(
-                      onPressed: () {
+                    KitAction(
+                      'Remove', () {
                         Navigator.pop(dialog);
                         remove(ref);
                       },
-                      child: const Text('Remove'),
                     ),
                   ],
                 ),
@@ -101,8 +102,8 @@ Future<void> reviewContext(
         ),
         actions: [
           if (one != null)
-            TextButton(onPressed: () => refresh(() => item = null), child: Text('View full context ($count)')),
-          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Close')),
+            KitAction('View full context ($count)', () => refresh(() => item = null)),
+          KitAction('Close', () => Navigator.pop(dialog)),
         ],
       );
     },

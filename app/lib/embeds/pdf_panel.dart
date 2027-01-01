@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../canvas/app/pdf_pages.dart';
+import '../kit/buttons.dart';
 import '../theme/brand.dart';
 import 'pdf_marks_list.dart';
 import 'pdf_reading.dart';
@@ -89,8 +90,8 @@ class _ContentsState extends State<_Contents> {
     selected: current,
     child: Material(
       color: current ? t.selected : Colors.transparent,
-      child: InkWell(
-        onTap: () {
+      child: KitPress(
+        press: () {
           widget.reading.goTo(row.page);
           widget.onPicked();
         },

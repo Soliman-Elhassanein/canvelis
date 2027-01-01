@@ -13,6 +13,8 @@ import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/web_blocking.dart';
 import '../canvas/adapters/windows_web_page.dart';
 import '../canvas/app/web_address.dart';
+import '../kit/buttons.dart';
+import '../kit/menus.dart';
 import '../theme/brand.dart';
 import 'embed_bar.dart';
 import 'embed_pill.dart';
@@ -97,15 +99,11 @@ class WebPageArea extends StatelessWidget {
         spacing: 8,
         children: [
           Text('${webSite(page.address)} wants to use your microphone.', style: TextStyle(fontSize: 14, color: t.ink)),
-          TextButton(
-            style: TextButton.styleFrom(minimumSize: const Size(72, 48)),
-            onPressed: () => tab.answerMicrophone(allow: false),
-            child: const Text('Block'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(72, 48)),
-            onPressed: () => tab.answerMicrophone(allow: true),
-            child: const Text('Allow'),
+          KitAction('Block', () => tab.answerMicrophone(allow: false), size: const Size(72, 48)),
+          KitAction(
+            'Allow', () => tab.answerMicrophone(allow: true),
+            tone: KitTone.filled,
+            size: const Size(72, 48),
           ),
         ],
       ),
@@ -206,8 +204,11 @@ class _WebBarState extends State<WebBar> {
               SizedBox(width: 180, height: 48, child: _AddressField(address: address, go: _go, onLeave: _close))
             else
               PdfHeaderButton(Icons.language, 'Change the address', _type, key: const ValueKey('web-address')),
-            if (widget.done case final done?) FilledButton(
-              onPressed: done, child: Text('Done', semanticsLabel: 'Done using ${widget.title!.name}')),
+            if (widget.done case final done?) KitAction(
+              'Done', done,
+              tone: KitTone.filled,
+              child: Text('Done', semanticsLabel: 'Done using ${widget.title!.name}'),
+            ),
           ],
         ]);
       }
@@ -232,14 +233,14 @@ class _WebBarState extends State<WebBar> {
           if (includesBlocking && shield) _Shield(Uri.tryParse(address)?.host ?? ''),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: FilledButton(
+            child: KitAction(
+              'Done', () => Navigator.pop(context),
+              tone: KitTone.filled,
               style: FilledButton.styleFrom(
                 minimumSize: const Size(64, 40),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
               ),
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Done'),
             ),
           ),
         ]),
@@ -268,9 +269,10 @@ class _Notice extends StatelessWidget {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Text(text, textAlign: TextAlign.center, style: TextStyle(fontSize: 14, height: 1.4, color: t.ink)),
               const SizedBox(height: 16),
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(120, 48)),
-                onPressed: onAction,
+              KitAction(
+                action, onAction,
+                tone: KitTone.filled,
+                size: const Size(120, 48),
                 child: Text(action, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
             ]),
@@ -339,7 +341,7 @@ class _WebsiteMenuState extends State<_WebsiteMenu> with EmbedMenu {
     return MenuAnchor(controller: menu, builder: _button, menuChildren: [
       TapRegion(
         groupId: pinnedEmbedGroup,
-        child: MenuItemButton(onPressed: widget.activate, child: Text(widget.label)),
+        child: KitMenuAction(widget.label, widget.activate),
       ),
     ]);
   }
@@ -389,20 +391,18 @@ class _AddressButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    return Tooltip(
-      message: 'Change the address',
-      excludeFromSemantics: true,
-      child: TextButton(
-        key: const ValueKey('web-address'),
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          foregroundColor: t.ink,
-          alignment: AlignmentDirectional.centerStart,
-          minimumSize: const Size(48, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-        ),
-        child: SignInAddress(address, editable: true),
+    return KitAction(
+      'Change the address', onPressed,
+      key: const ValueKey('web-address'),
+      style: TextButton.styleFrom(
+        foregroundColor: t.ink,
+        alignment: AlignmentDirectional.centerStart,
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
       ),
+      tooltip: 'Change the address',
+      tooltipSpoken: false,
+      child: SignInAddress(address, editable: true),
     );
   }
 }

@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../theme/brand.dart';
+import '../kit/surfaces.dart';
 import 'embed_bar.dart' show EmbedMenu, embedMenu, pinnedEmbedGroup;
 
 class PdfRowMenu extends StatefulWidget {

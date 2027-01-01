@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../canvas/app/pdf_layout.dart';
 import '../canvas/app/pdf_marks.dart';
+import '../kit/buttons.dart';
 import '../theme/brand.dart';
 import 'pdf_reading.dart';
 import 'pdf_search_bar.dart';
@@ -122,7 +123,7 @@ class _PdfCommentCardState extends State<PdfCommentCard> {
                 PdfTextMarkKind.underline => 'Underline note',
                 PdfTextMarkKind.strikeOut => 'Strikethrough note',
               }, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: t.ink))),
-              IconButton(tooltip: 'Close note', onPressed: marking.keepNote, icon: const Icon(Icons.close)),
+              KitIconAction(Icons.close, 'Close note', marking.keepNote),
             ]),
             DefaultTextEditingShortcuts(child: CallbackShortcuts(
               bindings: {const SingleActivator(LogicalKeyboardKey.escape): marking.keepNote},
@@ -146,15 +147,10 @@ class _PdfCommentCardState extends State<PdfCommentCard> {
               if (readOnly)
                 Expanded(child: Text('Read only', style: TextStyle(color: t.graphite)))
               else if (_mark.comment.isNotEmpty)
-                TextButton.icon(onPressed: () => marking.closeNote(''), icon: const Icon(Icons.delete_outline),
-                    label: const Text('Delete'), style: TextButton.styleFrom(foregroundColor: t.danger)),
+                KitAction('Delete', () => marking.closeNote(''), icon: const Icon(Icons.delete_outline), danger: true),
               if (!readOnly) const Spacer(),
               if (marking.canRemoveComment) PdfHeaderButton.remove(context, marking.replaceMark),
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(78, 44)),
-                onPressed: marking.keepNote,
-                child: const Text('Done'),
-              ),
+              KitAction('Done', marking.keepNote, tone: KitTone.filled, size: const Size(78, 44)),
             ]),
           ])),
         ),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../ai/labels.dart';
 import '../ai/service.dart';
+import '../kit/buttons.dart';
 
 class AssistantModel extends StatelessWidget {
   const AssistantModel({
@@ -44,29 +45,28 @@ class AssistantModel extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Tooltip(
-              message: 'AI settings · $label',
-              child: TextButton(
-                key: const ValueKey('assistant-model'),
-                onPressed: openSettings,
-                style: TextButton.styleFrom(
-                  alignment: AlignmentDirectional.centerStart,
-                  padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
-                ),
-                child: Text(
-                  label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13, height: 1.15),
-                ),
+            child: KitAction(
+              label, openSettings,
+              key: const ValueKey('assistant-model'),
+              style: TextButton.styleFrom(
+                alignment: AlignmentDirectional.centerStart,
+                padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
+              ),
+              tooltip: 'AI settings · $label',
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, height: 1.15),
               ),
             ),
           ),
-          IconButton(
+          KitIconAction(
+            null,
+            count == null || capacity == null ? 'Context usage unknown' : 'Estimated context usage',
+            () => notice(detail),
             key: const ValueKey('assistant-usage'),
-            tooltip: count == null || capacity == null ? 'Context usage unknown' : 'Estimated context usage',
-            onPressed: () => notice(detail),
-            icon: count == null || capacity == null
+            child: count == null || capacity == null
                 ? const Icon(Icons.help_outline, size: 18)
                 : SizedBox.square(
                     dimension: 16,

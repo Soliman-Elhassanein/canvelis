@@ -11,6 +11,7 @@ import '../canvas/render/pinned_card.dart';
 import '../embeds/pdf_excerpt.dart';
 import '../embeds/pdf_reading.dart';
 import '../embeds/embed_bar.dart' show pinnedEmbedGroup;
+import '../kit/buttons.dart';
 import '../src/rust/api.dart' show EmbedKind;
 import '../theme/brand.dart';
 
@@ -545,16 +546,16 @@ class _AssistantPickSurfaceState extends State<AssistantPickSurface> {
                   child: Wrap(
                     children: [
                       if (widget.request.pdfText != null)
-                        TextButton(
-                          onPressed: () => setState(() {
+                        KitAction(
+                          'PDF text', () => setState(() {
                             _cancel();
                             _crop = false;
                             _text = !_text;
                           }),
                           child: Text('PDF text', style: TextStyle(color: _text ? tokens.accent : tokens.ink)),
                         ),
-                      TextButton.icon(
-                        onPressed: () {
+                      KitAction(
+                        'Crop', () {
                           setState(() {
                             _cancel();
                             _text = false;
@@ -562,9 +563,8 @@ class _AssistantPickSurfaceState extends State<AssistantPickSurface> {
                           });
                         },
                         icon: Icon(Icons.crop, color: _crop ? tokens.accent : tokens.ink),
-                        label: const Text('Crop'),
                       ),
-                      TextButton(onPressed: widget.finish, child: const Text('Done')),
+                      KitAction('Done', widget.finish),
                     ],
                   ),
                 ),
@@ -629,7 +629,7 @@ class _AssistantPickSurfaceState extends State<AssistantPickSurface> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          TextButton(onPressed: _addExcerpt, child: const Text('Add excerpt')),
+                          KitAction('Add excerpt', _addExcerpt),
                           Padding(padding: const EdgeInsets.all(8), child: Text(words)),
                         ],
                       ),
@@ -722,8 +722,8 @@ class _SnapshotReviewState extends State<_SnapshotReview> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  TextButton(onPressed: widget.cancel, child: const Text('Cancel')),
-                  FilledButton(onPressed: _shown ? widget.add : null, child: const Text('Add snapshot')),
+                  KitAction('Cancel', widget.cancel),
+                  KitAction('Add snapshot', _shown ? widget.add : null, tone: KitTone.filled),
                 ],
               ),
             ),

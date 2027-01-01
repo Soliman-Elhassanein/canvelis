@@ -21,9 +21,12 @@ Future<void> pumpUntilFound(WidgetTester tester, Finder finder) async {
 Future<void> pumpUntilGone(WidgetTester tester, Finder finder) =>
     pumpUntil(tester, () => finder.evaluate().isEmpty, waitingFor: '${finder.describeMatch(Plurality.many)} to go');
 
+T widgetIn<T extends Widget>(WidgetTester tester, Finder owner) =>
+    tester.widget<T>(find.descendant(of: owner, matching: find.byType(T)));
+
 Future<void> pumpUntilExportReady(WidgetTester tester) => pumpUntil(
   tester,
-  () => tester.widget<FilledButton>(find.byKey(const ValueKey('export-button'))).onPressed != null,
+  () => widgetIn<FilledButton>(tester, find.byKey(const ValueKey('export-button'))).onPressed != null,
   waitingFor: 'the Export button',
 );
 

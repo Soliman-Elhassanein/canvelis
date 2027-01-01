@@ -7,6 +7,8 @@ import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/pdf_pages.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
 import '../library_paths.dart';
 import '../pdf_links.dart';
 import '../screens/canvas_toast.dart' show ShowCanvasToast;
@@ -33,19 +35,15 @@ class PdfTroubles {
       await showDialog<bool>(
         context: context(),
         barrierDismissible: false,
-        builder: (context) => AlertDialog(
+        builder: (context) => KitDialog(
           title: Text(title),
           content: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 400), child: Text(body)),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              style: TextButton.styleFrom(minimumSize: const Size(80, 48)),
-              child: Text(no),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              style: FilledButton.styleFrom(minimumSize: const Size(80, 48)),
-              child: Text(yes),
+            KitAction(no, () => Navigator.of(context).pop(false), size: const Size(80, 48)),
+            KitAction(
+              yes, () => Navigator.of(context).pop(true),
+              tone: KitTone.filled,
+              size: const Size(80, 48),
             ),
           ],
         ),

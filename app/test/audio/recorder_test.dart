@@ -414,6 +414,27 @@ void main() {
     });
   }
 
+  testWidgets('a trackpad pan over a recorder button moves the canvas and presses nothing', (tester) async {
+    await openCanvas(tester, settings: const DeviceSettings(penPopupShown: true));
+    final id = core.addRecorder()!;
+    coreChanged(tester);
+    await frames(tester);
+    final box = find.byKey(ValueKey('recorder-$id'));
+    for (final button in ['record', 'import']) {
+      for (final by in const [Offset(-40, 0), Offset(0, -40)]) {
+        final before = tester.getCenter(box);
+        final at = tester.getCenter(find.byKey(ValueKey('recorder-$button-$id')));
+        final pad = TestPointer(7, PointerDeviceKind.trackpad);
+        await tester.sendEventToBinding(pad.panZoomStart(at));
+        await tester.sendEventToBinding(pad.panZoomUpdate(at, pan: by));
+        await tester.sendEventToBinding(pad.panZoomEnd());
+        await frames(tester);
+        expect(tester.getCenter(box) - before, offsetMoreOrLessEquals(by, epsilon: .01), reason: button);
+        expect((core.audioState().mode, find.byType(Dialog).evaluate().length), (core.AudioMode.idle, 0), reason: button);
+      }
+    }
+  });
+
   testWidgets('recorder background releases a pen on touch-kind cancel and accepts immediate retry', (tester) async {
     await openCanvas(tester, settings: const DeviceSettings(penPopupShown: true));
     final id = core.addRecorder()!;
@@ -485,6 +506,8 @@ void main() {
       await tester.tapAt(track.center, kind: kind);
       expect(actions.length, before + 1);
       expect(actions.last, 'seek 50');
+      await tester.tapAt(track.centerLeft + Offset(track.width * .2, 0), kind: kind);
+      expect(actions.last, 'seek 20');
       await tester.dragFrom(track.center, Offset(track.width, 0), kind: kind);
       expect(actions.last, 'seek 100');
     }

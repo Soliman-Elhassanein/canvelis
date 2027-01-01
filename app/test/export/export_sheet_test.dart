@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/pump.dart';
+
 const _sizes = [Size(375, 740), Size(820, 1180), Size(1180, 820), Size(1440, 900)];
 
 class _Host {
@@ -123,7 +125,7 @@ void main() {
   bool Function() says(String text) => () => find.text(text).evaluate().isNotEmpty;
 
   FilledButton exportButton(WidgetTester tester) =>
-      tester.widget<FilledButton>(find.byKey(const ValueKey('export-button')));
+      widgetIn<FilledButton>(tester, find.byKey(const ValueKey('export-button')));
 
   for (final size in _sizes) {
     for (final dark in [false, true]) {

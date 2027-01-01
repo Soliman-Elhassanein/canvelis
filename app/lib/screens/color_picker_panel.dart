@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
 import '../theme/brand.dart';
 
 class _Dropper extends CustomPainter {
@@ -193,11 +194,10 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
           ),
         ),
         if (widget.onPick != null)
-          IconButton(
-            tooltip: 'Pick from canvas',
-            onPressed: _pick,
+          KitIconAction(
+            null, 'Pick from canvas', _pick,
             style: IconButton.styleFrom(fixedSize: const Size.square(48)),
-            icon: CustomPaint(size: const Size.square(24), painter: _Dropper(t.ink)),
+            child: CustomPaint(size: const Size.square(24), painter: _Dropper(t.ink)),
           ),
         const SizedBox(width: 8),
         Expanded(child: TextField(
@@ -217,18 +217,12 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
       if (widget.onAdd case final add?) ...[
         const SizedBox(height: 6),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          OutlinedButton(
-            onPressed: widget.onCancel,
-            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 10),
-              foregroundColor: t.ink),
-            child: const Text('Cancel'),
-          ),
+          KitAction('Cancel', widget.onCancel, tone: KitTone.outlined, style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 10), foregroundColor: t.ink)),
           const SizedBox(width: 6),
-          FilledButton(
-            key: const ValueKey('color-picker-add'),
-            onPressed: () => add(_color),
+          KitAction(
+            widget.full ? 'Use' : 'Add', () => add(_color), key: const ValueKey('color-picker-add'), tone: KitTone.filled,
             style: FilledButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 12)),
-            child: Text(widget.full ? 'Use' : 'Add'),
           ),
         ]),
       ],

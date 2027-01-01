@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:canvelis/embeds/embed_corner.dart';
 import 'package:canvelis/embeds/embed_pill.dart';
+import 'package:canvelis/kit/menus.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/theme/brand.dart';
@@ -219,7 +220,7 @@ void main() {
     await place(tester, 'floating', const Offset(-200, 40));
     final button = tester.getRect(skills);
     await tap(tester, skills);
-    final item = find.byType(PopupMenuItem<VoidCallback>);
+    final item = find.byType(KitMenuItem<VoidCallback>);
     expect(tester.getRect(item.first).top, greaterThanOrEqualTo(button.bottom));
     await keep(tester, 'skills-below');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);

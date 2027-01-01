@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../canvas_folder.dart';
+import '../../kit/buttons.dart';
 import '../../theme/brand.dart';
 
 class CanvasBreadcrumbBar extends StatelessWidget {
@@ -28,26 +29,24 @@ class CanvasBreadcrumbBar extends StatelessWidget {
             Semantics(
               button: true,
               label: 'Open folder ${breadcrumbs[i].label}',
-              child: Tooltip(
-                message: 'Open ${breadcrumbs[i].label}',
-                child: InkWell(
-                  onTap: i == breadcrumbs.length - 1
-                      ? null
-                      : () => onTapBreadcrumb(breadcrumbs[i].path),
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    alignment: Alignment.center,
-                    child: Text(
-                      breadcrumbs[i].label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: i == breadcrumbs.length - 1
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: BrandTokens.of(context).ink,
-                      ),
+              child: KitPress(
+                press: i == breadcrumbs.length - 1
+                    ? null
+                    : () => onTapBreadcrumb(breadcrumbs[i].path),
+                radius: BorderRadius.circular(6),
+                tooltip: 'Open ${breadcrumbs[i].label}',
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.center,
+                  child: Text(
+                    breadcrumbs[i].label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: i == breadcrumbs.length - 1
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: BrandTokens.of(context).ink,
                     ),
                   ),
                 ),

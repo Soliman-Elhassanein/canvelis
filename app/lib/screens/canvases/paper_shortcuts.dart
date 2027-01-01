@@ -51,8 +51,8 @@ class _PaperShortcutState extends State<_PaperShortcut> {
               color: starter.tint,
               borderRadius: BorderRadius.circular(18),
               clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: widget.onTap,
+              child: KitPress(
+                press: widget.onTap,
                 hoverColor: Colors.transparent,
                 child: Stack(children: [
                   Positioned(

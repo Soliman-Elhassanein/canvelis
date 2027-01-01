@@ -4,10 +4,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../canvas/adapters/failure_log.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
+import '../kit/instant_dropdown.dart';
 import '../screens/canvas_toast.dart';
-import '../screens/instant_dropdown.dart';
 import '../screens/page_number_field.dart';
-import '../screens/sheet_dialog.dart';
 import '../theme/brand.dart';
 import 'export_choice.dart';
 import 'export_runner.dart';
@@ -439,18 +440,17 @@ class _ExportSheetState extends State<ExportSheet> {
               ]),
             ),
             const SizedBox(width: 10),
-            TextButton(
+            KitAction(
+              'Cancel', _cancel.isCompleted ? null : () => setState(() => _cancel.complete()),
               key: const ValueKey('export-cancel'),
-              onPressed: _cancel.isCompleted ? null : () => setState(() => _cancel.complete()),
-              child: const Text('Cancel'),
             ),
           ]
         : [
-            FilledButton(
+            KitAction(
+              'Export', choosing && _summary != null && !_empty && _rangeValid ? _export : null,
               key: const ValueKey('export-button'),
-              style: FilledButton.styleFrom(minimumSize: const Size(120, 48)),
-              onPressed: choosing && _summary != null && !_empty && _rangeValid ? _export : null,
-              child: const Text('Export'),
+              tone: KitTone.filled,
+              size: const Size(120, 48),
             ),
           ];
 
@@ -471,10 +471,10 @@ class _ExportSheetState extends State<ExportSheet> {
                 ),
               ),
               if (widget.phone)
-                IconButton(
-                  tooltip: 'Close',
-                  onPressed: choosing ? () => Navigator.of(context).maybePop() : null,
-                  icon: Icon(Icons.close, color: t.ink, semanticLabel: 'Close export'),
+                KitIconAction(
+                  Icons.close, 'Close', choosing ? () => Navigator.of(context).maybePop() : null,
+                  iconColor: t.ink,
+                  spoken: 'Close export',
                 ),
             ]),
             const SizedBox(height: 10),
@@ -541,11 +541,11 @@ class _ExportSheetState extends State<ExportSheet> {
                     if (_vectorLosesInk)
                       Align(
                         alignment: Alignment.centerRight,
-                        child: TextButton(
+                        child: KitAction(
+                          'Use Canvelis file',
+                          choosing ? () => _choose(_choice.withFormat(ExportFormat.canvelis)) : null,
                           key: const ValueKey('export-use-canvelis'),
-                          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                          onPressed: choosing ? () => _choose(_choice.withFormat(ExportFormat.canvelis)) : null,
-                          child: const Text('Use Canvelis file'),
+                          size: const Size(48, 48),
                         ),
                       ),
                   ]),

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/buttons.dart';
+import '../kit/menus.dart';
 import '../theme/brand.dart';
 import 'embed_title.dart';
 import 'embed_pill.dart';
@@ -50,10 +52,12 @@ class PdfBar extends StatelessWidget {
         if (extra != true) PdfToolButton(choice: tool, reading: reading),
         if (extra != true && collapse != null) PdfHeaderButton(Icons.unfold_less, 'Back to window', collapse),
         if (extra == true && grow != null)
-          Tooltip(message: 'Show full length', child: MenuItemButton(
-            leadingIcon: const Icon(Icons.unfold_more, size: 17),
-            onPressed: grow, child: const Text('Show full length'),
-          )),
+          KitMenuAction(
+            'Show full length', grow,
+            icon: Icons.unfold_more,
+            iconSize: 17,
+            tooltip: 'Show full length',
+          ),
       ]);
     },
   );
@@ -255,25 +259,25 @@ class _PdfPageButtonState extends State<PdfPageButton> {
         ]),
       );
     }
-    return Tooltip(
-      message: 'Go to page',
-      excludeFromSemantics: true,
-      child: PillTools.of(context)?.extra == true
-          ? MenuItemButton(
-              key: const ValueKey('pdf-page'),
-              closeOnActivate: false,
-              onPressed: _type,
-              leadingIcon: const Icon(Icons.article_outlined, size: 17),
-              trailingIcon: _label(style),
-              child: const Text('Go to page'),
-            )
-          : TextButton(
-              key: const ValueKey('pdf-page'),
-              onPressed: _type,
-              style: _pageStyle(t),
-              child: _label(style),
-            ),
-    );
+    return PillTools.of(context)?.extra == true
+        ? KitMenuAction(
+            'Go to page', _type,
+            key: const ValueKey('pdf-page'),
+            icon: Icons.article_outlined,
+            iconSize: 17,
+            trailing: _label(style),
+            closes: false,
+            tooltip: 'Go to page',
+            tooltipSpoken: false,
+          )
+        : KitAction(
+            'Go to page', _type,
+            key: const ValueKey('pdf-page'),
+            style: _pageStyle(t),
+            tooltip: 'Go to page',
+            tooltipSpoken: false,
+            child: _label(style),
+          );
   }
 
   Widget _label(TextStyle style) {

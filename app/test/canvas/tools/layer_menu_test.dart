@@ -1,3 +1,4 @@
+import 'package:canvelis/kit/buttons.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
@@ -123,7 +124,7 @@ void main() {
         }
 
         void check(bool above, bool below, String place) {
-          bool enabled(String step) => tester.widget<InkWell>(row(step)).onTap != null;
+          bool enabled(String step) => tester.widget<KitPress>(row(step)).press != null;
           expect(find.text('$name · $place'), findsOneWidget);
           expect((enabled('top'), enabled('bottom')), (above, below));
           expect((enabled('up'), enabled('down')), (above, below));
@@ -185,7 +186,7 @@ void main() {
           expect(find.textContaining(' · 1 of 2'), findsOneWidget);
           return;
         }
-        bool enabled(String step) => tester.widget<InkWell>(row(step)).onTap != null;
+        bool enabled(String step) => tester.widget<KitPress>(row(step)).press != null;
         expect((enabled('top'), enabled('bottom')), (false, false));
         expect((enabled('up'), enabled('down')), (false, true));
       }),

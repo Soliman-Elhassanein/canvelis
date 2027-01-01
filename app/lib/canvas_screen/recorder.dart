@@ -10,6 +10,8 @@ import '../canvas/render/ink_replay.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas_folder.dart';
 import '../embeds/recorder_box.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
 import '../library_paths.dart';
 import '../screens/canvas_layout.dart';
 import '../src/rust/api.dart' show AudioMode, AudioState, EmbedFrame, FrameOut;
@@ -126,16 +128,11 @@ class CanvasRecorder {
     host.frames.changed(FrameReason.image);
   }
 
-  Future<bool> _confirm(String title, String text, String action) async => await showDialog<bool>(
-    context: host.context(),
-    builder: (context) => AlertDialog(
-      title: Text(title, style: Theme.of(context).textTheme.titleLarge),
-      content: Text(text),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
-      ],
-    ),
+  Future<bool> _confirm(String title, String text, String action) async => await askKit(
+    host.context(),
+    title: Builder(builder: (context) => Text(title, style: Theme.of(context).textTheme.titleLarge)),
+    content: Text(text),
+    yes: action,
   ) ?? false;
 
   bool _blocked() {
@@ -490,10 +487,10 @@ class CanvasRecorder {
     if (!recording || (_visible && !covered)) return null;
     final tokens = BrandTokens.of(host.context());
     return Positioned(top: layout.clearTop + 6, left: 0, right: 0, child: Center(
-      child: FilledButton.icon(
-        key: const ValueKey('recorder-stop-away'),
-        style: FilledButton.styleFrom(backgroundColor: tokens.danger, foregroundColor: tokens.onDanger, minimumSize: const Size(0, 48)),
-        onPressed: stop, icon: const Icon(Icons.stop_rounded), label: const Text('Recording · Stop'),
+      child: KitAction(
+        'Recording · Stop', stop, key: const ValueKey('recorder-stop-away'),
+        tone: KitTone.filled, danger: true, size: const Size(0, 48),
+        style: FilledButton.styleFrom(foregroundColor: tokens.onDanger), icon: const Icon(Icons.stop_rounded),
       ),
     ));
   }

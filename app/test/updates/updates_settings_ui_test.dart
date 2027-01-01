@@ -11,6 +11,8 @@ import 'package:canvelis/updates/update_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/pump.dart';
+
 void main() {
   testWidgets('update states fit Settings at four sizes in both themes', (tester) async {
     final temporary = Directory.systemTemp.createTempSync();
@@ -77,7 +79,7 @@ void main() {
         expect(tester.getSize(check).height, greaterThanOrEqualTo(48));
         updates.service.status.value = const UpdateChecking();
         await tester.pump();
-        expect(tester.widget<OutlinedButton>(check).onPressed, isNull);
+        expect(widgetIn<OutlinedButton>(tester, check).onPressed, isNull);
         updates.service.status.value = const UpdateIdle();
         await tester.pumpWidget(const SizedBox());
         await tester.pumpAndSettle();

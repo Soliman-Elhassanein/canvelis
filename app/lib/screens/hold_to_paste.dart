@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../kit/menus.dart';
+
 class HoldToPaste {
   HoldToPaste({required this.canPaste, required this.stillWanted, required this.open});
 
@@ -42,14 +44,12 @@ class HoldToPaste {
 }
 
 Future<bool> showPasteMenu(BuildContext context, RenderBox canvas, Offset at) async {
-  final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-  final anchor = canvas.localToGlobal(at, ancestor: overlay);
-  final paste = await showMenu<bool>(
+  final paste = await showKitMenu<bool>(
     context: context,
-    position: RelativeRect.fromSize(anchor & Size.zero, overlay.size),
-    popUpAnimationStyle: AnimationStyle.noAnimation,
+    from: canvas,
+    at: at & Size.zero,
     items: const [
-      PopupMenuItem(height: 32, value: true, child: Row(children: [
+      KitMenuItem(value: true, child: Row(children: [
         Icon(Icons.content_paste), SizedBox(width: 12), Text('Paste'),
       ])),
     ],

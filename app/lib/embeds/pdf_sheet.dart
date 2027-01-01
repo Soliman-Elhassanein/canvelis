@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../canvas/app/pdf_pages.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
+import '../kit/scroll.dart';
 import '../screens/page_number_field.dart';
-import '../screens/sheet_dialog.dart';
 import '../theme/brand.dart';
 import 'pdf_segments.dart';
 
@@ -137,10 +139,9 @@ class _PdfSheetState extends State<PdfSheet> {
                 ),
               ),
               if (widget.phone)
-                IconButton(
-                  tooltip: 'Close',
-                  onPressed: _adding ? null : () => Navigator.of(context).maybePop(),
-                  icon: Icon(Icons.close, color: t.ink),
+                KitIconAction(
+                  Icons.close, 'Close', _adding ? null : () => Navigator.of(context).maybePop(),
+                  iconColor: t.ink,
                 ),
             ]),
             const SizedBox(height: 8),
@@ -218,11 +219,11 @@ class _PdfSheetState extends State<PdfSheet> {
                 ),
               ),
               const SizedBox(width: 12),
-              FilledButton(
+              KitAction(
+                'Add', _adding || pages.isEmpty ? null : () => _add(pages),
                 key: const ValueKey('pdf-add'),
-                style: FilledButton.styleFrom(minimumSize: const Size(120, 48)),
-                onPressed: _adding || pages.isEmpty ? null : () => _add(pages),
-                child: const Text('Add'),
+                tone: KitTone.filled,
+                size: const Size(120, 48),
               ),
             ]),
           ],
@@ -263,7 +264,7 @@ class _PdfSheetState extends State<PdfSheet> {
       ),
       child: Material(
         type: MaterialType.transparency,
-        child: Scrollbar(
+        child: KitScroll(
           controller: _list,
           child: ListView.builder(
             key: const ValueKey('pdf-chapters'),
@@ -286,12 +287,14 @@ class _PdfSheetState extends State<PdfSheet> {
       if (chapter.parts.isEmpty)
         const SizedBox(width: 44)
       else
-        IconButton(
+        KitIconAction(
+          open ? Icons.expand_more : Icons.chevron_right,
+          '${open ? 'Hide' : 'Show'} parts of ${chapter.title}',
+          () => setState(() => open ? _open.remove(chapter) : _open.add(chapter)),
+          iconSize: 24,
+          iconColor: t.ink,
           constraints: const BoxConstraints.tightFor(width: 44, height: 44),
           padding: EdgeInsets.zero,
-          tooltip: '${open ? 'Hide' : 'Show'} parts of ${chapter.title}',
-          onPressed: () => setState(() => open ? _open.remove(chapter) : _open.add(chapter)),
-          icon: Icon(open ? Icons.expand_more : Icons.chevron_right, size: 24, color: t.ink),
         ),
       Expanded(
         child: Semantics(
@@ -300,8 +303,8 @@ class _PdfSheetState extends State<PdfSheet> {
           label: '${chapter.title}, ${chapter.first == chapter.last ? 'page' : 'pages'} $span',
           onTap: _adding ? null : toggle,
           excludeSemantics: true,
-          child: InkWell(
-            onTap: _adding ? null : toggle,
+          child: KitPress(
+            press: _adding ? null : toggle,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),
               child: Padding(

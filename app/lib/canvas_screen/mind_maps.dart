@@ -18,6 +18,7 @@ import '../embeds/floating_layer.dart' show embedDoublePressSlop, embedDoublePre
 import '../embeds/map_control.dart';
 import '../embeds/map_topic.dart';
 import '../input.dart';
+import '../kit/menus.dart';
 import '../screens/canvas_pointers.dart';
 import '../screens/hold_to_paste.dart';
 import '../src/rust/api.dart'
@@ -697,11 +698,10 @@ class CanvasMindMaps {
 
   Future<void> _openMenu(MapTopic target, Offset at) async {
     final context = host.context();
-    final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
     final canvas = host.stackKey.currentContext!.findRenderObject()! as RenderBox;
     final topic = target.topic;
     PopupMenuItem<VoidCallback> item(String label, IconData? icon, VoidCallback press, {bool? checked}) =>
-        PopupMenuItem(
+        KitMenuItem(
           height: 40,
           value: press,
           child: Semantics(
@@ -718,10 +718,10 @@ class CanvasMindMaps {
     PopupMenuItem<VoidCallback> edit(String label, IconData icon, MapEditIn Function() change) =>
         item(label, icon, () => _apply([change()]));
     final document = _document;
-    final choice = await showMenu<VoidCallback>(
+    final choice = await showKitMenu<VoidCallback>(
       context: context,
-      position: RelativeRect.fromSize(canvas.localToGlobal(at, ancestor: overlay) & Size.zero, overlay.size),
-      popUpAnimationStyle: AnimationStyle.noAnimation,
+      from: canvas,
+      at: at & Size.zero,
       items: [
         item('Ask AI', Icons.auto_awesome_outlined, () {
           if (finish()) askMap(target.frame.id, target.id);

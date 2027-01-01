@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
+import '../kit/surfaces.dart';
 import '../theme/brand.dart';
 
 typedef ShowCanvasToast = void Function(
@@ -106,14 +108,8 @@ class _CanvasToastState extends State<CanvasToast> {
       container: true,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: CanvasToast.maxWidth),
-        child: Material(
-          color: t.ink,
-          elevation: 4,
-          shadowColor: t.shadow.withValues(alpha: 0.3),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: t.line.withValues(alpha: 0.2)),
-          ),
+        child: KitSurface(
+          KitLook.toast,
           child: Padding(
             padding: const EdgeInsetsDirectional.only(start: 14, end: 2),
             child: Row(
@@ -145,7 +141,8 @@ class _CanvasToastState extends State<CanvasToast> {
                 ),
                 if (widget.hasAction) ...[
                   const SizedBox(width: 4),
-                  TextButton(
+                  KitAction(
+                    widget.actionLabel!, _triggerAction,
                     key: const ValueKey('canvas-toast-action'),
                     style: TextButton.styleFrom(
                       foregroundColor: t.onInk,
@@ -153,7 +150,6 @@ class _CanvasToastState extends State<CanvasToast> {
                       minimumSize: const Size(48, 48),
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                    onPressed: _triggerAction,
                     child: Text(
                       widget.actionLabel!,
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
@@ -161,17 +157,11 @@ class _CanvasToastState extends State<CanvasToast> {
                   ),
                 ],
                 if (!widget.progress)
-                  IconButton(
+                  KitIconAction(
+                    Icons.close, 'Dismiss', _dismiss,
                     key: const ValueKey('canvas-toast-dismiss'),
+                    spoken: 'Dismiss', iconSize: 18, iconColor: t.onInk,
                     style: IconButton.styleFrom(overlayColor: t.onInk),
-                    tooltip: 'Dismiss',
-                    icon: Icon(
-                      Icons.close,
-                      size: 18,
-                      color: t.onInk,
-                      semanticLabel: 'Dismiss',
-                    ),
-                    onPressed: _dismiss,
                   ),
               ],
             ),

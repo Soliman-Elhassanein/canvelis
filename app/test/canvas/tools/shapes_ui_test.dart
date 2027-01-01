@@ -9,7 +9,7 @@ import 'package:canvelis/records.dart' show RunRecords;
 import 'package:canvelis/screens/brush_cursor.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
-import 'package:canvelis/screens/compact_switch.dart';
+import 'package:canvelis/kit/compact_switch.dart';
 import 'package:canvelis/screens/floating_palette.dart';
 import 'package:canvelis/screens/hold_to_straighten.dart';
 import 'package:canvelis/settings.dart';

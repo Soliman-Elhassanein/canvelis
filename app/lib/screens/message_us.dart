@@ -3,6 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../feedback/feedback_client.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
+import '../kit/rows.dart';
+import '../kit/segments.dart';
 import '../theme/brand.dart';
 import 'image_import.dart';
 
@@ -142,11 +146,11 @@ class _MessageUsState extends State<MessageUs> {
       if (!mounted) return;
       await showDialog<void>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => KitDialog(
           title: const Text('Failure log'),
           content: SingleChildScrollView(child: Text(log.isEmpty ? 'No failures recorded.' : log)),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            KitAction('Close', () => Navigator.pop(context)),
           ],
         ),
       );
@@ -252,17 +256,16 @@ class _MessageUsState extends State<MessageUs> {
     final heading = TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: t.ink);
     final phone = MediaQuery.sizeOf(context).width < 600;
     final sending = _busy && _current?.pending != null;
-    final send = FilledButton.icon(
-      style: FilledButton.styleFrom(minimumSize: const Size(140, 48)),
-      onPressed: _busy ? null : _send,
+    final send = KitAction(
+      sending ? 'Sending…' : _retry == null ? 'Send' : 'Retry', _busy ? null : _send,
+      tone: KitTone.filled,
       icon: const Icon(Icons.send_outlined),
-      label: Text(sending ? 'Sending…' : _retry == null ? 'Send' : 'Retry'),
+      size: const Size(140, 48),
     );
     final note = Text('Nothing is sent until you tap Send.', style: TextStyle(color: t.graphite, fontSize: 14));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SegmentedButton<FeedbackType>(
-        expandedInsets: EdgeInsets.zero,
-        showSelectedIcon: false,
+      KitSegments<FeedbackType>(
+        stretch: true,
         style: SegmentedButton.styleFrom(
           foregroundColor: t.ink,
           selectedBackgroundColor: t.ink,
@@ -272,14 +275,11 @@ class _MessageUsState extends State<MessageUs> {
           padding: const EdgeInsets.symmetric(horizontal: 6),
           minimumSize: const Size(0, 48),
         ),
-        segments: const [
-          ButtonSegment(value: FeedbackType.bug, label: Text('Bug report')),
-          ButtonSegment(value: FeedbackType.feature, label: Text('Feature request')),
-        ],
-        selected: {_type},
-        onSelectionChanged: _busy ? null : (types) {
+        options: const {FeedbackType.bug: 'Bug report', FeedbackType.feature: 'Feature request'},
+        selected: _type,
+        choose: _busy ? null : (type) {
           _edit();
-          setState(() => _type = types.single);
+          setState(() => _type = type);
         },
       ),
       const SizedBox(height: 16),
@@ -323,37 +323,32 @@ class _MessageUsState extends State<MessageUs> {
                 semanticLabel: 'Image ${index + 1}',
               ),
             ),
-            Align(alignment: Alignment.topRight, child: IconButton(
-              tooltip: 'Remove image ${index + 1}',
-              onPressed: _busy ? null : () {
+            Align(alignment: Alignment.topRight, child: KitIconAction(
+              null, 'Remove image ${index + 1}', _busy ? null : () {
                 _edit();
                 setState(() => _images.removeAt(index));
               },
-              icon: CircleAvatar(radius: 12, backgroundColor: t.ink, child: Icon(Icons.close, size: 16, color: t.onInk)),
+              child: CircleAvatar(radius: 12, backgroundColor: t.ink, child: Icon(Icons.close, size: 16, color: t.onInk)),
             )),
           ])),
         SizedBox.square(dimension: 80, child: CustomPaint(
           painter: _DashedBorder(t.edge),
-          child: IconButton(
-            tooltip: 'Add image',
-            onPressed: _busy ? null : _addImage,
-            icon: Icon(Icons.add, color: t.ink, size: 30),
-          ),
+          child: KitIconAction(Icons.add, 'Add image', _busy ? null : _addImage, iconSize: 30, iconColor: t.ink),
         )),
       ]),
       const SizedBox(height: 8),
       Row(children: [
-        Checkbox(
-          semanticLabel: 'Include failure log',
+        KitCheck(
+          'Include failure log',
           value: _includeLog,
-          onChanged: _busy ? null : (value) {
+          change: _busy ? null : (value) {
             _edit();
-            setState(() => _includeLog = value!);
+            setState(() => _includeLog = value);
           },
         ),
         const Expanded(child: ExcludeSemantics(child: Text('Include failure log'))),
-        TextButton(
-          onPressed: _busy ? null : _showPreview,
+        KitAction(
+          'Preview', _busy ? null : _showPreview,
           child: const Text('Preview', style: TextStyle(decoration: TextDecoration.underline)),
         ),
       ]),

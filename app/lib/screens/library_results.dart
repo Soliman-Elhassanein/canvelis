@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../canvas_folder.dart';
+import '../kit/buttons.dart';
+import '../kit/menus.dart';
+import '../kit/surfaces.dart';
 import '../theme/brand.dart';
 
 typedef LibraryQuery = Stream<List<LibraryHit>> Function(String query, Set<SearchKind> kinds, bool Function() wanted);
@@ -17,20 +20,18 @@ class SearchFilters extends StatelessWidget {
   final ValueChanged<Set<String>> change;
 
   @override
-  Widget build(BuildContext context) => PopupMenuButton<SearchKind>(
-    popUpAnimationStyle: AnimationStyle.noAnimation,
-    tooltip: 'Search filters',
+  Widget build(BuildContext context) => KitMenuButton<SearchKind>(
+    label: 'Search filters',
     icon: const Icon(Icons.tune),
-    onSelected: (kind) {
+    choose: (kind) {
       final next = {...excluded};
       if (!next.remove(kind.name)) next.add(kind.name);
       change(next);
     },
-    itemBuilder: (_) => [
+    items: (_) => [
       for (final kind in SearchKind.values)
         if (canvasOnly ? kind != SearchKind.canvas && kind != SearchKind.folder : !kind.itemName)
-          PopupMenuItem(
-            height: 32,
+          KitMenuItem(
             value: kind,
             padding: const EdgeInsets.symmetric(horizontal: 3),
             child: MenuChoice(
@@ -91,9 +92,9 @@ class LibraryRow extends StatelessWidget {
       selected: selected,
       child: Material(
         color: selected ? t.selected : t.surface,
-        child: InkWell(
-          onTap: open,
-          onHover: hover,
+        child: KitPress(
+          press: open,
+          hover: hover,
           child: Container(
             constraints: const BoxConstraints(minHeight: 64),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:canvelis/canvas_folder.dart';
+import 'package:canvelis/kit/menus.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/previews.dart';
 import 'package:canvelis/screens/command_bar.dart';
@@ -189,7 +190,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Search filters'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(PopupMenuItem<SearchKind>, 'Include bookmarks'));
+    await tester.tap(find.widgetWithText(KitMenuItem<SearchKind>, 'Include bookmarks'));
     await tester.pumpAndSettle();
     expect(DeviceSettings.fromJson(settings.toJson()).excludedSearchKinds, {'bookmark'});
     for (final term in ['old', 'new']) {

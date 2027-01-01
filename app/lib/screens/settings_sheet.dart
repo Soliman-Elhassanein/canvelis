@@ -11,12 +11,17 @@ import '../canvas/adapters/web_pages.dart';
 import '../embeds/sign_in_page.dart';
 import '../embeds/web_address_field.dart';
 import '../keyboard_shortcuts.dart';
+import '../kit/buttons.dart';
+import '../kit/compact_switch.dart';
+import '../kit/dialog.dart';
+import '../kit/instant_dropdown.dart';
+import '../kit/rows.dart';
+import '../kit/surfaces.dart';
 import '../settings.dart';
 import '../performance.dart';
 import 'ink_benchmark.dart';
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
-import 'compact_switch.dart';
 import '../theme/wordmark.dart';
 import '../updates/app_updates.dart';
 import '../updates/install_kind.dart';
@@ -25,7 +30,6 @@ import '../updates/update_service.dart';
 import '../updates/update_source.dart' show isTestUpdateSource;
 import 'ai_settings.dart';
 import 'first_run.dart';
-import 'instant_dropdown.dart';
 import 'message_us.dart';
 import 'themes.dart';
 
@@ -70,7 +74,7 @@ Future<void> showSettingsSheet({
 
   return showDialog<void>(
     context: context,
-    builder: (context) => Dialog(
+    builder: (context) => KitDialog.frame(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720, maxHeight: 680),
         child: buildBody(context),
@@ -277,20 +281,20 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 child: Row(
                   children: [
                     if (phone && section != null)
-                      IconButton(
-                        tooltip: 'Back',
-                        onPressed: () => setState(() => _section = null),
-                        icon: Icon(Icons.arrow_back, color: t.ink, semanticLabel: 'Back to Settings'),
+                      KitIconAction(
+                        Icons.arrow_back, 'Back', () => setState(() => _section = null),
+                        iconColor: t.ink,
+                        spoken: 'Back to Settings',
                       ),
                     Expanded(
                       child: Text(phone && section != null ? section.label : 'Settings',
                         style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: t.ink)),
                     ),
                     if (!phone || section == null)
-                      IconButton(
-                        tooltip: 'Close',
-                        onPressed: widget.onClose,
-                        icon: Icon(Icons.close, color: t.ink, semanticLabel: 'Close settings'),
+                      KitIconAction(
+                        Icons.close, 'Close', widget.onClose,
+                        iconColor: t.ink,
+                        spoken: 'Close settings',
                       ),
                   ],
                 ),
@@ -350,10 +354,10 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
           },
         )),
         const SizedBox(width: 8),
-        FilledButton(
-          style: FilledButton.styleFrom(minimumSize: const Size(84, 48)),
-          onPressed: () => _address.currentState!.submit(),
-          child: const Text('Open'),
+        KitAction(
+          'Open', () => _address.currentState!.submit(),
+          tone: KitTone.filled,
+          size: const Size(84, 48),
         ),
       ]),
       const SizedBox(height: 12),
@@ -390,13 +394,11 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
             Semantics(
               button: true,
               label: 'Change canvas folder',
-              child: Tooltip(
-                message: 'Change canvas folder',
-                child: OutlinedButton(
-                  onPressed: _busy ? null : _changeFolder,
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(76, 48)),
-                  child: const Text('Change'),
-                ),
+              child: KitAction(
+                'Change', _busy ? null : _changeFolder,
+                tone: KitTone.outlined,
+                size: const Size(76, 48),
+                tooltip: 'Change canvas folder',
               ),
             ),
           ],
@@ -488,14 +490,12 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 Semantics(
                   button: true,
                   label: 'Reset app size',
-                  child: Tooltip(
-                    message: 'Reset to 100%',
-                    child: OutlinedButton(
-                      key: const ValueKey('settings-ui-scale-reset'),
-                      onPressed: isDefault ? null : () => _saveUiScale(defaultUiScale),
-                      style: OutlinedButton.styleFrom(minimumSize: const Size(76, 48)),
-                      child: const Text('Reset'),
-                    ),
+                  child: KitAction(
+                    'Reset', isDefault ? null : () => _saveUiScale(defaultUiScale),
+                    key: const ValueKey('settings-ui-scale-reset'),
+                    tone: KitTone.outlined,
+                    size: const Size(76, 48),
+                    tooltip: 'Reset to 100%',
                   ),
                 ),
               ],
@@ -733,34 +733,30 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
       child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: children)),
     );
-    Widget slotButton(KeyboardShortcut shortcut, int slot, SingleActivator key) => Tooltip(
-      message: 'Change the ${shortcut.label} key',
-      child: InkWell(
-        onTap: () => _startListening(shortcut.id, slot),
-        borderRadius: BorderRadius.circular(8),
-        child: keyRow([
-          for (final (j, name) in AppShortcuts.capNames(key).indexed) ...[if (j > 0) joiner('+'), cap(name)],
-        ]),
-      ),
+    Widget slotButton(KeyboardShortcut shortcut, int slot, SingleActivator key) => KitPress(
+      press: () => _startListening(shortcut.id, slot),
+      radius: BorderRadius.circular(8),
+      tooltip: 'Change the ${shortcut.label} key',
+      child: keyRow([
+        for (final (j, name) in AppShortcuts.capNames(key).indexed) ...[if (j > 0) joiner('+'), cap(name)],
+      ]),
     );
-    Widget addButton(KeyboardShortcut shortcut) => Tooltip(
-      message: shortcut.keys.isEmpty ? 'Add a key for ${shortcut.label}' : 'Add a second key for ${shortcut.label}',
-      child: InkWell(
-        onTap: () => _startListening(shortcut.id, null),
-        borderRadius: BorderRadius.circular(6),
-        child: keyRow([
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            constraints: const BoxConstraints(minWidth: 26),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: t.graphite),
-            ),
-            child: Text('+ Add', textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: t.graphite)),
+    Widget addButton(KeyboardShortcut shortcut) => KitPress(
+      press: () => _startListening(shortcut.id, null),
+      radius: BorderRadius.circular(6),
+      tooltip: shortcut.keys.isEmpty ? 'Add a key for ${shortcut.label}' : 'Add a second key for ${shortcut.label}',
+      child: keyRow([
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          constraints: const BoxConstraints(minWidth: 26),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: t.graphite),
           ),
-        ]),
-      ),
+          child: Text('+ Add', textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: t.graphite)),
+        ),
+      ]),
     );
     Widget row(KeyboardShortcut shortcut) {
       final keys = AppShortcuts.effective(shortcut, _settings.shortcutOverrides).keys;
@@ -826,17 +822,21 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                 style: TextStyle(fontSize: 13, color: t.ink))),
               const SizedBox(width: 8),
               if (_canSwap(shortcut.id, slots))
-                FilledButton(
-                  style: FilledButton.styleFrom(minimumSize: const Size(64, 36)),
-                  onPressed: _applyPending,
-                  child: const Text('Swap keys', style: TextStyle(fontSize: 13)))
+                KitAction(
+                  'Swap keys', _applyPending,
+                  tone: KitTone.filled,
+                  size: const Size(64, 36),
+                  child: const Text('Swap keys', style: TextStyle(fontSize: 13)),
+                )
               else
                 Text('Pick another key', style: TextStyle(fontSize: 12, color: t.graphite)),
               const SizedBox(width: 6),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(minimumSize: const Size(56, 36)),
-                onPressed: _stopListening,
-                child: const Text('Cancel', style: TextStyle(fontSize: 13))),
+              KitAction(
+                'Cancel', _stopListening,
+                tone: KitTone.outlined,
+                size: const Size(56, 36),
+                child: const Text('Cancel', style: TextStyle(fontSize: 13)),
+              ),
             ]),
           ),
           const SizedBox(height: 6),
@@ -856,13 +856,15 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
       ],
       const SizedBox(height: 20),
       Row(children: [
-        OutlinedButton(
-          style: OutlinedButton.styleFrom(minimumSize: const Size(150, 48)),
-          onPressed: _settings.shortcutOverrides.isEmpty ? null : () {
+        KitAction(
+          'Restore all defaults', _settings.shortcutOverrides.isEmpty ? null : () {
             _stopListening();
             _save(_settings.copyWith(shortcutOverrides: const {}));
           },
-          child: const Text('Restore all defaults', style: TextStyle(fontSize: 13))),
+          tone: KitTone.outlined,
+          size: const Size(150, 48),
+          child: const Text('Restore all defaults', style: TextStyle(fontSize: 13)),
+        ),
         const SizedBox(width: 10),
         Expanded(child: Text('Every shortcut goes back to its original keys.',
           style: TextStyle(fontSize: 12, color: t.graphite))),
@@ -889,10 +891,9 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         builder: (context, status, _) => _buildUpdates(updates, status),
       ),
     ],
-    ListTile(
-      title: const Text('Licences'),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => showLicensePage(context: context, applicationName: 'Canvelis'),
+    KitRow(
+      'Licences', () => showLicensePage(context: context, applicationName: 'Canvelis'),
+      end: Icons.chevron_right,
     ),
   ];
 
@@ -914,18 +915,17 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
       ),
       const Divider(),
       for (final metric in PerformanceMetric.values)
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero, dense: true,
-          title: Text(switch (metric) {
+        KitCheckRow(
+          switch (metric) {
             PerformanceMetric.fps => 'FPS',
             PerformanceMetric.latency => 'Input latency',
             PerformanceMetric.rendering => 'Rendering time',
             PerformanceMetric.dropped => 'Missed ink slots',
-          }),
+          },
           value: options.metrics.contains(metric),
-          onChanged: options.metrics.length == 1 && options.metrics.contains(metric) ? null : (value) {
+          change: options.metrics.length == 1 && options.metrics.contains(metric) ? null : (value) {
             final metrics = options.metrics.toSet();
-            if (value == true) {
+            if (value) {
               metrics.add(metric);
             } else {
               metrics.remove(metric);
@@ -935,8 +935,8 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
         ),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        FilledButton(onPressed: () => showBenchmark(context, run: true), child: const Text('Run benchmark')),
-        TextButton(onPressed: () => showBenchmark(context, run: false), child: const Text('View last results')),
+        KitAction('Run benchmark', () => showBenchmark(context, run: true), tone: KitTone.filled),
+        KitAction('View last results', () => showBenchmark(context, run: false)),
       ]),
       const SizedBox(height: 12),
       Text('The overlay shows median latency and mean drawing and raster times. A dash means unavailable. $timingNote',
@@ -950,23 +950,11 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
       for (final section in SettingsSection.values)
         Padding(
           padding: const EdgeInsets.only(bottom: 2),
-          child: Semantics(
+          child: KitRow.tab(
+            section.label, () => setState(() => _section = section),
+            key: ValueKey('settings-tab-${section.name}'),
+            icon: section.icon,
             selected: section == _section,
-            child: ListTile(
-              key: ValueKey('settings-tab-${section.name}'),
-              minTileHeight: 48,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              selected: section == _section,
-              selectedTileColor: t.selected,
-              selectedColor: t.markerText,
-              iconColor: t.graphite,
-              textColor: t.ink,
-              leading: Icon(section.icon, size: 20),
-              title: Text(section.label,
-                style: TextStyle(fontSize: 14, fontWeight: section == _section ? FontWeight.w700 : FontWeight.w500)),
-              onTap: () => setState(() => _section = section),
-            ),
           ),
         ),
     ],
@@ -976,17 +964,14 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
     padding: const EdgeInsets.symmetric(vertical: 6),
     children: [
       for (final section in SettingsSection.values)
-        ListTile(
-          key: ValueKey('settings-tab-${section.name}'),
-          minTileHeight: 72,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-          leading: Icon(section.icon, color: t.graphite),
-          title: Text(section.label, style: TextStyle(fontSize: 16, color: t.ink)),
-          subtitle: Text(section.summary, style: TextStyle(fontSize: 13, color: t.graphite)),
-          onTap: () {
+        KitRow.section(
+          section.label, () {
             _stopListening();
             setState(() => _section = section);
           },
+          key: ValueKey('settings-tab-${section.name}'),
+          icon: section.icon,
+          detail: section.summary,
         ),
     ],
   );
@@ -1074,13 +1059,12 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
             child: LinearProgressIndicator(value: fraction),
           ),
         if (notes != null)
-          TextButton(
-            style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
-            onPressed: () async {
+          KitAction(
+            "What's new", () async {
               final opened = await openUpdateTarget(notes.toString());
               if (mounted && !opened) setState(() => _updateError = 'Couldn’t open the release notes.');
             },
-            child: const Text("What's new"),
+            size: const Size(0, 48),
           ),
         if (!development)
           Wrap(
@@ -1088,18 +1072,19 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
             runSpacing: 8,
             children: [
               if (actionLabel != null)
-                FilledButton(
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-                  onPressed: () => _installUpdate(updates),
-                  child: Text(actionLabel),
+                KitAction(
+                  actionLabel, () => _installUpdate(updates),
+                  tone: KitTone.filled,
+                  size: const Size(0, 48),
                 ),
-              OutlinedButton(
-                key: const Key('settings-check-updates'),
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
-                onPressed: busy ? null : () {
+              KitAction(
+                'Check for updates', busy ? null : () {
                   setState(() => _updateError = null);
                   updates.checkManually();
                 },
+                key: const Key('settings-check-updates'),
+                tone: KitTone.outlined,
+                size: const Size(0, 48),
                 child: checking
                     ? const Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1109,7 +1094,7 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
                           Text('Checking…'),
                         ],
                       )
-                    : const Text('Check for updates'),
+                    : null,
               ),
             ],
           ),
@@ -1227,29 +1212,27 @@ class OptionRow<T> extends StatelessWidget {
             button: true,
             selected: value == selected,
             label: '$semanticsPrefix ${label(value)}',
-            child: Tooltip(
-              message: '$tooltipPrefix ${label(value)}',
-              child: InkWell(
-                onTap: () => onSelected(value),
-                borderRadius: BorderRadius.circular(10),
-                child: FocusRing(
-                  child: Container(
-                    constraints: const BoxConstraints(minWidth: 72, minHeight: 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: value == selected ? t.selected : t.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: value == selected ? t.accent : t.edge),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      label(value),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: value == selected ? FontWeight.w600 : FontWeight.w500,
-                        color: t.ink,
-                      ),
+            child: KitPress(
+              press: () => onSelected(value),
+              radius: BorderRadius.circular(10),
+              tooltip: '$tooltipPrefix ${label(value)}',
+              child: FocusRing(
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 72, minHeight: 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: value == selected ? t.selected : t.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: value == selected ? t.accent : t.edge),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    label(value),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: value == selected ? FontWeight.w600 : FontWeight.w500,
+                      color: t.ink,
                     ),
                   ),
                 ),
