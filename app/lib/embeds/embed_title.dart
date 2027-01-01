@@ -4,11 +4,12 @@ import 'package:flutter/services.dart';
 import '../theme/brand.dart';
 
 class EmbedTitle extends StatefulWidget {
-  const EmbedTitle({super.key, required this.name, required this.onRename, this.onStart});
+  const EmbedTitle({super.key, required this.name, required this.onRename, this.onStart, this.hint});
 
   final String name;
-  final ValueChanged<String> onRename;
+  final ValueChanged<String>? onRename;
   final VoidCallback? onStart;
+  final String? hint;
 
   @override
   State<EmbedTitle> createState() => _EmbedTitleState();
@@ -52,17 +53,24 @@ class _EmbedTitleState extends State<EmbedTitle> {
             ),
             onName: (name) {
               _close(refocus: true);
-              widget.onRename(name);
+              widget.onRename?.call(name);
             },
             onLeave: (name) {
               if (!_typing) return;
               _close();
-              widget.onRename(name);
+              widget.onRename?.call(name);
             },
           ),
         ),
       );
     }
+    final words = Container(
+      height: double.infinity,
+      alignment: AlignmentDirectional.centerStart,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+    );
+    if (widget.onRename == null) return Tooltip(message: widget.hint ?? '', child: words);
     return Tooltip(
       message: 'Rename ${widget.name}',
       excludeFromSemantics: true,
@@ -79,12 +87,7 @@ class _EmbedTitleState extends State<EmbedTitle> {
             behavior: HitTestBehavior.opaque,
             excludeFromSemantics: true,
             onTap: _type,
-            child: Container(
-              height: double.infinity,
-              alignment: AlignmentDirectional.centerStart,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
-            ),
+            child: words,
           ),
         ),
       ),

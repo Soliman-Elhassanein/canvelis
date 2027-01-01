@@ -31,7 +31,7 @@ class _PanelArea extends Fake implements CanvasChromeLayout {
   final double width;
 
   @override
-  Rect get floatingArea => Rect.fromLTWH(0, 0, width, 780);
+  Rect get floatingArea => Rect.fromLTWH(8, 0, width - 16, 780);
 
   @override
   bool get wide => width >= 720;

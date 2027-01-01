@@ -22,12 +22,39 @@ class PillTools extends InheritedWidget {
   bool updateShouldNotify(PillTools old) => old.extra != extra;
 }
 
+class PillButton extends StatelessWidget {
+  const PillButton(this.icon, this.label, this.press, {this.selected, this.focus, super.key});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback press;
+  final bool? selected;
+  final FocusNode? focus;
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = selected == true ? BrandTokens.of(context).selected : Colors.transparent;
+    return SizedBox(width: 34, child: Center(child: IconButton(
+      focusNode: focus, tooltip: label, padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        minimumSize: Size.zero, fixedSize: const Size.square(28),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        foregroundColor: Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black,
+        backgroundColor: fill,
+        overlayColor: fill,
+      ),
+      isSelected: selected, icon: Icon(icon, size: 18), onPressed: press,
+    )));
+  }
+}
+
 class EmbedPill extends StatefulWidget {
   const EmbedPill({super.key, required this.id, required this.title, required this.rect, required this.area,
-      required this.open, required this.toggle, required this.drag, required this.pin, required this.actions,
-      this.tools, required this.kind, this.fullLength = false, this.deleteLabel, this.minimize, this.focus, this.palette});
+      required this.open, required this.toggle, required this.drag, required this.pin, this.actions,
+      this.tools, this.kind, this.fullLength = false, this.deleteLabel, this.minimize, this.focus, this.palette});
 
-  final int id;
+  final Object id;
   static bool fits(Rect box, {bool recorder = false}) => box.width > 40 && box.height >= (recorder ? 16 : 20);
 
   final EmbedTitle title;
@@ -37,10 +64,10 @@ class EmbedPill extends StatefulWidget {
   final VoidCallback toggle;
   final Widget Function(Widget) drag;
   final ({bool pinned, VoidCallback press})? pin;
-  final List<PillAction> Function(BuildContext) actions;
+  final List<PillAction> Function(BuildContext)? actions;
   final Widget? tools;
   final String? deleteLabel;
-  final EmbedKind kind;
+  final EmbedKind? kind;
   final bool fullLength;
   final VoidCallback? minimize;
   bool get recorder => kind == EmbedKind.sound;
@@ -124,7 +151,7 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
   }
 
   List<Widget> _entries(BrandTokens t, BuildContext anchor, PillAction? pin, bool overflow) {
-    final actions = widget.actions(anchor);
+    final actions = widget.actions!(anchor);
     final name = widget.title.name;
     Widget entry(PillAction item) {
       final (icon, label, press) = item;
@@ -190,7 +217,8 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
   }
 
   Widget _tools(BrandTokens t, double width) {
-    final narrow = width < 254 && widget.tools != null;
+    final more = widget.actions != null;
+    final narrow = more && width < 254 && widget.tools != null;
     final overflow = !widget.fullLength && const {EmbedKind.pdf, EmbedKind.visual, EmbedKind.web}.contains(widget.kind);
     final pin = switch (widget.pin) {
       null => null,
@@ -207,9 +235,9 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
           height: 38,
           child: _grip(Icon(Icons.drag_indicator, color: t.grip, size: 19)),
         ),
-        Expanded(child: title),
+        Expanded(child: title.onRename == null ? widget.drag(title) : title),
         if (widget.tools case final tools?) ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: math.max(0, width - (narrow ? 134 : 198))),
+          constraints: BoxConstraints(maxWidth: math.max(0, width - (!more ? 71 : narrow ? 134 : 198))),
           child: FilledButtonTheme(
             data: FilledButtonThemeData(style: FilledButton.styleFrom(
               backgroundColor: t.selected, foregroundColor: t.actionFill,
@@ -220,19 +248,9 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
           ),
         ),
         Container(width: 1, height: 18, color: t.line),
-        if (pin case (final icon, final label, final press) when !narrow) SizedBox(width: 34, child: Center(child: IconButton(
-          focusNode: widget.focus, tooltip: label, padding: EdgeInsets.zero,
-          style: IconButton.styleFrom(
-            minimumSize: Size.zero, fixedSize: const Size.square(28),
-            tapTargetSize: MaterialTapTargetSize.padded,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            foregroundColor: Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black,
-            backgroundColor: widget.pin!.pinned ? t.selected : Colors.transparent,
-            overlayColor: widget.pin!.pinned ? t.selected : Colors.transparent,
-          ),
-          isSelected: widget.pin?.pinned, icon: Icon(icon, size: 18), onPressed: press,
-        ))),
-        SizedBox(width: 36, child: Builder(builder: (anchor) => MenuButtonTheme(
+        if (pin case (final icon, final label, final press) when !narrow)
+          PillButton(icon, label, press, selected: widget.pin!.pinned, focus: widget.focus),
+        if (more) SizedBox(width: 36, child: Builder(builder: (anchor) => MenuButtonTheme(
           data: MenuButtonThemeData(style: _itemStyle(t)),
           child: MenuAnchor(
             controller: menu,
@@ -284,7 +302,7 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
       EmbedKind.image || EmbedKind.mindMap => 234.0,
       EmbedKind.sound => 202.0,
       EmbedKind.text => 268.0,
-      EmbedKind.page => 304.0,
+      EmbedKind.page || null => 304.0,
       EmbedKind.web => 370.0,
       EmbedKind.visual => 360.0,
       EmbedKind.pdf => !widget.fullLength && widget.pin?.pinned == true ? 378.0 : 430.0,

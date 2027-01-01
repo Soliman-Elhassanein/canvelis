@@ -11,6 +11,7 @@ import 'package:canvelis/settings.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -113,6 +114,20 @@ void main() {
     await autosave.flush();
   });
 
+  testWidgets('a phone keeps the whole map name and its drag beside the placement controls', (tester) async {
+    await blank(tester, const Size(375, 812), ask: true);
+    final name = find.text('New mind map');
+    expect(tester.getSize(name).width, greaterThan(90));
+    expect(tester.renderObject<RenderParagraph>(find.descendant(of: name, matching: find.byType(RichText))).didExceedMaxLines, isFalse);
+    final before = tester.getTopLeft(name);
+    await tester.drag(name, const Offset(0, -80));
+    await settle(tester);
+    expect((tester.getTopLeft(name) - before - const Offset(0, -80)).distance, lessThan(.01));
+    for (final label in ['Cancel map request', 'Dock assistant', 'Pin to canvas', 'Minimize assistant']) {
+      expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+    }
+  });
+
   testWidgets('a compact floating panel keeps Cancel map request reachable', (tester) async {
     await blank(tester, const Size(232, 720), ask: true, settings: const DeviceSettings(
       penPopupShown: true,
@@ -122,16 +137,8 @@ void main() {
     expect(find.text('New mind map'), findsOneWidget);
     await tester.drag(find.text('New mind map'), const Offset(-40, 100));
     await settle(tester);
-    final tools = find.byWidgetPredicate(
-      (widget) => widget is Row && widget.children.any((child) => child is AssistantPickTrigger),
-    );
-    final children = tester.widget<Row>(tools).children;
-    final cancel = children.indexWhere(
-      (child) => child is IconButton && child.tooltip == 'Cancel map request',
-    );
-    final skills = children.indexWhere((child) => child is Flexible);
-    expect(cancel, greaterThan(-1));
-    expect(cancel, lessThan(skills));
+    await tester.tapAt(const Offset(4, 60));
+    await settle(tester);
     expect(find.byTooltip('Cancel map request').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Cancel map request'));
     await settle(tester);

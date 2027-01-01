@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show SemanticsAction;
 
 import 'package:canvelis/ai/chat_skills.dart';
@@ -91,6 +92,35 @@ void main() {
       expect(skills.items, isEmpty);
       expect(tester.takeException(), isNull);
     });
+  }
+
+  for (final size in [const Size(375, 812), const Size(820, 1180), const Size(1440, 900)]) {
+    for (final count in [1, 30]) {
+      for (final (place, at) in [('below', Alignment.center), ('above', Alignment.bottomLeft)]) {
+        testWidgets('$count skills open $place the button at ${size.width}', (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.reset);
+          final skills = ChatSkills(ChatSkillLibrary(initial: {for (var i = 0; i < count; i++) 'Skill $i': 'Body'}));
+          await tester.pumpWidget(MaterialApp(
+            theme: CanvelisTheme.light(),
+            home: Scaffold(body: Align(alignment: at, child: SkillsMenu(skills: skills))),
+          ));
+          final anchor = tester.getRect(button);
+          await tap(tester, button);
+          final menu = tester.getRect(find.ancestor(of: find.text('New skill'), matching: find.byType(SingleChildScrollView)));
+          if (place == 'below') {
+            expect(menu.top, closeTo(anchor.bottom, .01));
+          } else {
+            expect(menu.bottom, closeTo(anchor.top, .01));
+          }
+          expect((Offset.zero & size).expandToInclude(menu), Offset.zero & size);
+          expect(menu.left, closeTo(math.max(8, anchor.left), .01));
+          await tap(tester, find.text('New skill'));
+          expect(name, findsOneWidget);
+        });
+      }
+    }
   }
 
   testWidgets('keyboard opens menu and typing stays in the editor', (tester) async {

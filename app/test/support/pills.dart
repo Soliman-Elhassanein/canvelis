@@ -40,7 +40,7 @@ Future<void> pillAction(WidgetTester tester, int id, String name) async {
 
 Future<void> revealControl(WidgetTester tester, Finder control, {int? id}) async {
   if (control.evaluate().isNotEmpty) return;
-  final target = id ?? tester.widgetList<EmbedPill>(find.byType(EmbedPill)).first.id;
+  final target = id ?? tester.widgetList<EmbedPill>(find.byType(EmbedPill)).first.id as int;
   await openPill(tester, target);
   if (control.evaluate().isEmpty) await openSettings(tester, target);
 }

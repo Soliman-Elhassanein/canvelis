@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../ai/chat_skills.dart';
@@ -92,15 +94,50 @@ class _SkillsMenuState extends State<SkillsMenu> {
     ];
   }
 
+  bool _expanded = false;
+
+  Future<void> _open() async {
+    final overlay = Navigator.of(context).overlay!.context;
+    final field = overlay.findRenderObject()! as RenderBox;
+    final button = context.findRenderObject()! as RenderBox;
+    final rect = MatrixUtils.transformRect(button.getTransformTo(field), Offset.zero & button.size);
+    final media = MediaQuery.of(overlay);
+    final safe = EdgeInsets.fromLTRB(0, media.padding.top, 0, math.max(media.padding.bottom, media.viewInsets.bottom));
+    final room = const EdgeInsets.symmetric(vertical: 8).deflateRect(safe.deflateRect(Offset.zero & field.size));
+    final below = math.max(0.0, room.bottom - rect.bottom);
+    final above = math.max(0.0, rect.top - room.top);
+    final items = _choices(context);
+    final wanted = items.fold(kMaterialListPadding.vertical, (sum, item) => sum + item.height);
+    final raised = wanted > below && above > below;
+    final height = math.min(wanted, above);
+    setState(() => _expanded = true);
+    final choice = await showMenu<VoidCallback>(
+      context: context,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(rect.left, raised ? rect.top - height : rect.bottom, rect.width, 0),
+        Offset.zero & field.size,
+      ),
+      constraints: BoxConstraints(
+        minWidth: 112,
+        maxWidth: 280,
+        minHeight: raised ? height : 0,
+        maxHeight: raised ? height : below,
+      ),
+      items: items,
+    );
+    if (!mounted) return;
+    setState(() => _expanded = false);
+    choice?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final selected = widget.skills.selected;
-    return PopupMenuButton<VoidCallback>(
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      tooltip: 'Skills',
-      onSelected: (choose) => choose(),
-      itemBuilder: _choices,
-      child: Padding(
+    return Semantics(
+      button: true,
+      expanded: _expanded,
+      child: Tooltip(message: 'Skills', child: InkWell(onTap: _open, child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -118,7 +155,7 @@ class _SkillsMenuState extends State<SkillsMenu> {
             const SizedBox(height: 48, child: Icon(Icons.arrow_drop_down, size: 18)),
           ],
         ),
-      ),
+      ))),
     );
   }
 }

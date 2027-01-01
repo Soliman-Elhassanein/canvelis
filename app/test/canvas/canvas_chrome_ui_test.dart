@@ -1,7 +1,6 @@
 import 'dart:ui' show SemanticsAction;
 
 import 'package:canvelis/main.dart';
-import 'package:canvelis/screens/assistant_panel.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/screens/canvas_dock.dart';
 import 'package:canvelis/screens/tool_controls.dart';
@@ -127,7 +126,13 @@ void main() {
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
         expect(find.text('Compare these notes'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('embed-pill-assistant')));
+        await tester.pumpAndSettle();
         expect(tester.getBottomRight(handle), resized);
+      }
+      if (find.byTooltip('Minimize assistant').evaluate().isEmpty) {
+        await tester.tap(find.byKey(const ValueKey('embed-pill-assistant')));
+        await tester.pumpAndSettle();
       }
       await tester.tap(find.byTooltip('Minimize assistant'));
       await tester.pump();
@@ -219,7 +224,7 @@ void main() {
       await tester.tap(find.byTooltip('Minimize assistant'));
       await tester.pump();
       expect(assistantField, findsNothing);
-      expect(tester.getSize(find.byType(AssistantPanel)), Size.zero);
+      expect(find.byKey(const ValueKey('assistant-frame')), findsNothing);
       await tester.tap(find.byTooltip('Assistant'));
       await tester.pump();
       expect(tester.getBottomRight(handle), resized);
@@ -250,7 +255,7 @@ void main() {
         tester.element(find.byType(CanvasScreen)).markNeedsBuild();
         await tester.pumpAndSettle();
       }
-      final panel = find.byType(AssistantPanel);
+      final panel = find.byKey(const ValueKey('assistant-frame'));
       final handle = find.byKey(const ValueKey('assistant-resize'));
       await tap('Assistant');
       await tester.enterText(assistantField, 'Pinned draft');
@@ -413,6 +418,8 @@ void main() {
         await tester.pump();
         await pen.up();
       } else {
+        await tester.tap(find.byKey(const ValueKey('embed-pill-assistant')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Minimize assistant'));
       }
       await tester.pumpAndSettle();
@@ -1069,14 +1076,14 @@ void main() {
       await open(tester, Size(width, 812), docked(ToolPosition.bottom, gauge: ZoomGaugePosition.right));
       await tester.tap(find.byTooltip('Assistant'));
       await tester.pumpAndSettle();
-      final panel = find.byType(AssistantPanel);
+      final panel = find.byKey(const ValueKey('assistant-frame'));
       final map = find.byKey(const ValueKey('minimap-card'));
       expect(tester.getRect(panel).overlaps(tester.getRect(map)), isFalse);
       final gauge = tester.widget<DepthGauge>(find.byType(DepthGauge));
       expect(gauge.avoid!.overlaps(tester.renderObject<RenderBox>(panel)), isTrue);
       await tester.tap(find.byTooltip('Assistant'));
       await tester.pumpAndSettle();
-      expect(tester.getSize(panel), Size.zero);
+      expect(panel, findsNothing);
     });
   }
 

@@ -96,7 +96,7 @@ void main() {
       }
 
       await tap(find.byTooltip('Assistant'));
-      final panel = find.byType(AssistantPanel);
+      final panel = find.byKey(const ValueKey('assistant-frame'));
       if (moved) {
         await tester.drag(find.text('Assistant'), const Offset(8, 110) - tester.getTopLeft(panel));
         await wait(tester);

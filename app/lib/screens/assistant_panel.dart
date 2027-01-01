@@ -16,11 +16,15 @@ import '../ai/reference_read.dart';
 import '../ai/service.dart';
 import '../ai/writing.dart';
 import '../canvas/adapters/browser_excerpt.dart';
+import '../canvas/render/pinned_card.dart' show embedBarHeight;
 import '../embeds/add_images.dart';
-import '../embeds/embed_bar.dart' show EmbedControl, EmbedControls;
+import '../embeds/embed_bar.dart' show EmbedControl, EmbedControls, pinnedEmbedGroup;
 import '../embeds/embed_clipboard.dart';
 import '../embeds/embed_corner.dart';
 import '../embeds/embed_drop.dart';
+import '../embeds/embed_pill.dart';
+import '../embeds/embed_title.dart';
+import '../embeds/floating_layer.dart' show FloatingCard, FloatingFit, floatingMinSide;
 import '../embeds/image_intake.dart';
 import '../embeds/pdf_excerpt.dart';
 import '../embeds/text_typing.dart' show mostTypedLetters;
@@ -39,6 +43,8 @@ import 'map_target.dart';
 import 'skills_menu.dart';
 
 enum AssistantPinAction { pin, move, resize, clear, reveal }
+
+enum _Pull { move, resize, scale }
 
 class AssistantPanel extends StatefulWidget {
   const AssistantPanel({
@@ -170,6 +176,7 @@ class AssistantPanelState extends State<AssistantPanel> {
       });
       return;
     }
+    _pill = true;
     _chat.askMap(target);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _visible && _chat.target == target) _focus.requestFocus();
@@ -405,6 +412,7 @@ class AssistantPanelState extends State<AssistantPanel> {
       return false;
     }
     setState(() {
+      _pill = true;
       _sources[id]?.revoke();
       _names[id] = name;
       _sources[id] = source;
@@ -529,65 +537,98 @@ class AssistantPanelState extends State<AssistantPanel> {
   }
 
   bool _open = false;
+  bool _pill = true;
   Size? _size;
-  Rect? _floating;
-  ({PointerDownEvent down, Rect start, bool resizing})? _drag;
-  Rect? _preview;
+  FloatingFit? _floating;
+  ({PointerDownEvent down, FloatingFit start, _Pull pull})? _drag;
+  FloatingFit? _preview;
+  final _frame = GlobalKey();
+
+  BuildContext? get frameContext => _frame.currentContext;
+
+  final _pillFocus = FocusNode(debugLabel: 'Minimize assistant');
+
+  static const _leastDraft = 56.0;
+  double _draftHeight = _leastDraft;
+  ({PointerDownEvent down, double height})? _draftDrag;
+
+  void _show() {
+    _open = true;
+    _pill = true;
+  }
+
+  void _togglePill() {
+    if (_chat.target != null || ModalRoute.isCurrentOf(context) == false) return;
+    setState(() => _pill = !_pill);
+  }
+
+  void _activatePill() {
+    if (_pill && _active != null) return;
+    _togglePill();
+    if (!_pill) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _pill) _pillFocus.requestFocus();
+    });
+  }
 
   double get _scale {
     final pin = widget.pin;
     return pin?.rect == null ? 1 : pin!.rect!.width / pin.width;
   }
 
-  bool _change(AssistantPinAction action, [Rect rect = Rect.zero]) {
+  bool _change(AssistantPinAction action, [FloatingFit fit = (rect: Rect.zero, width: 0)]) {
     final revision = widget.revision;
-    return revision != null && widget.changePin(action, revision, rect, rect.width / _scale);
+    return revision != null && widget.changePin(action, revision, fit.rect, fit.width);
   }
 
   void _resetDrag() {
     _drag = null;
     _preview = null;
+    if (_draftDrag case final drag?) _draftHeight = drag.height;
+    _draftDrag = null;
   }
 
   bool cancelDrag() {
-    if (_drag == null) return false;
+    if (_drag == null && _draftDrag == null) return false;
     setState(_resetDrag);
     return true;
   }
 
-  void _begin(PointerDownEvent event, Rect shown, {required bool resizing}) {
+  void _begin(PointerDownEvent event, FloatingFit shown, _Pull pull) {
     if (_drag != null || event.buttons != kPrimaryButton) return;
     widget.cancelPick();
     widget.focusCanvas();
-    _drag = (down: event, start: shown, resizing: resizing);
+    _drag = (down: event, start: shown, pull: pull);
   }
 
-  void _place(Rect rect, {required bool resizing}) {
+  void _place(FloatingFit fit, _Pull pull) {
     if (widget.pin != null) {
-      _change(resizing ? AssistantPinAction.resize : AssistantPinAction.move, rect);
-    } else if (resizing && _floating == null) {
-      _size = rect.size;
+      _change(pull == _Pull.move ? AssistantPinAction.move : AssistantPinAction.resize, fit);
+    } else if (pull == _Pull.resize && _floating == null) {
+      _size = fit.rect.size;
     } else {
-      _floating = rect;
+      _floating = fit;
     }
   }
 
   void _end(PointerEvent event) {
     final drag = _drag;
     if (drag == null || event.pointer != drag.down.pointer) return;
+    final tapped = event is PointerUpEvent && _preview == null && drag.pull == _Pull.move;
     setState(() {
-      if (event is PointerUpEvent && _preview != null) _place(_preview!, resizing: drag.resizing);
+      if (event is PointerUpEvent && _preview != null) _place(_preview!, drag.pull);
       _resetDrag();
     });
+    if (tapped) _togglePill();
   }
 
-  void _togglePin(Rect shown) {
+  void _togglePin(FloatingFit shown) {
     widget.cancelPick();
     cancelDrag();
     if (widget.pin == null) {
       _change(AssistantPinAction.pin, shown);
     } else if (_change(AssistantPinAction.clear)) {
-      setState(() => _floating = shown);
+      setState(() => _floating = (rect: shown.rect, width: math.min(shown.width, shown.rect.width)));
     }
   }
 
@@ -596,6 +637,65 @@ class AssistantPanelState extends State<AssistantPanel> {
     cancelDrag();
     if (widget.pin != null && !_change(AssistantPinAction.clear)) return;
     setState(() => _floating = null);
+  }
+
+  Widget _composer(Widget model, double modelHeight, Widget draft, double shown, double most) {
+    void size(double height) => setState(() => _draftHeight = height.clamp(_leastDraft, most));
+    void finish(PointerEvent event) {
+      final drag = _draftDrag;
+      if (drag == null || event.pointer != drag.down.pointer) return;
+      setState(() {
+        if (event is PointerCancelEvent) _draftHeight = drag.height;
+        _draftDrag = null;
+      });
+    }
+
+    return Stack(
+      children: [
+        Column(children: [model, draft]),
+        Positioned(
+          top: modelHeight - 10,
+          left: 10,
+          right: 58,
+          height: 16,
+          child: TextFieldTapRegion(
+            child: Listener(
+              key: const ValueKey('assistant-draft-edge'),
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (event) {
+                if (_draftDrag != null || event.buttons != kPrimaryButton) return;
+                _draftDrag = (down: event, height: shown);
+              },
+              onPointerMove: (event) {
+                final drag = _draftDrag;
+                if (drag == null || event.pointer != drag.down.pointer) return;
+                size(drag.height + drag.down.localPosition.dy - event.localPosition.dy);
+              },
+              onPointerUp: finish,
+              onPointerCancel: finish,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.resizeUpDown,
+                child: Semantics(
+                  label: 'Resize writing area',
+                  onIncrease: () => size(shown + 24),
+                  onDecrease: () => size(shown - 24),
+                  child: Center(
+                    child: Container(
+                      width: 24,
+                      height: 3,
+                      decoration: BoxDecoration(
+                        color: BrandTokens.of(context).grip,
+                        borderRadius: BorderRadius.circular(40),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   final _names = <int, String>{};
@@ -668,7 +768,7 @@ class AssistantPanelState extends State<AssistantPanel> {
       if (!_change(AssistantPinAction.reveal)) return false;
     }
     setState(() {
-      _open = true;
+      _show();
       _writing = target;
       _writingAnswer = null;
       _pendingWriting = null;
@@ -802,7 +902,7 @@ class AssistantPanelState extends State<AssistantPanel> {
       _chat.cancelLookup();
       _invalidate();
       setState(() {
-        _open = true;
+        _show();
         _browserNumber++;
         _browser[AssistantReference.browser(label, excerpt.text)] = excerpt;
         attached = true;
@@ -1064,7 +1164,7 @@ class AssistantPanelState extends State<AssistantPanel> {
     }
 
     request = AssistantPick(
-      panelKey: widget.key! as GlobalKey,
+      panelKey: _frame,
       selected: () => locate == null ? _names.keys.toSet() : {locate!},
       add: (id, name) {
         if (!current()) return;
@@ -1135,7 +1235,7 @@ class AssistantPanelState extends State<AssistantPanel> {
     _resetDrag();
     final opening = widget.hidden || !_open || _offscreen;
     if (opening && !_reveal()) return;
-    setState(() => _open = opening);
+    setState(() => opening ? _show() : _open = false);
   }
 
   @override
@@ -1190,6 +1290,7 @@ class AssistantPanelState extends State<AssistantPanel> {
     _chat.dispose();
     _strip.dispose();
     _focus.dispose();
+    _pillFocus.dispose();
     _draft.dispose();
     super.dispose();
   }
@@ -1199,8 +1300,6 @@ class AssistantPanelState extends State<AssistantPanel> {
     final layout = widget.layout;
     final area = layout.floatingArea;
     final pinned = widget.pin != null;
-    final projected = widget.pin?.rect;
-    final scale = _scale;
     if (!_visible) {
       return const Positioned(width: 0, height: 0, child: SizedBox.shrink());
     }
@@ -1228,14 +1327,17 @@ class AssistantPanelState extends State<AssistantPanel> {
       area.height,
       math.max(layout.wide ? math.min(area.height, 580.0) : math.max(112.0, area.height * .46), minimum),
     );
-    final origin = Offset(area.right - width, layout.wide ? area.top : area.bottom - height);
     final limits = BoxConstraints(
       minWidth: math.min(220, width),
-      maxWidth: width,
+      maxWidth: area.width,
       minHeight: math.min(minimum, height),
       maxHeight: layout.wide ? area.height : height,
     );
-    var docked = origin & limits.constrain(_size ?? Size(width, height));
+    final dockedSize = limits.constrain(_size ?? Size(width, height));
+    var docked = Offset(
+      area.right - math.max(width, dockedSize.width),
+      layout.wide ? area.top : area.bottom - height,
+    ) & dockedSize;
     final map = widget.minimap?.inflate(8);
     if (layout.wide && map != null && docked.overlaps(map)) {
       final above = map.top - area.top;
@@ -1245,40 +1347,79 @@ class AssistantPanelState extends State<AssistantPanel> {
         docked = Rect.fromLTWH(docked.left, top, docked.width, math.min(docked.height, math.max(above, below)));
       }
     }
-    Rect fit(Rect rect) {
-      final size = limits.constrain(rect.size);
-      return Offset(
-        rect.left.clamp(area.left, math.max(area.left, area.right - size.width)),
-        rect.top.clamp(area.top, math.max(area.top, area.bottom - size.height)),
+    FloatingFit fit(FloatingFit wanted) {
+      final zoom = math.min(wanted.zoom, math.min(area.width / limits.minWidth, area.height / limits.minHeight));
+      final size = BoxConstraints(
+        minWidth: limits.minWidth * zoom,
+        maxWidth: area.width,
+        minHeight: limits.minHeight * zoom,
+        maxHeight: layout.wide ? area.height : math.min(area.height, height * zoom),
+      ).constrain(wanted.rect.size * (zoom / wanted.zoom));
+      final rect = Offset(
+        wanted.rect.left.clamp(area.left, math.max(area.left, area.right - size.width)),
+        wanted.rect.top.clamp(area.top, math.max(area.top, area.bottom - size.height)),
       ) & size;
+      return (rect: rect, width: size.width / zoom);
     }
 
-    Rect resized(Rect rect, Offset delta) {
-      if (pinned) {
-        final size = (rect.size + delta) / scale;
-        return rect.topLeft & (Size(size.width.clamp(220, 16384), size.height.clamp(minimum, 16384)) * scale);
-      }
-      final size = limits.constrain(rect.size + delta);
-      return rect.topLeft & Size(math.min(area.right - rect.left, size.width), math.min(area.bottom - rect.top, size.height));
+    FloatingFit resized(FloatingFit from, Offset delta) {
+      final zoom = from.zoom;
+      final size = from.rect.size + delta;
+      final rect = from.rect.topLeft & Size(
+        size.width.clamp(220 * zoom, 16384 * zoom),
+        size.height.clamp(minimum * zoom, 16384 * zoom),
+      );
+      final next = (rect: rect, width: rect.width / zoom);
+      return pinned ? next : fit(next);
+    }
+
+    FloatingFit scaled(FloatingFit from, Offset delta) {
+      final content = from.windowContent;
+      final next = scaledFromLeft(
+        content,
+        delta,
+        least: math.min(1, floatingMinSide / content.shortestSide),
+        most: pinned
+            ? double.infinity
+            : math.min((content.right - area.left) / content.width, (area.bottom - content.top) / content.height),
+      );
+      final top = next.top - embedBarHeight * next.width / from.width;
+      final rect = Rect.fromLTRB(next.left, top, next.right, next.bottom);
+      return pinned ? (rect: rect, width: from.width) : fit((rect: rect, width: from.width));
     }
 
     void move(PointerMoveEvent event) {
       final drag = _drag;
       if (drag == null || event.pointer != drag.down.pointer) return;
-      final delta = event.localPosition - drag.down.localPosition;
-      final shift = delta * scale;
-      if (!drag.resizing && _preview == null && shift.distance < computeHitSlop(event.kind, null)) return;
-      final moved = drag.start.shift(shift);
-      setState(() => _preview = drag.resizing ? resized(drag.start, shift) : pinned ? moved : fit(moved));
+      final screen = context.findRenderObject()! as RenderBox;
+      final shift = screen.globalToLocal(event.position) - screen.globalToLocal(drag.down.position);
+      if (drag.pull == _Pull.move && _preview == null && shift.distance < computeHitSlop(event.kind, null)) return;
+      final moved = (rect: drag.start.rect.shift(shift), width: drag.start.width);
+      setState(() => _preview = switch (drag.pull) {
+        _Pull.resize => resized(drag.start, shift),
+        _Pull.scale => scaled(drag.start, shift),
+        _Pull.move => pinned ? moved : fit(moved),
+      });
     }
 
-    final committed = projected ?? (_floating == null ? docked : fit(_floating!));
-    final shown = _preview ?? committed;
+    final committed = switch ((widget.pin, _floating)) {
+      (final pin?, _) => (rect: pin.rect!, width: pin.width),
+      (_, final floating?) => fit(floating),
+      _ => (rect: docked, width: docked.width),
+    };
+    final placed = _preview ?? committed;
+    final shown = placed.rect;
+    final scale = placed.zoom;
+    final box = placed.windowContent;
     final t = BrandTokens.of(context);
-    final logicalWidth = math.max(160.0, shown.width / scale);
     final detached = _floating != null || pinned;
-    final splitTitle = _chat.target != null && logicalWidth < (detached ? 336 : 240);
-    final logical = Size(logicalWidth, math.max(minimum + (splitTitle ? 36 : 0), shown.height / scale));
+    final splitTitle = _chat.target != null && area.width < 312;
+    final least = minimum + (splitTitle ? 36 : 0);
+    final logical = Size(math.max(160.0, shown.width / scale), math.max(least, shown.height / scale));
+    final mostDraft = _leastDraft + logical.height - least;
+    final draftHeight = _draftHeight.clamp(_leastDraft, mostDraft);
+    final draftInset = math.min(12.0, 4 + (draftHeight - _leastDraft) / 2);
+    final hintLines = (draftHeight - draftInset * 2) ~/ MediaQuery.textScalerOf(context).scale(24);
     void remove(AssistantReference item) {
       widget.cancelPick();
       _invalidate();
@@ -1359,10 +1500,8 @@ class AssistantPanelState extends State<AssistantPanel> {
         ),
       ),
     );
-    final compactHeader = detached && logical.width < 220;
     final target = _chat.target;
     final preview = _chat.preview;
-    final cancelMap = IconButton(tooltip: 'Cancel map request', onPressed: _chat.stop, icon: const Icon(Icons.close));
     final scoped = target != null || _authorized != null || _writing != null || items.isNotEmpty;
     final model = ValueListenableBuilder(
       valueListenable: _draft,
@@ -1435,7 +1574,6 @@ class AssistantPanelState extends State<AssistantPanel> {
             ],
           ),
         ),
-        if (compactHeader && target != null) cancelMap,
         if (!besideDraft) attach,
         Flexible(child: SkillsMenu(skills: _skills)),
       ],
@@ -1444,87 +1582,100 @@ class AssistantPanelState extends State<AssistantPanel> {
     final tools = logical.width < (besideDraft ? 224 : 280) + editWidth
         ? SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: SizedBox(width: (besideDraft ? 190.0 : 232.0) + (compactHeader && target != null ? 48 : 0) + editWidth, child: controls),
+            child: SizedBox(width: (besideDraft ? 190.0 : 232.0) + editWidth, child: controls),
           )
         : controls;
-    final handle = SizedBox.square(
-      dimension: EmbedCornerMark.side,
-      child: EmbedCornerMark(
-        EmbedCorner.lowerRight,
-        key: const ValueKey('assistant-resize'),
-        name: 'assistant',
-        onDown: (event) => _begin(event, shown, resizing: true),
-        onMove: move,
-        onEnd: _end,
-        onStep: (step) {
-          if (_drag != null) return;
-          widget.cancelPick();
-          setState(() => _place(resized(shown, Offset(step, step) * (24 * scale)), resizing: true));
-        },
-      ),
-    );
-    final title = MouseRegion(
-      cursor: SystemMouseCursors.move,
-      child: Listener(
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: (event) => _begin(event, shown, resizing: false),
-        onPointerMove: move,
-        onPointerUp: _end,
-        onPointerCancel: _end,
-        child: Container(
-          height: splitTitle ? 36 : 48,
-          alignment: AlignmentDirectional.centerStart,
-          padding: const EdgeInsetsDirectional.only(start: 14),
-          child: Tooltip(
-            message: target?.label ?? '',
-            child: Text(
-              target?.label ?? 'Assistant',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium,
+    Widget corner(EmbedCorner corner) {
+      final pull = corner == EmbedCorner.lowerLeft ? _Pull.scale : _Pull.resize;
+      return Positioned.fromRect(
+        rect: EmbedCornerMark.centered(corner, box),
+        child: EmbedControl(
+          controls: widget.controls,
+          child: TapRegion(
+            groupId: pinnedEmbedGroup,
+            child: EmbedCornerMark(
+              corner,
+              key: ValueKey('assistant-${pull.name}'),
+              name: 'assistant',
+              onDown: (event) => _begin(event, placed, pull),
+              onMove: move,
+              onEnd: _end,
+              onStep: (step) {
+                if (_drag != null) return;
+                widget.cancelPick();
+                final by = step * 24 * scale;
+                setState(() => _place(
+                  pull == _Pull.scale ? scaled(placed, Offset(-by, by)) : resized(placed, Offset(by, by)),
+                  pull,
+                ));
+              },
             ),
           ),
         ),
+      );
+    }
+
+    Widget grab(Widget child) => MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (event) => _begin(event, placed, _Pull.move),
+        onPointerMove: move,
+        onPointerUp: _end,
+        onPointerCancel: _end,
+        child: child,
+      ),
+    );
+
+    final controlsOpen = _pill || target != null;
+    final pill = EmbedPill(
+      id: 'assistant',
+      title: EmbedTitle(
+        name: splitTitle ? 'Assistant' : target?.label ?? 'Assistant',
+        onRename: null,
+        hint: splitTitle ? null : target?.label,
+      ),
+      rect: box,
+      area: area,
+      open: controlsOpen,
+      toggle: _activatePill,
+      drag: grab,
+      pin: detached ? (pinned: pinned, press: () => _togglePin(committed)) : null,
+      tools: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (preview == null && target != null) PillButton(Icons.close, 'Cancel map request', _chat.stop),
+          if (detached) PillButton(Icons.vertical_align_top, 'Dock assistant', _dock),
+          PillButton(Icons.remove, 'Minimize assistant', toggle, focus: _pillFocus),
+        ],
       ),
     );
     final panel = SizedBox.fromSize(
-      size: logical,
+      size: Size(logical.width, logical.height - embedBarHeight),
       child: Material(
-        elevation: 4,
         color: t.surface,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: t.line),
-          borderRadius: BorderRadius.circular(embedRadius),
-        ),
         child: Column(
           children: [
-            if (splitTitle) title,
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (!splitTitle) Expanded(child: title),
-                if (!compactHeader && preview == null && target != null) cancelMap,
-                if (detached) ...[
-                  IconButton(
-                    tooltip: pinned ? 'Float on screen' : 'Pin to canvas',
-                    onPressed: () => _togglePin(committed),
-                    icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
+            if (splitTitle)
+              grab(Container(
+                height: 36,
+                alignment: AlignmentDirectional.centerStart,
+                padding: const EdgeInsetsDirectional.only(start: 14, end: 14),
+                child: Tooltip(
+                  message: target!.label,
+                  child: Text(
+                    target.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
-                  IconButton(tooltip: 'Dock assistant', onPressed: _dock, icon: const Icon(Icons.vertical_align_top)),
-                ],
-                IconButton(tooltip: 'Minimize assistant', onPressed: toggle, icon: const Icon(Icons.remove)),
-              ],
-            ),
+                ),
+              )),
             if (_chat.editing case final edit? when _chat.proposal != null)
               Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      right: EmbedCornerMark.side,
-                      child: _editReview(edit, compact: logical.height < 300),
-                    ),
-                    Positioned(right: 0, bottom: 0, child: handle),
-                  ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: EmbedCornerMark.side / 2),
+                  child: _editReview(edit, compact: logical.height < 300),
                 ),
               )
             else if (preview != null)
@@ -1639,14 +1790,13 @@ class AssistantPanelState extends State<AssistantPanel> {
                     ),
                   ),
                 ),
-              model,
-              Padding(
+              _composer(model, AssistantModel.rowHeight(MediaQuery.textScalerOf(context)), Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: Row(
                   children: [
                     Expanded(
                       child: SizedBox(
-                        height: 56,
+                        height: draftHeight,
                         child: Actions(
                           actions: {
                             PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (intent) => _paste(intent.cause)),
@@ -1680,9 +1830,11 @@ class AssistantPanelState extends State<AssistantPanel> {
                             onTapOutside: (_) => widget.focusCanvas(),
                             maxLines: null,
                             expands: true,
+                            textAlignVertical: draftHeight > _leastDraft ? TextAlignVertical.top : null,
                             decoration: InputDecoration(
                               hintText: target == null ? 'Ask about your canvas…' : 'What are you thinking about?',
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              hintMaxLines: math.max(1, hintLines),
+                              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: draftInset),
                             ),
                           ),
                         ),
@@ -1692,37 +1844,60 @@ class AssistantPanelState extends State<AssistantPanel> {
                     send,
                   ],
                 ),
-              ),
-              Row(
-                textDirection: TextDirection.ltr,
-                children: [
-                  Expanded(child: tools),
-                  handle,
-                ],
-              ),
+              ), draftHeight, mostDraft),
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: tools),
             ],
           ],
         ),
       ),
     );
-    return Positioned.fromRect(
-      rect: shown,
-      child: ClipRect(
-        clipper: pinned ? _BelowHeader(layout.titleBottom - shown.top) : null,
-        clipBehavior: pinned && shown.top < layout.titleBottom ? Clip.hardEdge : Clip.none,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            EmbedControl(controls: widget.controls, child: FittedBox(fit: BoxFit.fill, child: panel)),
-            if (widget.acceptsDrops)
-              CanvasDropRegion(
-                images: true,
-                area: Offset.zero & shown.size,
-                paletteBounds: () => null,
-                onDrop: dropImages,
+    return Positioned.fill(
+      child: Stack(
+        children: [
+          Positioned.fromRect(
+            rect: shown,
+            child: KeyedSubtree(
+              key: _frame,
+              child: ClipRect(
+                key: const ValueKey('assistant-frame'),
+                clipper: pinned ? _BelowHeader(layout.titleBottom - shown.top) : null,
+                clipBehavior: pinned && shown.top < layout.titleBottom ? Clip.hardEdge : Clip.none,
+                child: Padding(
+                  padding: EdgeInsets.only(top: box.top - shown.top),
+                  child: EmbedControl(
+                    controls: widget.controls,
+                    child: Container(
+                      key: const ValueKey('assistant-card'),
+                      decoration: BoxDecoration(
+                        borderRadius: const BorderRadius.all(pillRadius),
+                        boxShadow: t.pillShadows,
+                      ),
+                      foregroundDecoration: controlsOpen ? t.pillOutline : const BoxDecoration(),
+                      clipBehavior: Clip.antiAlias,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          FittedBox(fit: BoxFit.fill, child: panel),
+                          if (widget.acceptsDrops)
+                            CanvasDropRegion(
+                              images: true,
+                              area: Offset.zero & box.size,
+                              paletteBounds: () => null,
+                              onDrop: dropImages,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
-          ],
-        ),
+            ),
+          ),
+          pill,
+          if (controlsOpen && EmbedPill.fits(box))
+            for (final side in EmbedCorner.values)
+              if (detached || side == EmbedCorner.lowerRight) corner(side),
+        ],
       ),
     );
   }

@@ -97,7 +97,7 @@ void main() {
       expect(answer.isEmpty, isFalse);
       expect(paper.contains(answer.topLeft) && paper.contains(answer.bottomRight), isTrue);
       expect(answer.overlaps(tester.getRect(palette)), isFalse);
-      expect(answer.overlaps(tester.getRect(assistant)), isFalse);
+      expect(answer.overlaps(tester.getRect(find.byKey(const ValueKey('assistant-frame')))), isFalse);
       expect(find.byTooltip('Minimize assistant'), findsOneWidget);
       core.undo();
       expect(core.listEmbeds(), isEmpty);

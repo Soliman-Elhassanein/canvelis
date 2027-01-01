@@ -198,7 +198,7 @@ void main() {
     old.add(999, 'Late');
     await frames(tester);
     expect(surface, findsNothing);
-    final panel = find.byType(AssistantPanel);
+    final panel = find.byKey(const ValueKey('assistant-frame'));
     final startRect = tester.getRect(panel);
     core.zoomAt(x: startRect.left, y: startRect.top, factor: .8);
     coreChanged(tester);
@@ -236,7 +236,7 @@ void main() {
     expect(await save(), orderedEquals(bytes));
     await tap(tester, pick);
     final pending = current();
-    final handle = tester.getSemantics(find.byKey(const ValueKey('assistant-resize')));
+    final handle = tester.getSemantics(find.bySemanticsLabel('Resize assistant'));
     handle.owner!.performAction(handle.id, ui.SemanticsAction.increase);
     pending.add(999, 'Late');
     await frames(tester);
@@ -437,6 +437,8 @@ void main() {
       const name = 'Handwriting · Crop 1';
       expect(find.text(name), findsOneWidget);
       await keep(tester, 'composer-$width');
+      expect(find.byTooltip('Minimize assistant'), findsNothing);
+      await tap(tester, find.byKey(const ValueKey('embed-pill-assistant')));
       await tap(tester, find.byTooltip('Minimize assistant'));
       expect(surface, findsNothing);
       await tap(tester, find.byTooltip('Assistant'));

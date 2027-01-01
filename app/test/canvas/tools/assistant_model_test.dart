@@ -121,7 +121,7 @@ void main() {
     expect(tester.getRect(progress).width, tester.getRect(progress).height);
     await tester.drag(find.byKey(const ValueKey('assistant-resize')), const Offset(0, -300));
     await tester.pump();
-    expect(tester.getRect(find.byType(AssistantPanel)).height, greaterThanOrEqualTo(204.0));
+    expect(tester.getRect(find.byKey(const ValueKey('assistant-frame'))).height, greaterThanOrEqualTo(204.0));
     expect(tester.getRect(progress).width, tester.getRect(progress).height);
     expect(tester.takeException(), isNull);
   });

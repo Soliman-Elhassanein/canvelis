@@ -984,7 +984,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       case AnswerTarget.source:
       case AnswerTarget.page:
         _texts.addAnswer(revision, source, page: target == AnswerTarget.page, avoid: [
-          ?_host.rectInStack(owner.currentContext),
+          ?_host.rectInStack(owner.currentState?.frameContext),
           ?_drawing.paletteBounds(),
           ?owner.currentState?.widget.minimap,
         ]);
