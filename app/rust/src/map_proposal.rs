@@ -4,7 +4,7 @@ use std::sync::Arc;
 use canvas_editor::Session;
 use canvas_model::mind_map::{BranchSide, MapEdit, MindMap};
 
-use crate::api::{MapPreviewTopic, MapProblem};
+use crate::api::{MapBranchAction, MapBranchStep, MapPreviewTopic, MapProblem};
 
 const MAX_BYTES: usize = 12 * 1024;
 
@@ -163,17 +163,77 @@ pub(crate) fn resolve(
     Ok((original, proposal))
 }
 
-pub(crate) fn preview_topics(map: &MindMap, root: u32) -> Result<Vec<MapPreviewTopic>, Fault> {
+pub(crate) fn restructure(original: &MindMap, root: u32, step: MapBranchStep) -> Result<(MindMap, MapEdit), MapProblem> {
+    let MapBranchStep { action, topic: id, target, by } = step;
+    let readable: HashSet<_> = scope(original, root).ok_or(MapProblem::Topic)?.into_iter().map(|row| row.0).collect();
+    let boxes = original.geometry().map_err(|_| MapProblem::Size)?.topics;
+    let shown = |id: u32| boxes.iter().find(|shown| shown.id == id && readable.contains(&id)).ok_or(MapProblem::Topic);
+    let (moved, topic) = (shown(id)?, original.topic(id).ok_or(MapProblem::Topic)?);
+    let folding = matches!(action, MapBranchAction::Collapse | MapBranchAction::Expand);
+    let barred = if folding { topic.children.is_empty() } else { id == root };
+    if barred { return Err(MapProblem::Topic); }
+    let edit = match (action, target, by) {
+        (MapBranchAction::Move, None, Some((x, y))) if (x, y) != (0., 0.) => {
+            MapEdit::Place { id, manual: Some([moved.rect[0] + x, moved.rect[1] + y]) }
+        }
+        (MapBranchAction::Reparent, Some(parent), None) => {
+            let target = shown(parent)?;
+            if std::iter::successors(Some(parent), |&id| original.parent(id)).any(|ancestor| ancestor == id) {
+                return Err(MapProblem::Topic);
+            }
+            let children = &original.topic(parent).ok_or(MapProblem::Topic)?.children;
+            MapEdit::Reparent {
+                id, parent, index: children.iter().filter(|&&child| child != id).count(),
+                side: if parent == original.root { moved.side } else { target.side },
+            }
+        }
+        (MapBranchAction::Before | MapBranchAction::After, Some(sibling), None) => {
+            let side = shown(sibling)?.side;
+            let parent = original.parent(id).ok_or(MapProblem::Topic)?;
+            let peers = &original.topic(parent).ok_or(MapProblem::Topic)?.children;
+            let index = peers.iter().filter(|&&child| child != id).position(|&child| child == sibling).ok_or(MapProblem::Topic)?;
+            MapEdit::Reparent { id, parent, index: index + usize::from(action == MapBranchAction::After), side }
+        }
+        (MapBranchAction::Collapse | MapBranchAction::Expand, None, None) => {
+            MapEdit::Collapse { id, collapsed: action == MapBranchAction::Collapse }
+        }
+        _ => return Err(MapProblem::Request),
+    };
+    let mut map = original.clone();
+    map.apply(edit.clone()).map_err(|_| MapProblem::Place)?;
+    if same_tree(original, &map, id) { return Err(MapProblem::Repeated); }
+    Ok((map, edit))
+}
+
+fn same_tree(original: &MindMap, map: &MindMap, id: u32) -> bool {
+    let mut map = map.clone();
+    if original.parent(id) != Some(original.root) {
+        if let (Some(before), Some(now)) = (original.topic(id), map.topics.iter_mut().find(|topic| topic.id == id)) {
+            Arc::make_mut(now).side = before.side;
+        }
+    }
+    map == *original
+}
+
+pub(crate) fn preview_topics(original: &MindMap, map: &MindMap, root: u32) -> Result<(Vec<MapPreviewTopic>, bool), MapProblem> {
+    let readable: HashSet<_> = scope(original, root).ok_or(MapProblem::Topic)?.into_iter().map(|row| row.0).collect();
     let mut rows = HashMap::new();
     let mut topics = Vec::new();
+    let mut reveals_hidden = false;
     for shown in map.geometry().map_err(|_| MapProblem::Size)?.topics {
         let parent = map.parent(shown.id).and_then(|id| rows.get(&id).copied());
         if shown.id != root && parent.is_none() { continue; }
+        if original.topic(shown.id).is_some() && !readable.contains(&shown.id) {
+            reveals_hidden = true;
+            continue;
+        }
         let topic = map.topic(shown.id).ok_or(MapProblem::Topic)?;
         rows.insert(shown.id, topics.len() as u32);
-        topics.push(MapPreviewTopic { heading: topic.heading.clone(), rect: shown.rect.into(), parent });
+        topics.push(MapPreviewTopic {
+            heading: topic.heading.clone(), rect: shown.rect.into(), parent, collapsed: topic.collapsed,
+        });
     }
-    Ok(topics)
+    Ok((topics, reveals_hidden))
 }
 
 #[cfg(test)]

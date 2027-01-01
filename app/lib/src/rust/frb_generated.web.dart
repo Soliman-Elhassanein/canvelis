@@ -235,6 +235,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InkMark dco_decode_box_autoadd_ink_mark(dynamic raw);
 
   @protected
+  MapBranchStep dco_decode_box_autoadd_map_branch_step(dynamic raw);
+
+  @protected
   MapContentData dco_decode_box_autoadd_map_content_data(dynamic raw);
 
   @protected
@@ -664,6 +667,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoadedCanvas dco_decode_loaded_canvas(dynamic raw);
+
+  @protected
+  MapBranchAction dco_decode_map_branch_action(dynamic raw);
+
+  @protected
+  MapBranchStep dco_decode_map_branch_step(dynamic raw);
 
   @protected
   MapCheck dco_decode_map_check(dynamic raw);
@@ -1384,6 +1393,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InkMark sse_decode_box_autoadd_ink_mark(SseDeserializer deserializer);
 
   @protected
+  MapBranchStep sse_decode_box_autoadd_map_branch_step(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MapContentData sse_decode_box_autoadd_map_content_data(
     SseDeserializer deserializer,
   );
@@ -1907,6 +1921,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoadedCanvas sse_decode_loaded_canvas(SseDeserializer deserializer);
+
+  @protected
+  MapBranchAction sse_decode_map_branch_action(SseDeserializer deserializer);
+
+  @protected
+  MapBranchStep sse_decode_map_branch_step(SseDeserializer deserializer);
 
   @protected
   MapCheck sse_decode_map_check(SseDeserializer deserializer);
@@ -2759,6 +2779,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_ink_mark(InkMark self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_map_branch_step(
+    MapBranchStep self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_map_content_data(
     MapContentData self,
     SseSerializer serializer,
@@ -3463,6 +3489,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_loaded_canvas(LoadedCanvas self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_map_branch_action(
+    MapBranchAction self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_map_branch_step(MapBranchStep self, SseSerializer serializer);
 
   @protected
   void sse_encode_map_check(MapCheck self, SseSerializer serializer);

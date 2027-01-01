@@ -283,18 +283,41 @@ class RustEngine implements CanvasEngine, MapEngine {
   }
 
   @override
-  MapCheck checkMap(BigInt generation, MapTopicRef? branch, List<MapStep> steps, MapSpace space) {
-    final check = core.checkMap(
+  MapCheck checkMap(BigInt generation, MapTopicRef? branch, List<MapStep> steps, MapSpace space) => _mapCheck(
+    core.checkMap(
       generation: generation,
       id: branch?.map ?? 0,
       source: branch?.source ?? BigInt.zero,
       root: branch?.topic ?? 0,
       changes: jsonEncode([for (final step in steps) [step.action.name, step.target, step.heading]]),
       space: core.MapSpace(at: space.at, area: space.room?.area, panels: space.room?.panels ?? const []),
-    );
+    ),
+  );
+
+  @override
+  MapCheck checkMapBranch(BigInt generation, MapTopicRef branch, MapBranchStep step) => _mapCheck(
+    core.checkMapBranch(
+      generation: generation,
+      id: branch.map,
+      source: branch.source,
+      root: branch.topic,
+      step: core.MapBranchStep(
+        action: step.action.bridge,
+        topic: step.topic,
+        target: step.target,
+        by: step.by,
+      ),
+    ),
+  );
+
+  MapCheck _mapCheck(core.MapCheck check) {
     final landing = check.landing;
     return (
-      topics: [for (final topic in check.topics) (heading: topic.heading, rect: topic.rect, parent: topic.parent)],
+      topics: [
+        for (final topic in check.topics)
+          (heading: topic.heading, rect: topic.rect, parent: topic.parent, collapsed: topic.collapsed),
+      ],
+      revealsHidden: check.revealsHidden,
       landing: landing == null ? null : (page: landing.page, rect: landing.rect),
       approval: check.approval == null ? null : _RustApproval(check.approval!),
       problem: check.problem?.app,
@@ -668,6 +691,17 @@ extension AppMapProblem on core.MapProblem {
     core.MapProblem.topic => MapProblem.topic,
     core.MapProblem.place => MapProblem.place,
     core.MapProblem.room => MapProblem.room,
+  };
+}
+
+extension BridgeBranchAction on MapBranchAction {
+  core.MapBranchAction get bridge => switch (this) {
+    MapBranchAction.move => core.MapBranchAction.move,
+    MapBranchAction.before => core.MapBranchAction.before,
+    MapBranchAction.after => core.MapBranchAction.after,
+    MapBranchAction.reparent => core.MapBranchAction.reparent,
+    MapBranchAction.collapse => core.MapBranchAction.collapse,
+    MapBranchAction.expand => core.MapBranchAction.expand,
   };
 }
 

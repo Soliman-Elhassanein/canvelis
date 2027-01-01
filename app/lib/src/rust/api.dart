@@ -11,9 +11,9 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `checked_map`, `commit_map`, `displayed_frame_revision`, `displayed_session`, `displays`, `document_bytes`, `edit_history`, `export_snapshot_of`, `frames`, `map_landing`, `matches`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `start_recording_clock`, `take_map_turn`, `update_brush`, `web_picture`, `with_assistant_frame`
+// These functions are ignored because they are not marked as `pub`: `checked_branch`, `checked_map`, `checked`, `commit_map`, `displayed_frame_revision`, `displayed_session`, `displays`, `document_bytes`, `edit_history`, `export_snapshot_of`, `frames`, `map_landing`, `matches`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `start_recording_clock`, `take_map_turn`, `update_brush`, `web_picture`, `with_assistant_frame`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DisplayedFrame`, `MapTurnState`, `MapWrite`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -1225,6 +1225,20 @@ MapCheck checkMap({
   space: space,
 );
 
+MapCheck checkMapBranch({
+  required BigInt generation,
+  required int id,
+  required BigInt source,
+  required int root,
+  required MapBranchStep step,
+}) => RustLib.instance.api.crateApiCheckMapBranch(
+  generation: generation,
+  id: id,
+  source: source,
+  root: root,
+  step: step,
+);
+
 ((int, BigInt, int)?, MapProblem?) applyMap({
   required MapApproval approval,
   required BigInt revision,
@@ -2137,8 +2151,39 @@ class LoadedCanvas {
           message == other.message;
 }
 
+enum MapBranchAction { move, before, after, reparent, collapse, expand }
+
+class MapBranchStep {
+  final MapBranchAction action;
+  final int topic;
+  final int? target;
+  final (double, double)? by;
+
+  const MapBranchStep({
+    required this.action,
+    required this.topic,
+    this.target,
+    this.by,
+  });
+
+  @override
+  int get hashCode =>
+      action.hashCode ^ topic.hashCode ^ target.hashCode ^ by.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapBranchStep &&
+          runtimeType == other.runtimeType &&
+          action == other.action &&
+          topic == other.topic &&
+          target == other.target &&
+          by == other.by;
+}
+
 class MapCheck {
   final List<MapPreviewTopic> topics;
+  final bool revealsHidden;
   final MapLanding? landing;
   final MapApproval? approval;
   final MapProblem? problem;
@@ -2146,6 +2191,7 @@ class MapCheck {
 
   const MapCheck({
     required this.topics,
+    required this.revealsHidden,
     this.landing,
     this.approval,
     this.problem,
@@ -2155,6 +2201,7 @@ class MapCheck {
   @override
   int get hashCode =>
       topics.hashCode ^
+      revealsHidden.hashCode ^
       landing.hashCode ^
       approval.hashCode ^
       problem.hashCode ^
@@ -2166,6 +2213,7 @@ class MapCheck {
       other is MapCheck &&
           runtimeType == other.runtimeType &&
           topics == other.topics &&
+          revealsHidden == other.revealsHidden &&
           landing == other.landing &&
           approval == other.approval &&
           problem == other.problem &&
@@ -2390,15 +2438,18 @@ class MapPreviewTopic {
   final String heading;
   final (double, double, double, double) rect;
   final int? parent;
+  final bool collapsed;
 
   const MapPreviewTopic({
     required this.heading,
     required this.rect,
     this.parent,
+    required this.collapsed,
   });
 
   @override
-  int get hashCode => heading.hashCode ^ rect.hashCode ^ parent.hashCode;
+  int get hashCode =>
+      heading.hashCode ^ rect.hashCode ^ parent.hashCode ^ collapsed.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2407,7 +2458,8 @@ class MapPreviewTopic {
           runtimeType == other.runtimeType &&
           heading == other.heading &&
           rect == other.rect &&
-          parent == other.parent;
+          parent == other.parent &&
+          collapsed == other.collapsed;
 }
 
 enum MapProblem {
