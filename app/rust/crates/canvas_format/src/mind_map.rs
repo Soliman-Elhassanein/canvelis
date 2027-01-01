@@ -6,20 +6,24 @@ use canvas_model::mind_map::{
 };
 use std::sync::Arc;
 
+const FITTED: u8 = 4;
+
 impl Writer {
     pub(super) fn mind_map(&mut self, map: &MindMap) {
         self.u32(map.root);
         self.u32(map.next_id);
-        self.u8(match map.layout {
+        let layout = match map.layout {
             MapLayout::TwoSided => 0,
             MapLayout::Horizontal => 1,
             MapLayout::Vertical => 2,
-        });
+        };
+        self.u8(if map.fitted { layout | FITTED } else { layout });
         self.u32(map.topics.len() as u32);
         for topic in &map.topics {
             self.u32(topic.id);
             self.text(&topic.heading);
             for v in topic.heading_at.into_iter().chain(topic.size) { self.f64(v); }
+            if map.fitted { self.bool(topic.centered); }
             self.bool(topic.manual.is_some());
             if let Some([x, y]) = topic.manual {
                 self.f64(x);
@@ -81,7 +85,9 @@ impl Reader<'_> {
     pub(super) fn mind_map(&mut self) -> Result<MindMap, String> {
         let root = self.u32()?;
         let next_id = self.u32()?;
-        let layout = match self.u8()? {
+        let layout = self.u8()?;
+        let fitted = layout & FITTED != 0;
+        let layout = match layout & !FITTED {
             0 => MapLayout::TwoSided,
             1 => MapLayout::Horizontal,
             2 => MapLayout::Vertical,
@@ -100,6 +106,7 @@ impl Reader<'_> {
             let heading = self.map_text(&mut text_left)?;
             let heading_at = [self.f64()?, self.f64()?];
             let size = [self.f64()?, self.f64()?];
+            let centered = fitted && self.bool()?;
             let manual = if self.bool()? { Some([self.f64()?, self.f64()?]) } else { None };
             let side = if self.bool()? { BranchSide::Right } else { BranchSide::Left };
             let collapsed = self.bool()?;
@@ -133,8 +140,8 @@ impl Reader<'_> {
                 };
                 items.push(MapItem { id, content });
             }
-            topics.push(Arc::new(Topic { id, heading, heading_at, size, manual, side, collapsed, children, items }));
+            topics.push(Arc::new(Topic { id, heading, heading_at, centered, size, manual, side, collapsed, children, items }));
         }
-        Ok(MindMap { root, next_id, layout, topics })
+        Ok(MindMap { root, next_id, layout, fitted, topics })
     }
 }

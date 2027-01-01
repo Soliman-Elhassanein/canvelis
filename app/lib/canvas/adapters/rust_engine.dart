@@ -236,9 +236,9 @@ class RustEngine implements CanvasEngine {
   bool floatEmbed(int id) => core.floatEmbed(id: id);
 
   @override
-  int? addMindMap(BigInt revision, String name) =>
+  int? addMindMap(BigInt revision, String name, {(double, double)? at}) =>
       _revision(revision) && name.length <= 255 && utf8.encode(name).length <= 255
-          ? core.addMindMap(revision: revision, name: name)
+          ? core.addMindMap(revision: revision, name: name, at: at)
           : null;
 
   int? addPopulatedMindMap(BigInt revision, List<String> headings) =>

@@ -185,4 +185,93 @@ void main() {
     expect(images.mapOf(first.pinnedEmbeds.single), same(map));
     expect(images.mapOf(second.pinnedEmbeds.single), isNull);
   });
+
+  MapTopicOut topic(
+    int id,
+    Rect box,
+    String heading,
+    double size, {
+    List<int> children = const [],
+    List<MapItemOut> items = const [],
+    ((double, double), (double, double))? connector,
+  }) => MapTopicOut(
+    id: id,
+    heading: heading,
+    headingAt: (12, 12),
+    headingSize: size,
+    centered: true,
+    rect: (box.left, box.top, box.width, box.height),
+    side: BranchSide.right,
+    collapsed: false,
+    childCount: children.length,
+    children: Uint32List.fromList(children),
+    connectorEndpoints: connector,
+    items: items,
+  );
+  MindMapOut trip({List<MapItemOut> items = const []}) => MindMapOut(
+    root: 1,
+    layout: MapLayout.twoSided,
+    bounds: (-24, -84, 700, 248),
+    topics: [
+      topic(1, const Rect.fromLTWH(0, 0, 198, 74), 'Japan trip', 23, children: [2, 3], items: items),
+      topic(2, const Rect.fromLTWH(300, -60, 158, 56), 'Food', 18, children: [4], connector: ((178, 37), (316, -32))),
+      topic(3, const Rect.fromLTWH(300, 80, 158, 56), 'Places', 18, connector: ((178, 37), (316, 108))),
+      topic(4, const Rect.fromLTWH(527, -55, 129, 46), 'Ramen', 16, connector: ((442, -32), (540, -32))),
+    ],
+  );
+
+  test('each branch keeps one color through its cards and connectors', () {
+    final looks = mapLooks(trip());
+    expect([for (var id = 1; id <= 4; id++) looks[id]!.depth], [0, 1, 1, 2]);
+    expect(looks[4]!.line, looks[2]!.line);
+    expect(looks[3]!.line, isNot(looks[2]!.line));
+    expect(looks[4]!.fill, isNot(looks[2]!.fill));
+    final lines = (mapLayers(trip()).first as MapShapes).shapes.toList();
+    expect([for (final line in lines) line.color], [looks[2]!.line, looks[3]!.line, looks[4]!.line]);
+    expect(lines.first.line.first, const Offset(202, 121));
+    expect(lines.first.line.last, const Offset(340, 52));
+    expect(lines.first.line.length, greaterThan(8));
+    expect(lines.last.line, hasLength(2));
+  });
+
+  test('the central topic stays readable once it holds notes, pictures or ink', () {
+    final bare = mapLooks(trip())[1]!;
+    final noted = mapLooks(
+      trip(
+        items: const [
+          MapItemOut(
+            id: 9,
+            content: MapContentData(text: MapTextData(text: 'Spring', rect: (12, 40, 90, 24))),
+          ),
+        ],
+      ),
+    )[1]!;
+    double contrast(Color a, Color b) {
+      final light = [a.computeLuminance() + .05, b.computeLuminance() + .05]..sort();
+      return light.last / light.first;
+    }
+
+    expect(contrast(bare.fill, bare.ink), greaterThan(7));
+    expect(contrast(noted.fill, mapTextStyle.color!), greaterThan(7));
+    expect(contrast(noted.fill, noted.ink), greaterThan(7));
+  });
+
+  test('a heading sits in the middle of its card and its draft grows around it', () {
+    final root = trip().topics.first;
+    final box = mapHeadingBox(root);
+    expect(box.center.dx, 99);
+    expect(box.center.dy, closeTo(37, 0.6));
+    final draft = mapHeadingBox(root, 'Japan trip with everyone from the office in the spring');
+    expect(draft.width, 300);
+    expect(draft.center.dx, 99);
+    expect(draft.height, greaterThan(box.height));
+  });
+
+  test('a topic below another joins it with a curve that runs down', () {
+    final down = mapCurve(Offset.zero, const Offset(40, 200), vertical: true);
+    expect(down[1].dx.abs(), lessThan(down[1].dy));
+    final across = mapCurve(Offset.zero, const Offset(200, 40), vertical: false);
+    expect(across[1].dy, lessThan(across[1].dx));
+    expect((down.last, across.last), (const Offset(40, 200), const Offset(200, 40)));
+  });
 }

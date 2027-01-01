@@ -83,6 +83,7 @@ class CanvasInput {
     this.sink, {
     this.palmRejection = true,
     this.fingerToPan = false,
+    this.claimsTouch,
     this.lockZoom = false,
     this.lockPan = false,
     this.penQuietTime = defaultPenQuietTime,
@@ -102,6 +103,7 @@ class CanvasInput {
   final InputSink sink;
   bool palmRejection;
   bool fingerToPan;
+  final bool Function(InputSample sample)? claimsTouch;
   bool lockZoom;
   bool lockPan;
   final Duration penQuietTime;
@@ -147,7 +149,12 @@ class CanvasInput {
       sample.device != InputDevice.touch || !_isTouchSuppressed(sample);
 
   bool _wantsPan(InputSample sample) =>
-      sample.handPan || sample.middleButton || fingerToPan && sample.device == InputDevice.touch;
+      sample.handPan ||
+      sample.middleButton ||
+      fingerToPan &&
+          sample.device == InputDevice.touch &&
+          _drawing?.pointer != sample.pointer &&
+          claimsTouch?.call(sample) != true;
 
   String gestureFor(InputSample sample) {
     if (sample.kind == InputKind.wheel) return lockZoom ? 'ignored' : 'zoom';

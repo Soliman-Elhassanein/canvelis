@@ -2138,10 +2138,15 @@ pub struct MindMapOut {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[flutter_rust_bridge::frb]
 pub struct MapTopicOut {
     pub id: u32,
     pub heading: String,
     pub heading_at: (f64, f64),
+    #[frb(default = 20.0)]
+    pub heading_size: f64,
+    #[frb(default = false)]
+    pub centered: bool,
     pub rect: (f64, f64, f64, f64),
     pub connector_endpoints: Option<((f64, f64), (f64, f64))>,
     pub side: BranchSide,
@@ -2229,9 +2234,9 @@ fn displayed_session(revision: u64) -> Option<MutexGuard<'static, Session>> {
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn add_mind_map(revision: u64, name: String) -> Option<u32> {
+pub fn add_mind_map(revision: u64, name: String, at: Option<(f64, f64)>) -> Option<u32> {
     if name.len() > canvas_model::embed::MAX_NAME_BYTES { return None; }
-    displayed_session(revision)?.add_mind_map(&name, MindMap::default())
+    displayed_session(revision)?.add_mind_map_at(&name, MindMap::default(), at.map(Into::into))
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -2279,8 +2284,9 @@ pub fn apply_map_proposal(revision: u64, id: u32, source: u64, root: u32, change
     if (id == 0) != (root == 0) { return None; }
     let mut session = displayed_session(revision)?;
     let map = crate::map_proposal::target(&mut session, id, source)?;
-    let plan = crate::map_proposal::prepare(&map, root, &changes)?;
+    let mut plan = crate::map_proposal::prepare(&map, root, &changes)?;
     if id == 0 {
+        plan.map.balance();
         session.add_mind_map("Mind map", plan.map)
     } else {
         session.edit_mind_map(id, &map, plan.edits, &[])?;

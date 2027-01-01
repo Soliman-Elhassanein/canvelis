@@ -3,6 +3,10 @@ use std::sync::Arc;
 
 use crate::stroke::{Point, StrokeStyle};
 
+mod fit;
+
+pub use fit::heading_size;
+
 pub const MAX_TOPICS: usize = 512;
 pub const MAX_DEPTH: usize = 32;
 pub const MAX_CHILDREN: usize = 128;
@@ -29,6 +33,7 @@ pub struct MindMap {
     pub root: u32,
     pub next_id: u32,
     pub layout: MapLayout,
+    pub fitted: bool,
     pub topics: Vec<Arc<Topic>>,
 }
 
@@ -37,6 +42,7 @@ pub struct Topic {
     pub id: u32,
     pub heading: String,
     pub heading_at: [f64; 2],
+    pub centered: bool,
     pub size: [f64; 2],
     pub manual: Option<[f64; 2]>,
     pub side: BranchSide,
@@ -61,6 +67,7 @@ pub enum MapContent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum MapEdit {
     Insert { parent: u32, index: usize, side: BranchSide },
+    InsertAt { parent: u32, index: usize, side: BranchSide, at: [f64; 2] },
     Heading { id: u32, text: String },
     MoveHeading { id: u32, at: [f64; 2] },
     Resize { id: u32, size: [f64; 2] },
@@ -86,6 +93,8 @@ pub struct MapGeometry {
 pub struct TopicBox {
     pub id: u32,
     pub rect: [f64; 4],
+    pub depth: usize,
+    pub side: BranchSide,
     pub connector: Option<[[f64; 2]; 2]>,
 }
 
@@ -108,13 +117,14 @@ impl MapGeometry {
 }
 
 impl Topic {
-    fn blank(id: u32, side: BranchSide) -> Self {
+    fn blank(id: u32, side: BranchSide, size: Option<[f64; 2]>) -> Self {
         Self {
             id,
             side,
             heading: String::new(),
             heading_at: [12., 12.],
-            size: [200., 120.],
+            centered: size.is_some(),
+            size: size.unwrap_or([200., 120.]),
             manual: None,
             collapsed: false,
             children: vec![],
@@ -129,7 +139,8 @@ impl Default for MindMap {
             root: 1,
             next_id: 2,
             layout: MapLayout::TwoSided,
-            topics: vec![Arc::new(Topic::blank(1, BranchSide::Right))],
+            fitted: true,
+            topics: vec![Arc::new(Topic::blank(1, BranchSide::Right, Some(fit::size("", 0))))],
         }
     }
 }
@@ -160,6 +171,55 @@ impl MindMap {
 
     pub fn parent(&self, id: u32) -> Option<u32> {
         self.topics.iter().find(|t| t.children.contains(&id)).map(|t| t.id)
+    }
+
+    fn depth(&self, id: u32) -> usize {
+        std::iter::successors(self.parent(id), |&parent| self.parent(parent)).count()
+    }
+
+    fn is_fitted(&self, id: u32) -> bool {
+        self.topic(id)
+            .is_some_and(|t| t.centered && t.items.is_empty() && t.size == fit::size(&t.heading, self.depth(id)))
+    }
+
+    fn fit(&mut self, id: u32, exact: bool) -> Result<(), String> {
+        let depth = self.depth(id);
+        let t = self.change(id)?;
+        if t.centered {
+            let [w, h] = fit::size(&t.heading, depth);
+            t.size = if exact { [w, h] } else { [w.max(t.size[0]), h.max(t.size[1])] };
+        }
+        Ok(())
+    }
+
+    fn rows(&self, id: u32) -> usize {
+        self.topic(id)
+            .filter(|t| !t.collapsed && !t.children.is_empty())
+            .map_or(1, |t| t.children.iter().map(|&child| self.rows(child)).sum())
+    }
+
+    pub fn lighter_side(&self) -> BranchSide {
+        let weight = |side| {
+            let children = self.topic(self.root).map_or(&[][..], |t| &t.children);
+            children.iter().filter(|&&id| self.topic(id).is_some_and(|t| t.side == side)).map(|&id| self.rows(id)).sum()
+        };
+        let (left, right): (usize, usize) = (weight(BranchSide::Left), weight(BranchSide::Right));
+        if right <= left { BranchSide::Right } else { BranchSide::Left }
+    }
+
+    pub fn balance(&mut self) {
+        let Some(root) = self.topic(self.root) else { return };
+        let mut rows: Vec<_> = root.children.iter().map(|&id| (self.rows(id), id)).collect();
+        rows.sort_by_key(|&(rows, _)| std::cmp::Reverse(rows));
+        let (mut left, mut right) = (0, 0);
+        for (rows, id) in rows {
+            let (side, total) =
+                if right <= left { (BranchSide::Right, &mut right) } else { (BranchSide::Left, &mut left) };
+            *total += rows;
+            if let Ok(topic) = self.change(id) {
+                topic.side = side;
+            }
+        }
     }
 
     pub fn asset_ids(&self) -> Vec<u32> {
@@ -270,8 +330,20 @@ impl MindMap {
             return Ok(full);
         }
         full.topics.retain(|t| shown.contains(&t.id));
-        full.bounds = bounds(&full.topics);
+        full.bounds = bounds(&full.topics, self.margin());
         Ok(full)
+    }
+
+    fn margin(&self) -> f64 {
+        if self.fitted { 24. } else { 0. }
+    }
+
+    fn spacing(&self, parent: u32) -> (f64, f64) {
+        match (self.fitted, parent == self.root) {
+            (false, _) => (56., 24.),
+            (true, true) => (102., 72.),
+            (true, false) => (69., 30.),
+        }
     }
 
     fn arrange(&self, by: &HashMap<u32, &Topic>, expanded: bool, moving: &HashSet<u32>) -> Result<MapGeometry, String> {
@@ -299,17 +371,18 @@ impl MindMap {
         for &id in visible.iter().rev() {
             let t = by[&id];
             let mut span = 0.;
+            let (_, gap) = self.spacing(id);
             if expanded || !t.collapsed {
                 for child in &t.children {
                     if by[child].manual.is_none() {
-                        span += spans[child] + GAP;
+                        span += spans[child] + gap;
                     }
                 }
             }
-            spans.insert(id, t.size[cross].max(span - GAP));
+            spans.insert(id, t.size[cross].max(span - gap));
         }
         let root = occupied[0];
-        let mut topics = vec![TopicBox { id: self.root, rect: root, connector: None }];
+        let mut topics = vec![TopicBox { id: self.root, rect: root, depth: 0, side: BranchSide::Right, connector: None }];
         let mut directions = vec![false];
         occupied.sort_by(|a, b| a[cross].total_cmp(&b[cross]));
         for i in 0..visible.len() {
@@ -317,7 +390,8 @@ impl MindMap {
             if !expanded && parent.collapsed {
                 continue;
             }
-            let p = topics[i].rect;
+            let (p, depth) = (topics[i].rect, topics[i].depth + 1);
+            let (reach, gap) = self.spacing(parent.id);
             for negative in [false, true] {
                 let children = parent
                     .children
@@ -334,30 +408,38 @@ impl MindMap {
                     })
                     .collect::<Vec<_>>();
                 let total =
-                    children.iter().filter(|t| t.manual.is_none()).map(|t| spans[&t.id] + GAP).sum::<f64>() - GAP;
+                    children.iter().filter(|t| t.manual.is_none()).map(|t| spans[&t.id] + gap).sum::<f64>() - gap;
                 let mut start = p[cross] + (p[cross + 2] - total) / 2.;
                 for t in children {
                     let mut rect = [0., 0., t.size[0], t.size[1]];
                     if let Some(at) = t.manual {
                         rect[..2].copy_from_slice(&at);
                     } else {
-                        rect[main] = if negative { p[main] - t.size[main] - 56. } else { p[main] + p[main + 2] + 56. };
+                        rect[main] = if negative { p[main] - t.size[main] - reach } else { p[main] + p[main + 2] + reach };
                         rect[cross] = start + (spans[&t.id] - t.size[cross]) / 2.;
                         for &other in &occupied {
                             if overlap(rect, other) {
-                                rect[cross] = other[cross] + other[cross + 2] + GAP;
+                                rect[cross] = other[cross] + other[cross + 2] + gap;
                             }
                         }
                         let index = occupied.partition_point(|r| r[cross] < rect[cross]);
                         occupied.insert(index, rect);
-                        start = rect[cross] + (spans[&t.id] + t.size[cross]) / 2. + GAP;
+                        start = rect[cross] + (spans[&t.id] + t.size[cross]) / 2. + gap;
                     }
-                    topics.push(TopicBox { id: t.id, rect, connector: Some([edge(p, rect), edge(rect, p)]) });
+                    let before = center(rect)[main] < center(p)[main];
+                    let negative = if self.fitted && t.manual.is_some() { before } else { negative };
+                    let side = match self.layout {
+                        MapLayout::TwoSided if negative => BranchSide::Left,
+                        MapLayout::TwoSided => BranchSide::Right,
+                        _ => t.side,
+                    };
+                    let connector = Some(anchors(p, rect, self.layout == MapLayout::Vertical));
+                    topics.push(TopicBox { id: t.id, rect, depth, side, connector });
                     directions.push(negative);
                 }
             }
         }
-        let bounds = bounds(&topics);
+        let bounds = bounds(&topics, self.margin());
         if bounds[2].max(bounds[3]) > MAX_MAP_SIDE {
             return Err("Map too large".into());
         }
@@ -371,10 +453,15 @@ impl MindMap {
             MapEdit::Reparent { id, .. } | MapEdit::Place { id, manual: None } => Some(id),
             _ => None,
         };
+        let placed = matches!(edit, MapEdit::InsertAt { .. });
         let focus = next.edit(edit)?;
         if let Some(id) = moving.filter(|_| next != *self) {
             next.restore_offsets(self, id)?;
-        } else {
+        } else if let Err(error) = next.validate() {
+            if !placed {
+                return Err(error);
+            }
+            next.change(focus)?.manual = None;
             next.validate()?;
         }
         *self = next;
@@ -486,15 +573,28 @@ impl MindMap {
             Insert { parent, index, side } => {
                 let id = self.fresh()?;
                 self.attach(parent, index, id)?;
-                self.topics.push(Arc::new(Topic::blank(id, side)));
+                let size = self.fitted.then(|| fit::size("", self.depth(id)));
+                self.topics.push(Arc::new(Topic::blank(id, side, size)));
+                id
+            }
+            InsertAt { parent, index, side, at } => {
+                if at.iter().any(|v| !v.is_finite() || v.abs() > MAX_MAP_SIDE) {
+                    return Err("Invalid topic position".into());
+                }
+                let id = self.edit(Insert { parent, index, side })?;
+                self.change(id)?.manual = Some(at);
                 id
             }
             Heading { id, text } => {
+                let exact = self.is_fitted(id);
                 self.change(id)?.heading = text;
+                self.fit(id, exact)?;
                 id
             }
             MoveHeading { id, at } => {
-                self.change(id)?.heading_at = at;
+                let t = self.change(id)?;
+                t.heading_at = at;
+                t.centered = false;
                 id
             }
             Resize { id, size } => {
@@ -516,14 +616,19 @@ impl MindMap {
                 id
             }
             Reparent { id, parent, index, side } => {
-                if self.branch(id)?.contains(&parent) {
+                let branch = self.branch(id)?;
+                if branch.contains(&parent) {
                     return Err("Cannot create a cycle".into());
                 }
+                let fitted: Vec<_> = branch.into_iter().filter(|&key| self.is_fitted(key)).collect();
                 self.detach(id)?;
                 self.attach(parent, index, id)?;
                 let t = self.change(id)?;
                 t.side = side;
                 t.manual = None;
+                for key in fitted {
+                    self.fit(key, true)?;
+                }
                 id
             }
             Duplicate(id) => self.duplicate(id)?,
@@ -578,9 +683,7 @@ impl MindMap {
     }
 }
 
-const GAP: f64 = 24.;
-
-fn bounds(topics: &[TopicBox]) -> [f64; 4] {
+fn bounds(topics: &[TopicBox], margin: f64) -> [f64; 4] {
     let (mut l, mut t, mut r, mut b) = (0_f64, 0_f64, 0_f64, 0_f64);
     for topic in topics {
         let [x, y, w, h] = topic.rect;
@@ -589,16 +692,24 @@ fn bounds(topics: &[TopicBox]) -> [f64; 4] {
         r = r.max(x + w);
         b = b.max(y + h);
     }
-    [l, t, r - l, b - t]
+    [l - margin, t - margin, r - l + 2. * margin, b - t + 2. * margin]
 }
 
 fn overlap(a: [f64; 4], b: [f64; 4]) -> bool {
     (0..2).all(|i| a[i] < b[i] + b[i + 2] && b[i] < a[i] + a[i + 2])
 }
 
-fn edge([x, y, w, h]: [f64; 4], [l, t, r, s]: [f64; 4]) -> [f64; 2] {
-    let dx = (l + r / 2. - x - w / 2.) / w;
-    let dy = (t + s / 2. - y - h / 2.) / h;
-    let d = dx.abs().max(dy.abs());
-    [x + w * (1. + dx / d) / 2., y + h * (1. + dy / d) / 2.]
+fn center([x, y, w, h]: [f64; 4]) -> [f64; 2] {
+    [x + w / 2., y + h / 2.]
+}
+
+fn anchors(parent: [f64; 4], child: [f64; 4], prefer_vertical: bool) -> [[f64; 2]; 2] {
+    let (from, to) = (center(parent), center(child));
+    let apart = |i: usize| (to[i] - from[i]).abs() > (parent[i + 2] + child[i + 2]) / 2.;
+    let axis = usize::from(if prefer_vertical { apart(1) } else { !apart(0) });
+    let direction = (to[axis] - from[axis]).signum();
+    let (mut start, mut end) = (from, to);
+    start[axis] += direction * parent[axis + 2] * 0.4;
+    end[axis] -= direction * child[axis + 2] * 0.4;
+    [start, end]
 }

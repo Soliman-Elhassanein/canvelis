@@ -10,8 +10,16 @@ use canvas_model::{
 };
 use std::sync::Arc;
 
+fn saved() -> MindMap {
+    let mut map = MindMap { fitted: false, ..MindMap::default() };
+    let root = Arc::make_mut(&mut map.topics[0]);
+    root.centered = false;
+    root.size = [200., 120.];
+    map
+}
+
 fn map() -> Embed {
-    let mut m = MindMap::default();
+    let mut m = saved();
     m.apply(MapEdit::Insert { parent: 1, index: 0, side: BranchSide::Left }).unwrap();
     Embed {
         id: 1,

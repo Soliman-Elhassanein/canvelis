@@ -349,9 +349,11 @@ fn wire__crate__api__add_mind_map_impl(
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_revision = <u64>::sse_decode(&mut deserializer);
             let api_name = <String>::sse_decode(&mut deserializer);
+            let api_at = <Option<(f64, f64)>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
-                let output_ok = Ok::<_, ()>(crate::api::add_mind_map(api_revision, api_name))?;
+                let output_ok =
+                    Ok::<_, ()>(crate::api::add_mind_map(api_revision, api_name, api_at))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -9694,6 +9696,8 @@ impl SseDecode for crate::api::MapTopicOut {
         let mut var_id = <u32>::sse_decode(deserializer);
         let mut var_heading = <String>::sse_decode(deserializer);
         let mut var_headingAt = <(f64, f64)>::sse_decode(deserializer);
+        let mut var_headingSize = <f64>::sse_decode(deserializer);
+        let mut var_centered = <bool>::sse_decode(deserializer);
         let mut var_rect = <(f64, f64, f64, f64)>::sse_decode(deserializer);
         let mut var_connectorEndpoints =
             <Option<((f64, f64), (f64, f64))>>::sse_decode(deserializer);
@@ -9707,6 +9711,8 @@ impl SseDecode for crate::api::MapTopicOut {
             id: var_id,
             heading: var_heading,
             heading_at: var_headingAt,
+            heading_size: var_headingSize,
+            centered: var_centered,
             rect: var_rect,
             connector_endpoints: var_connectorEndpoints,
             side: var_side,
@@ -13252,6 +13258,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::MapTopicOut {
             self.id.into_into_dart().into_dart(),
             self.heading.into_into_dart().into_dart(),
             self.heading_at.into_into_dart().into_dart(),
+            self.heading_size.into_into_dart().into_dart(),
+            self.centered.into_into_dart().into_dart(),
             self.rect.into_into_dart().into_dart(),
             self.connector_endpoints.into_into_dart().into_dart(),
             self.side.into_into_dart().into_dart(),
@@ -16025,6 +16033,8 @@ impl SseEncode for crate::api::MapTopicOut {
         <u32>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.heading, serializer);
         <(f64, f64)>::sse_encode(self.heading_at, serializer);
+        <f64>::sse_encode(self.heading_size, serializer);
+        <bool>::sse_encode(self.centered, serializer);
         <(f64, f64, f64, f64)>::sse_encode(self.rect, serializer);
         <Option<((f64, f64), (f64, f64))>>::sse_encode(self.connector_endpoints, serializer);
         <crate::api::BranchSide>::sse_encode(self.side, serializer);

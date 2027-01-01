@@ -1,7 +1,7 @@
 use canvas_model::dash::Dash;
 use canvas_model::embed::MAX_IMAGES_PER_ADD;
 use canvas_model::mind_map::{
-    MapContent, MapEdit, MapGeometry, MindMap, MAX_MAP_IMAGES, MAX_MAP_ITEMS, MAX_MAP_POINTS, MAX_MAP_TEXT_BYTES,
+    heading_size, MapContent, MapEdit, MapGeometry, MindMap, MAX_MAP_IMAGES, MAX_MAP_ITEMS, MAX_MAP_POINTS, MAX_MAP_TEXT_BYTES,
 };
 use canvas_model::stroke::{BrushKind, Point, StrokeStyle};
 
@@ -24,9 +24,11 @@ pub(crate) fn visible(map: &MindMap, geometry: MapGeometry) -> MindMapOut {
             id: topic.id,
             heading: topic.heading.clone(),
             heading_at: topic.heading_at.into(),
+            heading_size: if map.fitted { heading_size(b.depth) } else { 20. },
+            centered: topic.centered,
             rect: b.rect.into(),
             connector_endpoints: b.connector.map(|[a, b]| (a.into(), b.into())),
-            side: topic.side,
+            side: b.side,
             manual: topic.manual.map(Into::into),
             collapsed: topic.collapsed,
             child_count: topic.children.len() as u32,
@@ -97,9 +99,13 @@ impl Budget {
     fn edit(&mut self, mut data: MapEditIn) -> Option<MapEdit> {
         use MapEditKind::*;
         let edit = match data.kind {
-            Insert => MapEdit::Insert {
-                parent: data.parent.take()?, index: data.index.take()? as usize, side: data.side.take()?,
-            },
+            Insert => {
+                let (parent, index, side) = (data.parent.take()?, data.index.take()? as usize, data.side.take()?);
+                match data.at.take() {
+                    Some(at) => MapEdit::InsertAt { parent, index, side, at: at.into() },
+                    None => MapEdit::Insert { parent, index, side },
+                }
+            }
             Heading => MapEdit::Heading { id: data.topic.take()?, text: self.text(data.text.take()?)? },
             MoveHeading => MapEdit::MoveHeading { id: data.topic.take()?, at: data.at.take()?.into() },
             Resize => MapEdit::Resize { id: data.topic.take()?, size: data.size.take()?.into() },
@@ -133,7 +139,7 @@ pub(crate) fn batch(edits: Vec<MapEditIn>, images: usize) -> Option<Vec<MapEdit>
 }
 
 pub(crate) fn populated(headings: Vec<String>) -> Option<MindMap> {
-    use canvas_model::mind_map::{BranchSide, MAX_CHILDREN};
+    use canvas_model::mind_map::MAX_CHILDREN;
 
     if headings.len() > MAX_CHILDREN + 1 || headings.iter().any(|s| s.trim().is_empty()) {
         return None;
@@ -144,7 +150,7 @@ pub(crate) fn populated(headings: Vec<String>) -> Option<MindMap> {
     let parent = map.root;
     map.apply(MapEdit::Heading { id: parent, text: budget.text(headings.next()?)? }).ok()?;
     for (index, text) in headings.enumerate() {
-        let side = if index % 2 == 0 { BranchSide::Right } else { BranchSide::Left };
+        let side = map.lighter_side();
         let id = map.apply(MapEdit::Insert { parent, index, side }).ok()?;
         map.apply(MapEdit::Heading { id, text: budget.text(text)? }).ok()?;
     }

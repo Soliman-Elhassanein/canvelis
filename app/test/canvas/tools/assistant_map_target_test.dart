@@ -285,9 +285,10 @@ void main() {
     HttpOverrides.global = MapLoopback(server.port);
     final chat = AssistantChat();
     addTearDown(chat.dispose);
+    final map = MapRequest('[[7,null,"Valves",false]]', () => true);
     chat.askMap(MapTarget(
       'Branch · Valves',
-      MapRequest('[[7,null,"Valves",false]]', () => true),
+      map,
       (changes) => 'Scoped preview',
       (changes) => true,
     ));
@@ -304,6 +305,6 @@ void main() {
     expect((jsonDecode(bodies.single['messages'].last['content'] as String) as Map).containsKey('branch'), isTrue);
     final branch = jsonDecode(bodies.single['messages'].last['content'] as String)['branch'] as List;
     expect(branch.single, [isNot(7), null, 'Valves', false]);
-    expect(bodies.single['messages'].first, {'role': 'system', 'content': '${MapRequest.instructions}\nNew skill'});
+    expect(bodies.single['messages'].first, {'role': 'system', 'content': '${map.instructions}\nNew skill'});
   });
 }

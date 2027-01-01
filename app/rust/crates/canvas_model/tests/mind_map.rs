@@ -2,6 +2,13 @@ use canvas_model::mind_map::{BranchSide::*, MapContent::*, MapEdit::*, MapLayout
 use canvas_model::stroke::{Point, StrokeStyle};
 use std::sync::Arc;
 
+fn saved() -> MindMap {
+    let mut m = MindMap { fitted: false, ..MindMap::default() };
+    let root = Arc::make_mut(&mut m.topics[0]);
+    root.centered = false;
+    root.size = [200., 120.];
+    m
+}
 fn child(m: &mut MindMap, parent: u32, side: BranchSide) -> u32 {
     m.apply(Insert { parent, index: m.topic(parent).unwrap().children.len(), side }).unwrap()
 }
@@ -16,7 +23,7 @@ fn reject(m: &mut MindMap, edit: MapEdit) {
 
 #[test]
 fn axes_gaps_and_manual_branches() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     let a = child(&mut m, 1, Left);
     let b = child(&mut m, 1, Right);
     assert!(rect(&m, a)[0] < 0. && rect(&m, b)[0] > 200.);
@@ -31,7 +38,7 @@ fn axes_gaps_and_manual_branches() {
     m.apply(Resize { id: a, size: [350., 256.] }).unwrap();
     assert_eq!(rect(&m, b), [480., 400., 200., 120.]);
     let end = m.geometry().unwrap().topics.into_iter().find(|t| t.id == b).unwrap().connector.unwrap()[1];
-    assert!(end[0] == 480. || end[1] == 400.);
+    assert_eq!(end, [580., 412.]);
     assert_eq!(rect(&m, 1), [0., 0., 200., 120.]);
     let c = child(&mut m, b, Right);
     m.apply(Place { id: c, manual: Some([700., 640.]) }).unwrap();
@@ -41,7 +48,7 @@ fn axes_gaps_and_manual_branches() {
 
 #[test]
 fn stable_content_and_fresh_subtrees() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     let a = child(&mut m, 1, Right);
     let b = child(&mut m, a, Right);
     m.apply(Heading { id: a, text: "Valves".into() }).unwrap();
@@ -80,7 +87,7 @@ fn stable_content_and_fresh_subtrees() {
 
 #[test]
 fn malformed_trees_and_limits_are_atomic() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     reject(&mut m, Delete(1));
     reject(&mut m, Place { id: 1, manual: Some([1., 2.]) });
     reject(&mut m, MoveHeading { id: 1, at: [f64::NAN, 0.] });
@@ -105,7 +112,7 @@ fn malformed_trees_and_limits_are_atomic() {
 
 #[test]
 fn hidden_manual_positions_cannot_be_stranded() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     let a = child(&mut m, 1, Right);
     let b = child(&mut m, a, Right);
     let c = child(&mut m, 1, Left);
@@ -121,7 +128,7 @@ fn hidden_manual_positions_cannot_be_stranded() {
 
 #[test]
 fn content_limits_include_hidden_items() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     let a = child(&mut m, 1, Left);
     m.apply(Collapse { id: 1, collapsed: true }).unwrap();
     let photo = Photo { asset_id: 7, rect: [10., 20., 190., 100.] };
@@ -147,7 +154,7 @@ fn content_limits_include_hidden_items() {
 
 #[test]
 fn ordered_ink_fragments_keep_the_photo_above() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     let ink = |x| Ink { style: StrokeStyle::DEFAULT_PEN, points: Arc::from([Point { x, y: 5., width: 1. }]) };
     let photo = Photo { asset_id: 3, rect: [0., 0., 10., 10.] };
     for content in [ink(1.), photo.clone()] {
@@ -166,7 +173,7 @@ fn ordered_ink_fragments_keep_the_photo_above() {
 
 #[test]
 fn collapsing_a_neighbor_cannot_block_a_fitting_branch() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     let a = child(&mut m, 1, Right);
     let b = child(&mut m, 1, Right);
     let c = child(&mut m, a, Right);
@@ -190,7 +197,7 @@ fn collapsing_a_neighbor_cannot_block_a_fitting_branch() {
 
 #[test]
 fn switching_sides_reflects_manual_descendants_including_hidden_ones() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     let a = child(&mut m, 1, Right);
     let b = child(&mut m, a, Right);
     let c = child(&mut m, b, Right);
@@ -202,14 +209,14 @@ fn switching_sides_reflects_manual_descendants_including_hidden_ones() {
     assert_eq!(rect(&m, a)[0], -256.);
     assert_eq!(rect(&m, b)[0], -512.);
     let end = m.geometry().unwrap().topics.into_iter().find(|t| t.id == b).unwrap().connector.unwrap();
-    assert_eq!(end, [[-256., 60.], [-312., 60.]]);
+    assert_eq!(end, [[-236., 60.], [-332., 60.]]);
     m.apply(Collapse { id: b, collapsed: false }).unwrap();
     assert_eq!(rect(&m, c), [-680., 42., 100., 120.]);
 }
 
 #[test]
 fn restoring_auto_placement_translates_the_branch_without_its_old_obstacles() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     let a = child(&mut m, 1, Right);
     let b = child(&mut m, a, Right);
     m.apply(Place { id: a, manual: Some([256., 300.]) }).unwrap();
@@ -222,7 +229,7 @@ fn restoring_auto_placement_translates_the_branch_without_its_old_obstacles() {
 
 #[test]
 fn reparenting_keeps_relative_coordinates_and_rejects_fixed_collisions() {
-    let mut m = MindMap::default();
+    let mut m = saved();
     let a = child(&mut m, 1, Right);
     let b = child(&mut m, a, Right);
     let p = child(&mut m, 1, Right);
@@ -240,7 +247,7 @@ fn reparenting_keeps_relative_coordinates_and_rejects_fixed_collisions() {
 #[test]
 fn manual_branch_orientation_overrides_the_original_side() {
     for (original, physical, x) in [(Right, Left, -256.), (Left, Right, 256.)] {
-        let mut m = MindMap::default();
+        let mut m = saved();
         let a = child(&mut m, 1, original);
         let b = child(&mut m, a, original);
         m.apply(Place { id: a, manual: Some([x, 0.]) }).unwrap();
@@ -257,4 +264,139 @@ fn manual_branch_orientation_overrides_the_original_side() {
         assert_eq!(rect(&m, b)[0], 2. * x);
         assert_eq!(m.topic(b).unwrap().manual, Some([2. * x, 0.]));
     }
+}
+
+fn size(m: &MindMap, id: u32) -> [f64; 2] {
+    m.topic(id).unwrap().size
+}
+fn grow(m: &mut MindMap, parent: u32, side: BranchSide, text: &str) -> u32 {
+    let id = child(m, parent, side);
+    m.apply(Heading { id, text: text.into() }).unwrap();
+    id
+}
+fn japan() -> MindMap {
+    let mut m = MindMap::default();
+    m.apply(Heading { id: 1, text: "Japan trip".into() }).unwrap();
+    for (side, name, leaves) in [
+        (Left, "Places", ["Tokyo", "Kyoto"]),
+        (Right, "Food", ["Ramen tour", "Sushi class"]),
+        (Left, "Travel", ["Flights", "Rail pass"]),
+        (Right, "Activities", ["Mt. Fuji hike", "Hot springs"]),
+    ] {
+        let id = grow(&mut m, 1, side, name);
+        for leaf in leaves {
+            grow(&mut m, id, side, leaf);
+        }
+    }
+    m
+}
+
+#[test]
+fn a_new_map_matches_the_approved_sizes_spacing_and_sides() {
+    let m = japan();
+    let g = m.geometry().unwrap();
+    assert_eq!(size(&m, 1), [198., 74.]);
+    assert_eq!(size(&m, 2), [158., 56.]);
+    assert_eq!(size(&m, 3), [129., 46.]);
+    let [x, _, w, _] = rect(&m, 1);
+    assert_eq!(rect(&m, 5)[0], x + w + 102.);
+    assert_eq!(rect(&m, 6)[0], rect(&m, 5)[0] + 158. + 69.);
+    assert_eq!(rect(&m, 2)[0], x - 102. - 158.);
+    for a in &g.topics {
+        for b in g.topics.iter().filter(|b| b.id > a.id) {
+            let apart = (0..2).any(|i| a.rect[i] + a.rect[i + 2] + 30. <= b.rect[i] || b.rect[i] + b.rect[i + 2] + 30. <= a.rect[i]);
+            assert!(apart, "{a:?} {b:?}");
+        }
+        let side = if a.rect[0] < 0. { Left } else { Right };
+        assert_eq!((a.side, a.connector.is_some()), (side, a.id != 1));
+    }
+    let middle = |ids: [u32; 2]| (rect(&m, ids[0])[1] + rect(&m, ids[1])[1] + 56.) / 2.;
+    assert_eq!((middle([2, 8]), middle([5, 11])), (37., 37.));
+    assert_eq!(g.bounds[0], rect(&m, 3)[0] - 24.);
+}
+
+#[test]
+fn topics_follow_their_heading_and_level_until_sized_by_hand() {
+    let mut m = japan();
+    let text = "A much longer name that needs several lines to stay readable on the card";
+    m.apply(Heading { id: 3, text: text.into() }).unwrap();
+    let [w, h] = size(&m, 3);
+    assert!(w > 200. && w <= 262. && h > 80., "{w} {h}");
+    m.apply(Heading { id: 3, text: "Tokyo".into() }).unwrap();
+    assert_eq!(size(&m, 3), [129., 46.]);
+    m.apply(Reparent { id: 2, parent: 5, index: 0, side: Right }).unwrap();
+    assert_eq!((size(&m, 2), size(&m, 3)), ([129., 46.], [129., 46.]));
+    m.apply(Reparent { id: 3, parent: 1, index: 0, side: Left }).unwrap();
+    assert_eq!(size(&m, 3), [158., 56.]);
+    m.apply(Resize { id: 3, size: [300., 180.] }).unwrap();
+    m.apply(Heading { id: 3, text: "Osaka".into() }).unwrap();
+    m.apply(Reparent { id: 3, parent: 5, index: 0, side: Right }).unwrap();
+    assert_eq!(size(&m, 3), [300., 180.]);
+    m.apply(MoveHeading { id: 4, at: [30., 9.] }).unwrap();
+    assert!(!m.topic(4).unwrap().centered && m.topic(3).unwrap().centered);
+}
+
+#[test]
+fn a_heading_edit_keeps_notes_inside_and_is_refused_rather_than_cut_off() {
+    let mut m = japan();
+    let note = Text { text: "Shinjuku".into(), rect: [10., 20., 110., 24.] };
+    m.apply(Heading { id: 3, text: "A much longer place name".into() }).unwrap();
+    let wide = size(&m, 3);
+    m.apply(Add { topic: 3, content: note }).unwrap();
+    m.apply(Heading { id: 3, text: "Tokyo".into() }).unwrap();
+    assert_eq!(size(&m, 3), wide);
+    m.apply(Place { id: 4, manual: Some([-900., 0.]) }).unwrap();
+    m.apply(Place { id: 9, manual: Some([-765., 0.]) }).unwrap();
+    reject(&mut m, Heading { id: 4, text: "Kyoto and everything around it".into() });
+    reject(&mut m, Heading { id: 1, text: "line\n".repeat(1200) });
+}
+
+#[test]
+fn a_branch_dragged_from_a_handle_lands_there_or_still_joins_its_parent() {
+    let mut m = japan();
+    let id = m.apply(InsertAt { parent: 2, index: 2, side: Left, at: [-700., 260.] }).unwrap();
+    assert_eq!((rect(&m, id), m.parent(id)), ([-700., 260., 129., 46.], Some(2)));
+    let id = m.apply(InsertAt { parent: 2, index: 3, side: Left, at: [20., 20.] }).unwrap();
+    assert_eq!((m.topic(id).unwrap().manual, m.parent(id)), (None, Some(2)));
+    reject(&mut m, InsertAt { parent: 2, index: 0, side: Left, at: [f64::NAN, 0.] });
+    reject(&mut m, InsertAt { parent: 99, index: 0, side: Left, at: [0., 0.] });
+}
+
+#[test]
+fn a_branch_dragged_across_the_root_turns_its_children_around() {
+    let mut m = japan();
+    m.apply(Place { id: 2, manual: Some([420., 500.]) }).unwrap();
+    let g = m.geometry().unwrap();
+    assert!(rect(&m, 3)[0] > 578. && rect(&m, 4)[0] > 578.);
+    assert!(g.topics.iter().filter(|t| (2..=4).contains(&t.id)).all(|t| t.side == Right));
+}
+
+#[test]
+fn balance_splits_uneven_branches_by_rows_and_new_ones_go_to_the_lighter_side() {
+    let mut m = MindMap::default();
+    for (name, leaves) in [("a", 6), ("b", 1), ("c", 1), ("d", 2), ("e", 2)] {
+        let id = grow(&mut m, 1, Right, name);
+        for _ in 0..leaves {
+            child(&mut m, id, Right);
+        }
+    }
+    assert_eq!(m.lighter_side(), Left);
+    m.balance();
+    let rows = |side| {
+        let root = m.topic(1).unwrap();
+        root.children.iter().filter(|&&id| m.topic(id).unwrap().side == side).map(|&id| m.topic(id).unwrap().children.len()).sum::<usize>()
+    };
+    assert_eq!((rows(Left), rows(Right)), (6, 6));
+    assert_eq!(m.topic(1).unwrap().children.len(), 5);
+    m.validate().unwrap();
+}
+
+#[test]
+fn connectors_leave_from_under_both_cards_along_the_open_axis() {
+    let mut m = japan();
+    let ends = |m: &MindMap, id| m.geometry().unwrap().topics.into_iter().find(|t| t.id == id).unwrap().connector.unwrap();
+    let [x, y, w, h] = rect(&m, 5);
+    assert_eq!(ends(&m, 5), [[99. + 198. * 0.4, 37.], [x + w / 2. - w * 0.4, y + h / 2.]]);
+    m.apply(Place { id: 5, manual: Some([20., 400.]) }).unwrap();
+    assert_eq!(ends(&m, 5), [[99., 37. + 74. * 0.4], [99., 428. - 56. * 0.4]]);
 }

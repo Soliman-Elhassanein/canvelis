@@ -81,6 +81,68 @@ void main() {
     expect(jsonEncode(body), isNot(contains('dummy-local')));
   });
 
+  const japanTrip = [
+    ['root', 0, 'Japan trip'],
+    ['add', -1, 'Places'],
+    ['add', -2, 'Tokyo'],
+    ['add', -2, 'Kyoto'],
+    ['add', -1, 'Food'],
+    ['add', -5, 'Ramen tour'],
+    ['add', -5, 'Sushi class'],
+    ['add', -1, 'Travel'],
+    ['add', -8, 'Flights'],
+    ['add', -8, 'Rail pass'],
+    ['add', -1, 'Activities'],
+    ['add', -11, 'Mt. Fuji hike'],
+    ['add', -11, 'Hot springs'],
+  ];
+
+  test('a full japan trip outline arrives as one balanced proposal', () async {
+    reply = (_) => openRouterMap([
+      for (final row in japanTrip) {'action': row[0], 'target': row[1], 'heading': row[2]},
+    ]);
+    final answer = await const AiClient().chat(
+      ChatRequest('Plan a Japan trip', service: AiService.openRouter, model: openRouterModel, instructions: 'Be concise.'),
+      key: 'dummy-local',
+      address: 'http://127.0.0.1:${server.port}/v1',
+      map: MapRequest(null, () => current),
+    ).single as ChatAnswer;
+    expect(jsonDecode(answer.text), japanTrip);
+    final body = bodies.single;
+    expect((body['messages'] as List).last['content'], jsonEncode({'question': 'Plan a Japan trip', 'branch': null}));
+    expect(body['messages'].first['content'] as String, allOf(
+      contains('one connected tree'),
+      contains('two to six primary topics'),
+      contains('unless the request asks for different counts'),
+      contains('concise noun phrase'),
+      contains('no two siblings'),
+    ));
+    final tool = (body['tools'] as List).single['function'] as Map;
+    expect(tool['parameters']['properties']['changes']['items']['properties']['action']['enum'], ['root', 'add']);
+    expect(tool['parameters']['properties']['changes']['maxItems'], 32);
+  });
+
+  test('a branch request to add one step stays scoped to one topic', () async {
+    final answer = await send(question: 'Add one step').single as ChatAnswer;
+    expect(jsonDecode(answer.text), [
+      ['add', 7, 'Leaflets'],
+    ]);
+    final prompt = bodies.single['messages'].first['content'] as String;
+    expect(prompt, allOf(
+      contains('Add only what the request asks for'),
+      contains('exactly one topic'),
+      contains('concise noun phrase'),
+      contains('no two siblings'),
+    ));
+    expect(prompt, allOf(
+      isNot(contains('one connected tree')),
+      isNot(contains('two to six primary topics')),
+      isNot(contains('one to four')),
+    ));
+    final tool = (bodies.single['tools'] as List).single['function'] as Map;
+    expect(tool['parameters']['properties']['changes']['items']['properties']['action']['enum'], ['add']);
+  });
+
   test('exact removal stays exact', () async {
     reply = (body) => openRouterMap([
       {'action': 'delete', 'target': mapAlias(body), 'heading': 'Valves'},

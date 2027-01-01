@@ -173,8 +173,8 @@ abstract class NotedEngine implements CanvasEngine {
   bool floatEmbed(int id) => answer('floatEmbed($id)', (e) => e.floatEmbed(id));
 
   @override
-  int? addMindMap(BigInt revision, String name) =>
-      answer('addMindMap($revision, $name)', (e) => e.addMindMap(revision, name));
+  int? addMindMap(BigInt revision, String name, {(double, double)? at}) =>
+      answer('addMindMap($revision, $name${at == null ? '' : ', $at'})', (e) => e.addMindMap(revision, name, at: at));
 
   @override
   bool setAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>

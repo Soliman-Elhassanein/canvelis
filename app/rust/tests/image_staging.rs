@@ -30,7 +30,7 @@ fn photo(id: u32, item: Option<u32>, bytes: Vec<u8>) -> Option<u32> {
         topic: Some(1), item, text: None, parent: None, index: None, side: None, at: None,
         size: None, collapsed: None, layout: None,
         content: Some(MapContentData {
-            photo: Some(MapPhotoData { asset_id: 0, rect: (12., 52., 64., 48.) }), text: None, ink: None,
+            photo: Some(MapPhotoData { asset_id: 0, rect: (12., 12., 64., 48.) }), text: None, ink: None,
         }),
     };
     edit_mind_map(&turn, vec![edit], vec![image])
@@ -39,7 +39,7 @@ fn photo(id: u32, item: Option<u32>, bytes: Vec<u8>) -> Option<u32> {
 #[test]
 fn replacements_stage_before_final_byte_and_reference_checks() {
     new_canvas();
-    let map = add_mind_map(revision(), "Map".into()).unwrap();
+    let map = add_mind_map(revision(), "Map".into(), None).unwrap();
     assert_eq!(photo(map, None, picture(0, 0)), Some(1));
     let rect = || vec![100., 80., 400., 300.];
     let visual = add_visual("Plot".into(), "graph".into(), rect()).unwrap();

@@ -1802,7 +1802,7 @@ fn fill_photo_maps(core: &mut Canvas, count: u32) -> u32 {
         for batch in tags.chunks(20) {
             let photos: Vec<_> = batch.iter().copied().map(tagged_photo).collect();
             let edits = batch.iter().map(|_| MapEdit::Add {
-                topic: 1, content: MapContent::Photo { asset_id: 0, rect: [12., 52., 64., 48.] },
+                topic: 1, content: MapContent::Photo { asset_id: 0, rect: [12., 12., 64., 48.] },
             }).collect();
             let map = core.mind_map(last).unwrap().clone();
             assert_eq!(core.edit_mind_map(last, &map, edits, &photos), Some(1));
@@ -1835,7 +1835,7 @@ fn full_map_assets_allow_duplicates_and_only_unshared_replacement() {
     assert_eq!(result.added.len(), 1);
     let map = core.mind_map(id).unwrap().clone();
     let replace = || vec![MapEdit::Replace {
-        topic: 1, item: 2, content: MapContent::Photo { asset_id: 0, rect: [12., 52., 64., 48.] },
+        topic: 1, item: 2, content: MapContent::Photo { asset_id: 0, rect: [12., 12., 64., 48.] },
     }];
     assert_eq!(core.edit_mind_map(id, &map, replace(), &[tagged_photo(264)]), None);
     assert_eq!(core.document.assets.len(), 264);

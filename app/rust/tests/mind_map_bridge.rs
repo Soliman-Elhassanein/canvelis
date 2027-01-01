@@ -20,8 +20,8 @@ fn heading() -> MapEditIn {
 fn turns_bind_the_visible_map_to_one_atomic_change() {
     new_canvas();
     let absent = revision();
-    let id = add_mind_map(absent, "Map".into()).unwrap();
-    assert_eq!(add_mind_map(absent, "Again".into()), None);
+    let id = add_mind_map(absent, "Map".into(), None).unwrap();
+    assert_eq!(add_mind_map(absent, "Again".into(), None), None);
     let first = revision();
     assert!(mind_map(id, absent).is_none());
     assert_eq!(mind_map_hit(absent, 600., 400.), None);
@@ -119,18 +119,18 @@ fn turns_bind_the_visible_map_to_one_atomic_change() {
     assert_eq!(cleared.topics[0].heading, "");
     let old = begin_mind_map_edit(id, revision()).unwrap();
     new_canvas();
-    assert_eq!(add_mind_map(revision(), "Replacement".into()), Some(id));
+    assert_eq!(add_mind_map(revision(), "Replacement".into(), None), Some(id));
     assert_eq!(edit_mind_map(&old, vec![heading()], vec![]), None);
 
     new_configured_canvas(NewCanvasConfig {
         space_kind: SpaceKind::Pages, page_width_mm: 210., page_height_mm: 297.,
         infinite_zoom: false, default_paper: Default::default(), assets: vec![], cover: CoverSpecOut::none(),
     });
-    let id = add_mind_map(revision(), "Paged".into()).unwrap();
+    let id = add_mind_map(revision(), "Paged".into(), None).unwrap();
     let page = shown();
     let card = &page.pages[0].pinned_embeds[0];
     assert!(card.map_revision.is_some() && card.see_through);
-    assert_eq!(card.page_width, 200.);
+    assert_eq!(card.page_width, 246.);
     let turn = begin_mind_map_edit(id, page.assistant_revision.unwrap()).unwrap();
     let insert = MapEditIn {
         kind: MapEditKind::Insert, parent: Some(1), side: Some(BranchSide::Left), index: Some(0),
@@ -140,6 +140,18 @@ fn turns_bind_the_visible_map_to_one_atomic_change() {
     let expanded = mind_map(id, revision()).unwrap();
     assert!(expanded.bounds.0 < 0.);
     assert!(expanded.topics.iter().any(|t| t.connector_endpoints.is_some()));
+    let topic = |id: u32| expanded.topics.iter().find(|t| t.id == id).unwrap();
+    assert_eq!((topic(1).heading_size, topic(1).centered), (23., true));
+    assert_eq!((topic(2).heading_size, topic(2).side), (18., BranchSide::Left));
+    let turn = begin_mind_map_edit(id, revision()).unwrap();
+    let dragged = MapEditIn {
+        kind: MapEditKind::Insert, parent: Some(2), side: Some(BranchSide::Left), index: Some(0),
+        at: Some((-500., 120.)), topic: None, text: None, ..heading()
+    };
+    assert_eq!(edit_mind_map(&turn, vec![dragged], vec![]), Some(3));
+    let placed = mind_map(id, revision()).unwrap();
+    assert_eq!(placed.topics.iter().find(|t| t.id == 3).unwrap().rect, (-500., 120., 129., 46.));
+    undo();
     let turn = begin_mind_map_edit(id, revision()).unwrap();
     let collapse = MapEditIn {kind: MapEditKind::Collapse, collapsed: Some(true), text: None, ..heading()};
     assert_eq!(edit_mind_map(&turn, vec![collapse], vec![]), Some(1));
@@ -147,6 +159,7 @@ fn turns_bind_the_visible_map_to_one_atomic_change() {
     assert_eq!(hidden.topics.len(), 1);
     assert_eq!(hidden.topics[0].child_count, 1);
     assert!(hidden.topics[0].children.is_empty());
+    a_clicked_map_starts_at_the_click_and_a_new_proposal_is_balanced_by_rows();
 }
 
 #[test]
@@ -181,4 +194,19 @@ fn preview_keeps_only_frozen_topics_samples_and_allocated_photo_slots() {
     assert_eq!(root.items[1].content.ink.as_ref().unwrap().points, [12., 34., 1.]);
     assert_eq!(preview.page_images, [(5, 0)]);
     assert_eq!(preview.ink_from, 3);
+}
+
+fn a_clicked_map_starts_at_the_click_and_a_new_proposal_is_balanced_by_rows() {
+    new_canvas();
+    let id = add_mind_map(revision(), "Clicked".into(), Some((300., 200.))).unwrap();
+    assert_eq!(mind_map_hit(revision(), 300. - 90., 200. - 30.), Some((id, 1)));
+    assert_eq!(mind_map_hit(revision(), 600., 400.), Some((0, 0)));
+    undo();
+    let changes = r#"[["root",0,"Trip"],["add",-1,"Food"],["add",-2,"Ramen"],["add",-2,"Sushi"],["add",-2,"Tea"],
+        ["add",-1,"Places"],["add",-1,"Travel"],["add",-1,"Budget"]]"#;
+    let id = apply_map_proposal(revision(), 0, 0, 0, changes.into()).unwrap();
+    let map = mind_map(id, revision()).unwrap();
+    let side = |name: &str| map.topics.iter().find(|t| t.heading == name).unwrap().side;
+    assert_eq!(side("Food"), BranchSide::Right);
+    assert!(["Places", "Travel", "Budget"].iter().all(|name| side(name) == BranchSide::Left));
 }

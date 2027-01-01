@@ -1115,8 +1115,15 @@ bool clearAssistantPin({required BigInt revision}) =>
 bool revealAssistantPin({required BigInt revision}) =>
     RustLib.instance.api.crateApiRevealAssistantPin(revision: revision);
 
-int? addMindMap({required BigInt revision, required String name}) =>
-    RustLib.instance.api.crateApiAddMindMap(revision: revision, name: name);
+int? addMindMap({
+  required BigInt revision,
+  required String name,
+  (double, double)? at,
+}) => RustLib.instance.api.crateApiAddMindMap(
+  revision: revision,
+  name: name,
+  at: at,
+);
 
 int? addAnswerText({
   required BigInt revision,
@@ -2319,6 +2326,8 @@ class MapTopicOut {
   final int id;
   final String heading;
   final (double, double) headingAt;
+  final double headingSize;
+  final bool centered;
   final (double, double, double, double) rect;
   final ((double, double), (double, double))? connectorEndpoints;
   final BranchSide side;
@@ -2332,6 +2341,8 @@ class MapTopicOut {
     required this.id,
     required this.heading,
     required this.headingAt,
+    this.headingSize = 20.0,
+    this.centered = false,
     required this.rect,
     this.connectorEndpoints,
     required this.side,
@@ -2347,6 +2358,8 @@ class MapTopicOut {
       id.hashCode ^
       heading.hashCode ^
       headingAt.hashCode ^
+      headingSize.hashCode ^
+      centered.hashCode ^
       rect.hashCode ^
       connectorEndpoints.hashCode ^
       side.hashCode ^
@@ -2364,6 +2377,8 @@ class MapTopicOut {
           id == other.id &&
           heading == other.heading &&
           headingAt == other.headingAt &&
+          headingSize == other.headingSize &&
+          centered == other.centered &&
           rect == other.rect &&
           connectorEndpoints == other.connectorEndpoints &&
           side == other.side &&

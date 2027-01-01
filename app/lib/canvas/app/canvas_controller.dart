@@ -252,8 +252,8 @@ class CanvasController {
 
   bool floatImage(int id) => _editedIf(_engine.floatEmbed(id));
 
-  int? addMindMap(BigInt revision, String name) {
-    final id = _engine.addMindMap(revision, name);
+  int? addMindMap(BigInt revision, String name, {(double, double)? at}) {
+    final id = _engine.addMindMap(revision, name, at: at);
     if (id != null) edited();
     return id;
   }

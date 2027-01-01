@@ -9,7 +9,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show HardwareKeyboard, LogicalKeyboardKey;
 
 import '../ai/chat_skills.dart';
 import '../ai/client.dart';
@@ -192,7 +192,14 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   late final CanvasHost _host;
   late final CanvasController _controller;
   late final CanvasRecorder _recorder;
-  late final _maps = CanvasMindMaps(_host, _askMap);
+  late final _maps = CanvasMindMaps(
+    _host,
+    askMap: _askMap,
+    releaseEmbed: _releaseMap,
+    controls: () => _embeds.openControls,
+    selectionHolds: (at) =>
+        _selection.onePicture == null && (_selection.onHandle(at) || _selection.box?.contains(at) == true),
+  );
   late final CanvasFeed _feed;
   late final CanvasPrefs _prefs;
   late final FrameOwner _frames = FrameOwner(
@@ -328,6 +335,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     reopenPage: _texts.reopenIfTyping,
     convertTextToPage: _texts.convertToPage,
     askMap: _askMap,
+    openMap: () => _maps.openMap,
+    leaveTopic: _maps.finish,
     pasteText: (at, text) => _texts.paste(at, text),
     dropText: (at, text) => _texts.drop(at, text),
     joinText: (id, text) => _texts.join(id, text),
@@ -386,6 +395,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     mayPaste: (event) => _embeds.mayPaste(event) && _maps.mayHoldForPaste(event.localPosition),
     canPaste: _embeds.canPaste,
     paste: _embeds.pasteAt,
+    spacePans: () => _canvasHasKeys && HardwareKeyboard.instance.isLogicalKeyPressed(LogicalKeyboardKey.space),
     dismissCompact: () {
       final open = _drawing.popoverOpen || _inspector != null;
       _drawing.closePopovers();
@@ -572,6 +582,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       ),
       palmRejection: _settings.palmRejection,
       fingerToPan: _settings.fingerToPan,
+      claimsTouch: (sample) => _maps.claims(Offset(sample.x, sample.y)),
       notifyFirstPen: widget.settings != null && !_settings.penPopupShown,
       onFirstPenLift: _drawing.firstPenLifted,
       onPanEnd: _pages.panEnded,
@@ -915,6 +926,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     return identical(shown, current) || sameFrame(shown, current);
   }
 
+  void _releaseMap(int id) {
+    if (_embeds.actions.selected != id) return;
+    _embeds.actions.hideActions(id);
+    _controller.clearSelection();
+  }
+
   void _askMap([int id = 0, int? topic]) {
     final owner = _assistant;
     final panel = owner.currentState;
@@ -946,10 +963,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       return true;
     }
     _drawing.clearPopovers();
-    if (id != 0 && _embeds.actions.selected == id) {
-      _embeds.actions.hideActions(id);
-      _controller.clearSelection();
-    }
+    if (id != 0) _releaseMap(id);
     String title(int topicId) {
       final heading = map?.topics.where((item) => item.id == topicId).firstOrNull?.heading;
       return heading != null && heading.isNotEmpty ? heading : '#$topicId';
@@ -1377,9 +1391,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _drawing.closePopovers();
   }
 
+  bool get _canvasHasKeys => _host.focus.hasPrimaryFocus || _maps.holdsKeys;
+
   bool _pressTaken(PointerDownEvent event) {
     if (_selection.pulling) return true;
     _embeds.unfocus();
+    if (!_pointers.held && _maps.secondaryDown(event)) return true;
     if (_embeds.accepts(event) && _texts.pressTaken(event)) {
       _embeds.pressTaken(event, event.localPosition, alone: !_pointers.held, draws: false);
       return true;
@@ -1638,6 +1655,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         onAreaKey: _copyArea == null ? _startArea : _cancelArea,
         child: Focus(focusNode: _host.focus, autofocus: true, onKeyEvent: (node, event) {
           final result = _covered ? KeyEventResult.ignored : _maps.canvasKey(event);
+          if (result == KeyEventResult.ignored && event.logicalKey == LogicalKeyboardKey.space && _canvasHasKeys) {
+            return KeyEventResult.handled;
+          }
           return result == KeyEventResult.ignored ? leaveTypingAlone(node, event) : result;
         }, child: child),
       ),
@@ -1714,7 +1734,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         final dropRegion = _embeds.acceptsDrops
             ? _embeds.dropRegion(blocked: popoverOpen, paletteBounds: _drawing.paletteBounds)
             : null;
-        final cursor = _drawing.cursor(
+        final cursor = _maps.placing ? (kind: null, cursor: SystemMouseCursors.precise) : _drawing.cursor(
           context,
           overlayOpen: _inspector != null,
           grabbing: _pointers.grabbing,
@@ -1773,7 +1793,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
                 _texts.finish(restore: false);
                 if (_texts.typing) return;
                 if (_controller.handSelected || _controller.tool != CanvasTool.draw || _host.pointing) _drawing.activate(Tool.draw);
-                _maps.add();
+                _maps.arm();
               },
               onAddImage: _embeds.add, onAddPdf: _embeds.addPdf, onCopyArea: _startArea,
               onAddWebsite: _embeds.addWebsite, onAddVisual: _embeds.addVisual, onEmbeds: _embeds.openList) : null;
@@ -1829,7 +1849,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
           if (!_covered) ?_embeds.pinnedPrompt(keyboardShown: keyboardShown),
-          if (!_covered) ?_maps.layer(layout.floatingArea, _drawing.paletteBounds()),
+          if (!_covered) ?_maps.layer(layout.clearArea, [
+            ?_drawing.paletteBounds(),
+            if (layout.gaugeVisible) layout.gaugeBounds,
+            if (map != null) layout.minimapBounds,
+          ], labels: layout.gaugeVisible ? layout.gaugeLabelBounds : null),
           ?_texts.field(viewport, layout.floatingArea),
           if (_texts.typing && _assistantPick == null) ?dropRegion,
           if (!layout.embedsOverTools || _host.pointing) ...floating,
@@ -2160,7 +2184,7 @@ class _CanvasInputSink implements InputSink {
 
   @override
   void pan(double dx, double dy) {
-    if (!_maps.finish()) return;
+    if (!_maps.settleView()) return;
     frames.changed(FrameReason.view);
     final (x, y) = _steps.take(dx, dy, pixelRatio(), camera: _controller.navigationRevision);
     if (x != 0 || y != 0) onPan(x, y);
@@ -2171,7 +2195,7 @@ class _CanvasInputSink implements InputSink {
   @override
   void zoom(double x, double y, double factor) {
     frames.changed(FrameReason.view);
-    if (!_maps.finish()) return;
+    if (!_maps.settleView()) return;
     _controller.zoomAt(x, y, factor);
     if (laser() != null) _controller.edited();
     onZoom?.call();

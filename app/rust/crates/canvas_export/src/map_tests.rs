@@ -5,6 +5,14 @@ use canvas_model::mind_map::{BranchSide, MapContent, MapEdit, MindMap};
 use canvas_model::order::OrderKey;
 use canvas_model::stroke::{Point, StrokeStyle};
 
+fn saved() -> MindMap {
+    let mut map = MindMap { fitted: false, ..MindMap::default() };
+    let root = Arc::make_mut(&mut map.topics[0]);
+    root.centered = false;
+    root.size = [200., 120.];
+    map
+}
+
 fn pinned(map: Arc<MindMap>) -> Embed {
     let [_, _, width, height] = map.geometry().unwrap().bounds;
     Embed {
@@ -35,7 +43,7 @@ fn branch(map: &mut MindMap, parent: u32) -> u32 {
 
 #[test]
 fn frozen_export_keeps_visible_geometry_and_skips_collapsed_assets() {
-    let mut map = MindMap::default();
+    let mut map = saved();
     let child = branch(&mut map, 1);
     let leaf = branch(&mut map, child);
     map.apply(MapEdit::Add { topic: child, content: photo(7) }).unwrap();
@@ -66,7 +74,7 @@ fn frozen_export_keeps_visible_geometry_and_skips_collapsed_assets() {
 #[test]
 fn saved_preview_shares_points_with_paper_and_keeps_map_order() {
     use canvas_format::{DocumentStroke, DocumentTile};
-    let mut map = MindMap::default();
+    let mut map = saved();
     let child = branch(&mut map, 1);
     let path: Vec<_> = (0..100).map(|x| Point { x: x as f32, y: 50., width: 2. }).collect();
     let style = StrokeStyle::DEFAULT_PEN;
@@ -120,7 +128,7 @@ fn stroke(count: usize) -> MapContent {
 
 #[test]
 fn page_clip_reserves_assets_and_ink_for_visible_items_but_keeps_crossing_edges() {
-    let mut map = MindMap::default();
+    let mut map = saved();
     let child = branch(&mut map, 1);
     map.apply(MapEdit::Place { id: child, manual: Some([2000., 0.]) }).unwrap();
     map.apply(MapEdit::Add { topic: 1, content: photo(1) }).unwrap();
@@ -172,7 +180,7 @@ fn page_clip_reserves_assets_and_ink_for_visible_items_but_keeps_crossing_edges(
 
 #[test]
 fn screen_clips_individual_items_and_ignores_rounded_away_maps() {
-    let mut map = MindMap::default();
+    let mut map = saved();
     for (asset_id, x) in [(1, 10.), (2, 100.), (3, 95.)] {
         let content = MapContent::Photo { asset_id, rect: [x, 10., 20., 20.] };
         map.apply(MapEdit::Add { topic: 1, content }).unwrap();
@@ -203,7 +211,7 @@ fn screen_clips_individual_items_and_ignores_rounded_away_maps() {
 
 fn path_map(coords: &[[f32; 2]], style: StrokeStyle) -> MindMap {
     let points = coords.iter().map(|&[x, y]| Point { x, y, width: 2. }).collect();
-    let mut map = MindMap::default();
+    let mut map = saved();
     map.apply(MapEdit::Add { topic: 1, content: MapContent::Ink { style, points } }).unwrap();
     map
 }

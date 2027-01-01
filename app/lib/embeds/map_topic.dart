@@ -37,7 +37,7 @@ Rect itemBounds(MapItemOut item) {
   return bounds ?? Rect.zero;
 }
 
-double mapTextHeight(String text, double width, {required bool heading}) {
+double mapTextHeight(String text, double width, {bool heading = false}) {
   final block = mapTextBlock(text.isEmpty ? ' ' : text, width, heading: heading);
   final height = block.painter.height.ceilToDouble();
   block.painter.dispose();
@@ -59,10 +59,49 @@ class MapTopic {
   Offset local(Offset at) => (at - origin) / scale;
   MapTopicOut? parentOf(int child) => map.topics.where((t) => t.children.contains(child)).firstOrNull;
 
-  Rect get heading {
-    final at = Offset(topic.headingAt.$1, topic.headingAt.$2);
-    final width = rect.width - at.dx;
-    return at & Size(width, mapTextHeight(topic.heading, width, heading: true));
+  static const ringGap = 5.0;
+
+  late final MapLook look = mapLooks(map)[id]!;
+  Rect get heading => mapHeadingBox(topic);
+
+  bool blank(Offset at) {
+    final text = heading;
+    final edge = 9 / scale;
+    return Rect.fromLTRB(edge, edge, rect.width - edge, rect.height - edge).contains(at) &&
+        (at.dy < text.top - 20 || at.dy > text.bottom + 20);
+  }
+
+  bool get _growsDown => map.layout == MapLayout.vertical;
+  bool get _growsLeft {
+    if (root) return false;
+    return rect.center.dx < mapRect(parentOf(id)!.rect).center.dx;
+  }
+
+  Offset get growAt {
+    final box = screen;
+    const out = ringGap;
+    return _growsDown
+        ? box.bottomCenter.translate(0, out)
+        : _growsLeft
+        ? box.centerLeft.translate(-out, 0)
+        : box.centerRight.translate(out, 0);
+  }
+
+  Offset get foldAt {
+    final box = screen;
+    final lift = math.min(box.top, box.center.dy - 30);
+    final x = _growsLeft ? box.left + 4 : box.right - 4;
+    return Offset(x, _growsDown ? box.top : lift);
+  }
+
+  Size get childSize => root ? const Size(158, 56) : const Size(129, 46);
+
+  List<MapTopicOut> get branch {
+    final found = [topic];
+    for (var i = 0; i < found.length; i++) {
+      found.addAll(map.topics.where((other) => found[i].children.contains(other.id)));
+    }
+    return found;
   }
 
   MapItemOut? itemAt(Offset at) {
@@ -115,16 +154,35 @@ class MapTopic {
 
   MapEditIn insert({required bool sibling}) {
     final parent = sibling ? parentOf(id) : null;
-    final side = parent != null || !root
-        ? topic.side
-        : topic.childCount.isEven
-        ? BranchSide.right
-        : BranchSide.left;
+    final side = parent != null || !root ? topic.side : _lighterSide;
     return MapEditIn(
       kind: MapEditKind.insert,
       parent: parent?.id ?? id,
       index: parent == null ? topic.childCount : parent.children.indexOf(id) + 1,
       side: side,
+    );
+  }
+
+  BranchSide get _lighterSide {
+    final primaries = map.topics.where((other) => topic.children.contains(other.id));
+    final left = primaries.where((other) => other.side == BranchSide.left).length;
+    return left * 2 < primaries.length ? BranchSide.left : BranchSide.right;
+  }
+
+  MapEditIn? sprout(Offset release) {
+    if (screen.inflate(24).contains(release)) return null;
+    final center = rect.topLeft + local(release);
+    final size = childSize;
+    return MapEditIn(
+      kind: MapEditKind.insert,
+      parent: id,
+      index: topic.childCount,
+      side: !root
+          ? topic.side
+          : center.dx < rect.center.dx
+          ? BranchSide.left
+          : BranchSide.right,
+      at: (center.dx - size.width / 2, center.dy - size.height / 2),
     );
   }
 
@@ -176,10 +234,8 @@ class MapTopic {
       width = math.max(width, box.right);
       height = math.max(height, box.bottom);
     }
-    height = math.max(
-      height,
-      topic.headingAt.$2 + mapTextHeight(topic.heading, width - topic.headingAt.$1, heading: true),
-    );
+    final (left, top) = topic.centered ? (0.0, 0.0) : topic.headingAt;
+    height = math.max(height, top + mapTextHeight(topic.heading, width - left, heading: true));
     return MapEditIn(kind: MapEditKind.resize, topic: id, size: (width, height));
   }
 
@@ -195,15 +251,12 @@ class MapTopic {
 
   List<MapEditIn> write(String value, {MapItemOut? item, Offset? noteAt}) {
     if (item == null && noteAt == null) {
-      final box = heading;
-      return grow(
-        box.topLeft & Size(box.width, mapTextHeight(value, box.width, heading: true)),
-        MapEditIn(kind: MapEditKind.heading, topic: id, text: value),
-      );
+      final edit = MapEditIn(kind: MapEditKind.heading, topic: id, text: value);
+      return topic.centered ? [edit] : grow(mapHeadingBox(topic, value), edit);
     }
     if (value.isEmpty && item != null) return [MapEditIn(kind: MapEditKind.remove, topic: id, item: item.id)];
     final box = item != null ? itemBounds(item) : noteAt! & Size(math.max(80.0, rect.width - noteAt.dx - 8), 32);
-    final area = box.topLeft & Size(box.width, mapTextHeight(value, box.width, heading: false));
+    final area = box.topLeft & Size(box.width, mapTextHeight(value, box.width));
     return grow(
       area,
       MapEditIn(

@@ -64,7 +64,7 @@ abstract interface class CanvasEngine {
   bool setFloatingEmbedState(int id, FloatingImageState state);
   bool floatEmbed(int id);
 
-  int? addMindMap(BigInt revision, String name);
+  int? addMindMap(BigInt revision, String name, {(double, double)? at});
 
   bool setAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth);
   bool moveAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth);

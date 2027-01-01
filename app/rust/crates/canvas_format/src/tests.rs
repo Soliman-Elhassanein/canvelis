@@ -1948,9 +1948,17 @@ fn version_23_requires_a_valid_presence_flag_even_without_a_pin() {
     assert_eq!(encoded(&opened.meta).unwrap(), ordinary);
 }
 
+fn saved() -> canvas_model::mind_map::MindMap {
+    let mut map = canvas_model::mind_map::MindMap { fitted: false, ..canvas_model::mind_map::MindMap::default() };
+    let root = Arc::make_mut(&mut map.topics[0]);
+    root.centered = false;
+    root.size = [200., 120.];
+    map
+}
+
 fn mixed_map() -> Embed {
-    use canvas_model::mind_map::{BranchSide, MapContent, MapEdit, MapLayout, MindMap};
-    let mut map = MindMap::default();
+    use canvas_model::mind_map::{BranchSide, MapContent, MapEdit, MapLayout};
+    let mut map = saved();
     map.apply(MapEdit::Heading { id: 1, text: "موضوع".into() }).unwrap();
     map.apply(MapEdit::MoveHeading { id: 1, at: [15.5, 22.] }).unwrap();
     map.apply(MapEdit::Layout(MapLayout::Vertical)).unwrap();
@@ -2072,4 +2080,24 @@ fn maps_cannot_consume_the_text_embed_allowance_before_validation() {
     }
     bad.extend_from_slice(&bytes[start..start+5]);
     assert_eq!(parse(&bad).unwrap_err(), "Too many embeds");
+}
+
+#[test]
+fn saved_maps_keep_their_bytes_and_new_maps_keep_their_fit_in_one_version() {
+    use canvas_model::mind_map::{BranchSide, MapEdit, MindMap};
+    for fitted in [false, true] {
+        let mut map = if fitted { MindMap::default() } else { saved() };
+        let child = map.apply(MapEdit::Insert { parent: 1, index: 0, side: BranchSide::Left }).unwrap();
+        map.apply(MapEdit::Heading { id: child, text: "Places".into() }).unwrap();
+        let [_, _, w, h] = map.geometry().unwrap().bounds;
+        let mut embed = typed_page_embed(12, "", vec![], None, w, h);
+        embed.content = EmbedContent::MindMap(Arc::new(map));
+        let mut meta = DocumentMeta::infinite_default();
+        meta.embeds.push(embed);
+        let bytes = encoded(&meta).unwrap();
+        assert_eq!(bytes[4], 23);
+        let opened = parse(&bytes).unwrap().meta;
+        assert_eq!(opened.embeds, meta.embeds);
+        assert_eq!(encoded(&opened).unwrap(), bytes);
+    }
 }

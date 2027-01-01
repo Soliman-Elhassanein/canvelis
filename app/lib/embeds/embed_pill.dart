@@ -51,7 +51,7 @@ class PillButton extends StatelessWidget {
 
 class EmbedPill extends StatefulWidget {
   const EmbedPill({super.key, required this.id, required this.title, required this.rect, required this.area,
-      required this.open, required this.toggle, required this.drag, required this.pin, this.actions,
+      required this.open, required this.toggle, this.dismiss, required this.drag, required this.pin, this.actions,
       this.tools, this.kind, this.fullLength = false, this.deleteLabel, this.minimize, this.focus, this.palette});
 
   final Object id;
@@ -62,6 +62,7 @@ class EmbedPill extends StatefulWidget {
   final Rect area;
   final bool open;
   final VoidCallback toggle;
+  final VoidCallback? dismiss;
   final Widget Function(Widget) drag;
   final ({bool pinned, VoidCallback press})? pin;
   final List<PillAction> Function(BuildContext)? actions;
@@ -344,7 +345,7 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
               GestureBinding.instance.pointerRouter.addRoute(event.pointer, _stripEvent);
               return;
             }
-            widget.toggle();
+            (widget.dismiss ?? widget.toggle)();
           } : null,
           onTapUpOutside: open ? (event) {
             if (_stripDown case (final pointer, final start, final strip) when pointer == event.pointer) {

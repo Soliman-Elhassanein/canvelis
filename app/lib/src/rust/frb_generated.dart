@@ -116,7 +116,11 @@ abstract class RustLibApi extends BaseApi {
     required List<IntakeItem> items,
   });
 
-  int? crateApiAddMindMap({required BigInt revision, required String name});
+  int? crateApiAddMindMap({
+    required BigInt revision,
+    required String name,
+    (double, double)? at,
+  });
 
   int crateApiAddPage({required bool afterActive});
 
@@ -1206,13 +1210,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  int? crateApiAddMindMap({required BigInt revision, required String name}) {
+  int? crateApiAddMindMap({
+    required BigInt revision,
+    required String name,
+    (double, double)? at,
+  }) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_64(revision, serializer);
           sse_encode_String(name, serializer);
+          sse_encode_opt_box_autoadd_record_f_64_f_64(at, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
         },
         codec: SseCodec(
@@ -1220,7 +1229,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiAddMindMapConstMeta,
-        argValues: [revision, name],
+        argValues: [revision, name, at],
         apiImpl: this,
       ),
     );
@@ -1228,7 +1237,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiAddMindMapConstMeta => const TaskConstMeta(
     debugName: "add_mind_map",
-    argNames: ["revision", "name"],
+    argNames: ["revision", "name", "at"],
   );
 
   @override
@@ -9444,23 +9453,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MapTopicOut dco_decode_map_topic_out(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return MapTopicOut(
       id: dco_decode_u_32(arr[0]),
       heading: dco_decode_String(arr[1]),
       headingAt: dco_decode_record_f_64_f_64(arr[2]),
-      rect: dco_decode_record_f_64_f_64_f_64_f_64(arr[3]),
+      headingSize: dco_decode_f_64(arr[3]),
+      centered: dco_decode_bool(arr[4]),
+      rect: dco_decode_record_f_64_f_64_f_64_f_64(arr[5]),
       connectorEndpoints:
           dco_decode_opt_box_autoadd_record_record_f_64_f_64_record_f_64_f_64(
-            arr[4],
+            arr[6],
           ),
-      side: dco_decode_branch_side(arr[5]),
-      manual: dco_decode_opt_box_autoadd_record_f_64_f_64(arr[6]),
-      collapsed: dco_decode_bool(arr[7]),
-      childCount: dco_decode_u_32(arr[8]),
-      children: dco_decode_list_prim_u_32_strict(arr[9]),
-      items: dco_decode_list_map_item_out(arr[10]),
+      side: dco_decode_branch_side(arr[7]),
+      manual: dco_decode_opt_box_autoadd_record_f_64_f_64(arr[8]),
+      collapsed: dco_decode_bool(arr[9]),
+      childCount: dco_decode_u_32(arr[10]),
+      children: dco_decode_list_prim_u_32_strict(arr[11]),
+      items: dco_decode_list_map_item_out(arr[12]),
     );
   }
 
@@ -13062,6 +13073,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_id = sse_decode_u_32(deserializer);
     var var_heading = sse_decode_String(deserializer);
     var var_headingAt = sse_decode_record_f_64_f_64(deserializer);
+    var var_headingSize = sse_decode_f_64(deserializer);
+    var var_centered = sse_decode_bool(deserializer);
     var var_rect = sse_decode_record_f_64_f_64_f_64_f_64(deserializer);
     var var_connectorEndpoints =
         sse_decode_opt_box_autoadd_record_record_f_64_f_64_record_f_64_f_64(
@@ -13077,6 +13090,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       id: var_id,
       heading: var_heading,
       headingAt: var_headingAt,
+      headingSize: var_headingSize,
+      centered: var_centered,
       rect: var_rect,
       connectorEndpoints: var_connectorEndpoints,
       side: var_side,
@@ -16889,6 +16904,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.id, serializer);
     sse_encode_String(self.heading, serializer);
     sse_encode_record_f_64_f_64(self.headingAt, serializer);
+    sse_encode_f_64(self.headingSize, serializer);
+    sse_encode_bool(self.centered, serializer);
     sse_encode_record_f_64_f_64_f_64_f_64(self.rect, serializer);
     sse_encode_opt_box_autoadd_record_record_f_64_f_64_record_f_64_f_64(
       self.connectorEndpoints,

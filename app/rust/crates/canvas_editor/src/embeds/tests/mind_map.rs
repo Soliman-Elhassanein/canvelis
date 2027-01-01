@@ -4,6 +4,14 @@ use canvas_model::mind_map::{BranchSide, MapContent, MapEdit, MindMap};
 
 use super::{image_item, pages_session, session, Session, H, W};
 
+fn saved() -> MindMap {
+    let mut map = MindMap { fitted: false, ..MindMap::default() };
+    let root = Arc::make_mut(&mut map.topics[0]);
+    root.centered = false;
+    root.size = [200., 120.];
+    map
+}
+
 fn root(s: &Session, id: u32) -> [f64; 2] {
     let (page, index) = s.find_embed(id).unwrap();
     let pid = page.unwrap();
@@ -24,7 +32,7 @@ fn photo(asset_id: u32) -> MapEdit {
 #[test]
 fn edits_preserve_root_page_and_order_and_undo_as_one() {
     for mut s in [session(), pages_session()] {
-        let id = s.add_mind_map("", MindMap::default()).unwrap();
+        let id = s.add_mind_map("", saved()).unwrap();
         assert!(!s.float_embed(id));
         let (page, index) = s.find_embed(id).unwrap();
         let original = s.embed_list_mut(page)[index].clone();
@@ -53,7 +61,7 @@ fn edits_preserve_root_page_and_order_and_undo_as_one() {
 #[test]
 fn rejection_does_not_import_other_assets_consume_ids_or_discard_redo() {
     let mut s = session();
-    let id = s.add_mind_map("", MindMap::default()).unwrap();
+    let id = s.add_mind_map("", saved()).unwrap();
     let map = s.mind_map(id).unwrap().clone();
     let item = image_item();
     let other = s.register_asset_internal(&item, false).unwrap();
@@ -81,7 +89,7 @@ fn rejection_does_not_import_other_assets_consume_ids_or_discard_redo() {
 #[test]
 fn clipboard_remaps_only_photos_and_keeps_history_and_page_assets() {
     let mut s = pages_session();
-    let id = s.add_mind_map("", MindMap::default()).unwrap();
+    let id = s.add_mind_map("", saved()).unwrap();
     let map = s.mind_map(id).unwrap().clone();
     let edits = vec![MapEdit::Heading { id: 1, text: "asset:1".into() }, photo(0), photo(0)];
     assert_eq!(s.edit_mind_map(id, &map, edits, &[image_item(), image_item()]), Some(1));
@@ -113,7 +121,7 @@ fn clipboard_remaps_only_photos_and_keeps_history_and_page_assets() {
 fn incomplete_or_distorted_map_clip_rejects_the_entire_paste() {
     use crate::{Clip, ClipContent};
     let mut s = session();
-    let id = s.add_mind_map("", MindMap::default()).unwrap();
+    let id = s.add_mind_map("", saved()).unwrap();
     let map = s.mind_map(id).unwrap().clone();
     assert_eq!(s.edit_mind_map(id, &map, vec![photo(0)], &[image_item()]), Some(1));
     s.select_embeds(&[id]);
@@ -136,7 +144,7 @@ fn incomplete_or_distorted_map_clip_rejects_the_entire_paste() {
 #[test]
 fn hits_respect_topic_gaps_front_ink_and_covering_cards_on_both_spaces() {
     for mut s in [session(), pages_session()] {
-        let id = s.add_mind_map("", MindMap::default()).unwrap();
+        let id = s.add_mind_map("", saved()).unwrap();
         let before = s.mind_map(id).unwrap().clone();
         s.edit_mind_map(id, &before, vec![insert()], &[]).unwrap();
         let [x, y] = root(&s, id);
@@ -157,7 +165,7 @@ fn ink_uses_local_pressure_scale_and_partial_erase_keeps_both_pieces_under_the_p
     use canvas_model::stroke::PenKind;
     use crate::Tool;
     let mut s = session();
-    let id = s.add_mind_map("", MindMap::default()).unwrap();
+    let id = s.add_mind_map("", saved()).unwrap();
     s.set_tool(Tool::Draw);
     s.tools.pen_kind = PenKind::Pressure;
     s.set_pen_style(0xff123456, 8.);
@@ -203,7 +211,7 @@ fn a_dash_gap_survives_and_the_suffix_restarts_at_the_original_phase() {
     s.set_pen_style(0xff123456, 8.);
     s.set_smoothing(0.);
     let draw = s.mind_map_ink(1, 1., &[([0., 60.], None, 0), ([195., 60.], None, 500)]).unwrap();
-    let mut map = MindMap::default();
+    let mut map = saved();
     map.apply(draw).unwrap();
     s.set_tool(Tool::ErasePart);
     assert!(s.mind_map_erase(&map, 1, 4., &[[36., 60.]]).unwrap().is_empty());
@@ -221,7 +229,7 @@ fn a_dash_gap_survives_and_the_suffix_restarts_at_the_original_phase() {
 fn selecting_empty_space_between_distant_topics_leaves_the_map_alone() {
     use crate::{SelectMode, Tool};
     let mut s = session();
-    let id = s.add_mind_map("", MindMap::default()).unwrap();
+    let id = s.add_mind_map("", saved()).unwrap();
     let map = s.mind_map(id).unwrap().clone();
     s.edit_mind_map(id, &map, vec![insert(), MapEdit::Place { id: 2, manual: Some([-760., 0.]) }], &[]).unwrap();
     s.zoom_at(W / 2., H / 2., 0.5);
@@ -250,7 +258,7 @@ fn select_and_map_edit_share_the_front_page_in_the_gap() {
     let at = [W / 2., H / 2.];
     assert!(s.hit_page_at(at[0], at[1]).is_none());
     let maps = ids.map(|page| {
-        let map = MindMap::default();
+        let map = saved();
         let [l, t, w, h] = map.geometry().unwrap().bounds;
         s.insert_pinned(page, "Mind map", "", EmbedContent::MindMap(Arc::new(map)),
             [at[0] + l - 50., at[1] + t - 70., w, h]).unwrap()
@@ -266,7 +274,7 @@ fn select_and_map_edit_share_the_front_page_in_the_gap() {
 
 #[test]
 fn populated_map_undo_and_redo_include_all_topics() {
-    let mut map = MindMap::default();
+    let mut map = saved();
     let child = map.apply(insert()).unwrap();
     map.apply(MapEdit::Heading { id: child, text: "Leaves".into() }).unwrap();
     for mut s in [session(), pages_session()] {
@@ -276,5 +284,20 @@ fn populated_map_undo_and_redo_include_all_topics() {
         assert!(s.mind_map(id).is_none());
         s.redo();
         assert_eq!(s.mind_map(id).unwrap().as_ref(), &map);
+    }
+}
+
+#[test]
+fn a_clicked_map_centres_its_root_there_and_stays_on_the_visible_page() {
+    for (mut s, paged) in [(session(), false), (pages_session(), true)] {
+        let at = [W / 2. + 40., H / 2. - 30.];
+        let id = s.add_mind_map_at("", MindMap::default(), Some(at)).unwrap();
+        let [x, y] = root(&s, id);
+        assert!((x + 99. - at[0]).abs() < 0.01 && (y + 37. - at[1]).abs() < 0.01);
+        s.undo();
+        assert!(s.mind_map(id).is_none());
+        assert!(s.add_mind_map_at("", MindMap::default(), Some([f64::NAN, 0.])).is_none());
+        let id = s.add_mind_map_at("", MindMap::default(), Some([-500., H / 2.])).unwrap();
+        assert_eq!(root(&s, id)[0] + 99. > -1., paged);
     }
 }

@@ -50,7 +50,7 @@ class TextWordOut {
 }
 
 typedef TextBoxOut = ({String plain, List<TextShape> shapes, List<TextWordOut> words, List<({int assetId, Rect place})> images});
-typedef TextBoxKey = ({int stamp, double width, String text, bool page, bool? heading, BigInt? samples});
+typedef TextBoxKey = ({int stamp, double width, String text, bool page, ({bool heading, double size, Color ink, bool centered})? label, BigInt? samples});
 
 class ExportTexts {
   const ExportTexts({this.boxes = const {}, this.fonts = const [], this.pictures = const []});
@@ -60,15 +60,15 @@ class ExportTexts {
   final List<ExportImage> pictures;
 
   static TextBoxKey _keyOf(ExportEmbed embed) => embed.sound != null
-      ? (stamp: 0, width: embed.pageWidth, text: embed.sound!.$1, page: false, samples: embed.sound!.$2, heading: null)
+      ? (stamp: 0, width: embed.pageWidth, text: embed.sound!.$1, page: false, samples: embed.sound!.$2, label: null)
       : embed.page != null
-      ? (stamp: embed.page!.stamp, width: embed.pageWidth, text: embed.page!.text, page: true, samples: null, heading: null)
-      : (stamp: embed.text!.stamp, width: embed.pageWidth, text: embed.text!.text, page: false, samples: null, heading: null);
+      ? (stamp: embed.page!.stamp, width: embed.pageWidth, text: embed.page!.text, page: true, samples: null, label: null)
+      : (stamp: embed.text!.stamp, width: embed.pageWidth, text: embed.text!.text, page: false, samples: null, label: null);
 
   TextBoxOut? of(ExportEmbed embed) => boxes[_keyOf(embed)];
 
   static TextBoxKey _label(MapLabel label) => (stamp: 0, width: label.clip.width, text: label.text,
-      page: false, samples: null, heading: label.heading);
+      page: false, samples: null, label: (heading: label.heading, size: label.size, ink: label.ink, centered: label.centered));
 
   void drawMap(core.MindMapOut map, Rect rect, Rect visible,
       void Function(TextBoxOut, Offset, double, Rect, ui.BlendMode) draw, {HighlighterOverlap overlap = HighlighterOverlap.blend}) {
@@ -155,8 +155,8 @@ Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines
         await Future<void>.delayed(Duration.zero);
         watch.reset();
       }
-      if (key.heading case final heading?) {
-        final block = mapTextBlock(key.text, key.width, heading: heading);
+      if (key.label case (:final heading, :final size, :final ink, :final centered)) {
+        final block = mapTextBlock(key.text, key.width, heading: heading, size: size, ink: ink, centered: centered);
         labels.add(block);
         final words = _wordsOf(block).toList();
         for (final word in words) {

@@ -147,7 +147,7 @@ final class ReferenceTurn {
   String get _instructions {
     if (_writing != null) return '${_writing.instructions(true)}\n${_request.instructions ?? ''}';
     if (_map != null) {
-      final prompt = _mapIntent.actions.contains('delete') ? MapRequest.removeInstructions : MapRequest.instructions;
+      final prompt = _mapIntent.actions.contains('delete') ? MapRequest.removeInstructions : _map.instructions;
       final closing = _openRouter ? '\nReply only with one propose_map call, never with text.' : '';
       return '$prompt\n${_request.instructions ?? ''}$closing';
     }

@@ -10,15 +10,20 @@ import '../canvas/render/mind_map.dart';
 import '../canvas/render/pinned_card.dart';
 import '../canvas/render/text_marks.dart' show startsFromRight;
 import '../embeds/add_images.dart';
+import '../embeds/embed_bar.dart' show EmbedControl, EmbedControls;
 import '../embeds/embed_clipboard.dart';
+import '../embeds/floating_layer.dart' show embedDoublePressSlop, embedDoublePressTime;
+import '../embeds/map_control.dart';
 import '../embeds/map_topic.dart';
 import '../input.dart';
+import '../screens/canvas_pointers.dart';
+import '../screens/hold_to_paste.dart';
 import '../src/rust/api.dart'
     show EmbedKind, IntakeItem, MapEditIn, MapEditKind, MapItemOut, MapLayout, MindMapOut, MindMapTurn;
 import '../theme/brand.dart';
 import 'canvas_host.dart';
 
-enum _Action { draw, erase, resize, branch, move, tap }
+enum _Action { draw, erase, resize, branch, carry, move, grow }
 
 class _Press {
   _Press(this.target, this.action, this.item, this.start);
@@ -44,6 +49,7 @@ class _Press {
     _Action.move => target.move(item, delta),
     _Action.resize => [target.resize(delta)],
     _Action.branch => [?target.drop(delta, end)],
+    _Action.grow => [?target.sprout(end)],
     _ => [],
   };
 }
@@ -64,8 +70,11 @@ class _Draft {
 
 class CanvasMindMaps {
   final void Function(int, int) askMap;
+  final void Function(int) releaseEmbed;
+  final bool Function(Offset) selectionHolds;
+  final EmbedControls Function() controls;
 
-  CanvasMindMaps(this.host, this.askMap) {
+  CanvasMindMaps(this.host, {required this.askMap, required this.releaseEmbed, required this.selectionHolds, required this.controls}) {
     _text.addListener(() {
       if (_lastText == _text.text) return;
       _lastText = _text.text;
@@ -81,7 +90,6 @@ class CanvasMindMaps {
   int _version = 0;
   bool _disposed = false;
   bool _away = false;
-  BigInt? _renameAfter;
   MapTopic? _bound;
   bool get _owner =>
       !_disposed &&
@@ -124,14 +132,40 @@ class CanvasMindMaps {
   String _pendingText = '';
   ({(int, int) hit, BigInt revision, List<InputSample> events})? _waiting;
   Offset? _pasteAt;
+  ({MapTopic target, BigInt revision})? _toggle;
+  bool _headingFree = false;
+  bool _placing = false;
+  Offset? _placeAt;
+  Timer? _hold;
+  ({int embed, int topic, Offset at, Timer expiry})? _lastTap;
   AddImages? _intake;
 
   BigInt? get _revision => host.feed.visibleFrame?.assistantRevision;
   bool get active => _focus.hasFocus;
-  bool get busyForPick => _draft != null || _rename || _waiting != null || _press != null || _intake != null;
+  bool get holdsKeys => _focus.hasPrimaryFocus;
+  bool get placing => _placing;
+  int? get openMap => _topic == null ? null : _embed;
+  bool get busyForPick => _draft != null || _rename || _waiting != null || _press != null || _intake != null || _toggle != null;
   void _redraw() => host.frames.changed(FrameReason.text);
 
+  bool _inks(CanvasTool tool) => tool == CanvasTool.draw || tool == CanvasTool.highlight;
+
+  bool claims(Offset at) {
+    if (_placing) return true;
+    final tool = host.controller.tool;
+    final revision = _revision;
+    if (revision == null || host.pointing) return false;
+    final hit = host.engine.mindMapHit(revision, at.dx, at.dy);
+    if (_movesHeading(hit)) return true;
+    if (!_inks(tool) && tool != CanvasTool.select && tool != CanvasTool.text) return false;
+    final target = hit == null ? null : _read(hit.$1, hit.$2);
+    return target != null && !(_inks(tool) && target.blank(target.local(at)));
+  }
+
+  bool _movesHeading((int, int)? hit) => _headingFree && hit != null && hit == (_embed, _topic);
+
   bool mayHoldForPaste(Offset at) {
+    if (_placing) return false;
     final frame = host.feed.visibleFrame;
     final revision = frame?.assistantRevision;
     if (frame == null ||
@@ -166,6 +200,16 @@ class CanvasMindMaps {
   KeyEventResult canvasKey(KeyEvent event) {
     final keys = HardwareKeyboard.instance;
     final char = event.character;
+    if (_placing && _owner && event is KeyDownEvent) {
+      if (event.logicalKey == LogicalKeyboardKey.escape) {
+        _disarm();
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.enter) {
+        _place(null);
+        return KeyEventResult.handled;
+      }
+    }
     if (!_rename ||
         !_owner ||
         char == null ||
@@ -184,7 +228,9 @@ class CanvasMindMaps {
     if (_intake != null) _cancelTurn();
     _embed = embed;
     _topic = topic;
-    _renameAfter = null;
+    _headingFree = false;
+    releaseEmbed(embed);
+    if (host.controller.selectionCount > 0) host.controller.clearSelection();
     _rename = rename;
     _reveal = rename;
     _pasteAt = null;
@@ -192,11 +238,26 @@ class CanvasMindMaps {
     if (!rename) _focus.requestFocus();
   }
 
-  void add() {
-    if (!_owner || !host.settle()) return;
+  void arm() {
+    if (!_owner || !host.settle() || !finish()) return;
     host.closePopovers();
+    _placing = true;
+    host.toasts.show('Choose a place for the central topic.');
+    host.frames.changed(FrameReason.tools);
+  }
+
+  void _disarm() {
+    if (!_placing) return;
+    _placing = false;
+    _placeAt = null;
+    host.toasts.hide();
+    host.frames.changed(FrameReason.tools);
+  }
+
+  void _place(Offset? at) {
+    _disarm();
     final revision = _revision;
-    final id = revision == null ? null : host.controller.addMindMap(revision, 'Mind map');
+    final id = revision == null ? null : host.controller.addMindMap(revision, 'Mind map', at: at == null ? null : (at.dx, at.dy));
     if (id == null) {
       host.toasts.show('Could not add a mind map here.');
       return;
@@ -260,6 +321,11 @@ class CanvasMindMaps {
     _redraw();
   }
 
+  void _reedit() {
+    _edit(_current!);
+    _reveal = true;
+  }
+
   bool get _awaitingFrame {
     final draft = _draft;
     return draft != null && _saved != null && draft.target.frame.mapRevision == _current?.frame.mapRevision;
@@ -277,7 +343,7 @@ class CanvasMindMaps {
     return true;
   }
 
-  Future<bool> _afterSave(bool Function() complete, {bool samePosition = true}) async {
+  Future<bool> _afterSave(bool Function() complete) async {
     final intent = ++_intent;
     final version = _version;
     final target = _draft!.target;
@@ -291,7 +357,7 @@ class CanvasMindMaps {
       return false;
     }
     final next = _current;
-    if (next == null || (samePosition && next.screen != target.screen) || !_valid(next)) return false;
+    if (next == null || next.screen != target.screen || !_valid(next)) return false;
     _refreshDraft(next);
     return _saved == null && _draft?.target.frame.mapRevision == next.frame.mapRevision && complete();
   }
@@ -412,8 +478,11 @@ class CanvasMindMaps {
     return true;
   }
 
+  bool settleView() => !busyForPick || finish();
+
   bool finish() {
     _intent++;
+    _disarm();
     cancel();
     if (_draft case final draft? when !_owner) {
       if ((_saved?.text ?? draft.initial) != _text.text) return false;
@@ -425,6 +494,7 @@ class CanvasMindMaps {
     if (_embed != null) {
       _embed = null;
       _topic = null;
+      _headingFree = false;
       _rename = false;
       _saved = null;
       _key = null;
@@ -444,6 +514,7 @@ class CanvasMindMaps {
     final document = ++_document;
     final draft = _draft;
     final text = draft != null && (_saved?.text ?? draft.initial) != _text.text ? _text.text : _pendingText;
+    _press = null;
     interrupt();
     _blocked = false;
     _retrySave = false;
@@ -452,8 +523,9 @@ class CanvasMindMaps {
     _embed = null;
     _topic = null;
     _rename = false;
-    _renameAfter = null;
+    _placing = false;
     _reveal = false;
+    _headingFree = false;
     _pasteAt = null;
     _pendingText = '';
     _draft = null;
@@ -490,9 +562,14 @@ class CanvasMindMaps {
   }
 
   void cancel() {
-    if (_press != null || _intake != null) _cancelTurn();
+    _hold?.cancel();
+    _placeAt = null;
+    final press = _press;
+    if (press != null || _intake != null) _cancelTurn();
     _press = null;
+    if (press != null && press.action == _Action.carry && press.moved) _carry(press, Offset.zero, commit: true);
     _waiting = null;
+    _toggle = null;
     _blocked = false;
   }
 
@@ -502,10 +579,14 @@ class CanvasMindMaps {
     final frame = host.feed.visibleFrame;
     final at = Offset(sample.x, sample.y);
     final tool = host.controller.tool;
+    if (_placing) {
+      _placeAt = at;
+      return true;
+    }
     if (frame == null ||
-        !frame.pinned.any((e) => e.kind == EmbedKind.mindMap && e.pictureRect.contains(at)) ||
-        tool == CanvasTool.select ||
-        tool == CanvasTool.shape) {
+        tool == CanvasTool.shape && !_headingFree ||
+        tool == CanvasTool.select && selectionHolds(at) ||
+        !frame.pinned.any((e) => e.kind == EmbedKind.mindMap && e.pictureRect.contains(at))) {
       return _blocked = !finish();
     }
     if (!_owner) return _blocked = true;
@@ -524,24 +605,134 @@ class CanvasMindMaps {
     }
     final target = _read(hit.$1, hit.$2);
     if (target == null || !_begin(target)) return _blocked = true;
+    final freed = _movesHeading(hit);
     final local = target.local(at);
-    final pen = sample.device == InputDevice.pen;
-    final item = pen && tool != CanvasTool.text ? null : target.itemAt(local);
-    final dx = target.screen.right - at.dx;
-    final dy = target.screen.bottom - at.dy;
-    final edge = math.min(math.min(dx, dy), math.min(at.dx - target.screen.left, at.dy - target.screen.top));
+    final pen = sample.device == InputDevice.pen && tool != CanvasTool.text && tool != CanvasTool.select;
+    final item = pen || freed ? null : target.itemAt(local);
+    final corner = target.screen.bottomRight - at;
     final action = switch (tool) {
+      _ when freed => _Action.move,
       CanvasTool.eraseStroke || CanvasTool.erasePart => _Action.erase,
-      _ when pen && tool != CanvasTool.text => _Action.draw,
-      _ when dx <= 16 && dy <= 16 => _Action.resize,
-      _ when edge < 9 && !target.root => _Action.branch,
-      _ when item != null || target.heading.contains(local) => _Action.move,
-      CanvasTool.text => _Action.tap,
-      _ => _Action.draw,
+      _ when pen => _Action.draw,
+      _ when _resizable(target) && corner.dx <= 16 && corner.dy <= 16 => _Action.resize,
+      _ when item != null => _Action.move,
+      _ when _inks(tool) && target.blank(local) => _Action.draw,
+      _ => target.root ? _Action.carry : _Action.branch,
     };
-    _press = _Press(target, action, item, at)..track(sample);
+    final press = _press = _Press(target, action, item, at)..track(sample);
+    if (sample.device == InputDevice.touch && action != _Action.erase) {
+      _hold = Timer(HoldToPaste.holdTime, () {
+        if (!identical(_press, press) || press.moved || !_owner) return;
+        cancel();
+        _blocked = true;
+        _select(target.frame.id, target.id);
+        unawaited(_openMenu(target, at));
+      });
+    }
     _redraw();
     return true;
+  }
+
+  bool _resizable(MapTopic target) =>
+      _embed == target.frame.id &&
+      _topic == target.id &&
+      (target.topic.items.isNotEmpty || !target.topic.centered);
+
+  void _carry(_Press press, Offset delta, {required bool commit}) {
+    final frame = press.target.frame;
+    final rect = frame.pictureRect.shift(delta);
+    host.controller.resizePinned(
+      frame.id,
+      [rect.left, rect.top, rect.width, rect.height],
+      width: frame.pageWidth,
+      commit: commit,
+    );
+    host.frames.changed(FrameReason.view);
+  }
+
+  bool secondaryDown(PointerDownEvent event) {
+    if (!CanvasPointers.isSecondary(event) || !_owner || _placing || _press != null || _waiting != null) return false;
+    final revision = _revision;
+    final at = event.localPosition;
+    final hit = revision == null ? null : host.engine.mindMapHit(revision, at.dx, at.dy);
+    if (hit == null || hit.$1 == 0) return false;
+    if (_draft != null && !_apply([])) return true;
+    final target = _read(hit.$1, hit.$2);
+    if (target == null) return true;
+    _select(hit.$1, hit.$2);
+    unawaited(_openMenu(target, at));
+    return true;
+  }
+
+  Future<void> _openMenu(MapTopic target, Offset at) async {
+    final context = host.context();
+    final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
+    final canvas = host.stackKey.currentContext!.findRenderObject()! as RenderBox;
+    final topic = target.topic;
+    PopupMenuItem<VoidCallback> item(String label, IconData? icon, VoidCallback press, {bool? checked}) =>
+        PopupMenuItem(
+          height: 40,
+          value: press,
+          child: Semantics(
+            checked: checked,
+            child: Row(
+              children: [
+                SizedBox(width: 20, child: icon == null ? null : Icon(icon, size: 20)),
+                const SizedBox(width: 12),
+                Flexible(child: Text(label)),
+              ],
+            ),
+          ),
+        );
+    PopupMenuItem<VoidCallback> edit(String label, IconData icon, MapEditIn Function() change) =>
+        item(label, icon, () => _apply([change()]));
+    final document = _document;
+    final choice = await showMenu<VoidCallback>(
+      context: context,
+      position: RelativeRect.fromSize(canvas.localToGlobal(at, ancestor: overlay) & Size.zero, overlay.size),
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      items: [
+        item('Ask AI', Icons.auto_awesome_outlined, () {
+          if (finish()) askMap(target.frame.id, target.id);
+        }),
+        item('Rename topic', Icons.edit_outlined, _reedit),
+        if (topic.items.isNotEmpty || !topic.centered)
+          item('Move heading', Icons.open_with, () {
+            _headingFree = true;
+            host.toasts.show('Drag the topic to move its heading.');
+          }),
+        item('Add child', Icons.add, () => _insert(_current!)),
+        if (!target.root) item('Add sibling', Icons.playlist_add, () => _insert(_current!, sibling: true)),
+        item('Paste into topic', Icons.content_paste, () => unawaited(paste())),
+        if (topic.childCount > 0)
+          edit(
+            topic.collapsed ? 'Expand branch' : 'Collapse branch',
+            topic.collapsed ? Icons.unfold_more : Icons.unfold_less,
+            () => MapEditIn(kind: MapEditKind.collapse, topic: topic.id, collapsed: !topic.collapsed),
+          ),
+        if (!target.root)
+          edit(
+            'Duplicate branch',
+            Icons.library_add_outlined,
+            () => MapEditIn(kind: MapEditKind.duplicate, topic: topic.id),
+          ),
+        const PopupMenuDivider(),
+        for (final (layout, label) in const [
+          (MapLayout.twoSided, 'Both sides'),
+          (MapLayout.horizontal, 'Horizontal'),
+          (MapLayout.vertical, 'Vertical'),
+        ])
+          item(label, target.map.layout == layout ? Icons.check : null, () {
+            if (target.map.layout != layout) _apply([MapEditIn(kind: MapEditKind.layout, layout: layout)]);
+          }, checked: target.map.layout == layout),
+        if (!target.root) ...[
+          const PopupMenuDivider(),
+          edit('Delete branch', Icons.delete_outline, () => MapEditIn(kind: MapEditKind.delete, topic: topic.id)),
+        ],
+      ],
+    );
+    if (choice == null || document != _document || !_owner || _embed != target.frame.id || _topic != target.id) return;
+    if (_current != null) choice();
   }
 
   void _resumePress() {
@@ -561,6 +752,13 @@ class CanvasMindMaps {
   }
 
   bool move(InputSample sample) {
+    if (_placeAt case final start?) {
+      if ((Offset(sample.x, sample.y) - start).distance > HoldToPaste.slopPx) {
+        _placeAt = null;
+        _blocked = true;
+      }
+      return true;
+    }
     if (_waiting case final waiting?) {
       if (waiting.events.length >= 200000) {
         cancel();
@@ -579,12 +777,23 @@ class CanvasMindMaps {
       host.toasts.show('This stroke is too long.');
     } else {
       press.track(sample);
+      if (press.moved) _hold?.cancel();
+      if (press.moved && press.action == _Action.carry) {
+        _cancelTurn();
+        _carry(press, press.end - press.start, commit: false);
+      }
     }
     _redraw();
     return true;
   }
 
   bool up(InputSample sample) {
+    _hold?.cancel();
+    if (_placeAt case final at?) {
+      _placeAt = null;
+      if (sample.kind == InputKind.up) _place(at);
+      return true;
+    }
     if (_waiting != null) {
       if (sample.kind == InputKind.cancel) cancel();
       return true;
@@ -595,6 +804,16 @@ class CanvasMindMaps {
     }
     final press = _press;
     if (press == null) return false;
+    if (press.action == _Action.carry && press.moved) {
+      if (sample.kind == InputKind.cancel) {
+        cancel();
+      } else {
+        _press = null;
+        _carry(press, press.end - press.start, commit: true);
+        _select(press.target.frame.id, press.target.id);
+      }
+      return true;
+    }
     _press = null;
     _redraw();
     if (sample.kind == InputKind.cancel || _revision != _started || !_valid(press.target)) {
@@ -603,18 +822,23 @@ class CanvasMindMaps {
     }
     final target = press.target;
     final tap = !press.moved &&
-        (sample.device != InputDevice.pen || host.controller.tool == CanvasTool.text) &&
+        (sample.device != InputDevice.pen ||
+            host.controller.tool == CanvasTool.text ||
+            press.action == _Action.move) &&
         press.action != _Action.erase;
-    if (tap || press.action == _Action.tap) {
+    if (tap) {
       _cancelTurn();
+      final again = _tapAgain(target, press.start) || host.controller.tool == CanvasTool.text;
       _select(target.frame.id, target.id);
       final local = target.local(press.start);
       _pasteAt = local;
+      if (!again) return true;
       if (press.item?.content.text != null) {
         _edit(target, item: press.item);
-      } else if (press.item == null) {
-        _edit(target, at: target.topic.heading.isEmpty || target.heading.contains(local) ? null : local);
+      } else {
+        _edit(target, at: press.item == null && target.topic.heading.isNotEmpty && target.blank(local) ? local : null);
       }
+      _reveal = true;
     } else if (press.action == _Action.draw) {
       final result = _consume((turn) => host.engine.inkMindMap(turn, target.id, target.scale, press.samples));
       if (result == null) host.toasts.show('Could not add this stroke to the topic.');
@@ -628,6 +852,25 @@ class CanvasMindMaps {
       _apply(press.edits());
     }
     return true;
+  }
+
+  bool _tapAgain(MapTopic target, Offset at) {
+    final last = _lastTap;
+    last?.expiry.cancel();
+    _lastTap = null;
+    if (last != null &&
+        last.embed == target.frame.id &&
+        last.topic == target.id &&
+        (last.at - at).distance < embedDoublePressSlop) {
+      return true;
+    }
+    _lastTap = (
+      embed: target.frame.id,
+      topic: target.id,
+      at: at,
+      expiry: Timer(embedDoublePressTime, () => _lastTap = null),
+    );
+    return false;
   }
 
   Future<void> paste() async {
@@ -694,7 +937,10 @@ class CanvasMindMaps {
       if (key != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
       unawaited(paste());
     } else if (key == LogicalKeyboardKey.escape) {
-      if (_draft == null) {
+      if (_headingFree) {
+        _headingFree = false;
+        host.toasts.hide();
+      } else if (_draft == null) {
         finish();
       } else {
         _apply([]);
@@ -712,10 +958,12 @@ class CanvasMindMaps {
         return KeyEventResult.handled;
       }
       _insert(target, sibling: true);
+    } else if (key == LogicalKeyboardKey.contextMenu || key == LogicalKeyboardKey.f10 && keyboard.isShiftPressed) {
+      if (_draft == null || _apply([])) unawaited(_openMenu(target, target.screen.center));
     } else if (_draft != null) {
       return KeyEventResult.ignored;
     } else if (key == LogicalKeyboardKey.f2) {
-      _edit(target);
+      _reedit();
     } else if (key == LogicalKeyboardKey.delete) {
       if (!target.root) _apply([MapEditIn(kind: MapEditKind.delete, topic: target.id)]);
     } else {
@@ -732,150 +980,163 @@ class CanvasMindMaps {
     return KeyEventResult.handled;
   }
 
-  Widget _toolbar(MapTopic target, Rect area, Rect? palette) {
-    final topic = target.topic;
-    final box = target.screen;
-    final top = box.top - area.top >= 52 ? box.top - 52 : box.bottom + 4;
-    var y = top.clamp(area.top, math.max(area.top, area.bottom - 48)).toDouble();
-    var left = area.left;
-    var right = area.right;
-    final avoid = palette?.inflate(4);
-    if (avoid != null && avoid.overlaps(Rect.fromLTRB(left, y, right, y + 48))) {
-      final before = avoid.left - left;
-      final after = right - avoid.right;
-      if (before >= after && before >= 44) {
-        right = avoid.left;
-      } else if (after >= 44) {
-        left = avoid.right;
-      } else if (avoid.bottom + 48 <= area.bottom) {
-        y = avoid.bottom;
-      } else if (avoid.top - 48 >= area.top) {
-        y = avoid.top - 48;
+  void _toggleBranch(MapTopic target) {
+    if (_press != null || _waiting != null) return;
+    if (_embed != target.frame.id || _topic == null) {
+      final held = _awaitingFrame;
+      final draft = _draft;
+      final saving = draft != null && (_saved != null || draft.initial != _text.text);
+      final revision = _revision;
+      if (!finish() && !held) return;
+      if (saving && revision != null) {
+        _toggle = (target: target, revision: revision);
+        _redraw();
+        return;
       }
+      _select(target.frame.id, target.id);
     }
-    final width = math.min(336.0, right - left);
-    final x = (box.center.dx - width / 2).clamp(left, math.max(left, right - width)).toDouble();
-    Widget button(String label, IconData icon, VoidCallback press) => IconButton(
-      tooltip: label,
-      icon: Icon(icon, size: 20),
-      onPressed: () {
-        if (_embed == target.frame.id && _topic == target.id && _valid(target)) press();
-      },
-      constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-    );
-    return Positioned(
-      left: x,
-      top: y,
-      width: width,
-      height: 48,
-      child: Center(
-        child: Material(
-          elevation: 3,
-          borderRadius: BorderRadius.circular(12),
-          color: BrandTokens.of(host.context()).surface,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                button('Add child', Icons.add, () => _insert(target)),
-                if (!target.root) button('Add sibling', Icons.playlist_add, () => _insert(target, sibling: true)),
-                button('Ask AI', Icons.auto_awesome_outlined, () {
-                  final draft = _draft;
-                  if (draft != null && (_saved?.text ?? draft.initial) != _text.text) {
-                    host.toasts.show('Finish editing this topic first.');
-                    return;
-                  }
-                  bool ask() {
-                    if (!finish()) return false;
-                    askMap(target.frame.id, target.id);
-                    return true;
-                  }
+    _apply([MapEditIn(kind: MapEditKind.collapse, topic: target.id, collapsed: !target.topic.collapsed)]);
+  }
 
-                  if (_awaitingFrame) {
-                    unawaited(_afterSave(ask, samePosition: false));
-                  } else {
-                    ask();
-                  }
-                }),
-                button('Paste into topic', Icons.content_paste, () => unawaited(paste())),
-                button('Rename topic', Icons.edit_outlined, () {
-                  final draft = _draft;
-                  if (draft == null) {
-                    _edit(target);
-                  } else if (draft.heading) {
-                    _field.requestFocus();
-                  } else if ((_saved?.text ?? draft.initial) == _text.text) {
-                    if (_apply([])) _edit(target);
-                  } else if (_apply([], rename: true)) {
-                    _renameAfter = target.frame.mapRevision;
-                  }
-                }),
-                if (topic.childCount > 0)
-                  button(
-                    topic.collapsed ? 'Expand branch' : 'Collapse branch',
-                    topic.collapsed ? Icons.unfold_more : Icons.unfold_less,
-                    () => _apply([MapEditIn(kind: MapEditKind.collapse, topic: topic.id, collapsed: !topic.collapsed)]),
+  void _resumeToggle() {
+    final toggle = _toggle;
+    if (toggle == null || _revision == null || _revision == toggle.revision) return;
+    _toggle = null;
+    final target = _read(toggle.target.frame.id, toggle.target.id);
+    if (target != null && target.frame.mapRevision == toggle.target.frame.mapRevision && _visible(target)) {
+      _toggleBranch(target);
+    }
+  }
+
+  Offset _onCanvas(Offset global) =>
+      (host.stackKey.currentContext!.findRenderObject()! as RenderBox).globalToLocal(global);
+
+  void _startBranch(MapTopic target, Offset global) {
+    if (_press != null || _waiting != null || !_valid(target)) return;
+    final at = _onCanvas(global);
+    _press = _Press(target, _Action.grow, null, at)..end = at;
+    _redraw();
+  }
+
+  void _pullBranch(Offset global) {
+    final press = _press;
+    if (press?.action != _Action.grow) return;
+    press!
+      ..end = _onCanvas(global)
+      ..moved = true;
+    _redraw();
+  }
+
+  void _endBranch({required bool keep}) {
+    final press = _press;
+    if (press?.action != _Action.grow) return;
+    _press = null;
+    _redraw();
+    final edits = press!.edits();
+    if (keep && press.moved && edits.isNotEmpty) _apply(edits, rename: true);
+  }
+
+  Widget _add(MapTopic target, Offset at, Color color) => _control(
+    target,
+    at,
+    GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _insert(target),
+      onPanStart: (details) => _startBranch(target, details.globalPosition),
+      onPanUpdate: (details) => _pullBranch(details.globalPosition),
+      onPanEnd: (_) => _endBranch(keep: true),
+      onPanCancel: () => _endBranch(keep: false),
+      child: MapControl('Add child', color, icon: Icons.add, cursor: SystemMouseCursors.grab),
+    ),
+  );
+
+  Widget _control(MapTopic target, Offset at, Widget child) =>
+      MapControl.at(at, topic: target.screen.center, child: EmbedControl(controls: controls(), child: child));
+
+  Widget _fold(MapTopic target, Offset at, Color color) => _control(
+    target,
+    at,
+    GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _toggleBranch(target),
+      child: target.topic.collapsed
+          ? MapControl('Expand branch', color, count: target.topic.childCount)
+          : MapControl('Collapse branch', color, icon: Icons.remove),
+    ),
+  );
+
+  List<Widget> _folded(int? selected, Rect area, List<Rect> panels) {
+    final frame = host.feed.visibleFrame;
+    final viewport = host.feed.viewport;
+    if (frame == null || viewport == null) return const [];
+    final shown = Offset.zero & viewport;
+    return [
+      for (final (index, card) in frame.pinned.indexed)
+        if (card.mindMap && card.pictureRect.overlaps(shown))
+          if (host.images.mapOf(card) case final map?)
+            for (final topic in map.topics)
+              if (topic.collapsed && topic.childCount > 0 && !(card.id == _embed && topic.id == selected))
+                if (MapTopic(card, map, topic) case final folded
+                    when folded.screen.overlaps(shown) &&
+                        !frame.pinned.skip(index + 1).any((above) => above.pictureRect.contains(folded.foldAt)))
+                  _fold(
+                    folded,
+                    MapControl.clear(folded.foldAt, folded.screen, area, [
+                      ...panels,
+                      for (final above in frame.pinned.skip(index + 1)) above.pictureRect,
+                    ]),
+                    folded.look.line,
                   ),
-                if (!target.root)
-                  button(
-                    'Duplicate branch',
-                    Icons.library_add_outlined,
-                    () => _apply([MapEditIn(kind: MapEditKind.duplicate, topic: topic.id)]),
-                  ),
-                PopupMenuButton<MapLayout>(
-                  popUpAnimationStyle: AnimationStyle.noAnimation,
-                  tooltip: 'Map layout',
-                  icon: const Icon(Icons.account_tree_outlined, size: 20),
-                  initialValue: target.map.layout,
-                  onSelected: (layout) {
-                    if (_valid(target) && _topic == target.id &&
-                        _embed == target.frame.id &&
-                        layout != target.map.layout) {
-                      _apply([MapEditIn(kind: MapEditKind.layout, layout: layout)]);
-                    }
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: MapLayout.twoSided, child: Text('Both sides')),
-                    PopupMenuItem(value: MapLayout.horizontal, child: Text('Horizontal')),
-                    PopupMenuItem(value: MapLayout.vertical, child: Text('Vertical')),
-                  ],
-                ),
-                if (!target.root)
-                  button(
-                    'Delete branch',
-                    Icons.delete_outline,
-                    () => _apply([MapEditIn(kind: MapEditKind.delete, topic: topic.id)]),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+    ];
   }
 
   Widget _editor(MapTopic target, _Draft draft) {
-    final box = draft.box;
-    final scale = target.scale;
-    final height = math.max(box.height, mapTextHeight(_text.text, box.width, heading: draft.heading));
-    final area = (target.origin + box.topLeft * scale) & (Size(box.width, height + 4) * scale);
+    final topic = target.topic;
+    final look = target.look;
+    final centered = draft.heading && topic.centered;
+    final shown = draft.heading ? mapHeadingBox(topic, _text.text) : draft.box;
+    final box = draft.heading
+        ? shown
+        : shown.topLeft & Size(shown.width, math.max(shown.height, mapTextHeight(_text.text, shown.width)));
+    final cover = centered
+        ? (Offset.zero & target.rect.size).expandToInclude(box.inflate(12))
+        : box.topLeft & Size(box.width, box.height + 4);
     return Positioned.fromRect(
-      rect: area,
+      rect: (target.origin + cover.topLeft * target.scale) & (cover.size * target.scale),
       child: FittedBox(
         alignment: Alignment.topLeft,
-        child: SizedBox(
-          width: box.width,
-          height: height + 4,
-          child: ColoredBox(
-            color: BrandTokens.light.sheetPlain,
+        child: Container(
+          width: cover.width,
+          height: cover.height,
+          padding: centered
+              ? EdgeInsets.fromLTRB(
+                  box.left - cover.left,
+                  box.top - cover.top,
+                  cover.right - box.right,
+                  cover.bottom - box.bottom,
+                )
+              : EdgeInsets.zero,
+          decoration: BoxDecoration(
+            color: look.fill,
+            borderRadius: centered ? BorderRadius.circular(look.radius) : null,
+          ),
+          foregroundDecoration: centered && !target.root
+              ? BoxDecoration(
+                  border: Border.all(color: look.line, width: look.stroke),
+                  borderRadius: BorderRadius.circular(look.radius),
+                )
+              : null,
+          child: OverflowBox(
+            maxWidth: box.width + (centered ? 12 : 0),
+            maxHeight: box.height + 4,
             child: TextField(
               key: const ValueKey('map-editor'),
               focusNode: _field,
               controller: _text,
-              style: draft.heading ? mapHeadingStyle : mapTextStyle,
+              cursorColor: look.ink,
+              style: draft.heading ? mapHeadingStyleOf(topic, look.ink) : mapTextStyle,
               textDirection: startsFromRight(_text.text) ? TextDirection.rtl : TextDirection.ltr,
-              textAlign: TextAlign.left,
+              textAlign: centered ? TextAlign.center : TextAlign.left,
               maxLines: null,
               maxLength: 200000,
               decoration: const InputDecoration.collapsed(hintText: '').copyWith(counterText: ''),
@@ -890,28 +1151,27 @@ class CanvasMindMaps {
     );
   }
 
-  Widget? layer(Rect area, Rect? palette) {
+  Widget? layer(Rect area, List<Rect> panels, {required Rect? labels}) {
     final owner = _owner;
-    if (owner) _resumePress();
+    if (owner) {
+      _resumePress();
+      _resumeToggle();
+    }
     final target = _current;
     final press = _press;
-    if (target == null && press == null) return null;
+    final folded = _folded(target?.id, area, panels);
+    if (target == null && press == null && folded.isEmpty) return null;
     if (target != null) _refreshDraft(target);
     if (_retrySave && owner && !_awaitingFrame && _press == null && _intake == null) {
       _retrySave = false;
       host.controller.typed();
     }
-    final ready = owner && _renameAfter != target?.frame.mapRevision;
-    if (target != null && ready && _reveal && !area.isEmpty) {
+    if (target != null && owner && _reveal && !area.isEmpty) {
       _reveal = false;
-      final box = target.screen;
-      final safe = area.deflate(10);
-      final x = box.width > safe.width
-          ? safe.left - box.left
-          : box.left.clamp(safe.left, safe.right - box.width).toDouble() - box.left;
-      final y = box.height + 52 > safe.height
-          ? safe.top + 52 - box.top
-          : box.top.clamp(safe.top + 52, safe.bottom - box.height).toDouble() - box.top;
+      final box = target.screen
+          .expandToInclude(Rect.fromCenter(center: target.growAt, width: MapControl.face, height: MapControl.face))
+          .expandToInclude(Rect.fromCenter(center: target.foldAt, width: MapControl.face, height: MapControl.face));
+      final Offset(dx: x, dy: y) = clearShift(box, area, [...panels, ?labels]);
       if ((x != 0 || y != 0) && !host.input.lockPan) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!_owner || _embed != target.frame.id || _topic != target.id ||
@@ -923,35 +1183,55 @@ class CanvasMindMaps {
         });
       }
     }
-    if (target != null && ready && _rename && _visible(target)) {
+    if (target != null && owner && _rename && _visible(target)) {
       _edit(target);
       _rename = _draft == null;
     }
     final color = BrandTokens.of(host.context()).accent;
+    final moving = press != null && press.moved;
     return Positioned.fill(
       child: Focus(
         focusNode: _focus,
         onKeyEvent: _keyEvent,
         child: Stack(
           children: [
-            if (target != null && _visible(target)) ...[
+            if (!moving) ...folded,
+            if (target != null && _visible(target) && (!moving || identical(target.topic, press.target.topic)))
+              if (MapControl.clear(target.growAt, target.screen, area, panels) case final growAt)
+                if (MapControl.clear(target.foldAt, target.screen, area, [...panels, MapControl.faceAt(growAt)])
+                    case final foldAt) ...[
               Positioned.fromRect(
                 rect: target.screen,
                 child: IgnorePointer(
-                  child: DecoratedBox(
+                  child: Stack(
                     key: const ValueKey('map-topic'),
-                    decoration: BoxDecoration(border: Border.all(color: color, width: 2)),
-                    child: Align(
-                      alignment: Alignment.bottomRight,
-                      child: ColoredBox(color: color, child: const SizedBox.square(dimension: 9)),
-                    ),
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned.fill(
+                        left: -MapTopic.ringGap,
+                        top: -MapTopic.ringGap,
+                        right: -MapTopic.ringGap,
+                        bottom: -MapTopic.ringGap,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: color, width: 2),
+                            borderRadius: BorderRadius.circular(target.look.radius * target.scale + MapTopic.ringGap),
+                          ),
+                        ),
+                      ),
+                      if (_resizable(target))
+                        Positioned(right: 0, bottom: 0, width: 9, height: 9, child: ColoredBox(color: color)),
+                    ],
                   ),
                 ),
               ),
               if (_draft case final draft?) _editor(target, draft),
-              if (!area.isEmpty) _toolbar(target, area, palette),
+              if (!moving) ...[
+                if (target.topic.childCount > 0) _fold(target, foldAt, target.root ? color : target.look.line),
+              ],
+              if (!moving || press.action == _Action.grow) _add(target, growAt, color),
             ],
-            if (press != null && press.moved)
+            if (moving)
               Positioned.fill(
                 child: IgnorePointer(child: CustomPaint(painter: _Preview(press, color))),
               ),
@@ -963,6 +1243,8 @@ class CanvasMindMaps {
 
   void dispose() {
     _disposed = true;
+    _hold?.cancel();
+    _lastTap?.expiry.cancel();
     _cancelTurn();
     _text.dispose();
     _field.dispose();
@@ -998,25 +1280,59 @@ class _Preview extends CustomPainter {
       return;
     }
     final offset = press.end - press.start;
-    var box = target.screen;
-    if (press.action == _Action.resize) {
-      box = Rect.fromPoints(box.topLeft, box.bottomRight + offset);
-    } else {
-      if (press.action == _Action.move) {
-        final local = press.item == null ? target.heading : itemBounds(press.item!);
-        box = (target.origin + local.topLeft * target.scale) & (local.size * target.scale);
-      }
-      box = box.shift(offset);
-      if (target.topic.connectorEndpoints case (final from, final to) when press.action == _Action.branch) {
-        final origin = target.origin - target.rect.topLeft * target.scale;
-        canvas.drawLine(
-          origin + Offset(from.$1, from.$2) * target.scale,
-          origin + Offset(to.$1, to.$2) * target.scale + offset,
-          paint,
-        );
-      }
+    final map = target.map;
+    final origin = target.origin - target.rect.topLeft * target.scale;
+    void card(Rect box, double radius) {
+      final shape = RRect.fromRectAndRadius(box, Radius.circular(radius));
+      canvas
+        ..drawRRect(shape, Paint()..color = color.withValues(alpha: .12))
+        ..drawRRect(shape, paint);
     }
-    canvas.drawRect(box, paint);
+
+    void curve(Offset from, Offset to) => canvas.drawPath(
+      Path()..addPolygon(mapCurve(from, to, vertical: map.layout == MapLayout.vertical), false),
+      paint,
+    );
+
+    final radius = target.look.radius * target.scale;
+    switch (press.action) {
+      case _Action.resize:
+        final box = target.screen;
+        card(Rect.fromPoints(box.topLeft, box.bottomRight + offset), radius);
+      case _Action.move:
+        final local = press.item == null ? target.heading : itemBounds(press.item!);
+        canvas.drawRect((target.origin + local.topLeft * target.scale + offset) & (local.size * target.scale), paint);
+      case _Action.grow:
+        curve(target.screen.center, press.end);
+        card(
+          Rect.fromCenter(
+            center: press.end,
+            width: target.childSize.width * target.scale,
+            height: target.childSize.height * target.scale,
+          ),
+          radius,
+        );
+      case _Action.branch:
+        final edit = target.drop(press.delta, press.end);
+        final parent = edit?.parent ?? target.parentOf(target.id)!.id;
+        final onto = MapTopic(target.frame, map, map.topics.firstWhere((topic) => topic.id == parent));
+        curve(onto.screen.center, target.screen.center + offset);
+        for (final topic in target.branch) {
+          final box = mapRect(topic.rect);
+          card((origin + box.topLeft * target.scale + offset) & (box.size * target.scale), radius);
+        }
+        if (edit?.kind == MapEditKind.reparent) {
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              onto.screen.inflate(MapTopic.ringGap),
+              Radius.circular(onto.look.radius * target.scale + MapTopic.ringGap),
+            ),
+            paint..strokeWidth = 4,
+          );
+        }
+      case _Action.draw || _Action.erase || _Action.carry:
+        break;
+    }
   }
 
   @override

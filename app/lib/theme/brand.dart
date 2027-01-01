@@ -15,6 +15,19 @@ const highlightColor = Color(0xFFFFE27A);
 const darkTextColor = Color(0xFF1B2340);
 const documentLine = Color(0xFFD9D2C2);
 const documentSubtleInk = Color(0xFF5B6072);
+const mapRootFill = Color(0xFF2B2593);
+const mapRootTint = Color(0xFFE6E4FB);
+const mapShadow = Color(0x0A1B2340);
+const mapBranchColors = [
+  (line: Color(0xFF8E63D8), fill: Color(0xFFE9E1FC)),
+  (line: Color(0xFFDD4351), fill: Color(0xFFFFD5D6)),
+  (line: Color(0xFF019C5F), fill: Color(0xFFDCFAE8)),
+  (line: Color(0xFFB87801), fill: Color(0xFFFDECCB)),
+  (line: Color(0xFF3984DB), fill: Color(0xFFDDEBFE)),
+  (line: Color(0xFFCE569C), fill: Color(0xFFFCE1F0)),
+  (line: Color(0xFF00949C), fill: Color(0xFFD5F4F5)),
+  (line: Color(0xFF75839B), fill: Color(0xFFE6EAF1)),
+];
 const lightTextColor = Color(0xFFF6F2E9);
 const embedRadius = 10.0;
 const pillRadius = Radius.circular(16);

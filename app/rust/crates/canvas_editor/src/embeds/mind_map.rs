@@ -21,12 +21,16 @@ impl Session {
     }
 
     pub fn add_mind_map(&mut self, name: &str, map: MindMap) -> Option<u32> {
+        self.add_mind_map_at(name, map, None)
+    }
+
+    pub fn add_mind_map_at(&mut self, name: &str, map: MindMap, at: Option<[f64; 2]>) -> Option<u32> {
         let [w, h] = self.view.viewport;
-        if !valid_size([w, h]) { return None; }
+        if !valid_size([w, h]) || at.iter().flatten().any(|v| !v.is_finite()) { return None; }
         let [left, top, width, height] = map.geometry().ok()?.bounds;
         if !map.asset_ids().is_empty() { return None; }
         let [rw, rh] = map.topic(map.root)?.size;
-        let center = [w / 2.0, h / 2.0];
+        let center = at.unwrap_or([w / 2.0, h / 2.0]);
         let (pid, [x, y]) = match self.document.space {
             Space::Infinite { .. } => (0, center),
             Space::Pages { .. } => {
@@ -37,7 +41,7 @@ impl Session {
                 let [x1, y1] = project([r, b]);
                 let (l, t, r, b) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
                 if l >= r || t >= b { return None; }
-                (pid, [(l + r) / 2.0, (t + b) / 2.0])
+                (pid, at.map_or([(l + r) / 2.0, (t + b) / 2.0], |[x, y]| [x.clamp(l, r), y.clamp(t, b)]))
             }
         };
         let rect = [x - rw / 2.0 + left, y - rh / 2.0 + top, width, height];

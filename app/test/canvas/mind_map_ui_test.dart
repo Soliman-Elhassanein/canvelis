@@ -16,86 +16,28 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/memory_store.dart';
+import '../support/map_canvas.dart';
 import '../support/pump.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async => RustLib.init());
 
-  final editor = find.byKey(const ValueKey('map-editor'));
-  final topic = find.byKey(const ValueKey('map-topic'));
-
-  Future<void> blank(
-    WidgetTester tester,
-    Size size, {
-    bool paged = false,
-    bool ask = false,
-    bool openAssistant = false,
-    Autosave? autosave,
-    VoidCallback? onBack,
-    DeviceSettings? settings,
-  }) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = size;
-    addTearDown(tester.view.reset);
-    if (paged) {
-      core.newConfiguredCanvas(config: const CanvasSetupDefaults(spaceKind: core.SpaceKind.pages).toNewCanvasConfig());
-      core.addPage(afterActive: true);
-    } else {
-      core.loadScene(seed: BigInt.zero, strokes: 0);
-    }
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: CanvasScreen(
-          inkLayer: false,
-          autosave: autosave,
-          onBack: onBack,
-          settings: settings ?? const DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'pinchExit'}),
-        ),
-      ),
-    );
-    await settle(tester);
-    if (openAssistant) {
-      await tester.tap(find.byTooltip('Assistant'));
-      await settle(tester);
-      expect(find.byKey(const ValueKey('assistant-draft')), findsOneWidget);
-    }
-    await tester.tap(find.byKey(const ValueKey('dock-more-options')));
-    await tester.pumpAndSettle();
-    if (openAssistant) expect(find.text('Add mind map').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('Add mind map'));
-    await tester.pump();
-    if (ask) {
-      final choice = find.byKey(const ValueKey('map-ask'));
-      await tester.ensureVisible(choice);
-      await tester.pump();
-      await tester.tap(choice);
-      await settle(tester);
-      return;
-    }
-    final start = find.text('Start with a blank map');
-    await tester.ensureVisible(start);
-    await tester.pump();
-    await tester.tap(start);
-    await settle(tester);
-    expect(tester.widget<TextField>(editor).focusNode!.hasFocus, isTrue);
-    expect(core.listEmbeds().where((e) => e.kind == core.EmbedKind.mindMap), hasLength(1));
-  }
+  final editor = mapEditor;
+  final topic = mapTopic;
 
   final chat = find.byKey(const ValueKey('assistant-draft'));
   final pick = find.byKey(const ValueKey('assistant-pick'));
 
   testWidgets('topic Ask AI keeps the chosen branch and opens no duplicate composer', (tester) async {
-    await blank(tester, const Size(1440, 900));
+    await blankMap(tester, const Size(1440, 900));
     await tester.enterText(editor, 'Circulation');
     await tester.tap(find.byTooltip('Add child'));
     await settle(tester);
     await tester.enterText(editor, 'Valves');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
-    await tester.tap(find.byTooltip('Ask AI'));
-    await settle(tester);
+    await chooseTopicAction(tester, 'Ask AI');
     expect(find.textContaining('Branch · Valves · Circulation #'), findsOneWidget);
     expect(chat, findsOneWidget);
     expect(core.listEmbeds(), hasLength(1));
@@ -103,11 +45,10 @@ void main() {
 
   testWidgets('Ask AI after topic autosave opens the saved branch', (tester) async {
     final autosave = Autosave(MemoryStore());
-    await blank(tester, const Size(1440, 900), autosave: autosave);
+    await blankMap(tester, const Size(1440, 900), autosave: autosave);
     await tester.enterText(editor, 'Heart');
     await autosave.saveNow();
-    await tester.tap(find.byTooltip('Ask AI'));
-    await settle(tester);
+    await chooseTopicAction(tester, 'Ask AI');
     expect(find.text('Finish editing this topic first.'), findsNothing);
     expect(find.textContaining('Map · Heart #'), findsOneWidget);
     expect(editor, findsNothing);
@@ -115,7 +56,7 @@ void main() {
   });
 
   testWidgets('a phone keeps the whole map name and its drag beside the placement controls', (tester) async {
-    await blank(tester, const Size(375, 812), ask: true);
+    await blankMap(tester, const Size(375, 812), ask: true);
     final name = find.text('New mind map');
     expect(tester.getSize(name).width, greaterThan(90));
     expect(tester.renderObject<RenderParagraph>(find.descendant(of: name, matching: find.byType(RichText))).didExceedMaxLines, isFalse);
@@ -129,7 +70,7 @@ void main() {
   });
 
   testWidgets('a compact floating panel keeps Cancel map request reachable', (tester) async {
-    await blank(tester, const Size(232, 720), ask: true, settings: const DeviceSettings(
+    await blankMap(tester, const Size(232, 720), ask: true, settings: const DeviceSettings(
       penPopupShown: true,
       seenHints: {'penMenuHint', 'pinchExit'},
       embedsOverTools: true,
@@ -193,7 +134,7 @@ void main() {
     testWidgets('Topic autosave preserves chat focus while $placement', (tester) async {
       final store = MemoryStore();
       final autosave = Autosave(store);
-      await blank(tester, const Size(1440, 900), autosave: autosave);
+      await blankMap(tester, const Size(1440, 900), autosave: autosave);
       await tester.tap(find.byTooltip('Assistant'));
       await settle(tester);
       if (placement != 'docked') {
@@ -223,7 +164,7 @@ void main() {
 
   testWidgets('document replacement keeps only a copy action for the previous draft', (tester) async {
     final autosave = Autosave(MemoryStore());
-    await blank(tester, const Size(820, 1100), autosave: autosave);
+    await blankMap(tester, const Size(820, 1100), autosave: autosave);
     await tester.enterText(editor, 'Previous draft');
     final copies = <String>[];
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -255,7 +196,7 @@ void main() {
 
   testWidgets('Add child immediately after autosave waits for the saved topic frame', (tester) async {
     final autosave = Autosave(MemoryStore());
-    await blank(tester, const Size(1440, 900), autosave: autosave);
+    await blankMap(tester, const Size(1440, 900), autosave: autosave);
     await tester.enterText(editor, 'Heart');
     await autosave.saveNow();
     await tester.tap(find.byTooltip('Add child'));
@@ -272,7 +213,7 @@ void main() {
     final errors = <Object>[];
     final autosave = Autosave(MemoryStore(), onFailure: (error, _) => errors.add(error));
     var left = false;
-    await blank(tester, const Size(1440, 900), autosave: autosave, onBack: () => left = true);
+    await blankMap(tester, const Size(1440, 900), autosave: autosave, onBack: () => left = true);
     await tester.enterText(editor, 'First');
     await autosave.saveNow();
     tester.testTextInput.enterText('Second');
@@ -290,7 +231,7 @@ void main() {
   testWidgets('a modal suspends topic autosave without rejecting or losing the draft', (tester) async {
     final errors = <Object>[];
     final autosave = Autosave(MemoryStore(), onFailure: (error, _) => errors.add(error));
-    await blank(tester, const Size(820, 1100), autosave: autosave);
+    await blankMap(tester, const Size(820, 1100), autosave: autosave);
     await tester.enterText(editor, 'Covered');
     final navigator = Navigator.of(tester.element(editor));
     final dialog = showDialog<void>(context: tester.element(editor), builder: (_) => const AlertDialog(title: Text('Busy')));
@@ -311,7 +252,7 @@ void main() {
     final store = MemoryStore();
     final old = Autosave(store);
     var left = false;
-    await blank(tester, const Size(820, 1100), autosave: old, onBack: () => left = true);
+    await blankMap(tester, const Size(820, 1100), autosave: old, onBack: () => left = true);
     await tester.enterText(editor, 'Before switch');
     final pending = Completer<void>();
     store.gate = pending;
@@ -336,7 +277,7 @@ void main() {
   testWidgets('backgrounding a rejected draft preserves it until the owner resumes', (tester) async {
     final errors = <Object>[];
     final autosave = Autosave(MemoryStore(), onFailure: (error, _) => errors.add(error));
-    await blank(tester, const Size(820, 1100), autosave: autosave);
+    await blankMap(tester, const Size(820, 1100), autosave: autosave);
     final text = 'Heart\n' * 1200;
     await tester.enterText(editor, text);
     addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
@@ -357,7 +298,7 @@ void main() {
     final store = MemoryStore();
     final autosave = Autosave(store);
     var left = false;
-    await blank(tester, const Size(1440, 900), autosave: autosave, onBack: () => left = true);
+    await blankMap(tester, const Size(1440, 900), autosave: autosave, onBack: () => left = true);
     await tester.tap(find.byTooltip('Assistant'));
     await settle(tester);
     for (final text in ['', 'Heart']) {
@@ -386,7 +327,7 @@ void main() {
   });
 
   testWidgets('Shift Enter after Escape edits the same heading', (tester) async {
-    await blank(tester, const Size(820, 1100));
+    await blankMap(tester, const Size(820, 1100));
     await tester.enterText(editor, 'Heart');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
@@ -395,19 +336,17 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await settle(tester);
     expect(tester.widget<TextField>(editor).controller!.text, 'Heart\n');
-    expect(find.byTooltip('Delete branch'), findsNothing);
+    expect(shownMap(const Size(820, 1100)).topics, hasLength(1));
   });
 
   testWidgets('Rename saves a note and stylus Text can reopen the heading', (tester) async {
-    await blank(tester, const Size(1440, 900));
+    await blankMap(tester, const Size(1440, 900));
     await tester.enterText(editor, 'Heart');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
-    await tester.tapAt(tester.getRect(topic).bottomCenter - const Offset(0, 15));
-    await settle(tester);
-    await tester.enterText(editor, 'Valve');
-    await tester.tap(find.byTooltip('Rename topic'));
-    await settle(tester);
+    await doubleTapAt(tester, tester.getCenter(topic));
+    await tester.enterText(editor, 'Heart');
+    await chooseTopicAction(tester, 'Rename topic');
     expect(tester.widget<TextField>(editor).controller!.text, 'Heart');
     final heading = tester.getCenter(editor);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -420,7 +359,7 @@ void main() {
   });
 
   testWidgets('Changing pen width cancels the current stroke and permits the next one', (tester) async {
-    await blank(tester, const Size(1440, 900));
+    await blankMap(tester, const Size(1440, 900));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
     final start = tester.getCenter(topic);
@@ -443,7 +382,7 @@ void main() {
   });
 
   testWidgets('Page navigation waits for a rejected heading to be corrected', (tester) async {
-    await blank(tester, const Size(1440, 900), paged: true);
+    await blankMap(tester, const Size(1440, 900), paged: true);
     final draft = 'Heart\n' * 1200;
     await tester.enterText(editor, draft);
     final first = core.canvasSpaceInfo().activePageIndex;
@@ -462,7 +401,7 @@ void main() {
   });
 
   testWidgets('Only an unchanged rejected draft closes after successful Copy draft', (tester) async {
-    await blank(tester, const Size(820, 1100));
+    await blankMap(tester, const Size(820, 1100));
     final draft = 'Heart\n' * 1200;
     final pending = Completer<void>();
     final copies = <String>[];
@@ -501,14 +440,14 @@ void main() {
 
   for (final size in [const Size(375, 740), const Size(820, 1100), const Size(1440, 900)]) {
     testWidgets('More stays above an open assistant at ${size.width}', (tester) async {
-      await blank(tester, size, ask: true, openAssistant: true);
+      await blankMap(tester, size, ask: true, openAssistant: true);
       expect(find.text('New mind map'), findsOneWidget);
       expect(chat, findsOneWidget);
       expect(core.listEmbeds(), isEmpty);
     });
 
     testWidgets('Ask AI opens the same composer and cancellation leaves no map at ${size.width}', (tester) async {
-      await blank(tester, size, ask: true);
+      await blankMap(tester, size, ask: true);
       expect(find.text('New mind map'), findsOneWidget);
       expect(chat, findsOneWidget);
       await tester.enterText(chat, 'Circulation');
@@ -519,7 +458,7 @@ void main() {
     });
 
     testWidgets('Blank map and touch branch controls at ${size.width}', (tester) async {
-      await blank(tester, size);
+      await blankMap(tester, size);
       await tester.enterText(editor, 'Circulation');
       final add = find.byTooltip('Add child');
       expect(add.hitTestable(), findsOneWidget);
@@ -536,11 +475,14 @@ void main() {
       expect(root.heading, 'Circulation');
       expect(map.topics.singleWhere((topic) => topic.id == root.children.single).heading, 'Valves');
       final before = tester.getRect(topic);
-      final layout = find.byTooltip('Map layout');
+      await openTopicMenu(tester);
+      final layout = find.text('Both sides');
       await tester.ensureVisible(layout);
       await settle(tester);
       expect(layout.hitTestable(), findsOneWidget);
       expect(tester.getRect(topic), before);
+      await tester.tap(layout);
+      await settle(tester);
       await tester.sendKeyEvent(LogicalKeyboardKey.f2);
       await settle(tester);
       expect(tester.widget<TextField>(editor).controller!.text, 'Valves');
@@ -548,7 +490,7 @@ void main() {
   }
 
   testWidgets('Move a branch into open paper and keep its heading and offset', (tester) async {
-    await blank(tester, const Size(1440, 900));
+    await blankMap(tester, const Size(1440, 900));
     await tester.enterText(editor, 'Circulation');
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await settle(tester);
@@ -557,7 +499,7 @@ void main() {
     await settle(tester);
     final before = tester.getRect(topic);
     const delta = Offset(-30, 151);
-    await tester.dragFrom(before.centerRight - const Offset(2, 0), delta);
+    await tester.dragFrom(before.centerLeft + const Offset(2, 0), delta);
     await settle(tester);
     expect((tester.getRect(topic).center - before.center - delta).distance, lessThan(1));
     await tester.sendKeyEvent(LogicalKeyboardKey.f2);

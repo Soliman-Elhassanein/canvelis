@@ -112,6 +112,8 @@ class CanvasEmbeds {
     required this.reopenPage,
     required this.convertTextToPage,
     required this.askMap,
+    required this.openMap,
+    required this.leaveTopic,
     required this.pasteText,
     required this.dropText,
     required this.joinText,
@@ -160,6 +162,8 @@ class CanvasEmbeds {
   final void Function(int id, {required bool wide}) reopenPage;
   final ValueChanged<int> convertTextToPage;
   final ValueChanged<int> askMap;
+  final int? Function() openMap;
+  final bool Function() leaveTopic;
   final void Function(Offset, String) pasteText;
   final void Function(Offset, String) dropText;
   final void Function(int id, String text) joinText;
@@ -1152,6 +1156,13 @@ class CanvasEmbeds {
     return false;
   }
 
+  String? _mapName(EmbedFrame embed) {
+    if (!embed.mindMap || embed.name != 'Mind map') return null;
+    final map = _host.images.mapOf(embed);
+    final heading = map?.topics.where((topic) => topic.id == map.root).firstOrNull?.heading.trim();
+    return heading == null || heading.isEmpty ? null : heading.split('\n').first;
+  }
+
   EmbedTitle _title(int id, String name) => EmbedTitle(
     key: ValueKey('embed-title-$id'),
     name: name.isEmpty ? (actions.item(id)?.name ?? 'Page') : name,
@@ -1318,6 +1329,7 @@ class CanvasEmbeds {
   ));
 
   void _togglePill(EmbedFrame embed) {
+    if (openMap() == embed.id && !leaveTopic()) return;
     if (actions.actionsFor == embed.id) {
       actions.hideActions(embed.id);
       if (actions.selected == embed.id) _host.controller.clearSelection();
@@ -1355,7 +1367,7 @@ class CanvasEmbeds {
       },
       pill: (embed, drag, tools, top) => EmbedPill(
         id: embed.id,
-        title: _title(embed.id, embed.name),
+        title: _title(embed.id, _mapName(embed) ?? embed.name),
         rect: _inUse.shownRect(embed),
         area: Rect.fromLTRB(
           math.max(_layout.clearLeft, _layout.floatingArea.left - 48),
@@ -1364,8 +1376,9 @@ class CanvasEmbeds {
           _layout.floatingArea.bottom,
         ),
         palette: palette,
-        open: actions.actionsFor == embed.id,
+        open: actions.actionsFor == embed.id || openMap() == embed.id,
         toggle: () => _togglePill(embed),
+        dismiss: openMap() == embed.id ? () {} : null,
         drag: drag,
         tools: tools,
         kind: embed.kind,
@@ -1376,11 +1389,16 @@ class CanvasEmbeds {
         actions: (anchor) => [
           if (embed.kind == EmbedKind.mindMap)
             (Icons.auto_awesome_outlined, 'Ask AI', () {
-              if (actions.selected == embed.id) askMap(embed.id);
+              if (actions.selected == embed.id || openMap() == embed.id && leaveTopic()) askMap(embed.id);
             }),
           if (embed.page) (Icons.download_outlined, 'Save as .md', () => onSavePageMarkdown(embed.id)),
           if (embed.text) (Icons.article_outlined, 'Convert to page', () => convertTextToPage(embed.id)),
-          ...selectionActions,
+          for (final (icon, label, press) in selectionActions)
+            (icon, label, openMap() != embed.id ? press : () {
+              if (!leaveTopic()) return;
+              _host.controller.selectImages([embed.id]);
+              press();
+            }),
           (Icons.layers, 'Layer', () => actions.toggleLayerMenu(embed.id, _host.rectInStack(anchor)!)),
         ],
       ),
@@ -1600,7 +1618,7 @@ class CanvasEmbeds {
       for (final embed in visibleFrame.pinned)
         if (!floating.contains(embed.id) && switch (embed.kind) {
           EmbedKind.image || EmbedKind.visual || EmbedKind.text || EmbedKind.page || EmbedKind.sound => true,
-          EmbedKind.mindMap => embed.selected,
+          EmbedKind.mindMap => embed.selected || embed.id == openMap(),
           EmbedKind.pdf => _host.engine.pdfEmbed(embed.id) != null,
           EmbedKind.web => _host.engine.webAddress(embed.id) != null,
         })

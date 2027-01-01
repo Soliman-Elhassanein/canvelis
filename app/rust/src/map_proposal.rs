@@ -103,9 +103,16 @@ pub(crate) fn prepare(original: &MindMap, root: u32, input: &str) -> Option<Prop
                     key
                 }
                 "add" if !topic.collapsed => {
+                    let name = text.trim().to_lowercase();
+                    if topic.children.iter().any(|&child|
+                        map.topic(child).is_some_and(|sibling| sibling.heading.trim().to_lowercase() == name)) {
+                        return None;
+                    }
                     let index = topic.children.len();
                     let side = if key == map.root {
-                        if index % 2 == 0 { BranchSide::Right } else { BranchSide::Left }
+                        let count = |side| topic.children.iter()
+                            .filter(|&&child| map.topic(child).is_some_and(|topic| topic.side == side)).count();
+                        if count(BranchSide::Left) < count(BranchSide::Right) { BranchSide::Left } else { BranchSide::Right }
                     } else {
                         topic.side
                     };
@@ -192,5 +199,64 @@ mod tests {
             text: "Private".into(), rect: [0., 0., 90., 40.],
         }}).unwrap();
         assert!(prepare(&map, 2, input).is_none());
+    }
+
+    #[test]
+    fn a_japan_trip_proposal_grows_one_connected_balanced_tree() {
+        let input = r#"[["root",0,"Japan trip"],["add",-1,"Places"],["add",-2,"Tokyo"],["add",-2,"Kyoto"],["add",-1,"Food"],["add",-5,"Ramen tour"],["add",-5,"Sushi class"],["add",-1,"Travel"],["add",-8,"Flights"],["add",-8,"Rail pass"],["add",-1,"Activities"],["add",-11,"Mt. Fuji hike"],["add",-11,"Hot springs"]]"#;
+        let plan = prepare(&MindMap::default(), 0, input).unwrap();
+        let map = &plan.map;
+        assert_eq!(map.topic(map.root).unwrap().heading, "Japan trip");
+        assert_eq!(map.topic(map.root).unwrap().children, vec![2, 5, 8, 11]);
+        let sides = [BranchSide::Right, BranchSide::Left, BranchSide::Right, BranchSide::Left];
+        for (index, (id, children)) in [(2u32, vec![3u32, 4]), (5, vec![6, 7]), (8, vec![9, 10]), (11, vec![12, 13])].iter().enumerate() {
+            assert_eq!(map.parent(*id), Some(map.root));
+            assert_eq!(map.topic(*id).unwrap().side, sides[index]);
+            assert_eq!(map.topic(*id).unwrap().children, *children);
+            for &child in children {
+                assert_eq!(map.parent(child), Some(*id));
+                assert_eq!(map.topic(child).unwrap().side, sides[index]);
+            }
+        }
+        for id in 1..=13u32 {
+            let mut hop = id;
+            for _ in 0..13 {
+                if hop == map.root { break; }
+                hop = map.parent(hop).expect("connected");
+            }
+            assert_eq!(hop, map.root);
+        }
+        assert!(plan.preview.contains("Places") && plan.preview.contains("Hot springs"));
+    }
+
+    #[test]
+    fn a_new_primary_joins_the_side_with_fewer_primaries() {
+        let mut map = MindMap::default();
+        map.apply(MapEdit::Heading { id: map.root, text: "Heart".into() }).unwrap();
+        for (index, heading) in ["Valves", "Muscle"].iter().enumerate() {
+            let id = map.apply(MapEdit::Insert { parent: map.root, index, side: BranchSide::Right }).unwrap();
+            map.apply(MapEdit::Heading { id, text: (*heading).into() }).unwrap();
+        }
+        let plan = prepare(&map, map.root, r#"[["add",1,"Flow"]]"#).unwrap();
+        let flow = *plan.map.topic(map.root).unwrap().children.last().unwrap();
+        assert_eq!(plan.map.topic(flow).unwrap().side, BranchSide::Left);
+    }
+
+    #[test]
+    fn duplicate_sibling_headings_are_refused() {
+        let blank = MindMap::default();
+        for invalid in [r#"[["root",0,"Trip"],["add",-1,"Tokyo"],["add",-1,"Tokyo"]]"#,
+            r#"[["root",0,"Trip"],["add",-1,"Tokyo"],["add",-1,"  tokyo "]]"#] {
+            assert!(prepare(&blank, 0, invalid).is_none());
+        }
+        let map = prepare(&MindMap::default(), 0, r#"[["root",0,"Trip"],["add",-1,"Tokyo"],["add",-1,"Kyoto"]]"#)
+            .unwrap().map;
+        assert!(prepare(&map, map.root, r#"[["add",1,"tokyo"]]"#).is_none());
+        assert!(prepare(&map, 2, r#"[["add",2,"Tokyo"]]"#).is_some());
+        let plan = prepare(&map, map.root, r#"[["add",1,"Temples"],["add",2,"Temples"]]"#).unwrap();
+        let heading = |id: u32| plan.map.topic(id).unwrap().heading.as_str();
+        let count = |parent: u32, text: &str| plan.map.topic(parent).unwrap().children.iter()
+            .filter(|id| heading(**id) == text).count();
+        assert_eq!((count(map.root, "Temples"), count(2, "Temples")), (1, 1));
     }
 }
