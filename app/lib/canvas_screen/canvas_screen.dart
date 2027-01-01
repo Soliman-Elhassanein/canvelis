@@ -43,6 +43,7 @@ import '../canvas_folder.dart';
 import '../canvas_prefs.dart';
 import '../embeds/add_images.dart';
 import '../embeds/embed_clipboard.dart';
+import '../embeds/embed_surface.dart';
 import '../embeds/web_window.dart';
 import '../export/export_runner.dart';
 import '../export/markdown_page.dart';
@@ -200,11 +201,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   late final _maps = CanvasMindMaps(
     _host,
     askMap: _askMap,
+    selected: (id) => _embeds.actions.selected == id,
     releaseEmbed: _releaseMap,
     controls: () => _embeds.openControls,
     selectionHolds: (at) =>
         _selection.onePicture == null && (_selection.onHandle(at) || _selection.box?.contains(at) == true),
   );
+  late final _surfaces = EmbedSurfaces([_maps.surface, _texts.surface]);
   late final CanvasFeed _feed;
   late final CanvasPrefs _prefs;
   late final FrameOwner _frames = FrameOwner(
@@ -292,6 +295,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   late final CanvasEmbeds _embeds = CanvasEmbeds(
     _host,
+    surfaces: _surfaces,
     undo: _undo,
     activateSelect: () => _drawing.activate(Tool.select),
     preparePaste: _drawing.prepareSelect,
@@ -332,16 +336,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _pointers.hold(event, select: select);
     },
     canvasIdHex: () => widget.canvasIdHex,
-    activeTextId: () => _texts.activeTextId,
-    toggleMarkdown: _texts.toggleMarkdown,
+    markdownButton: _texts.markdownButton,
     pdfLinks: _pdfLinks,
     editText: _texts.edit,
     editPage: _texts.editPage,
     reopenPage: _texts.reopenIfTyping,
-    convertTextToPage: _texts.convertToPage,
-    askMap: _askMap,
-    openMap: () => _maps.openMap,
-    leaveTopic: _maps.finish,
     pasteText: (at, text) => _texts.paste(at, text),
     dropText: (at, text) => _texts.drop(at, text),
     joinText: (id, text) => _texts.join(id, text),
@@ -626,8 +625,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   bool _beforeSave() {
-    if (!_maps.keep()) return false;
-    _texts.keep();
+    if (!_surfaces.keep()) return false;
     unawaited(_embeds.savePdfs());
     return true;
   }
@@ -1198,8 +1196,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   void _startArea() {
     if (_assistantPick != null) return;
-    if (_picking || _copyArea != null || _pointers.held || _rust.gestureActive() || !_maps.finish()) return;
-    _texts.finish();
+    if (_picking || _copyArea != null || _pointers.held || _rust.gestureActive() || !_surfaces.finish()) return;
     _drawing.closePopovers();
     _copyArea = Object();
     _frames.changed(FrameReason.tools);
@@ -1330,8 +1327,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   void _openCommandBar() {
-    if (!_maps.finish()) return;
-    _texts.finish();
+    if (!_surfaces.finish()) return;
     _drawing.closePopovers();
     final pages = _host.space.pages;
     final folder = _settings.canvasFolder;
@@ -1631,12 +1627,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _maps.pause(true);
     _pointers.drain();
     _pointers.dispose();
-    _maps.dispose();
+    _surfaces.dispose();
     _host.toasts.removeListener(_refreshTools);
     if (widget.toasts == null) _host.toasts.dispose();
     _host.dispose();
     _embeds.dispose();
-    _texts.dispose();
     _drawing.dispose();
     _statusBar.dispose();
     _view.dispose();
@@ -1877,12 +1872,18 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
               chrome: _selection.chrome(viewport, (areas) => _pointers.handles(areas, cursor: cursor.cursor)), marks: _selection.marks(viewport),
               onSignal: _pointers.signal, onTouchpad: _pointers.touchpad),
           if (!_covered) ?_embeds.pinnedPrompt(keyboardShown: keyboardShown),
-          if (!_covered) ?_maps.layer(layout.clearArea, [
-            ?_drawing.paletteBounds(),
-            if (layout.gaugeVisible) layout.gaugeBounds,
-            if (map != null) layout.minimapBounds,
-          ], labels: layout.gaugeVisible ? layout.gaugeLabelBounds : null),
-          ?_texts.field(viewport, layout.floatingArea),
+          ..._surfaces.editors((
+            viewport: viewport,
+            area: layout.floatingArea,
+            clearArea: layout.clearArea,
+            panels: [
+              ?_drawing.paletteBounds(),
+              if (layout.gaugeVisible) layout.gaugeBounds,
+              if (map != null) layout.minimapBounds,
+            ],
+            labels: layout.gaugeVisible ? layout.gaugeLabelBounds : null,
+            covered: _covered,
+          )),
           if (_texts.typing && _assistantPick == null) ?dropRegion,
           if (!layout.embedsOverTools || _host.pointing) ...floating,
           ?_pointers.laserSurface(cursor.cursor),

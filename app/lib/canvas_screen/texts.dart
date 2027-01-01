@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
-import 'package:flutter/material.dart' show Brightness, Colors, Theme;
+import 'package:flutter/material.dart' show Brightness, Colors, Icons, Theme;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -20,9 +20,11 @@ import '../canvas/render/text_box.dart';
 import '../canvas/render/text_marks.dart' show TextLine, TextLineKind, parseImageLine, referencedAssetIds, textLines;
 import '../canvas/render/typed_page_layout.dart';
 import '../embeds/embed_clipboard.dart' show EmbedClipboard, PageClipboard;
+import '../embeds/embed_surface.dart';
 import '../embeds/floating_layer.dart';
+import '../embeds/pdf_search_bar.dart' show PdfHeaderButton;
 import '../embeds/text_typing.dart';
-import '../src/rust/api.dart' show PageFrameOut, Tool, TypedPageOut;
+import '../src/rust/api.dart' show EmbedFrame, EmbedKind, PageFrameOut, Tool, TypedPageOut;
 import '../theme/brand.dart' show BrandTokens, darkTextColor, lightTextColor;
 import 'canvas_host.dart';
 
@@ -47,6 +49,7 @@ class CanvasTexts {
   static const _widthDrag = 30.0;
   static const _edgeGap = 8.0;
   static const _leastRoom = 60.0;
+  static const _leastWidth = 40.0;
 
   final CanvasHost _host;
   final VoidCallback activateSelect;
@@ -70,6 +73,28 @@ class CanvasTexts {
   (TextEditingValue, Size)? _followed;
   Rect _area = Rect.zero;
 
+  late final surface = EmbedSurface(
+    kind: EmbedKind.text,
+    sizing: ReflowSizing(least: const Size(_leastWidth, 0), resize: _resize),
+    floats: true,
+    editingHoldsPill: false,
+    editing: () => typingPage ? null : activeTextId,
+    shown: (_) => true,
+    title: (embed) => embed.name,
+    actions: (id) => [(Icons.article_outlined, 'Convert to page', () => convertToPage(id))],
+    tools: markdownButton,
+    editor: (room) => field(room.viewport, room.area),
+    keep: () {
+      keep();
+      return true;
+    },
+    finish: () {
+      finish();
+      return true;
+    },
+    dispose: dispose,
+  );
+
   int? get activeTextId => _typed?.id;
 
   bool _showsMarkdown(int id) => _host.pictures?.texts.showsMarkdown(id) ?? false;
@@ -83,6 +108,31 @@ class CanvasTexts {
       _followed = null;
       typed.focus.requestFocus();
     }
+    _host.frames.changed(FrameReason.text);
+  }
+
+  Widget markdownButton(int id) => TextFieldTapRegion(child: PdfHeaderButton(
+    Icons.code, 'Show Markdown', () => toggleMarkdown(id),
+    key: ValueKey('show-markdown-$id'), width: 44, selected: _showsMarkdown(id),
+  ));
+
+  void _resize(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
+    final content = _host.engine.textEmbed(embed.id);
+    if (content == null) return;
+    var height = rect.height;
+    if (width != embed.pageWidth) {
+      final layout = TextBoxLayout(content.text, color: Color(content.color), size: content.size, width: width);
+      final box = layout.box;
+      layout.dispose();
+      height = box.height * rect.width / width;
+      if (commit) {
+        _host.controller.changeText(embed.id, (text: content.text, color: content.color, background: content.background, size: content.size, wrap: 0),
+            width: width, height: box.height);
+        _host.frames.changed(FrameReason.text);
+        return;
+      }
+    }
+    _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, height], width: width, commit: commit);
     _host.frames.changed(FrameReason.text);
   }
 

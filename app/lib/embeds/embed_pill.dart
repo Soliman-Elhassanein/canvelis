@@ -4,6 +4,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderMetaData;
 
+import '../kit/controls.dart';
+import '../kit/panel.dart';
 import '../src/rust/api.dart' show EmbedKind;
 import '../theme/brand.dart';
 import 'embed_bar.dart';
@@ -22,32 +24,7 @@ class PillTools extends InheritedWidget {
   bool updateShouldNotify(PillTools old) => old.extra != extra;
 }
 
-class PillButton extends StatelessWidget {
-  const PillButton(this.icon, this.label, this.press, {this.selected, this.focus, super.key});
-
-  final IconData icon;
-  final String label;
-  final VoidCallback press;
-  final bool? selected;
-  final FocusNode? focus;
-
-  @override
-  Widget build(BuildContext context) {
-    final fill = selected == true ? BrandTokens.of(context).selected : Colors.transparent;
-    return SizedBox(width: 34, child: Center(child: IconButton(
-      focusNode: focus, tooltip: label, padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(
-        minimumSize: Size.zero, fixedSize: const Size.square(28),
-        tapTargetSize: MaterialTapTargetSize.padded,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        foregroundColor: Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black,
-        backgroundColor: fill,
-        overlayColor: fill,
-      ),
-      isSelected: selected, icon: Icon(icon, size: 18), onPressed: press,
-    )));
-  }
-}
+typedef PillButton = KitButton;
 
 class EmbedPill extends StatefulWidget {
   const EmbedPill({super.key, required this.id, required this.title, required this.rect, required this.area,
@@ -81,7 +58,7 @@ class EmbedPill extends StatefulWidget {
 
 class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
   bool _hover = false;
-  final _moreKey = GlobalKey();
+  var _shown = <String, PillAction>{};
   (int, Offset, ScrollController)? _stripDown;
 
   ScrollController? _toolStrip(PointerDownEvent event) {
@@ -131,93 +108,72 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
     ));
   }
 
-  static const _menuWidth = 212.0;
-  static const _buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(8)));
+  static const _tools = 'tools';
+  static const _minimize = 'minimize';
 
-  ButtonStyle _itemStyle(BrandTokens t, {bool danger = false}) {
-    bool active(Set<WidgetState> states) => states.contains(WidgetState.hovered) || states.contains(WidgetState.focused);
-    final ink = WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.disabled)
-        ? t.grip : danger ? t.danger : active(states) ? t.actionFill : t.ink);
-    return MenuItemButton.styleFrom(
-      minimumSize: const Size(0, 32), maximumSize: const Size(_menuWidth - 12, double.infinity),
-      padding: const EdgeInsets.symmetric(horizontal: 9),
-      shape: _buttonShape, side: BorderSide.none, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 13, fontWeight: FontWeight.w400),
-    ).copyWith(
-      foregroundColor: ink, iconColor: ink,
-      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-      backgroundColor: WidgetStateProperty.resolveWith((states) =>
-          active(states) ? (danger ? t.danger.withValues(alpha: .09) : t.selected) : Colors.transparent),
-    );
+  static Map<String, PillAction> _identified(List<PillAction> actions) {
+    final total = <int, int>{};
+    for (final (icon, _, _) in actions) {
+      total.update(icon.codePoint, (n) => n + 1, ifAbsent: () => 1);
+    }
+    final seen = <int, int>{};
+    return {
+      for (final action in actions)
+        switch ((action.$1.codePoint, total[action.$1.codePoint]!)) {
+          (final code, 1) => 'action-$code',
+          (final code, final count) =>
+            'action-$code-${seen.update(code, (n) => n + 1, ifAbsent: () => 1)}-of-$count',
+        }: action,
+    };
   }
 
-  List<Widget> _entries(BrandTokens t, BuildContext anchor, PillAction? pin, bool overflow) {
-    final actions = widget.actions!(anchor);
-    final name = widget.title.name;
-    Widget entry(PillAction item) {
-      final (icon, label, press) = item;
-      final danger = icon == Icons.delete_outline;
-      final symbol = switch (icon) {
+  PanelDescription _describe(BuildContext anchor, PillAction? pin, bool overflow) {
+    const general = [Icons.layers, Icons.library_add];
+    const clipboard = [Icons.content_cut, Icons.content_copy];
+    final actions = _identified(widget.actions!(anchor));
+    _shown = {...actions, 'pin': ?pin};
+    PanelButton button(MapEntry<String, PillAction> entry) {
+      final (icon, label, _) = entry.value;
+      return PanelButton(id: entry.key, label: label, danger: icon == Icons.delete_outline, icon: switch (icon) {
         Icons.library_add => Icons.library_add_outlined,
         Icons.layers => Icons.layers_outlined,
         _ => icon,
-      };
-      return TapRegion(groupId: pinnedEmbedGroup, child: MenuItemButton(
-        onPressed: press,
-        style: danger ? _itemStyle(t, danger: true) : null,
-        leadingIcon: Icon(symbol, size: 16),
-        overflowAxis: Axis.vertical,
-        child: Text(label, semanticsLabel: switch (icon) {
-          Icons.library_add => '$label $name',
-          Icons.delete_outline => widget.deleteLabel ?? 'Delete $name',
-          _ => label,
-        }),
-      ));
+      });
     }
-    const general = [Icons.layers, Icons.library_add];
-    const clipboard = [Icons.content_cut, Icons.content_copy];
+    List<PanelButton> named(bool Function(IconData) test) => [
+      for (final entry in actions.entries)
+        if (test(entry.value.$1)) button(entry),
+    ];
     final extras = [
-      ?pin,
-      for (final item in actions)
-        if (!general.contains(item.$1) && !clipboard.contains(item.$1) && item.$1 != Icons.delete_outline) item,
+      if (pin != null) button(MapEntry('pin', pin)),
+      ...named((icon) => !general.contains(icon) && !clipboard.contains(icon) && icon != Icons.delete_outline),
     ];
-    final end = actions.where((item) => clipboard.contains(item.$1));
-    return [
-      for (final icon in general)
-        for (final item in actions.where((item) => item.$1 == icon)) entry(item),
-      if (extras.isNotEmpty || widget.kind == EmbedKind.pdf && overflow) Divider(height: 14, color: t.line, thickness: 1),
-      for (final item in extras) entry(item),
-      if (overflow && widget.tools != null)
-        TapRegion(groupId: pinnedEmbedGroup, child: MetaData(
-          metaData: (#embedPill, widget.id),
-          child: PillTools(extra: true, child: widget.tools!),
-        )),
-      if (end.isNotEmpty) Divider(height: 14, color: t.line, thickness: 1),
-      for (final item in end) entry(item),
-      if (actions.where((item) => item.$1 == Icons.delete_outline).firstOrNull case final delete?) ...[
-        Divider(height: 14, color: t.line, thickness: 1),
-        TapRegion(groupId: pinnedEmbedGroup, child: SizedBox(width: _menuWidth - 12, child: Row(spacing: 5, children: [
-          Expanded(child: entry(delete)),
-          if (widget.minimize case final minimize?) IconButton(
-            tooltip: 'Minimize to Embeds',
-            style: IconButton.styleFrom(
-              minimumSize: Size.zero, fixedSize: const Size(34, 32),
-              padding: EdgeInsets.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              backgroundColor: t.desk, hoverColor: t.selected,
-              shape: _buttonShape, side: BorderSide(color: t.line),
-            ),
-            onPressed: () {
-              menu.close();
-              minimize();
-            },
-            icon: const Icon(Icons.remove, size: 19),
-          ),
-        ]))),
+    final end = named(clipboard.contains);
+    return PanelDescription(version: panelVersion, id: 'embed-pill', controls: [
+      for (final icon in general) ...named((other) => other == icon),
+      if (extras.isNotEmpty || widget.kind == EmbedKind.pdf && overflow) const PanelDivider(),
+      ...extras,
+      if (overflow && widget.tools != null) const PanelSlot(_tools),
+      if (end.isNotEmpty) const PanelDivider(),
+      ...end,
+      if (named((icon) => icon == Icons.delete_outline).firstOrNull case final delete?) ...[
+        const PanelDivider(),
+        PanelRow(main: delete, side: widget.minimize == null ? null
+            : const PanelButton(id: _minimize, label: 'Minimize to Embeds', icon: Icons.remove)),
       ],
-    ];
+    ]);
   }
 
-  Widget _tools(BrandTokens t, double width) {
+  String? _spoken(String control) => switch (_shown[control]) {
+    (Icons.library_add, final label, _) => '$label ${widget.title.name}',
+    (Icons.delete_outline, _, _) => widget.deleteLabel ?? 'Delete ${widget.title.name}',
+    _ => null,
+  };
+
+  void _press(PanelPress press) =>
+      (press.control == _minimize ? widget.minimize : _shown[press.control]?.$3)?.call();
+
+  Widget _bar(BrandTokens t, double width) {
     final more = widget.actions != null;
     final narrow = more && width < 254 && widget.tools != null;
     final overflow = !widget.fullLength && const {EmbedKind.pdf, EmbedKind.visual, EmbedKind.web}.contains(widget.kind);
@@ -250,42 +206,19 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
         ),
         Container(width: 1, height: 18, color: t.line),
         if (pin case (final icon, final label, final press) when !narrow)
-          PillButton(icon, label, press, selected: widget.pin!.pinned, focus: widget.focus),
-        if (more) SizedBox(width: 36, child: Builder(builder: (anchor) => MenuButtonTheme(
-          data: MenuButtonThemeData(style: _itemStyle(t)),
-          child: MenuAnchor(
-            controller: menu,
-            alignmentOffset: const Offset(-_menuWidth, 6),
-            style: MenuStyle(
-              alignment: AlignmentDirectional.bottomEnd,
-              fixedSize: const WidgetStatePropertyAll(Size.fromWidth(_menuWidth)),
-              padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
-              shape: const WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(14)))),
-              side: WidgetStatePropertyAll(BorderSide(color: t.line)),
-              backgroundColor: WidgetStatePropertyAll(t.surface),
-              surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-              shadowColor: WidgetStatePropertyAll(t.shadow.withValues(alpha: .18)),
-              elevation: const WidgetStatePropertyAll(8),
-            ),
-            builder: (_, menu, _) => TooltipVisibility(
-              visible: !menu.isOpen,
-              child: Center(child: Tooltip(message: 'More', child: IconButton(
-                key: _moreKey,
-                focusNode: narrow || pin == null ? widget.focus : null,
-                style: IconButton.styleFrom(
-                  minimumSize: Size.zero, fixedSize: const Size.square(30), padding: EdgeInsets.zero,
-                  shape: _buttonShape, tapTargetSize: MaterialTapTargetSize.padded,
-                  backgroundColor: menu.isOpen ? t.selected : null,
-                  foregroundColor: menu.isOpen ? t.actionFill : null,
-                  hoverColor: t.selected,
-                ),
-                icon: const Icon(Icons.more_horiz, size: 20),
-                onPressed: menu.isOpen ? menu.close : menu.open,
-              ))),
-            ),
-            menuChildren: _entries(t, anchor, narrow ? pin : null, overflow),
+          KitButton(icon, label, press, selected: widget.pin!.pinned, focus: widget.focus),
+        if (more) SizedBox(width: 36, child: KitMenu(
+          controller: menu,
+          focus: narrow || pin == null ? widget.focus : null,
+          tapGroup: pinnedEmbedGroup,
+          describe: (anchor) => _describe(anchor, narrow ? pin : null, overflow),
+          spoken: _spoken,
+          slot: (_) => MetaData(
+            metaData: (#embedPill, widget.id),
+            child: PillTools(extra: true, child: widget.tools!),
           ),
-        ))),
+          onPress: _press,
+        )),
       ]),
     );
   }
@@ -381,7 +314,7 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
                       duration: reduced ? Duration.zero : const Duration(milliseconds: 210),
                       curve: const Interval(90 / 210, 1),
                       builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
-                      child: EmbedControl(child: _tools(t, width)),
+                      child: EmbedControl(child: _bar(t, width)),
                     ),
                   ),
                 ),

@@ -22,7 +22,6 @@ import '../theme/brand.dart';
 import '../canvas/render/frame_owner.dart';
 import '../canvas/render/frame_presenter.dart';
 import '../canvas/render/pinned_card.dart';
-import '../canvas/render/text_box.dart';
 import '../canvas/render/retained_ink.dart' show pageRect;
 import '../screens/assistant_pick.dart';
 import '../canvas/render/typed_page_layout.dart';
@@ -34,6 +33,7 @@ import '../embeds/embed_bar.dart' show EmbedControls, EmbedMenuScope, EmbedMenus
 import '../embeds/embed_clipboard.dart';
 import '../embeds/embed_drop.dart';
 import '../embeds/embed_pill.dart';
+import '../embeds/embed_surface.dart';
 import '../embeds/embed_title.dart';
 import '../embeds/embeds_list.dart';
 import '../embeds/floating_layer.dart';
@@ -91,6 +91,7 @@ Map<int, Size> picturesIn(Iterable<EmbedFrame> pinned, Iterable<FloatingEmbedOut
 class CanvasEmbeds {
   CanvasEmbeds(
     this._host, {
+    required this.surfaces,
     required this.activateSelect,
     required this.preparePaste,
     required this.undo,
@@ -110,16 +111,11 @@ class CanvasEmbeds {
     required this.editText,
     required this.editPage,
     required this.reopenPage,
-    required this.convertTextToPage,
-    required this.askMap,
-    required this.openMap,
-    required this.leaveTopic,
     required this.pasteText,
     required this.dropText,
     required this.joinText,
     required this.pickImageFile,
-    required this.activeTextId,
-    required this.toggleMarkdown,
+    required this.markdownButton,
     required this.activePageId,
     required this.insertPageImages,
     required this.onSavePageMarkdown,
@@ -141,6 +137,7 @@ class CanvasEmbeds {
   }
 
   final CanvasHost _host;
+  final EmbedSurfaces surfaces;
   final VoidCallback activateSelect;
   final VoidCallback preparePaste;
   final VoidCallback undo;
@@ -160,16 +157,11 @@ class CanvasEmbeds {
   final void Function(int id, {Offset? at, Offset? local, Color? paper}) editText;
   final void Function(int id, {Offset? at, Offset? local, bool wide}) editPage;
   final void Function(int id, {required bool wide}) reopenPage;
-  final ValueChanged<int> convertTextToPage;
-  final ValueChanged<int> askMap;
-  final int? Function() openMap;
-  final bool Function() leaveTopic;
   final void Function(Offset, String) pasteText;
   final void Function(Offset, String) dropText;
   final void Function(int id, String text) joinText;
   final Future<String?> Function()? Function() pickImageFile;
-  final int? Function() activeTextId;
-  final ValueChanged<int> toggleMarkdown;
+  final Widget Function(int id) markdownButton;
   final int? Function() activePageId;
   final void Function(int id, List<(String name, int assetId)> images) insertPageImages;
   final ValueChanged<int> onSavePageMarkdown;
@@ -1156,13 +1148,6 @@ class CanvasEmbeds {
     return false;
   }
 
-  String? _mapName(EmbedFrame embed) {
-    if (!embed.mindMap || embed.name != 'Mind map') return null;
-    final map = _host.images.mapOf(embed);
-    final heading = map?.topics.where((topic) => topic.id == map.root).firstOrNull?.heading.trim();
-    return heading == null || heading.isEmpty ? null : heading.split('\n').first;
-  }
-
   EmbedTitle _title(int id, String name) => EmbedTitle(
     key: ValueKey('embed-title-$id'),
     name: name.isEmpty ? (actions.item(id)?.name ?? 'Page') : name,
@@ -1234,8 +1219,8 @@ class CanvasEmbeds {
   }
 
   void _resizePinned(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
-    if (embed.text) {
-      _resizeText(embed, rect, width: width, commit: commit);
+    if (surfaces.of(embed.kind)?.sizing case ReflowSizing(:final resize)) {
+      resize(embed, rect, width: width, commit: commit);
       return;
     }
     if (embed.page) {
@@ -1289,26 +1274,6 @@ class CanvasEmbeds {
     _host.frames.changed(FrameReason.text);
   }
 
-  void _resizeText(EmbedFrame embed, Rect rect, {required double width, required bool commit}) {
-    final content = _host.engine.textEmbed(embed.id);
-    if (content == null) return;
-    var height = rect.height;
-    if (width != embed.pageWidth) {
-      final layout = TextBoxLayout(content.text, color: Color(content.color), size: content.size, width: width);
-      final box = layout.box;
-      layout.dispose();
-      height = box.height * rect.width / width;
-      if (commit) {
-        _host.controller.changeText(embed.id, (text: content.text, color: content.color, background: content.background, size: content.size, wrap: 0),
-            width: width, height: box.height);
-        _host.frames.changed(FrameReason.text);
-        return;
-      }
-    }
-    _host.controller.resizePinned(embed.id, [rect.left, rect.top, rect.width, height], width: width, commit: commit);
-    _host.frames.changed(FrameReason.text);
-  }
-
   LayeredPresenter? get _layers => switch (_host.presenter) {
     final LayeredPresenter layers => layers,
     _ => null,
@@ -1329,13 +1294,13 @@ class CanvasEmbeds {
   ));
 
   void _togglePill(EmbedFrame embed) {
-    if (openMap() == embed.id && !leaveTopic()) return;
+    if (surfaces.holdsPill(embed) && !surfaces.of(embed.kind)!.finish()) return;
     if (actions.actionsFor == embed.id) {
       actions.hideActions(embed.id);
       if (actions.selected == embed.id) _host.controller.clearSelection();
     } else {
       actions.clearFocus();
-      if (activeTextId() != embed.id) {
+      if (!surfaces.editing(embed) && activePageId() != embed.id) {
         _host.focus.requestFocus();
         _host.controller.selectImages([embed.id]);
       }
@@ -1356,6 +1321,7 @@ class CanvasEmbeds {
   }) => Positioned.fill(
     key: const ValueKey('pinned-layer'),
     child: EmbedMenuScope(menus: _menus, child: PinnedEmbeds(
+      surfaces: surfaces,
       embeds: _pinned,
       inUse: _inUse,
       presses: presses,
@@ -1365,43 +1331,44 @@ class CanvasEmbeds {
       onPillDown: (embed, event) {
         if (activePageId() != embed.id && !embed.text) onPillDown(event);
       },
-      pill: (embed, drag, tools, top) => EmbedPill(
-        id: embed.id,
-        title: _title(embed.id, _mapName(embed) ?? embed.name),
-        rect: _inUse.shownRect(embed),
-        area: Rect.fromLTRB(
-          math.max(_layout.clearLeft, _layout.floatingArea.left - 48),
-          top,
-          math.min(viewport.width - _layout.clearRight, _layout.floatingArea.right + 48),
-          _layout.floatingArea.bottom,
-        ),
-        palette: palette,
-        open: actions.actionsFor == embed.id || openMap() == embed.id,
-        toggle: () => _togglePill(embed),
-        dismiss: openMap() == embed.id ? () {} : null,
-        drag: drag,
-        tools: tools,
-        kind: embed.kind,
-        fullLength: embed.fullLength,
-        minimize: embed.kind == EmbedKind.mindMap ? null : () => actions.setFloating(embed.id, FloatingImageState.minimized),
-        deleteLabel: 'Delete 1 ${embed.kind.noun}',
-        pin: embed.kind == EmbedKind.sound || embed.kind == EmbedKind.mindMap ? null : (pinned: true, press: () => actions.float(embed.id)),
-        actions: (anchor) => [
-          if (embed.kind == EmbedKind.mindMap)
-            (Icons.auto_awesome_outlined, 'Ask AI', () {
-              if (actions.selected == embed.id || openMap() == embed.id && leaveTopic()) askMap(embed.id);
-            }),
-          if (embed.page) (Icons.download_outlined, 'Save as .md', () => onSavePageMarkdown(embed.id)),
-          if (embed.text) (Icons.article_outlined, 'Convert to page', () => convertTextToPage(embed.id)),
-          for (final (icon, label, press) in selectionActions)
-            (icon, label, openMap() != embed.id ? press : () {
-              if (!leaveTopic()) return;
-              _host.controller.selectImages([embed.id]);
-              press();
-            }),
-          (Icons.layers, 'Layer', () => actions.toggleLayerMenu(embed.id, _host.rectInStack(anchor)!)),
-        ],
-      ),
+      pill: (embed, drag, tools, top) {
+        final surface = surfaces.of(embed.kind);
+        final held = surfaces.holdsPill(embed);
+        final floats = surface?.floats ?? true;
+        return EmbedPill(
+          id: embed.id,
+          title: _title(embed.id, surface?.title(embed) ?? embed.name),
+          rect: _inUse.shownRect(embed),
+          area: Rect.fromLTRB(
+            math.max(_layout.clearLeft, _layout.floatingArea.left - 48),
+            top,
+            math.min(viewport.width - _layout.clearRight, _layout.floatingArea.right + 48),
+            _layout.floatingArea.bottom,
+          ),
+          palette: palette,
+          open: actions.actionsFor == embed.id || held,
+          toggle: () => _togglePill(embed),
+          dismiss: held ? () {} : null,
+          drag: drag,
+          tools: tools,
+          kind: embed.kind,
+          fullLength: embed.fullLength,
+          minimize: !floats ? null : () => actions.setFloating(embed.id, FloatingImageState.minimized),
+          deleteLabel: 'Delete 1 ${embed.kind.noun}',
+          pin: embed.kind == EmbedKind.sound || !floats ? null : (pinned: true, press: () => actions.float(embed.id)),
+          actions: (anchor) => [
+            ...?surface?.actions(embed.id),
+            if (embed.page) (Icons.download_outlined, 'Save as .md', () => onSavePageMarkdown(embed.id)),
+            for (final (icon, label, press) in selectionActions)
+              (icon, label, !held ? press : () {
+                if (!surface!.finish()) return;
+                _host.controller.selectImages([embed.id]);
+                press();
+              }),
+            (Icons.layers, 'Layer', () => actions.toggleLayerMenu(embed.id, _host.rectInStack(anchor)!)),
+          ],
+        );
+      },
       chrome: chrome,
       marks: marks,
       viewport: viewport,
@@ -1413,9 +1380,8 @@ class CanvasEmbeds {
       titleOf: _title,
       recorder: recorder,
       draw: (event) => canvasInput(event, draw: true),
-      textButton: (embed) => _markdownButton(embed.id),
       pageBar: (embed, title) => PageTools(
-        markdown: _markdownButton(embed.id),
+        markdown: markdownButton(embed.id),
         id: embed.id,
         wide: false,
         onToggleWide: () => toggleWide(embed.id),
@@ -1617,8 +1583,8 @@ class CanvasEmbeds {
     _pinned = [
       for (final embed in visibleFrame.pinned)
         if (!floating.contains(embed.id) && switch (embed.kind) {
-          EmbedKind.image || EmbedKind.visual || EmbedKind.text || EmbedKind.page || EmbedKind.sound => true,
-          EmbedKind.mindMap => embed.selected || embed.id == openMap(),
+          EmbedKind.image || EmbedKind.visual || EmbedKind.page || EmbedKind.sound => true,
+          EmbedKind.text || EmbedKind.mindMap => surfaces.of(embed.kind)?.shown(embed) ?? false,
           EmbedKind.pdf => _host.engine.pdfEmbed(embed.id) != null,
           EmbedKind.web => _host.engine.webAddress(embed.id) != null,
         })
@@ -1702,11 +1668,6 @@ class CanvasEmbeds {
     ),
   );
 
-  Widget _markdownButton(int id) => TextFieldTapRegion(child: PdfHeaderButton(
-    Icons.code, 'Show Markdown', () => toggleMarkdown(id),
-    key: ValueKey('show-markdown-$id'), width: 44, selected: _host.pictures?.texts.showsMarkdown(id) ?? false,
-  ));
-
   Widget floatingLayer({
     required bool picking,
     required void Function(int id, {required bool cut}) onCopyPage,
@@ -1720,6 +1681,7 @@ class CanvasEmbeds {
     key: const ValueKey('floating-layer'),
     child: EmbedMenuScope(menus: _menus, child: FloatingLayer(
       key: actions.layerKey,
+      surfaces: surfaces,
       embeds: actions.floating,
       area: actions.area,
       phone: actions.phone,
@@ -1732,9 +1694,8 @@ class CanvasEmbeds {
       webWindow: _websites.window,
       visuals: _visuals,
       textOf: _host.engine.textEmbed,
-      markdownButton: _markdownButton,
+      markdownButton: markdownButton,
       showsMarkdown: _host.pictures?.texts.showsMarkdown,
-      onConvert: convertTextToPage,
       textDrop: textDrop,
       editText: (id, local) => editText(id, paper: paper, local: local),
       pageOf: _pageOf,
