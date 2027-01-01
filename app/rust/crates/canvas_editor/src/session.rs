@@ -501,6 +501,10 @@ impl Session {
         }
     }
 
+    pub fn canvas_generation(&self) -> u64 {
+        self.canvas_generation
+    }
+
     pub fn source_revision(&mut self, id: u32) -> Option<u64> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         if let Some(&revision) = self.source_revisions.get(&id) { return Some(revision); }

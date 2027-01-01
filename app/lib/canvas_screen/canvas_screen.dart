@@ -25,6 +25,8 @@ import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/autosave.dart';
 import '../canvas/app/canvas_controller.dart';
+import '../canvas/app/canvas_session.dart' show CanvasSession;
+import '../canvas/app/map_requests.dart' show MapRect, MapRoom, MapTopicRef;
 import '../canvas/app/ports.dart';
 import '../canvas/app/values.dart';
 import '../canvas/render/embed_images.dart';
@@ -75,7 +77,7 @@ import '../screens/settings_sheet.dart';
 import '../screens/unsaved_leave_dialog.dart';
 import '../screens/tool_controls.dart' show CompactPanel, TextInsertKind;
 import '../settings.dart';
-import '../src/rust/api.dart' show FrameOut, Tool;
+import '../src/rust/api.dart' show FloatingState, FrameOut, Tool;
 import '../storage_access.dart';
 import '../theme/app_scale.dart';
 import '../theme/brand.dart';
@@ -179,6 +181,9 @@ class CanvasScreen extends StatefulWidget {
   final WebPage Function(String address) startPage;
   final SealedPage Function(String code) startVisual;
   final ValueChanged<Future<void> Function()?>? onRegisterQuitFlush;
+
+  @visibleForTesting
+  static CanvasSession sessionOf(State<CanvasScreen> state) => (state as _CanvasScreenState)._host.document;
 
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
@@ -553,6 +558,11 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       mounted: () => mounted,
       settle: _settle,
       spaceChanged: _spaceChanged,
+      mapRoom: _mapRoom,
+      mapChanged: _mapChanged,
+      writableRevision: () => !mounted || _leaving || _covered || !_placementReady
+          ? null
+          : _feed.visibleFrame?.assistantRevision,
       closePopovers: () => _drawing.closePopovers(),
     );
     unawaited(_embeds.findSystemClipboard());
@@ -656,6 +666,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _assistant.currentState?.cancelPlacement();
       _assistant = GlobalKey<AssistantPanelState>();
       _maps.replaceDocument();
+      _host.closeDocument();
     }
     if (oldWidget.autosave != widget.autosave) {
       final old = oldWidget.autosave;
@@ -981,6 +992,27 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     ));
   }
 
+  List<Rect> _panels() => [
+    ?_host.rectInStack(_assistant.currentState?.frameContext),
+    ?_drawing.paletteBounds(),
+    ?_assistant.currentState?.widget.minimap,
+  ];
+
+  MapRoom _mapRoom() {
+    MapRect sides(Rect rect) => (rect.left, rect.top, rect.width, rect.height);
+    final actions = _embeds.actions;
+    final windows = [
+      for (final embed in actions.floating)
+        if (embed.state == FloatingState.open) ?actions.shownFit(embed.id)?.rect,
+    ];
+    return (area: sides(actions.area), panels: [for (final panel in [..._panels(), ...windows]) sides(panel)]);
+  }
+
+  void _mapChanged(MapTopicRef topic) {
+    _frames.changed(FrameReason.image);
+    _maps.show(topic);
+  }
+
   Future<void> _addAnswer(AnswerTarget target, String source, bool Function() visible) async {
     final owner = _assistant;
     final revision = _feed.visibleFrame?.assistantRevision;
@@ -997,11 +1029,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     switch (target) {
       case AnswerTarget.source:
       case AnswerTarget.page:
-        _texts.addAnswer(revision, source, page: target == AnswerTarget.page, avoid: [
-          ?_host.rectInStack(owner.currentState?.frameContext),
-          ?_drawing.paletteBounds(),
-          ?owner.currentState?.widget.minimap,
-        ]);
+        _texts.addAnswer(revision, source, page: target == AnswerTarget.page, avoid: _panels());
         return;
       case AnswerTarget.image:
         if (!await AddImages.addRendered(() async => (await renderAnswer(source))?.bytes, current)) {

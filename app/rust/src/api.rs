@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use canvas_editor::embeds::images::{self, AddAt};
+use canvas_editor::embeds::MindMapPlace;
 use canvas_editor::pages::{CanvasConfig, CoverRequest, PageSummary, SpaceInfo};
 use canvas_editor::Session;
 use canvas_format::{DocumentClass, ParsedDocument};
@@ -21,6 +22,7 @@ use crate::export::{
 };
 use crate::frames::{FrameRead, Frames};
 use crate::intake;
+use crate::map_proposal::{Fault, Proposal};
 use crate::pdf_copy;
 use crate::pdf_use;
 pub use canvas_editor::embeds::images::intake::{AddBudget, DecodeImage, SkipReason};
@@ -2227,10 +2229,13 @@ struct MapTurnState {
     tool: Tool,
 }
 
+fn displays(session: &Session, revision: u64) -> bool {
+    DISPLAYED_FRAME.lock().unwrap().as_ref().is_some_and(|frame| frame.revision == revision && frame.matches(session))
+}
+
 fn displayed_session(revision: u64) -> Option<MutexGuard<'static, Session>> {
     let session = session();
-    DISPLAYED_FRAME.lock().unwrap().as_ref()
-        .is_some_and(|frame| frame.revision == revision && frame.matches(&session)).then_some(session)
+    displays(&session, revision).then_some(session)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -2274,24 +2279,144 @@ pub fn map_branch_headings(id: u32, source: u64, root: u32) -> Option<String> {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn preview_map_proposal(id: u32, source: u64, root: u32, changes: String) -> Option<String> {
-    if (id == 0) != (root == 0) { return None; }
-    let map = crate::map_proposal::target(&mut session(), id, source)?;
-    Some(crate::map_proposal::prepare(&map, root, &changes)?.preview)
+    Some(crate::map_proposal::resolve(&mut session(), id, source, root, &changes).ok()?.1.preview)
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn apply_map_proposal(revision: u64, id: u32, source: u64, root: u32, changes: String) -> Option<u32> {
-    if (id == 0) != (root == 0) { return None; }
     let mut session = displayed_session(revision)?;
-    let map = crate::map_proposal::target(&mut session, id, source)?;
-    let mut plan = crate::map_proposal::prepare(&map, root, &changes)?;
+    let (original, proposal) = crate::map_proposal::resolve(&mut session, id, source, root, &changes).ok()?;
     if id == 0 {
-        plan.map.balance();
-        session.add_mind_map("Mind map", plan.map)
+        session.add_mind_map("Mind map", proposal.map)
     } else {
-        session.edit_mind_map(id, &map, plan.edits, &[])?;
-        Some(id)
+        session.edit_mind_map(id, &original, proposal.edits, &[]).map(|_| id)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapProblem { Busy, Stale, Request, Size, Heading, Repeated, Topic, Place, Room }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapPreviewTopic {
+    pub heading: String,
+    pub rect: (f64, f64, f64, f64),
+    pub parent: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MapSpace {
+    pub at: Option<(f64, f64)>,
+    pub area: Option<(f64, f64, f64, f64)>,
+    pub panels: Vec<(f64, f64, f64, f64)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapLanding {
+    pub page: Option<u32>,
+    pub rect: (f64, f64, f64, f64),
+}
+
+pub struct MapCheck {
+    pub topics: Vec<MapPreviewTopic>,
+    pub landing: Option<MapLanding>,
+    pub approval: Option<MapApproval>,
+    pub problem: Option<MapProblem>,
+    pub change: Option<u32>,
+}
+
+#[flutter_rust_bridge::frb(opaque)]
+pub struct MapApproval {
+    generation: u64,
+    waiting: Mutex<Option<MapWrite>>,
+}
+
+enum MapWrite {
+    Create { map: MindMap, place: MindMapPlace, clear: bool },
+    Edit { id: u32, source: u64, edits: Vec<MapEdit>, topic: u32 },
+}
+
+fn map_landing(session: &Session, map: &MindMap, space: MapSpace) -> Result<MindMapPlace, MapProblem> {
+    let MapSpace { at, area, panels } = space;
+    let place = session.mind_map_place(map, at.map(Into::into)).ok_or(MapProblem::Place)?;
+    if !session.mind_map_fits(map, &place) { return Err(MapProblem::Place); }
+    if at.is_some() { return Ok(place); }
+    let [width, height] = session.view.viewport;
+    let area = area.map_or([0., 0., width, height], Into::into);
+    let panels: Vec<[f64; 4]> = panels.into_iter().map(Into::into).collect();
+    if !panels.iter().chain([&area]).flatten().all(|side| side.is_finite()) { return Err(MapProblem::Place); }
+    session.clear_mind_map_place(map, area, &panels).ok_or(MapProblem::Room)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn canvas_generation() -> u64 { session().canvas_generation() }
+
+fn checked_map(
+    session: &mut Session, id: u32, source: u64, root: u32, changes: &str, space: MapSpace,
+) -> Result<MapCheck, Fault> {
+    let (original, Proposal { map, edits, .. }) = crate::map_proposal::resolve(session, id, source, root, changes)?;
+    let topics = crate::map_proposal::preview_topics(&map, if id == 0 { original.root } else { root })?;
+    let (write, landing) = if id == 0 {
+        let clear = space.at.is_none();
+        let place = map_landing(session, &map, space)?;
+        let landing = MapLanding { page: session.mind_map_page(&place).map(|page| page as u32), rect: place.rect.into() };
+        (MapWrite::Create { map, place, clear }, Some(landing))
+    } else {
+        let topic = edits.iter().find_map(|edit| match edit {
+            MapEdit::Heading { id, .. } => Some(*id),
+            _ => None,
+        }).unwrap_or(root);
+        (MapWrite::Edit { id, source, edits, topic }, None)
+    };
+    let approval = MapApproval { generation: session.canvas_generation(), waiting: Mutex::new(Some(write)) };
+    Ok(MapCheck { topics, landing, approval: Some(approval), problem: None, change: None })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn check_map(
+    generation: u64, id: u32, source: u64, root: u32, changes: String, space: MapSpace,
+) -> MapCheck {
+    let mut session = session();
+    let checked = if session.canvas_generation() == generation {
+        checked_map(&mut session, id, source, root, &changes, space)
+    } else {
+        Err(MapProblem::Stale.into())
+    };
+    checked.unwrap_or_else(|Fault { problem, change }| {
+        MapCheck { topics: vec![], landing: None, approval: None, problem: Some(problem), change }
+    })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn apply_map(approval: &MapApproval, revision: u64) -> (Option<(u32, u64, u32)>, Option<MapProblem>) {
+    let mut session = session();
+    let mut waiting = approval.waiting.lock().unwrap();
+    let current = session.canvas_generation() == approval.generation && match &*waiting {
+        Some(MapWrite::Edit { id, source, .. }) => session.source_revision(*id) == Some(*source),
+        Some(MapWrite::Create { .. }) => true,
+        None => false,
+    };
+    if !current {
+        *waiting = None;
+        return (None, Some(MapProblem::Stale));
+    }
+    if !displays(&session, revision) || !session.idle() || session.interaction.embeds.is_dragging() {
+        return (None, Some(MapProblem::Busy));
+    }
+    let applied = match &*waiting {
+        Some(MapWrite::Create { place, clear: true, .. }) if session.mind_map_covers(place) => {
+            return (None, Some(MapProblem::Room));
+        }
+        Some(MapWrite::Create { map, place, .. }) => {
+            session.add_mind_map_in("Mind map", map.clone(), place.clone()).map(|id| (id, map.root))
+        }
+        Some(MapWrite::Edit { id, edits, topic, .. }) => session.mind_map(*id).cloned()
+            .and_then(|map| session.edit_mind_map(*id, &map, edits.clone(), &[])).map(|_| (*id, *topic)),
+        None => None,
+    };
+    let Some((id, topic)) = applied else { return (None, Some(MapProblem::Place)); };
+    *waiting = None;
+    let source = session.source_revision(id).unwrap_or_default();
+    (Some((id, source, topic)), None)
 }
 
 #[flutter_rust_bridge::frb(sync)]

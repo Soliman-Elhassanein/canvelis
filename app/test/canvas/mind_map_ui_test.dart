@@ -3,6 +3,8 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/app/autosave.dart';
+import 'package:canvelis/canvas/app/canvas_session.dart';
+import 'package:canvelis/canvas/app/map_requests.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/assistant_pick.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
@@ -17,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/memory_store.dart';
 import '../support/map_canvas.dart';
+import '../support/text_boxes.dart';
 import '../support/pump.dart';
 
 void main() {
@@ -28,6 +31,138 @@ void main() {
 
   final chat = find.byKey(const ValueKey('assistant-draft'));
   final pick = find.byKey(const ValueKey('assistant-pick'));
+
+  testWidgets('native map controls add one child per undo step in every document the screen shows', (tester) async {
+    const size = Size(820, 1100);
+    for (final replace in <void Function()>[
+      () {},
+      () => core.newCanvas(),
+      () => core.loadScene(seed: BigInt.zero, strokes: 0),
+    ]) {
+      await blankMap(tester, size);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      replace();
+      await tester.pumpWidget(const SizedBox());
+      await blankMap(tester, size);
+      await tester.enterText(editor, 'Journey');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      await tester.tap(find.byTooltip('Add child'));
+      await settle(tester);
+      expect(shownMap(size).topics.map((item) => item.heading), ['Journey', '']);
+      core.undo();
+      expect(shownMap(size).topics.single.heading, 'Journey');
+      core.undo();
+      expect(shownMap(size).topics.single.heading, isEmpty);
+      core.undo();
+      expect(core.listEmbeds(), isEmpty);
+    }
+  });
+
+  testWidgets('native map controls follow a document replaced under the same screen', (tester) async {
+    const size = Size(1440, 900);
+    await blankMap(tester, size);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    core.newCanvas();
+    await tester.pumpWidget(const MaterialApp(home: CanvasScreen(
+      inkLayer: false, canvasPath: 'next',
+      settings: DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'pinchExit'}),
+    )));
+    await settle(tester);
+    await addMap(tester, size);
+    await tester.enterText(editor, 'Journey');
+    await tester.tap(find.byTooltip('Add child'));
+    await settle(tester);
+    expect(shownMap(size).topics.map((item) => item.heading), ['Journey', '']);
+  });
+
+  CanvasSession live(WidgetTester tester) =>
+      CanvasScreen.sessionOf(tester.state<State<CanvasScreen>>(find.byType(CanvasScreen)));
+
+  testWidgets('a live request waits for the topic editor, avoids it and selects its map once', (tester) async {
+    const size = Size(1440, 900);
+    final autosave = Autosave(MemoryStore());
+    await blankMap(tester, size, autosave: autosave);
+    final manual = shownCard(size);
+    final session = live(tester);
+    final preview = session.grant({MapGrant.create})
+        .preview(const CreateMap(MapDraft('Journey', [MapDraft('Tickets')]))).value!;
+    final (left, top, width, height) = preview.landing!.rect;
+    final landing = Rect.fromLTWH(left, top, width, height);
+    expect(landing.overlaps(manual), isFalse);
+    expect(session.accept(preview).status, MapStatus.busy);
+    await tester.enterText(editor, 'Mine');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    await autosave.flush();
+    final applied = session.accept(preview);
+    expect((applied.status, autosave.dirty), (MapStatus.applied, true));
+    await settle(tester);
+    expect(landing.contains(tester.getCenter(topic)), isTrue);
+    expect(core.listEmbeds(), hasLength(2));
+    expect(session.accept(preview).value, applied.value);
+    expect(core.listEmbeds(), hasLength(2));
+    await autosave.flush();
+  });
+
+  testWidgets('a request without a place keeps clear of an open floating window', (tester) async {
+    const size = Size(1440, 900);
+    const command = CreateMap(MapDraft('Journey', [MapDraft('Tickets')]));
+    await blankMap(tester, size);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    core.undo();
+    final window = addText('Packing', at: const Offset(570, 435), width: 300);
+    expect(core.floatEmbed(id: window), isTrue);
+    coreChanged(tester);
+    await settle(tester);
+    final card = find.byKey(ValueKey('floating-picture-$window'));
+    Rect landing() {
+      final access = live(tester).grant({MapGrant.create});
+      final (left, top, width, height) = access.preview(command).value!.landing!.rect;
+      return Rect.fromLTWH(left, top, width, height);
+    }
+
+    final shown = tester.getRect(card);
+    expect(landing().overlaps(shown), isFalse);
+    expect(core.setFloatingEmbedState(id: window, state: core.FloatingState.closed), isTrue);
+    coreChanged(tester);
+    await settle(tester);
+    expect(card, findsNothing);
+    expect(landing().overlaps(shown), isTrue);
+  });
+
+  testWidgets('leaving the screen or its document ends a pending request', (tester) async {
+    const size = Size(1440, 900);
+    const command = CreateMap(MapDraft('Journey', [MapDraft('Tickets')]));
+    const settings = DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'pinchExit'});
+    Future<(CanvasSession, MapPreview)> pending() async {
+      await blankMap(tester, size);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      final session = live(tester);
+      return (session, session.grant({MapGrant.create}).preview(command).value!);
+    }
+
+    final (closed, left) = await pending();
+    await tester.pumpWidget(const SizedBox());
+    expect((closed.accept(left).status, left.topics.length, core.listEmbeds().length), (MapStatus.stale, 0, 1));
+
+    final (old, dropped) = await pending();
+    core.newCanvas();
+    expect(old.accept(dropped).status, MapStatus.stale);
+    final (renamed, switched) = await pending();
+    await tester.pumpWidget(const MaterialApp(home: CanvasScreen(inkLayer: false, canvasPath: 'next', settings: settings)));
+    await settle(tester);
+    expect(renamed.accept(switched).status, MapStatus.stale);
+    expect(core.listEmbeds(), hasLength(1));
+    final fresh = live(tester);
+    final retry = fresh.grant({MapGrant.create}).preview(command).value!;
+    expect(fresh.accept(retry).status, MapStatus.applied);
+    await settle(tester);
+  });
 
   testWidgets('topic Ask AI keeps the chosen branch and opens no duplicate composer', (tester) async {
     await blankMap(tester, const Size(1440, 900));

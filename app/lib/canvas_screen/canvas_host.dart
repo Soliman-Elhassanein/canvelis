@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
+import '../canvas/app/canvas_session.dart';
+import '../canvas/app/map_requests.dart';
 import '../canvas/app/values.dart' show CanvasTool;
 import '../canvas/render/embed_images.dart';
 import '../canvas/render/flutter_presenter.dart';
@@ -62,6 +64,9 @@ class CanvasHost {
     required this.settle,
     required this.spaceChanged,
     required this.closePopovers,
+    required this.writableRevision,
+    required this.mapRoom,
+    required this.mapChanged,
   });
 
   final ValueChanged<int> editingSource;
@@ -83,6 +88,26 @@ class CanvasHost {
   final bool Function() settle;
   final VoidCallback spaceChanged;
   final VoidCallback closePopovers;
+  final BigInt? Function() writableRevision;
+  final MapRoom Function() mapRoom;
+  final ValueChanged<MapTopicRef> mapChanged;
+
+  CanvasSession? _document;
+  CanvasSession get document {
+    if (_document case final document? when document.open) return document;
+    return _document = CanvasSession(
+      engine,
+      controller,
+      shown: writableRevision,
+      room: mapRoom,
+      changed: mapChanged,
+    );
+  }
+
+  void closeDocument() {
+    _document?.close();
+    _document = null;
+  }
 
   final space = CanvasSpace();
   final announcer = LiveAnnouncer();
@@ -157,6 +182,7 @@ class CanvasHost {
   );
 
   void dispose() {
+    closeDocument();
     announcer.dispose();
     focus.dispose();
   }

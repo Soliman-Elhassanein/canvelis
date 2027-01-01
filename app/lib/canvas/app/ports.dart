@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'map_requests.dart';
 import 'pdf_layout.dart';
 import 'pdf_marks.dart';
 import 'pdf_pages.dart';
@@ -116,6 +117,13 @@ abstract interface class CanvasEngine {
 
   String? renameBookmark(int index, String name);
   bool deleteBookmark(int index);
+}
+
+abstract interface class MapEngine {
+  BigInt canvasGeneration();
+  BigInt? sourceRevision(int id);
+  List<MapRow>? mapBranch(MapTopicRef branch);
+  MapCheck checkMap(BigInt generation, MapTopicRef? branch, List<MapStep> steps, MapSpace space);
 }
 
 abstract interface class CanvasStore {

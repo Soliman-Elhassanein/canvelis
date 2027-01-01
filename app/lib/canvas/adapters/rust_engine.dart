@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import '../../src/rust/api.dart' as core;
 import '../../src/rust/scene.dart' show VisibleTile;
 import '../../src/rust/export.dart' show ExportSnapshotHandle;
+import '../app/map_requests.dart';
 import '../app/pdf_layout.dart';
 import '../app/pdf_marks.dart';
 import '../app/pdf_pages.dart';
@@ -61,7 +62,20 @@ bool mapBatchFits(List<core.MapEditIn> edits, int images) {
   return imports == images;
 }
 
-class RustEngine implements CanvasEngine {
+class _RustApproval implements MapApproval {
+  _RustApproval(this._approval);
+
+  final core.MapApproval _approval;
+
+  @override
+  (MapTopicRef?, MapProblem?) apply(BigInt revision) {
+    if (!_revision(revision)) return (null, MapProblem.busy);
+    final (applied, problem) = core.applyMap(approval: _approval, revision: revision);
+    return (applied == null ? null : (map: applied.$1, source: applied.$2, topic: applied.$3), problem?.app);
+  }
+}
+
+class RustEngine implements CanvasEngine, MapEngine {
   BigInt? _held;
   (int, BigInt)? replay;
   void clearReplay() {
@@ -253,6 +267,42 @@ class RustEngine implements CanvasEngine {
   int? applyMapProposal(BigInt revision, int id, BigInt source, int root, String changes) =>
       core.applyMapProposal(revision: revision, id: id, source: source, root: root, changes: changes);
 
+  @override
+  BigInt canvasGeneration() => core.canvasGeneration();
+
+  @override
+  List<MapRow>? mapBranch(MapTopicRef branch) {
+    if (!_id(branch.map) || !_id(branch.topic)) return null;
+    final headings = mapBranchHeadings(branch.map, branch.source, branch.topic);
+    return headings == null
+        ? null
+        : [
+            for (final [id as int, parent as int?, heading as String, collapsed as bool] in jsonDecode(headings) as List)
+              (id: id, parent: parent, heading: heading, collapsed: collapsed),
+          ];
+  }
+
+  @override
+  MapCheck checkMap(BigInt generation, MapTopicRef? branch, List<MapStep> steps, MapSpace space) {
+    final check = core.checkMap(
+      generation: generation,
+      id: branch?.map ?? 0,
+      source: branch?.source ?? BigInt.zero,
+      root: branch?.topic ?? 0,
+      changes: jsonEncode([for (final step in steps) [step.action.name, step.target, step.heading]]),
+      space: core.MapSpace(at: space.at, area: space.room?.area, panels: space.room?.panels ?? const []),
+    );
+    final landing = check.landing;
+    return (
+      topics: [for (final topic in check.topics) (heading: topic.heading, rect: topic.rect, parent: topic.parent)],
+      landing: landing == null ? null : (page: landing.page, rect: landing.rect),
+      approval: check.approval == null ? null : _RustApproval(check.approval!),
+      problem: check.problem?.app,
+      topic: check.change,
+    );
+  }
+
+  @override
   BigInt? sourceRevision(int id) => _id(id) ? core.sourceRevision(id: id) : null;
 
   core.MindMapOut? mindMap(int id, BigInt revision) =>
@@ -605,6 +655,20 @@ class RustEngine implements CanvasEngine {
   int embedsLeft() => core.embedsLeft();
   Future<core.PdfCopyOut> copyPdf(String path, {required String folder}) =>
       core.copyPdf(source: path, folder: folder);
+}
+
+extension AppMapProblem on core.MapProblem {
+  MapProblem get app => switch (this) {
+    core.MapProblem.busy => MapProblem.busy,
+    core.MapProblem.stale => MapProblem.stale,
+    core.MapProblem.request => MapProblem.request,
+    core.MapProblem.size => MapProblem.size,
+    core.MapProblem.heading => MapProblem.heading,
+    core.MapProblem.repeated => MapProblem.repeated,
+    core.MapProblem.topic => MapProblem.topic,
+    core.MapProblem.place => MapProblem.place,
+    core.MapProblem.room => MapProblem.room,
+  };
 }
 
 extension BridgeTool on CanvasTool {

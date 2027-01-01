@@ -1,8 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use canvas_editor::Session;
 use canvas_model::mind_map::{BranchSide, MapEdit, MindMap};
+
+use crate::api::{MapPreviewTopic, MapProblem};
 
 const MAX_BYTES: usize = 12 * 1024;
 
@@ -46,14 +48,27 @@ pub(crate) struct Proposal {
     pub preview: String,
 }
 
-pub(crate) fn prepare(original: &MindMap, root: u32, input: &str) -> Option<Proposal> {
-    if input.len() > MAX_BYTES { return None; }
-    let changes: Vec<(String, i64, String)> = serde_json::from_str(input).ok()?;
-    if !(1..=32).contains(&changes.len()) { return None; }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Fault {
+    pub problem: MapProblem,
+    pub change: Option<u32>,
+}
+
+impl From<MapProblem> for Fault {
+    fn from(problem: MapProblem) -> Self {
+        Self { problem, change: None }
+    }
+}
+
+fn plan(original: &MindMap, root: u32, input: &str) -> Result<Proposal, Fault> {
+    if input.len() > MAX_BYTES { return Err(MapProblem::Size.into()); }
+    let changes: Vec<(String, i64, String)> = serde_json::from_str(input).map_err(|_| MapProblem::Request)?;
+    if changes.is_empty() { return Err(MapProblem::Request.into()); }
+    if changes.len() > 32 { return Err(MapProblem::Size.into()); }
     let ids: HashSet<_> = if root == 0 {
         HashSet::new()
     } else {
-        scope(original, root)?.into_iter().map(|row| row.0).collect()
+        scope(original, root).ok_or(MapProblem::Topic)?.into_iter().map(|row| row.0).collect()
     };
     let single = changes.len() == 1;
     let mut map = original.clone();
@@ -62,39 +77,41 @@ pub(crate) fn prepare(original: &MindMap, root: u32, input: &str) -> Option<Prop
     let mut edits = Vec::new();
     let mut lines = Vec::new();
     for (index, (action, target, text)) in changes.into_iter().enumerate() {
+        let fault = |problem| Fault { problem, change: Some(index as u32) };
         if text.trim().is_empty() || text.len() > 256 || text.chars().any(|c| c.is_control() ||
-            matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) { return None; }
+            matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) { return Err(fault(MapProblem::Heading)); }
         let id = if root == 0 && index == 0 {
-            if action != "root" || target != 0 { return None; }
+            if action != "root" || target != 0 { return Err(fault(MapProblem::Request)); }
             lines.push(format!("New map · {text}"));
             map.root
         } else {
             let key = if target < 0 {
-                created.get(usize::try_from(target.checked_neg()?).ok()? - 1).copied()??
+                target.checked_neg().and_then(|back| usize::try_from(back).ok())
+                    .and_then(|back| created.get(back - 1).copied().flatten()).ok_or(fault(MapProblem::Topic))?
             } else {
-                let key = u32::try_from(target).ok()?;
-                if !ids.contains(&key) { return None; }
+                let key = u32::try_from(target).map_err(|_| fault(MapProblem::Topic))?;
+                if !ids.contains(&key) { return Err(fault(MapProblem::Topic)); }
                 key
             };
-            let topic = map.topic(key)?;
+            let topic = map.topic(key).ok_or(fault(MapProblem::Topic))?;
             match action.as_str() {
                 "delete" if single && target > 0 && key != root && key != original.root => {
                     if topic.collapsed || !topic.children.is_empty() || !topic.items.is_empty() ||
                         topic.heading != text || text.trim() != text {
-                        return None;
+                        return Err(fault(MapProblem::Topic));
                     }
                     let name = text.to_lowercase();
                     if ids.iter().any(|&other| other != key &&
                         original.topic(other).is_some_and(|t| t.heading.trim().to_lowercase() == name)) {
-                        return None;
+                        return Err(fault(MapProblem::Repeated));
                     }
-                    let parent = original.parent(key)?;
-                    let parent_heading = &original.topic(parent)?.heading;
+                    let parent = original.parent(key).ok_or(fault(MapProblem::Topic))?;
+                    let parent_heading = &original.topic(parent).ok_or(fault(MapProblem::Topic))?.heading;
                     lines.push(format!(
                         "Remove topic #{key} {text:?} and its connection to #{parent} {parent_heading:?}. No children, notes, pictures or ink will be removed."
                     ));
                     let edit = MapEdit::Delete(key);
-                    map.apply(edit.clone()).ok()?;
+                    map.apply(edit.clone()).map_err(|_| fault(MapProblem::Size))?;
                     edits.push(edit);
                     continue;
                 }
@@ -106,7 +123,7 @@ pub(crate) fn prepare(original: &MindMap, root: u32, input: &str) -> Option<Prop
                     let name = text.trim().to_lowercase();
                     if topic.children.iter().any(|&child|
                         map.topic(child).is_some_and(|sibling| sibling.heading.trim().to_lowercase() == name)) {
-                        return None;
+                        return Err(fault(MapProblem::Repeated));
                     }
                     let index = topic.children.len();
                     let side = if key == map.root {
@@ -118,25 +135,54 @@ pub(crate) fn prepare(original: &MindMap, root: u32, input: &str) -> Option<Prop
                     };
                     lines.push(format!("Add under #{key} {:?} · {text}", topic.heading));
                     let insert = MapEdit::Insert { parent: key, index, side };
-                    let child = map.apply(insert.clone()).ok()?;
+                    let child = map.apply(insert.clone()).map_err(|_| fault(MapProblem::Size))?;
                     edits.push(insert);
                     child
                 }
-                _ => return None,
+                "rename" if topic.heading == text => return Err(fault(MapProblem::Repeated)),
+                _ => return Err(fault(MapProblem::Topic)),
             }
         };
         created.push((action != "rename").then_some(id));
         let edit = MapEdit::Heading { id, text };
-        map.apply(edit.clone()).ok()?;
+        map.apply(edit.clone()).map_err(|_| fault(MapProblem::Size))?;
         edits.push(edit);
     }
     let preview = lines.join("\n\n");
-    (preview.len() <= 2 * MAX_BYTES).then_some(Proposal { map, edits, preview })
+    if preview.len() > 2 * MAX_BYTES { return Err(MapProblem::Size.into()); }
+    Ok(Proposal { map, edits, preview })
+}
+
+pub(crate) fn resolve(
+    session: &mut Session, id: u32, source: u64, root: u32, input: &str,
+) -> Result<(Arc<MindMap>, Proposal), Fault> {
+    if (id == 0) != (root == 0) { return Err(MapProblem::Topic.into()); }
+    let original = target(session, id, source).ok_or(MapProblem::Stale)?;
+    let mut proposal = plan(&original, root, input)?;
+    if id == 0 { proposal.map.balance(); }
+    Ok((original, proposal))
+}
+
+pub(crate) fn preview_topics(map: &MindMap, root: u32) -> Result<Vec<MapPreviewTopic>, Fault> {
+    let mut rows = HashMap::new();
+    let mut topics = Vec::new();
+    for shown in map.geometry().map_err(|_| MapProblem::Size)?.topics {
+        let parent = map.parent(shown.id).and_then(|id| rows.get(&id).copied());
+        if shown.id != root && parent.is_none() { continue; }
+        let topic = map.topic(shown.id).ok_or(MapProblem::Topic)?;
+        rows.insert(shown.id, topics.len() as u32);
+        topics.push(MapPreviewTopic { heading: topic.heading.clone(), rect: shown.rect.into(), parent });
+    }
+    Ok(topics)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prepare(original: &MindMap, root: u32, input: &str) -> Option<Proposal> {
+        plan(original, root, input).ok()
+    }
 
     #[test]
     fn only_a_valid_tree_can_be_created() {
