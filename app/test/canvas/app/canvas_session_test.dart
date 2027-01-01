@@ -225,6 +225,178 @@ void main() {
     expect(session.accept(fresh.preview(AddTopic(fresh.read().value!, const MapDraft('Late'))).value!).status, MapStatus.applied);
   });
 
+  test('branch changes are single history steps that name the edited topic', () async {
+    for (final (command, topic) in <(MapCommand Function(MapBranch), int)>[
+      ((heart) => MoveTopic(heart.children.first, by: (40, 300)), 2),
+      ((heart) => MoveTopicBeside(heart.children.first, heart.children.last, after: true), 2),
+      ((heart) => ReparentTopic(heart.children.last, heart.children.first), 3),
+      ((heart) => CollapseTopic(heart.children.first), 2),
+    ]) {
+      core.newCanvas();
+      session = open();
+      final map = heart();
+      final before = (await bytes(), shape(map));
+      final access = session.grant({MapGrant.read, MapGrant.edit}, branch: (map: map, topic: 1));
+      late MapPreview preview;
+      await untouched(() => preview = access.preview(command(access.read().value!)).value!);
+      final edits = (controller.edits, redraws);
+      final applied = session.accept(preview).value!;
+      expect(applied, (map: map, source: engine.sourceRevision(map), topic: topic));
+      expect((controller.edits, redraws), (edits.$1 + 1, edits.$2 + 1));
+      expect(
+        [for (final topic in preview.topics) (topic.heading, topic.rect, topic.collapsed)],
+        [for (final topic in topics(map)) (topic.heading, topic.rect, topic.collapsed)],
+      );
+      final after = (await bytes(), shape(map));
+      await untouched(() => expect(session.accept(preview).value, applied));
+      core.undo();
+      expect((await bytes(), shape(map)).toString(), before.toString());
+      await untouched(() => session.accept(preview));
+      core.redo();
+      expect((await bytes(), shape(map)).toString(), after.toString());
+    }
+  });
+
+  test('a topic can move to either side of its sibling', () async {
+    final map = heart();
+    List<String> order() => [
+      for (final topic in session.grant({MapGrant.read}, branch: (map: map, topic: 1)).read().value!.children) topic.heading,
+    ];
+    for (final (after, expected) in [(true, ['Muscle', 'Valves']), (false, ['Valves', 'Muscle'])]) {
+      final access = session.grant({MapGrant.read, MapGrant.edit}, branch: (map: map, topic: 1));
+      final topics = {for (final topic in access.read().value!.children) topic.heading: topic};
+      final command = MoveTopicBeside(topics['Valves']!, topics['Muscle']!, after: after);
+      expect(session.accept(access.preview(command).value!).status, MapStatus.applied);
+      expect(order(), expected);
+    }
+  });
+
+  test('unfolding says that topics were hidden without naming them', () async {
+    final map = heart();
+    MapAccess fresh() => session.grant({MapGrant.read, MapGrant.edit}, branch: (map: map, topic: 1));
+    MapBranch named(MapAccess access, String heading) =>
+        access.read().value!.children.singleWhere((topic) => topic.heading == heading);
+    var access = fresh();
+    final folded = access.preview(CollapseTopic(named(access, 'Valves'))).value!;
+    expect(folded.topics.singleWhere((topic) => topic.collapsed).heading, 'Valves');
+    expect(folded.revealsHidden, isFalse);
+    expect(session.accept(folded).status, MapStatus.applied);
+    for (final command in <MapCommand Function(MapAccess)>[
+      (access) => ReparentTopic(named(access, 'Muscle'), named(access, 'Valves')),
+      (access) => ExpandTopic(named(access, 'Valves')),
+    ]) {
+      access = fresh();
+      final preview = access.preview(command(access)).value!;
+      expect(preview.revealsHidden, isTrue);
+      expect([for (final topic in preview.topics) topic.heading], unorderedEquals(['Heart', 'Valves', 'Muscle']));
+      expect([for (final topic in preview.topics) topic.collapsed], everyElement(isFalse));
+      preview.cancel();
+    }
+    access = fresh();
+    final opened = access.preview(ExpandTopic(named(access, 'Valves'))).value!;
+    expect(session.accept(opened).status, MapStatus.applied);
+    expect(named(fresh(), 'Valves').children.single.heading, 'Mitral');
+    access.revoke();
+    expect((opened.revealsHidden, opened.topics.length), (false, 0));
+  });
+
+  test('unfolding past the readable limit refuses further requests until it is undone', () async {
+    final map = heart();
+    MapAccess fresh() => session.grant(_all, branch: (map: map, topic: 1));
+    void change(MapCommand Function(MapBranch) command) {
+      final access = fresh();
+      expect(session.accept(access.preview(command(access.read().value!)).value!).status, MapStatus.applied);
+    }
+
+    MapBranch named(MapBranch heart, String heading) => heart.children.singleWhere((topic) => topic.heading == heading);
+    for (final group in ['Arteries', 'Veins']) {
+      change((heart) => AddTopic(heart, MapDraft(group, [for (var i = 0; i < 31; i++) MapDraft('$group $i')])));
+      change((heart) => CollapseTopic(named(heart, group)));
+    }
+    change((heart) => ExpandTopic(named(heart, 'Arteries')));
+    final readable = fresh().read().value!;
+    change((heart) => ExpandTopic(named(heart, 'Veins')));
+    expect(topics(map).length, greaterThan(64));
+    await refuses(fresh().read, MapStatus.unsupported);
+    await refuses(() => fresh().preview(CollapseTopic(readable)), MapStatus.refused);
+    core.undo();
+    expect(named(fresh().read().value!, 'Veins').collapsed, isTrue);
+  });
+
+  test('both topics of a branch change must come from the same access', () async {
+    final map = heart();
+    MapAccess grant([int topic = 1]) => session.grant(_all, branch: (map: map, topic: topic));
+    final (own, other) = (grant(), grant());
+    final (mine, theirs) = (own.read().value!, other.read().value!);
+    for (final command in [
+      ReparentTopic(mine.children.last, theirs.children.first),
+      ReparentTopic(theirs.children.last, mine.children.first),
+      ReparentTopic(theirs.children.last, theirs.children.first),
+      MoveTopicBeside(mine.children.first, theirs.children.last),
+      MoveTopicBeside(theirs.children.first, mine.children.last),
+      MoveTopic(theirs.children.first, by: (10, 10)),
+      CollapseTopic(theirs.children.first),
+      ExpandTopic(theirs.children.first),
+    ]) {
+      await refuses(() => own.preview(command), MapStatus.refused);
+    }
+    final reader = session.grant({MapGrant.read, MapGrant.create}, branch: (map: map, topic: 1));
+    await refuses(() => reader.preview(CollapseTopic(reader.read().value!)), MapStatus.refused);
+    final scoped = grant(2);
+    final valves = scoped.read().value!;
+    for (final command in [
+      MoveTopic(valves, by: (0, 200)),
+      ReparentTopic(valves, valves.children.single),
+      MoveTopic(valves.children.single, by: (double.nan, 0)),
+      ReparentTopic(valves.children.single, valves),
+      MoveTopic(valves.children.single, by: (0, 0)),
+      ExpandTopic(valves),
+    ]) {
+      await refuses(() => scoped.preview(command), MapStatus.invalid);
+    }
+    expect(scoped.preview(CollapseTopic(valves)).value!.topics.single.collapsed, isTrue);
+  });
+
+  test('every branch change ends with its preview, grant, source or document', () async {
+    final commands = <MapCommand Function(MapBranch)>[
+      (heart) => MoveTopic(heart.children.first, by: (0, 300)),
+      (heart) => MoveTopicBeside(heart.children.first, heart.children.last, after: true),
+      (heart) => ReparentTopic(heart.children.last, heart.children.first),
+      (heart) => CollapseTopic(heart.children.first),
+      (heart) => ExpandTopic(heart.children.first),
+    ];
+    final ends = <(void Function(MapAccess, MapPreview), MapStatus)>[
+      ((_, preview) => preview.cancel(), MapStatus.cancelled),
+      ((access, _) => access.preview(_journey), MapStatus.cancelled),
+      ((access, _) => access.revoke(), MapStatus.refused),
+      ((_, _) => session.close(), MapStatus.stale),
+      ((_, _) => core.newCanvas(), MapStatus.stale),
+      ((_, _) {
+        core.renameEmbed(id: core.listEmbeds().single.id, name: 'Body');
+        core.undo();
+      }, MapStatus.stale),
+    ];
+    for (final (index, command) in commands.indexed) {
+      for (final (end, status) in ends) {
+        core.newCanvas();
+        session = open();
+        final map = heart();
+        if (index == commands.length - 1) {
+          final folding = session.grant(_all, branch: (map: map, topic: 1));
+          session.accept(folding.preview(CollapseTopic(folding.read().value!.children.first)).value!);
+        }
+        final access = session.grant(_all, branch: (map: map, topic: 1));
+        final preview = access.preview(command(access.read().value!)).value!;
+        busy = true;
+        await refuses(() => session.accept(preview), MapStatus.busy);
+        busy = false;
+        end(access, preview);
+        await refuses(() => session.accept(preview), status);
+        await refuses(() => session.accept(preview), status);
+      }
+    }
+  });
+
   test('a busy canvas keeps the approval for a retry', () async {
     final preview = session.grant({MapGrant.create}).preview(_journey).value!;
     busy = true;

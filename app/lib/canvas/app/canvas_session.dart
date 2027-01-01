@@ -29,6 +29,40 @@ final class RenameTopic extends MapCommand {
   final String heading;
 }
 
+final class MoveTopic extends MapCommand {
+  const MoveTopic(this.topic, {required this.by});
+
+  final MapBranch topic;
+  final (double, double) by;
+}
+
+final class MoveTopicBeside extends MapCommand {
+  const MoveTopicBeside(this.topic, this.sibling, {this.after = false});
+
+  final MapBranch topic;
+  final MapBranch sibling;
+  final bool after;
+}
+
+final class ReparentTopic extends MapCommand {
+  const ReparentTopic(this.topic, this.parent);
+
+  final MapBranch topic;
+  final MapBranch parent;
+}
+
+final class CollapseTopic extends MapCommand {
+  const CollapseTopic(this.topic);
+
+  final MapBranch topic;
+}
+
+final class ExpandTopic extends MapCommand {
+  const ExpandTopic(this.topic);
+
+  final MapBranch topic;
+}
+
 final class CanvasSession {
   CanvasSession(this._engine, this._controller, {required this._shown, required this._changed, this._room})
     : _generation = _engine.canvasGeneration();
@@ -117,30 +151,56 @@ final class MapAccess {
   MapResult<MapPreview> preview(MapCommand request) {
     final need = request is CreateMap ? MapGrant.create : MapGrant.edit;
     if (_denied(need) case final denied?) return MapResult(denied);
-    final topic = switch (request) {
-      CreateMap() => null,
-      AddTopic(:final parent) => parent,
-      RenameTopic(:final topic) => topic,
+    final topics = switch (request) {
+      CreateMap() => const <MapBranch>[],
+      AddTopic(:final parent) => [parent],
+      RenameTopic(:final topic) || MoveTopic(:final topic) || CollapseTopic(:final topic) || ExpandTopic(:final topic) => [topic],
+      MoveTopicBeside(:final topic, :final sibling) => [topic, sibling],
+      ReparentTopic(:final topic, :final parent) => [topic, parent],
     };
-    if (topic != null && !identical(topic._access, this)) return const MapResult(MapStatus.refused);
-    final check = _session._engine.checkMap(
-      _session._generation,
-      topic == null ? null : _target,
-      switch (request) {
-        CreateMap(:final root) => _steps(root, MapAction.root, 0),
-        AddTopic(:final parent, :final topic) => _steps(topic, MapAction.add, parent._row.id),
-        RenameTopic(:final topic, :final heading) => [(action: MapAction.rename, target: topic._row.id, heading: heading)],
-      },
-      switch (request) {
-        CreateMap(at: final at?) => (at: at, room: null),
-        CreateMap() => (at: null, room: _session._room?.call()),
-        _ => (at: null, room: null),
-      },
-    );
+    if (topics.any((topic) => !identical(topic._access, this))) return const MapResult(MapStatus.refused);
+    final engine = _session._engine;
+    final generation = _session._generation;
+    MapCheck change(List<MapStep> steps) => engine.checkMap(generation, _target, steps, (at: null, room: null));
+    MapCheck branch(MapBranchAction action, MapBranch topic, {MapBranch? target, (double, double)? by}) => engine
+        .checkMapBranch(generation, _target!, (action: action, topic: topic._row.id, target: target?._row.id, by: by));
+    final check = switch (request) {
+      CreateMap(:final root, :final at) => engine.checkMap(
+        generation,
+        null,
+        _steps(root, MapAction.root, 0),
+        (at: at, room: at == null ? _session._room?.call() : null),
+      ),
+      AddTopic(:final parent, :final topic) => change(_steps(topic, MapAction.add, parent._row.id)),
+      RenameTopic(:final topic, :final heading) => change([
+        (action: MapAction.rename, target: topic._row.id, heading: heading),
+      ]),
+      MoveTopic(:final topic, :final by) => branch(MapBranchAction.move, topic, by: by),
+      MoveTopicBeside(:final topic, :final sibling, :final after) => branch(
+        after ? MapBranchAction.after : MapBranchAction.before,
+        topic,
+        target: sibling,
+      ),
+      ReparentTopic(:final topic, :final parent) => branch(MapBranchAction.reparent, topic, target: parent),
+      CollapseTopic(:final topic) => branch(MapBranchAction.collapse, topic),
+      ExpandTopic(:final topic) => branch(MapBranchAction.expand, topic),
+    };
     final approval = check.approval;
-    if (approval == null) return _refusal(check.problem!, check.topic);
+    if (approval == null) {
+      final refusal = _refusal<MapPreview>(check.problem!, check.topic);
+      return request is! CreateMap && refusal.status == MapStatus.failed
+          ? MapResult(MapStatus.invalid, fault: refusal.fault)
+          : refusal;
+    }
     _latest?.cancel();
-    final preview = _latest = MapPreview._(this, need, approval, List.unmodifiable(check.topics), check.landing);
+    final preview = _latest = MapPreview._(
+      this,
+      need,
+      approval,
+      List.unmodifiable(check.topics),
+      check.landing,
+      check.revealsHidden,
+    );
     return MapResult(MapStatus.ready, value: preview);
   }
 }
@@ -159,18 +219,20 @@ final class MapBranch {
 }
 
 final class MapPreview {
-  MapPreview._(this._access, this._need, this._approval, this._topics, this._landing);
+  MapPreview._(this._access, this._need, this._approval, this._topics, this._landing, this._revealsHidden);
 
   final MapAccess _access;
   final MapGrant _need;
   final MapApproval _approval;
   final List<MapPreviewTopic> _topics;
   final MapLanding? _landing;
+  final bool _revealsHidden;
   MapResult<MapTopicRef>? _result;
 
   bool get _readable => _access._denied(_need) == null;
   List<MapPreviewTopic> get topics => _readable ? _topics : const [];
   MapLanding? get landing => _readable ? _landing : null;
+  bool get revealsHidden => _readable && _revealsHidden;
 
   void cancel() => _result ??= const MapResult(MapStatus.cancelled);
 }

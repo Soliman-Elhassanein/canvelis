@@ -25,11 +25,15 @@ enum MapAction { root, add, rename }
 
 typedef MapStep = ({MapAction action, int target, String heading});
 
+enum MapBranchAction { move, before, after, reparent, collapse, expand }
+
+typedef MapBranchStep = ({MapBranchAction action, int topic, int? target, (double, double)? by});
+
 typedef MapTopicRef = ({int map, BigInt source, int topic});
 
 typedef MapRow = ({int id, int? parent, String heading, bool collapsed});
 
-typedef MapPreviewTopic = ({String heading, MapRect rect, int? parent});
+typedef MapPreviewTopic = ({String heading, MapRect rect, int? parent, bool collapsed});
 
 typedef MapRect = (double, double, double, double);
 
@@ -41,6 +45,7 @@ typedef MapLanding = ({int? page, MapRect rect});
 
 typedef MapCheck = ({
   List<MapPreviewTopic> topics,
+  bool revealsHidden,
   MapLanding? landing,
   MapApproval? approval,
   MapProblem? problem,

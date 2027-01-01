@@ -107,6 +107,36 @@ void main() {
     await autosave.flush();
   });
 
+  testWidgets('folding the branch that holds the selected topic selects the folded topic', (tester) async {
+    const size = Size(1440, 900);
+    await blankMap(tester, size);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    core.undo();
+    coreChanged(tester);
+    await settle(tester);
+    final session = live(tester);
+    final made = session.grant({MapGrant.create})
+        .preview(const CreateMap(MapDraft('Journey', [MapDraft('Tickets', [MapDraft('Trains')]), MapDraft('Food')]))).value!;
+    final map = session.accept(made).value!.map;
+    await settle(tester);
+    MapAccess grant() => session.grant({MapGrant.read, MapGrant.edit}, branch: (map: map, topic: 1));
+    final access = grant();
+    final trains = access.read().value!.children.first.children.single;
+    final rename = access.preview(RenameTopic(trains, 'Night trains')).value!;
+    expect(session.accept(rename).value!.topic, 3);
+    await settle(tester);
+    final folding = grant();
+    final fold = folding.preview(CollapseTopic(folding.read().value!.children.first)).value!;
+    expect(session.accept(fold).value!.topic, 2);
+    await settle(tester);
+    await tester.tap(find.byTooltip('Add child'));
+    await settle(tester);
+    final topics = shownMap(size).topics;
+    final tickets = topics.singleWhere((topic) => topic.heading == 'Tickets');
+    expect((tickets.collapsed, tickets.children.length), (false, 2));
+  });
+
   testWidgets('a request without a place keeps clear of an open floating window', (tester) async {
     const size = Size(1440, 900);
     const command = CreateMap(MapDraft('Journey', [MapDraft('Tickets')]));

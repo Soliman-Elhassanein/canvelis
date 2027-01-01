@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 590983504;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -140335651;
 
 // Section: executor
 
@@ -1662,6 +1662,46 @@ fn wire__crate__api__check_map_impl(
                     api_root,
                     api_changes,
                     api_space,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__check_map_branch_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "check_map_branch",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_generation = <u64>::sse_decode(&mut deserializer);
+            let api_id = <u32>::sse_decode(&mut deserializer);
+            let api_source = <u64>::sse_decode(&mut deserializer);
+            let api_root = <u32>::sse_decode(&mut deserializer);
+            let api_step = <crate::api::MapBranchStep>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::check_map_branch(
+                    api_generation,
+                    api_id,
+                    api_source,
+                    api_root,
+                    api_step,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -9740,16 +9780,50 @@ impl SseDecode for crate::api::LoadedCanvas {
     }
 }
 
+impl SseDecode for crate::api::MapBranchAction {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::MapBranchAction::Move,
+            1 => crate::api::MapBranchAction::Before,
+            2 => crate::api::MapBranchAction::After,
+            3 => crate::api::MapBranchAction::Reparent,
+            4 => crate::api::MapBranchAction::Collapse,
+            5 => crate::api::MapBranchAction::Expand,
+            _ => unreachable!("Invalid variant for MapBranchAction: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::MapBranchStep {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_action = <crate::api::MapBranchAction>::sse_decode(deserializer);
+        let mut var_topic = <u32>::sse_decode(deserializer);
+        let mut var_target = <Option<u32>>::sse_decode(deserializer);
+        let mut var_by = <Option<(f64, f64)>>::sse_decode(deserializer);
+        return crate::api::MapBranchStep {
+            action: var_action,
+            topic: var_topic,
+            target: var_target,
+            by: var_by,
+        };
+    }
+}
+
 impl SseDecode for crate::api::MapCheck {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_topics = <Vec<crate::api::MapPreviewTopic>>::sse_decode(deserializer);
+        let mut var_revealsHidden = <bool>::sse_decode(deserializer);
         let mut var_landing = <Option<crate::api::MapLanding>>::sse_decode(deserializer);
         let mut var_approval = <Option<MapApproval>>::sse_decode(deserializer);
         let mut var_problem = <Option<crate::api::MapProblem>>::sse_decode(deserializer);
         let mut var_change = <Option<u32>>::sse_decode(deserializer);
         return crate::api::MapCheck {
             topics: var_topics,
+            reveals_hidden: var_revealsHidden,
             landing: var_landing,
             approval: var_approval,
             problem: var_problem,
@@ -9914,10 +9988,12 @@ impl SseDecode for crate::api::MapPreviewTopic {
         let mut var_heading = <String>::sse_decode(deserializer);
         let mut var_rect = <(f64, f64, f64, f64)>::sse_decode(deserializer);
         let mut var_parent = <Option<u32>>::sse_decode(deserializer);
+        let mut var_collapsed = <bool>::sse_decode(deserializer);
         return crate::api::MapPreviewTopic {
             heading: var_heading,
             rect: var_rect,
             parent: var_parent,
+            collapsed: var_collapsed,
         };
     }
 }
@@ -12102,46 +12178,46 @@ fn pde_ffi_dispatcher_primary_impl(
         38 => wire__crate__api__canvas_file_rename_impl(port, ptr, rust_vec_len, data_len),
         39 => wire__crate__api__canvas_file_rename_path_impl(port, ptr, rust_vec_len, data_len),
         40 => wire__crate__api__canvas_file_save_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__copy_pdf_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__cover_spec_out_none_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__export_document_copy_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__export_geometry_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__export_survey_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__finish_decoded_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__inspect_canvas_bytes_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__intake_bytes_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__intake_file_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__intake_result_default_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__load_canvas_path_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__map_space_default_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__open_document_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__paper_spec_out_default_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__pause_audio_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__pause_audio_request_impl(port, ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__play_audio_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__press_record_impl(port, ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__rasterize_ink_fills_impl(port, ptr, rust_vec_len, data_len),
-        156 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
-        164 => wire__crate__api__save_canvas_impl(port, ptr, rust_vec_len, data_len),
-        165 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
-        167 => wire__crate__api__search_document_impl(port, ptr, rust_vec_len, data_len),
-        168 => wire__crate__api__seek_audio_impl(port, ptr, rust_vec_len, data_len),
-        169 => wire__crate__api__seek_audio_request_impl(port, ptr, rust_vec_len, data_len),
-        194 => wire__crate__api__shape_text_impl(port, ptr, rust_vec_len, data_len),
-        196 => wire__crate__api__sound_samples_impl(port, ptr, rust_vec_len, data_len),
-        200 => wire__crate__api__stop_audio_impl(port, ptr, rust_vec_len, data_len),
-        201 => wire__crate__api__stop_audio_request_impl(port, ptr, rust_vec_len, data_len),
-        212 => wire__crate__api__unused_media_impl(port, ptr, rust_vec_len, data_len),
-        213 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
-        216 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
-        217 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
-        219 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
-        220 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
-        222 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
-        224 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
-        229 => wire__crate__api__write_failure_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__copy_pdf_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__cover_spec_out_none_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__export_document_copy_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__export_geometry_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__export_survey_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__finish_decoded_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__inspect_canvas_bytes_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__intake_bytes_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__intake_file_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__intake_result_default_impl(port, ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__load_canvas_path_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__map_space_default_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__open_document_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__paper_spec_out_default_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__pause_audio_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__pause_audio_request_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__play_audio_impl(port, ptr, rust_vec_len, data_len),
+        141 => wire__crate__api__press_record_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__rasterize_ink_fills_impl(port, ptr, rust_vec_len, data_len),
+        157 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
+        165 => wire__crate__api__save_canvas_impl(port, ptr, rust_vec_len, data_len),
+        166 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
+        168 => wire__crate__api__search_document_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__seek_audio_impl(port, ptr, rust_vec_len, data_len),
+        170 => wire__crate__api__seek_audio_request_impl(port, ptr, rust_vec_len, data_len),
+        195 => wire__crate__api__shape_text_impl(port, ptr, rust_vec_len, data_len),
+        197 => wire__crate__api__sound_samples_impl(port, ptr, rust_vec_len, data_len),
+        201 => wire__crate__api__stop_audio_impl(port, ptr, rust_vec_len, data_len),
+        202 => wire__crate__api__stop_audio_request_impl(port, ptr, rust_vec_len, data_len),
+        213 => wire__crate__api__unused_media_impl(port, ptr, rust_vec_len, data_len),
+        214 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
+        217 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
+        218 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
+        220 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
+        221 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
+        223 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
+        225 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
+        230 => wire__crate__api__write_failure_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -12189,153 +12265,154 @@ fn pde_ffi_dispatcher_sync_impl(
         44 => wire__crate__api__change_text_impl(ptr, rust_vec_len, data_len),
         45 => wire__crate__api__change_typed_page_impl(ptr, rust_vec_len, data_len),
         46 => wire__crate__api__check_map_impl(ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__choose_visual_version_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__clear_assistant_pin_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__clear_replay_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__clear_selection_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__clone_embed_impl(ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__clone_selection_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__convert_text_to_page_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__copy_floating_embed_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__copy_selection_impl(ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__create_target_impl(ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__cut_selection_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__dash_sample_impl(ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__debug_session_stats_impl(ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__defer_meshes_impl(ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__delete_bookmark_impl(ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__delete_embed_impl(ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__delete_page_impl(ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__delete_selection_impl(ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__duplicate_page_impl(ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__edit_mind_map_impl(ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__embeds_left_impl(ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__erase_mind_map_impl(ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__export_snapshot_impl(ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__finish_pdf_erase_impl(ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__finish_sound_impl(ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__finish_stroke_impl(ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__fit_all_impl(ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__float_embed_impl(ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__frame_impl(ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__gesture_active_impl(ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__go_to_embed_impl(ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__home_impl(ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__image_asset_bytes_impl(ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__image_asset_info_impl(ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__ink_above_embed_impl(ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__ink_mind_map_impl(ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__invalidate_tiles_impl(ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__jump_to_bookmark_impl(ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__jump_to_page_impl(ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__keep_pdf_marks_in_canvas_impl(ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__keep_styled_text_draft_impl(ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__keep_typed_page_impl(ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__laser_replay_impl(ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__layer_room_impl(ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__list_embeds_impl(ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__list_pages_impl(ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__log_panics_impl(ptr, rust_vec_len, data_len),
-        107 => wire__crate__api__map_branch_headings_impl(ptr, rust_vec_len, data_len),
-        109 => wire__crate__api__mind_map_impl(ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__mind_map_hit_impl(ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__minimap_begin_navigation_impl(ptr, rust_vec_len, data_len),
-        112 => wire__crate__api__minimap_end_navigation_impl(ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__minimap_jump_normalized_impl(ptr, rust_vec_len, data_len),
-        114 => wire__crate__api__minimap_update_impl(ptr, rust_vec_len, data_len),
-        115 => wire__crate__api__move_assistant_pin_impl(ptr, rust_vec_len, data_len),
-        116 => wire__crate__api__move_floating_embed_impl(ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__move_page_impl(ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__navigation_revision_impl(ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__new_canvas_impl(ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__new_configured_canvas_impl(ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__new_sound_name_impl(ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__nudge_selection_impl(ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__page_image_budget_impl(ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__pan_impl(ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__paste_impl(ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__path_target_impl(ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__pdf_embed_impl(ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__pdf_grew_over_content_impl(ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__pdf_marks_impl(ptr, rust_vec_len, data_len),
-        134 => wire__crate__api__pin_embed_impl(ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__pin_web_impl(ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__preview_map_proposal_impl(ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__record_laser_impl(ptr, rust_vec_len, data_len),
-        145 => wire__crate__api__record_outside_change_impl(ptr, rust_vec_len, data_len),
-        146 => wire__crate__api__recorder_sound_impl(ptr, rust_vec_len, data_len),
-        147 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
-        148 => wire__crate__api__register_image_asset_impl(ptr, rust_vec_len, data_len),
-        149 => wire__crate__api__register_page_images_impl(ptr, rust_vec_len, data_len),
-        150 => wire__crate__api__relink_pdf_impl(ptr, rust_vec_len, data_len),
-        151 => wire__crate__api__rename_bookmark_impl(ptr, rust_vec_len, data_len),
-        152 => wire__crate__api__rename_embed_impl(ptr, rust_vec_len, data_len),
-        153 => wire__crate__api__renew_web_impl(ptr, rust_vec_len, data_len),
-        154 => wire__crate__api__reorder_embed_impl(ptr, rust_vec_len, data_len),
-        155 => wire__crate__api__reorder_selection_impl(ptr, rust_vec_len, data_len),
-        157 => wire__crate__api__replay_layer_paths_impl(ptr, rust_vec_len, data_len),
-        158 => wire__crate__api__resize_assistant_pin_impl(ptr, rust_vec_len, data_len),
-        159 => wire__crate__api__resize_pinned_embed_impl(ptr, rust_vec_len, data_len),
-        160 => wire__crate__api__resize_selection_step_impl(ptr, rust_vec_len, data_len),
-        161 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
-        162 => wire__crate__api__reveal_assistant_pin_impl(ptr, rust_vec_len, data_len),
-        163 => wire__crate__api__save_bookmark_impl(ptr, rust_vec_len, data_len),
-        166 => wire__crate__api__save_target_impl(ptr, rust_vec_len, data_len),
-        170 => wire__crate__api__select_embeds_impl(ptr, rust_vec_len, data_len),
-        171 => wire__crate__api__selection_count_impl(ptr, rust_vec_len, data_len),
-        172 => wire__crate__api__selection_layer_room_impl(ptr, rust_vec_len, data_len),
-        173 => wire__crate__api__set_assistant_pin_impl(ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__set_cover_impl(ptr, rust_vec_len, data_len),
-        175 => wire__crate__api__set_floating_embed_state_impl(ptr, rust_vec_len, data_len),
-        176 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
-        177 => wire__crate__api__set_paper_impl(ptr, rust_vec_len, data_len),
-        178 => wire__crate__api__set_pdf_length_impl(ptr, rust_vec_len, data_len),
-        179 => wire__crate__api__set_pdf_view_impl(ptr, rust_vec_len, data_len),
-        180 => wire__crate__api__set_pen_kind_impl(ptr, rust_vec_len, data_len),
-        181 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
-        182 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
-        183 => wire__crate__api__set_recorder_sound_impl(ptr, rust_vec_len, data_len),
-        184 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
-        185 => wire__crate__api__set_shape_exact_impl(ptr, rust_vec_len, data_len),
-        186 => wire__crate__api__set_shape_style_impl(ptr, rust_vec_len, data_len),
-        187 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
-        188 => wire__crate__api__set_text_background_impl(ptr, rust_vec_len, data_len),
-        189 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
-        190 => wire__crate__api__set_visual_code_impl(ptr, rust_vec_len, data_len),
-        191 => wire__crate__api__set_visual_picture_impl(ptr, rust_vec_len, data_len),
-        192 => wire__crate__api__set_web_address_impl(ptr, rust_vec_len, data_len),
-        193 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
-        195 => wire__crate__api__silent_audio_impl(ptr, rust_vec_len, data_len),
-        197 => wire__crate__api__source_revision_impl(ptr, rust_vec_len, data_len),
-        198 => wire__crate__api__start_pull_impl(ptr, rust_vec_len, data_len),
-        199 => wire__crate__api__start_text_impl(ptr, rust_vec_len, data_len),
-        202 => wire__crate__api__straighten_stroke_impl(ptr, rust_vec_len, data_len),
-        203 => wire__crate__api__take_back_dot_impl(ptr, rust_vec_len, data_len),
-        204 => wire__crate__api__take_outside_steps_impl(ptr, rust_vec_len, data_len),
-        205 => wire__crate__api__text_embed_impl(ptr, rust_vec_len, data_len),
-        206 => wire__crate__api__text_place_impl(ptr, rust_vec_len, data_len),
-        207 => wire__crate__api__typed_page_impl(ptr, rust_vec_len, data_len),
-        208 => wire__crate__api__typed_page_images_impl(ptr, rust_vec_len, data_len),
-        209 => wire__crate__api__typed_page_place_impl(ptr, rust_vec_len, data_len),
-        210 => wire__crate__api__typed_page_stamp_impl(ptr, rust_vec_len, data_len),
-        211 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        214 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
-        215 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
-        218 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
-        221 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
-        223 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
-        225 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
-        226 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        227 => wire__crate__api__visual_impl(ptr, rust_vec_len, data_len),
-        228 => wire__crate__api__web_address_impl(ptr, rust_vec_len, data_len),
-        230 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        231 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
-        232 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
-        233 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__check_map_branch_impl(ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__choose_visual_version_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__clear_assistant_pin_impl(ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__clear_replay_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__clear_selection_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__clone_embed_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__clone_selection_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__convert_text_to_page_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__copy_floating_embed_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__copy_selection_impl(ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__create_target_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__cut_selection_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__dash_sample_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__debug_session_stats_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__defer_meshes_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__delete_bookmark_impl(ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__delete_embed_impl(ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__delete_page_impl(ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__delete_selection_impl(ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__duplicate_page_impl(ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__edit_mind_map_impl(ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__embeds_left_impl(ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__erase_mind_map_impl(ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__export_snapshot_impl(ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__finish_pdf_erase_impl(ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__finish_sound_impl(ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__finish_stroke_impl(ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__fit_all_impl(ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__float_embed_impl(ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__frame_impl(ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__gesture_active_impl(ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__go_to_embed_impl(ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__home_impl(ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__image_asset_bytes_impl(ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__image_asset_info_impl(ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__ink_above_embed_impl(ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__ink_mind_map_impl(ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__invalidate_tiles_impl(ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__jump_to_bookmark_impl(ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__jump_to_page_impl(ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__keep_pdf_marks_in_canvas_impl(ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__keep_styled_text_draft_impl(ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__keep_typed_page_impl(ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__laser_replay_impl(ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__layer_room_impl(ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__list_embeds_impl(ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__list_pages_impl(ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__log_panics_impl(ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__map_branch_headings_impl(ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__mind_map_impl(ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__mind_map_hit_impl(ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__minimap_begin_navigation_impl(ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__minimap_end_navigation_impl(ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__minimap_jump_normalized_impl(ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__minimap_update_impl(ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__move_assistant_pin_impl(ptr, rust_vec_len, data_len),
+        117 => wire__crate__api__move_floating_embed_impl(ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__move_page_impl(ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__navigation_revision_impl(ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__new_canvas_impl(ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__new_configured_canvas_impl(ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__new_sound_name_impl(ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__nudge_selection_impl(ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__page_image_budget_impl(ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__pan_impl(ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__paste_impl(ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__path_target_impl(ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__pdf_embed_impl(ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__pdf_grew_over_content_impl(ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__pdf_marks_impl(ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__pin_embed_impl(ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__pin_web_impl(ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__preview_map_proposal_impl(ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__record_laser_impl(ptr, rust_vec_len, data_len),
+        146 => wire__crate__api__record_outside_change_impl(ptr, rust_vec_len, data_len),
+        147 => wire__crate__api__recorder_sound_impl(ptr, rust_vec_len, data_len),
+        148 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__register_image_asset_impl(ptr, rust_vec_len, data_len),
+        150 => wire__crate__api__register_page_images_impl(ptr, rust_vec_len, data_len),
+        151 => wire__crate__api__relink_pdf_impl(ptr, rust_vec_len, data_len),
+        152 => wire__crate__api__rename_bookmark_impl(ptr, rust_vec_len, data_len),
+        153 => wire__crate__api__rename_embed_impl(ptr, rust_vec_len, data_len),
+        154 => wire__crate__api__renew_web_impl(ptr, rust_vec_len, data_len),
+        155 => wire__crate__api__reorder_embed_impl(ptr, rust_vec_len, data_len),
+        156 => wire__crate__api__reorder_selection_impl(ptr, rust_vec_len, data_len),
+        158 => wire__crate__api__replay_layer_paths_impl(ptr, rust_vec_len, data_len),
+        159 => wire__crate__api__resize_assistant_pin_impl(ptr, rust_vec_len, data_len),
+        160 => wire__crate__api__resize_pinned_embed_impl(ptr, rust_vec_len, data_len),
+        161 => wire__crate__api__resize_selection_step_impl(ptr, rust_vec_len, data_len),
+        162 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
+        163 => wire__crate__api__reveal_assistant_pin_impl(ptr, rust_vec_len, data_len),
+        164 => wire__crate__api__save_bookmark_impl(ptr, rust_vec_len, data_len),
+        167 => wire__crate__api__save_target_impl(ptr, rust_vec_len, data_len),
+        171 => wire__crate__api__select_embeds_impl(ptr, rust_vec_len, data_len),
+        172 => wire__crate__api__selection_count_impl(ptr, rust_vec_len, data_len),
+        173 => wire__crate__api__selection_layer_room_impl(ptr, rust_vec_len, data_len),
+        174 => wire__crate__api__set_assistant_pin_impl(ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__set_cover_impl(ptr, rust_vec_len, data_len),
+        176 => wire__crate__api__set_floating_embed_state_impl(ptr, rust_vec_len, data_len),
+        177 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
+        178 => wire__crate__api__set_paper_impl(ptr, rust_vec_len, data_len),
+        179 => wire__crate__api__set_pdf_length_impl(ptr, rust_vec_len, data_len),
+        180 => wire__crate__api__set_pdf_view_impl(ptr, rust_vec_len, data_len),
+        181 => wire__crate__api__set_pen_kind_impl(ptr, rust_vec_len, data_len),
+        182 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
+        183 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
+        184 => wire__crate__api__set_recorder_sound_impl(ptr, rust_vec_len, data_len),
+        185 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
+        186 => wire__crate__api__set_shape_exact_impl(ptr, rust_vec_len, data_len),
+        187 => wire__crate__api__set_shape_style_impl(ptr, rust_vec_len, data_len),
+        188 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
+        189 => wire__crate__api__set_text_background_impl(ptr, rust_vec_len, data_len),
+        190 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
+        191 => wire__crate__api__set_visual_code_impl(ptr, rust_vec_len, data_len),
+        192 => wire__crate__api__set_visual_picture_impl(ptr, rust_vec_len, data_len),
+        193 => wire__crate__api__set_web_address_impl(ptr, rust_vec_len, data_len),
+        194 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
+        196 => wire__crate__api__silent_audio_impl(ptr, rust_vec_len, data_len),
+        198 => wire__crate__api__source_revision_impl(ptr, rust_vec_len, data_len),
+        199 => wire__crate__api__start_pull_impl(ptr, rust_vec_len, data_len),
+        200 => wire__crate__api__start_text_impl(ptr, rust_vec_len, data_len),
+        203 => wire__crate__api__straighten_stroke_impl(ptr, rust_vec_len, data_len),
+        204 => wire__crate__api__take_back_dot_impl(ptr, rust_vec_len, data_len),
+        205 => wire__crate__api__take_outside_steps_impl(ptr, rust_vec_len, data_len),
+        206 => wire__crate__api__text_embed_impl(ptr, rust_vec_len, data_len),
+        207 => wire__crate__api__text_place_impl(ptr, rust_vec_len, data_len),
+        208 => wire__crate__api__typed_page_impl(ptr, rust_vec_len, data_len),
+        209 => wire__crate__api__typed_page_images_impl(ptr, rust_vec_len, data_len),
+        210 => wire__crate__api__typed_page_place_impl(ptr, rust_vec_len, data_len),
+        211 => wire__crate__api__typed_page_stamp_impl(ptr, rust_vec_len, data_len),
+        212 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
+        215 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
+        216 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
+        219 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
+        222 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
+        224 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
+        226 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
+        227 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        228 => wire__crate__api__visual_impl(ptr, rust_vec_len, data_len),
+        229 => wire__crate__api__web_address_impl(ptr, rust_vec_len, data_len),
+        231 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        232 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
+        233 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        234 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -13435,10 +13512,51 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::LoadedCanvas> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::MapBranchAction {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Move => 0.into_dart(),
+            Self::Before => 1.into_dart(),
+            Self::After => 2.into_dart(),
+            Self::Reparent => 3.into_dart(),
+            Self::Collapse => 4.into_dart(),
+            Self::Expand => 5.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::MapBranchAction {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::MapBranchAction>
+    for crate::api::MapBranchAction
+{
+    fn into_into_dart(self) -> crate::api::MapBranchAction {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::MapBranchStep {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.action.into_into_dart().into_dart(),
+            self.topic.into_into_dart().into_dart(),
+            self.target.into_into_dart().into_dart(),
+            self.by.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::MapBranchStep {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::MapBranchStep> for crate::api::MapBranchStep {
+    fn into_into_dart(self) -> crate::api::MapBranchStep {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::MapCheck {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.topics.into_into_dart().into_dart(),
+            self.reveals_hidden.into_into_dart().into_dart(),
             self.landing.into_into_dart().into_dart(),
             self.approval.into_into_dart().into_dart(),
             self.problem.into_into_dart().into_dart(),
@@ -13636,6 +13754,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::MapPreviewTopic {
             self.heading.into_into_dart().into_dart(),
             self.rect.into_into_dart().into_dart(),
             self.parent.into_into_dart().into_dart(),
+            self.collapsed.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -16403,10 +16522,41 @@ impl SseEncode for crate::api::LoadedCanvas {
     }
 }
 
+impl SseEncode for crate::api::MapBranchAction {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::MapBranchAction::Move => 0,
+                crate::api::MapBranchAction::Before => 1,
+                crate::api::MapBranchAction::After => 2,
+                crate::api::MapBranchAction::Reparent => 3,
+                crate::api::MapBranchAction::Collapse => 4,
+                crate::api::MapBranchAction::Expand => 5,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::MapBranchStep {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::MapBranchAction>::sse_encode(self.action, serializer);
+        <u32>::sse_encode(self.topic, serializer);
+        <Option<u32>>::sse_encode(self.target, serializer);
+        <Option<(f64, f64)>>::sse_encode(self.by, serializer);
+    }
+}
+
 impl SseEncode for crate::api::MapCheck {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::api::MapPreviewTopic>>::sse_encode(self.topics, serializer);
+        <bool>::sse_encode(self.reveals_hidden, serializer);
         <Option<crate::api::MapLanding>>::sse_encode(self.landing, serializer);
         <Option<MapApproval>>::sse_encode(self.approval, serializer);
         <Option<crate::api::MapProblem>>::sse_encode(self.problem, serializer);
@@ -16535,6 +16685,7 @@ impl SseEncode for crate::api::MapPreviewTopic {
         <String>::sse_encode(self.heading, serializer);
         <(f64, f64, f64, f64)>::sse_encode(self.rect, serializer);
         <Option<u32>>::sse_encode(self.parent, serializer);
+        <bool>::sse_encode(self.collapsed, serializer);
     }
 }
 

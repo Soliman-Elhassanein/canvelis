@@ -2301,6 +2301,18 @@ pub struct MapPreviewTopic {
     pub heading: String,
     pub rect: (f64, f64, f64, f64),
     pub parent: Option<u32>,
+    pub collapsed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapBranchAction { Move, Before, After, Reparent, Collapse, Expand }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapBranchStep {
+    pub action: MapBranchAction,
+    pub topic: u32,
+    pub target: Option<u32>,
+    pub by: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2318,6 +2330,7 @@ pub struct MapLanding {
 
 pub struct MapCheck {
     pub topics: Vec<MapPreviewTopic>,
+    pub reveals_hidden: bool,
     pub landing: Option<MapLanding>,
     pub approval: Option<MapApproval>,
     pub problem: Option<MapProblem>,
@@ -2354,7 +2367,7 @@ fn checked_map(
     session: &mut Session, id: u32, source: u64, root: u32, changes: &str, space: MapSpace,
 ) -> Result<MapCheck, Fault> {
     let (original, Proposal { map, edits, .. }) = crate::map_proposal::resolve(session, id, source, root, changes)?;
-    let topics = crate::map_proposal::preview_topics(&map, if id == 0 { original.root } else { root })?;
+    let (topics, reveals_hidden) = crate::map_proposal::preview_topics(&original, &map, if id == 0 { original.root } else { root })?;
     let (write, landing) = if id == 0 {
         let clear = space.at.is_none();
         let place = map_landing(session, &map, space)?;
@@ -2368,22 +2381,37 @@ fn checked_map(
         (MapWrite::Edit { id, source, edits, topic }, None)
     };
     let approval = MapApproval { generation: session.canvas_generation(), waiting: Mutex::new(Some(write)) };
-    Ok(MapCheck { topics, landing, approval: Some(approval), problem: None, change: None })
+    Ok(MapCheck { topics, reveals_hidden, landing, approval: Some(approval), problem: None, change: None })
+}
+
+fn checked_branch(session: &mut Session, id: u32, source: u64, root: u32, step: MapBranchStep) -> Result<MapCheck, Fault> {
+    let original = crate::map_proposal::target(session, id, source).ok_or(MapProblem::Stale)?;
+    if id == 0 { return Err(MapProblem::Topic.into()); }
+    let (map, edit) = crate::map_proposal::restructure(&original, root, step)?;
+    let (topics, reveals_hidden) = crate::map_proposal::preview_topics(&original, &map, root)?;
+    let write = MapWrite::Edit { id, source, edits: vec![edit], topic: step.topic };
+    let approval = MapApproval { generation: session.canvas_generation(), waiting: Mutex::new(Some(write)) };
+    Ok(MapCheck { topics, reveals_hidden, landing: None, approval: Some(approval), problem: None, change: None })
+}
+
+fn checked(generation: u64, check: impl FnOnce(&mut Session) -> Result<MapCheck, Fault>) -> MapCheck {
+    let mut session = session();
+    let checked = if session.canvas_generation() == generation { check(&mut session) } else { Err(MapProblem::Stale.into()) };
+    checked.unwrap_or_else(|Fault { problem, change }| {
+        MapCheck { topics: vec![], reveals_hidden: false, landing: None, approval: None, problem: Some(problem), change }
+    })
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn check_map(
     generation: u64, id: u32, source: u64, root: u32, changes: String, space: MapSpace,
 ) -> MapCheck {
-    let mut session = session();
-    let checked = if session.canvas_generation() == generation {
-        checked_map(&mut session, id, source, root, &changes, space)
-    } else {
-        Err(MapProblem::Stale.into())
-    };
-    checked.unwrap_or_else(|Fault { problem, change }| {
-        MapCheck { topics: vec![], landing: None, approval: None, problem: Some(problem), change }
-    })
+    checked(generation, |session| checked_map(session, id, source, root, &changes, space))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn check_map_branch(generation: u64, id: u32, source: u64, root: u32, step: MapBranchStep) -> MapCheck {
+    checked(generation, |session| checked_branch(session, id, source, root, step))
 }
 
 #[flutter_rust_bridge::frb(sync)]

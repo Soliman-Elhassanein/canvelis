@@ -124,6 +124,7 @@ abstract interface class MapEngine {
   BigInt? sourceRevision(int id);
   List<MapRow>? mapBranch(MapTopicRef branch);
   MapCheck checkMap(BigInt generation, MapTopicRef? branch, List<MapStep> steps, MapSpace space);
+  MapCheck checkMapBranch(BigInt generation, MapTopicRef branch, MapBranchStep step);
 }
 
 abstract interface class CanvasStore {
