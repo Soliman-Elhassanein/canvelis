@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import '../canvas/adapters/rust_engine.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/canvas_session.dart';
+import '../canvas/app/map_registry.dart';
 import '../canvas/app/map_requests.dart';
 import '../canvas/app/values.dart' show CanvasTool;
 import '../canvas/render/embed_images.dart';
@@ -66,6 +68,8 @@ class CanvasHost {
     required this.closePopovers,
     required this.writableRevision,
     required this.mapRoom,
+    required this.mapSelection,
+    required this.mapBounds,
     required this.mapChanged,
   });
 
@@ -90,24 +94,41 @@ class CanvasHost {
   final VoidCallback closePopovers;
   final BigInt? Function() writableRevision;
   final MapRoom Function() mapRoom;
+  final MapSelection? Function() mapSelection;
+  final MapResult<MapBounds> Function(int map, Set<int> topics) mapBounds;
   final ValueChanged<MapTopicRef> mapChanged;
 
-  CanvasSession? _document;
-  CanvasSession get document {
-    if (_document case final document? when document.open) return document;
-    return _document = CanvasSession(
+  MapRegistry? _maps;
+  MapRegistry get maps {
+    if (_maps case final maps? when maps.session.open) return maps;
+    closeDocument();
+    return _maps = MapRegistry(
       engine,
       controller,
+      platform: kIsWeb ? null : _platform(defaultTargetPlatform),
       shown: writableRevision,
       room: mapRoom,
+      selected: mapSelection,
+      bounds: mapBounds,
       changed: mapChanged,
     );
   }
 
+  CanvasSession get document => maps.session;
+
   void closeDocument() {
-    _document?.close();
-    _document = null;
+    _maps?.close();
+    _maps = null;
   }
+
+  static MapPlatform? _platform(TargetPlatform platform) => switch (platform) {
+    TargetPlatform.android => MapPlatform.android,
+    TargetPlatform.iOS => MapPlatform.ios,
+    TargetPlatform.linux => MapPlatform.linux,
+    TargetPlatform.macOS => MapPlatform.macos,
+    TargetPlatform.windows => MapPlatform.windows,
+    TargetPlatform.fuchsia => null,
+  };
 
   final space = CanvasSpace();
   final announcer = LiveAnnouncer();

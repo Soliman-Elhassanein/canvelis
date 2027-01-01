@@ -453,6 +453,22 @@ void main() {
     await refuses(() => session.accept(waiting), MapStatus.noRoom);
   });
 
+  test('bounds and placement check their own grant and source', () async {
+    var measured = 0;
+    session = CanvasSession(engine, controller, shown: shown, changed: (_) {}, bounds: (_, _) {
+      measured++;
+      return const MapResult(MapStatus.ready, value: (screen: (0, 0, 1, 1), screenPerMapUnit: 1));
+    });
+    final map = heart();
+    final access = session.grant({MapGrant.read, MapGrant.edit}, branch: (map: map, topic: 1));
+    final topic = access.read().value!;
+    await refuses(() => access.place(_journey), MapStatus.refused);
+    expect((access.bounds(topic).status, measured), (MapStatus.ready, 1));
+    core.renameEmbed(id: map, name: 'Body');
+    await refuses(() => access.bounds(topic), MapStatus.stale);
+    expect(measured, 1);
+  });
+
   test('faults name the topic and a draft cannot change after its preview', () async {
     final access = session.grant({MapGrant.create});
     MapResult<MapPreview> draft(MapDraft root) => access.preview(CreateMap(root));

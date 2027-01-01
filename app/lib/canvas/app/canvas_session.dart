@@ -2,7 +2,7 @@ import 'canvas_controller.dart';
 import 'map_requests.dart';
 import 'ports.dart';
 
-const _mostSteps = 32;
+const mostDraftTopics = 32;
 
 sealed class MapCommand {
   const MapCommand();
@@ -64,14 +64,25 @@ final class ExpandTopic extends MapCommand {
 }
 
 final class CanvasSession {
-  CanvasSession(this._engine, this._controller, {required this._shown, required this._changed, this._room})
-    : _generation = _engine.canvasGeneration();
+  CanvasSession(
+    this._engine,
+    this._controller, {
+    required this._shown,
+    required this._changed,
+    this._room,
+    this._selected,
+    this._bounds,
+    this._committed,
+  }) : _generation = _engine.canvasGeneration();
 
   final MapEngine _engine;
   final CanvasController _controller;
   final BigInt? Function() _shown;
   final void Function(MapTopicRef) _changed;
   final MapRoom Function()? _room;
+  final MapSelection? Function()? _selected;
+  final MapResult<MapBounds> Function(int map, Set<int> topics)? _bounds;
+  final void Function(int map, MapAccess by)? _committed;
   final BigInt _generation;
   bool _closed = false;
 
@@ -108,7 +119,11 @@ final class CanvasSession {
     }
     final result = preview._result = MapResult(MapStatus.applied, value: applied);
     _controller.edited();
-    _changed(applied);
+    try {
+      _changed(applied);
+    } finally {
+      _committed?.call(applied.map, preview._access);
+    }
     return result;
   }
 }
@@ -130,23 +145,66 @@ final class MapAccess {
       ? null
       : MapStatus.stale;
 
-  MapResult<MapBranch> read() {
+  bool get live => !_revoked && _session.open;
+
+  bool follows(int map) => _denied(MapGrant.read) == null && _target?.map == map;
+
+  MapStatus? denies(Set<MapGrant> needs, {required bool branch}) {
+    final target = _target;
+    if (_revoked || !_grants.containsAll(needs) || branch && target == null) return MapStatus.refused;
+    return _session.open && (!branch || _unchanged(target!)) ? null : MapStatus.stale;
+  }
+
+  bool _unchanged(MapTopicRef target) => _session._engine.sourceRevision(target.map) == target.source;
+
+  MapResult<MapBranch> read() => _pick((target) => target.topic);
+
+  MapResult<MapBranch> selected() => _pick((target) {
+    final shown = _session._selected?.call();
+    return shown?.map == target.map ? shown?.topic : null;
+  });
+
+  MapResult<MapBranch> _pick(int? Function(MapTopicRef target) choose) {
     if (_denied(MapGrant.read) case final denied?) return MapResult(denied);
     final target = _target;
     if (target == null) return const MapResult(MapStatus.refused);
-    final engine = _session._engine;
-    final rows = engine.mapBranch(target);
-    if (rows == null) {
-      final current = engine.sourceRevision(target.map) == target.source;
-      return MapResult(current ? MapStatus.unsupported : MapStatus.stale);
-    }
+    final rows = _session._engine.mapBranch(target);
+    if (rows == null) return MapResult(_unchanged(target) ? MapStatus.unsupported : MapStatus.stale);
     final branches = <int, MapBranch>{};
     for (final row in rows) {
       final branch = branches[row.id] = MapBranch._(this, row);
       branches[row.parent]?._children.add(branch);
     }
-    return MapResult(MapStatus.ready, value: branches[target.topic]);
+    final chosen = branches[choose(target)];
+    return chosen == null ? const MapResult(MapStatus.stale) : MapResult(MapStatus.ready, value: chosen);
   }
+
+  MapResult<MapBounds> bounds(MapBranch topic) {
+    if (!identical(topic._access, this)) return const MapResult(MapStatus.refused);
+    if (denies(const {MapGrant.read}, branch: true) case final denied?) return MapResult(denied);
+    final topics = <int>{};
+    void add(MapBranch branch) {
+      topics.add(branch._row.id);
+      branch._children.forEach(add);
+    }
+
+    add(topic);
+    return _session._bounds?.call(_target!.map, topics) ?? const MapResult(MapStatus.unsupported);
+  }
+
+  MapResult<MapLanding> place(CreateMap request) {
+    if (_denied(MapGrant.create) case final denied?) return MapResult(denied);
+    final check = _checkNew(request);
+    final landing = check.landing;
+    return landing == null ? _refusal(check.problem!, check.topic) : MapResult(MapStatus.ready, value: landing);
+  }
+
+  MapCheck _checkNew(CreateMap request) => _session._engine.checkMap(
+    _session._generation,
+    null,
+    _steps(request.root, MapAction.root, 0),
+    (at: request.at, room: request.at == null ? _session._room?.call() : null),
+  );
 
   MapResult<MapPreview> preview(MapCommand request) {
     final need = request is CreateMap ? MapGrant.create : MapGrant.edit;
@@ -165,12 +223,7 @@ final class MapAccess {
     MapCheck branch(MapBranchAction action, MapBranch topic, {MapBranch? target, (double, double)? by}) => engine
         .checkMapBranch(generation, _target!, (action: action, topic: topic._row.id, target: target?._row.id, by: by));
     final check = switch (request) {
-      CreateMap(:final root, :final at) => engine.checkMap(
-        generation,
-        null,
-        _steps(root, MapAction.root, 0),
-        (at: at, room: at == null ? _session._room?.call() : null),
-      ),
+      CreateMap() => _checkNew(request),
       AddTopic(:final parent, :final topic) => change(_steps(topic, MapAction.add, parent._row.id)),
       RenameTopic(:final topic, :final heading) => change([
         (action: MapAction.rename, target: topic._row.id, heading: heading),
@@ -240,7 +293,7 @@ final class MapPreview {
 List<MapStep> _steps(MapDraft root, MapAction action, int target) {
   final steps = <MapStep>[];
   void add(MapDraft draft, MapAction action, int target) {
-    if (steps.length > _mostSteps) return;
+    if (steps.length > mostDraftTopics) return;
     steps.add((action: action, target: target, heading: draft.heading));
     final parent = -steps.length;
     for (final child in draft.children) {
