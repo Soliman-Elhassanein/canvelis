@@ -1187,7 +1187,8 @@ void main() {
     final stop = find.byKey(const ValueKey('recorder-stop-away'));
     expect(stop, findsOneWidget);
     await show(Brightness.dark);
-    expect(tester.widget<FilledButton>(stop).style!.backgroundColor!.resolve({}), dark.danger);
+    final button = find.descendant(of: stop, matching: find.bySubtype<FilledButton>());
+    expect(tester.widget<FilledButton>(button).style!.backgroundColor!.resolve({}), dark.danger);
     await tester.tap(stop);
     await settleAudio(tester, core.AudioMode.idle);
     await tester.pumpWidget(const SizedBox.shrink());
