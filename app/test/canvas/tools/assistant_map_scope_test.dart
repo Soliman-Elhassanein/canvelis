@@ -19,6 +19,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/map_loopback.dart';
+import '../../support/openrouter_reply.dart';
 import '../../support/pump.dart';
 
 class _Diagram extends Fake implements RustEngine {
@@ -57,7 +58,12 @@ void main() {
   setUp(() => panel = GlobalKey<AssistantPanelState>());
 
   late AssistantPick picker;
-  Future<void> show(WidgetTester tester, {bool offscreen = false, bool narrow = false, NamedReference? reference}) async {
+  Future<void> show(WidgetTester tester, {
+    bool offscreen = false,
+    bool narrow = false,
+    NamedReference? reference,
+    DeviceSettings settings = const DeviceSettings(aiService: AiService.openAI, aiModel: 'gpt-4.1-mini'),
+  }) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: Stack(children: [
@@ -70,7 +76,7 @@ void main() {
             changePin: (_, _, _, _) => false,
             addAnswer: (_, _, _) async {},
             skills: null,
-            settings: const DeviceSettings(aiService: AiService.openAI, aiModel: 'gpt-4.1-mini'),
+            settings: settings,
             openSettings: () {},
             clipboard: null,
             acceptsDrops: false,
@@ -103,6 +109,80 @@ void main() {
         expect(find.byTooltip(label), findsOneWidget);
         expect(find.byTooltip('Dock assistant').hitTestable(), findsOneWidget);
       }
+    });
+  }
+
+  for (final width in [375.0, 820.0, 1280.0]) {
+    testWidgets('OpenRouter answers a plain question, then retries a new map from the kept draft at $width', (tester) async {
+      await tester.binding.setSurfaceSize(Size(width, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+        (call) async => 'local-key',
+      );
+      final bodies = <Map>[];
+      final server = (await tester.runAsync(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        server.listen((request) async {
+          bodies.add(jsonDecode(await utf8.decoder.bind(request).join()) as Map);
+          final response = request.response..persistentConnection = false;
+          switch (bodies.length) {
+            case 1:
+              response.write(openRouterStream('Plain answer'));
+            case 2:
+              response.statusCode = 503;
+            default:
+              response.write(openRouterMap([
+                {'action': 'root', 'target': 0, 'heading': 'Heart'},
+              ]));
+          }
+          await response.close();
+        });
+        return server;
+      }))!;
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = MapLoopback(server.port);
+      addTearDown(() async {
+        HttpOverrides.global = previous;
+        await server.close(force: true);
+      });
+      await show(tester, settings: const DeviceSettings(aiService: AiService.openRouter, aiModel: openRouterModel));
+      panel.currentState!.toggle();
+      await tester.pump();
+      await tester.enterText(draft, 'hello');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await pumpUntil(tester, () => find.text('Plain answer').evaluate().isNotEmpty);
+
+      final applied = <String>[];
+      panel.currentState!.askMap(MapTarget('New mind map', MapRequest(null, () => true), (_) => 'Map preview', (changes) {
+        applied.add(changes);
+        return true;
+      }));
+      await tester.pumpAndSettle();
+      final withAnswer = width == 820;
+      if (withAnswer) {
+        await tester.tap(find.text('Use last answer'));
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(draft, 'Map the heart');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await pumpUntil(tester, () => find.byTooltip('Retry').evaluate().isNotEmpty);
+      expect(tester.widget<TextField>(draft).controller!.text, 'Map the heart');
+      expect(find.text('New mind map'), findsOneWidget);
+      await tester.tap(find.byTooltip('Retry'));
+      await pumpUntil(tester, () => find.text('Map preview').evaluate().isNotEmpty);
+      expect(applied, isEmpty);
+      expect(bodies, hasLength(3));
+      expect(bodies.first.containsKey('tools'), isFalse);
+      expect(bodies[2], bodies[1]);
+      expect(jsonEncode(bodies.last), withAnswer ? contains(r'Last answer\nPlain answer') : isNot(contains('Plain answer')));
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(applied, ['[["root",0,"Heart"]]']);
+      expect(tester.widget<TextField>(draft).controller!.text, isEmpty);
+      expect(tester.takeException(), isNull);
     });
   }
 

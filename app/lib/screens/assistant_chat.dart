@@ -304,8 +304,13 @@ class AssistantChat extends ChangeNotifier {
           'with no children, notes, pictures or ink.',
         AiFault.malformed when map != null && map.request.asksToRename(question) =>
           'To rename one topic, type Rename “Exact heading” to “New heading”. Choose a unique heading.',
-        AiFault.malformed when map != null => 'Invalid map proposal. Try a smaller change.',
+        AiFault.malformed when map != null => 'No valid map proposal was returned. Try a smaller change or another model.',
+        AiFault.referenceUnavailable when map != null && ReferenceTurn.supportsMap(service, settings.aiModel, images: false) &&
+            attachments.any((item) => item.image != null) =>
+          'Map requests to ${aiNames[service]} are text only. Remove the images and try again.',
         AiFault.referenceUnavailable when map != null => 'Choose a model that supports map proposals.',
+        AiFault.address when map != null && service == AiService.openRouter =>
+          'OpenRouter could not find this model for map requests. Check its name or choose one that supports tools.',
         AiFault.referenceChanged when map != null => 'Check the selected branch and attachments, then ask again.',
         AiFault.referenceChanged when selected.isEmpty && attachments.any((item) => item.text != null) => stalePdfText,
         AiFault.referenceChanged when guard != null => 'The text changed while you waited. Select it again.',
@@ -327,7 +332,10 @@ class AssistantChat extends ChangeNotifier {
         throw AiFault.referenceChanged;
       }
       if (map != null && (!map.request.current() || selected.isNotEmpty)) throw AiFault.referenceChanged;
-      if ((selected.isNotEmpty || _hasMedia || map != null || edit != null) && !ReferenceTurn.supports(service, settings.aiModel)) {
+      final supported = map == null
+          ? ReferenceTurn.supports(service, settings.aiModel)
+          : ReferenceTurn.supportsMap(service, settings.aiModel, images: attachments.any((item) => item.image != null));
+      if ((selected.isNotEmpty || _hasMedia || map != null || edit != null) && !supported) {
         throw AiFault.referenceUnavailable;
       }
       if (selected.isNotEmpty) {

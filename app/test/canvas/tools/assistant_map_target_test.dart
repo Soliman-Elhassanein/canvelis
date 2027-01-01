@@ -54,6 +54,68 @@ void main() {
     expect(chat.busy, isFalse);
   });
 
+  testWidgets('OpenRouter refuses a map image before key lookup and keeps the branch', (tester) async {
+    var reads = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (call) async {
+        reads++;
+        return null;
+      },
+    );
+    final chat = AssistantChat();
+    addTearDown(chat.dispose);
+    chat.askMap(MapTarget('New mind map', MapRequest(null, () => true), (_) => null, (_) => false));
+    await chat.send(
+      const DeviceSettings(aiService: AiService.openRouter, aiModel: 'deepseek/deepseek-v4.1-flash-1214'),
+      'Map this',
+      null,
+      () => fail('The draft must stay'),
+      attachments: [(label: 'Crop', image: png, text: null)],
+      validate: (_, _) async => fail('No image may leave'),
+    );
+    expect(chat.error, contains('Remove the images'));
+    expect(chat.target, isNotNull);
+    expect(reads, 0);
+  });
+
+  testWidgets('an unexplained OpenRouter 404 names both causes and keeps the branch', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (call) async => 'local-key',
+    );
+    final server = (await tester.runAsync(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        await request.drain<void>();
+        final response = request.response..persistentConnection = false;
+        response
+          ..statusCode = 404
+          ..write(jsonEncode({'error': {'code': 404, 'message': 'not_found'}}));
+        await response.close();
+      });
+      return server;
+    }))!;
+    final previous = HttpOverrides.current;
+    addTearDown(() async {
+      HttpOverrides.global = previous;
+      await server.close(force: true);
+    });
+    HttpOverrides.global = MapLoopback(server.port);
+    final chat = AssistantChat();
+    addTearDown(chat.dispose);
+    chat.askMap(MapTarget('New mind map', MapRequest(null, () => true), (_) => null, (_) => false));
+    unawaited(chat.send(
+      const DeviceSettings(aiService: AiService.openRouter, aiModel: 'deepseek/deepseek-v4.1-flash-1214'),
+      'Map this',
+      null,
+      () => fail('The draft must stay'),
+    ));
+    await pumpUntil(tester, () => !chat.busy, waitingFor: 'the refusal');
+    expect(chat.error, allOf(contains('Check its name'), contains('supports tools')));
+    expect(chat.target, isNotNull);
+  });
+
   testWidgets('a failed map apply keeps the preview and the branch for a retry', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),

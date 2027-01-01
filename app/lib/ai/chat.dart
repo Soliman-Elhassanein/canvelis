@@ -150,8 +150,12 @@ class ChatReader {
       return null;
     }
     final choice = choices.single as Map;
-    if (_finished || (choice['index'] ?? 0) != 0 || choice['error'] != null) throw AiFault.malformed;
+    if (request.service == AiService.openRouter) {
+      if (choiceFault(choice) case final fault?) throw fault;
+    }
     final delta = choice['delta'] as Map?;
+    final accounting = request.service == AiService.openRouter && event['usage'] != null && (delta?['content'] ?? '') == '';
+    if (_finished && !accounting || (choice['index'] ?? 0) != 0 || choice['error'] != null) throw AiFault.malformed;
     if (delta?['refusal'] != null) throw AiFault.refused;
     if (delta?['tool_calls'] != null ||
         delta?['function_call'] != null ||

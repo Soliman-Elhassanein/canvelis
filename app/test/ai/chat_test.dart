@@ -7,6 +7,8 @@ import 'package:canvelis/ai/client.dart';
 import 'package:canvelis/ai/service.dart';
 import 'package:test/test.dart';
 
+import '../support/openrouter_reply.dart';
+
 const key = 'dummy-loopback-only';
 const done = 'data: [DONE]\n\n';
 String event(Object data) => 'data: ${jsonEncode(data)}\r\n\r\n';
@@ -419,6 +421,38 @@ void main() {
     );
     final answer = await send(ask(service: AiService.openRouter)).last as ChatAnswer;
     expect(answer.dollars, 0.0003);
+  });
+
+  for (final reason in [null, 'stop']) {
+    test('OpenRouter usage may trail the answer with an empty choice, reason=$reason', () async {
+      respond = (req) => req.response.write(openRouterStream('Hello', trailingReason: reason));
+      final events = await send(ask(service: AiService.openRouter, model: openRouterModel)).toList();
+      final answer = events.last as ChatAnswer;
+      expect(events.whereType<ChatDelta>().map((e) => e.text).join(), 'Hello');
+      expect((answer.text, answer.outputTokens, answer.dollars), ('Hello', 120, 0.00031));
+    });
+  }
+
+  for (final (name, fault, frame) in [
+    ('rate limit', AiFault.rateLimit, {'error': {'code': 429, 'message': 'Slow down'}, 'finish_reason': 'error'}),
+    ('unnamed provider failure', AiFault.server, {'error': {'message': 'Provider returned error'}, 'finish_reason': 'error'}),
+    ('bare error finish', AiFault.server, {'finish_reason': 'error'}),
+  ]) {
+    test('OpenRouter stream choice reports a $name', () async {
+      respond = (req) => req.response.write(text('Partial') + event({
+        'choices': [
+          {'index': 0, 'delta': {'content': ''}, ...frame},
+        ],
+      }));
+      await expectLater(send(ask(service: AiService.openRouter)).last, throwsA(fault));
+    });
+  }
+
+  test('text after the finish is still rejected', () async {
+    respond = (req) => req.response.write(openRouterStream('Hello', trailing: ' again'));
+    await expectLater(send(ask(service: AiService.openRouter)).last, throwsA(AiFault.malformed));
+    respond = (req) => req.response.write(openRouterStream('Hello'));
+    await expectLater(send(ask()).last, throwsA(AiFault.malformed));
   });
 
   test('no request is dispatched if Stop immediately follows listen', () async {

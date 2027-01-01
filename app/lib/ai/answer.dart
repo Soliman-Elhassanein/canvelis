@@ -35,9 +35,17 @@ AiFault responseFault(int status, Object? error) {
     return AiFault.wrongKey;
   }
   if (status == 429 || detail.contains('rate_limit')) return AiFault.rateLimit;
+  if (status == 404 && detail.contains('no endpoints found that')) return AiFault.referenceUnavailable;
   if (status == 404 || status >= 300 && status < 400) return AiFault.address;
   if (status >= 500 || detail.contains('overloaded') || detail.contains('api_error')) return AiFault.server;
   return AiFault.malformed;
+}
+
+AiFault? choiceFault(Map choice) {
+  final error = choice['error'];
+  if (error == null && choice['finish_reason'] != 'error') return null;
+  final code = error is Map ? error['code'] : null;
+  return responseFault(code is int ? code : 500, error);
 }
 
 class TokenUsage {
