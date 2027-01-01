@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../canvas/app/map_requests.dart' show MapTopicRef;
 import '../canvas/app/values.dart';
 import '../canvas/render/frame_owner.dart';
 import '../canvas/render/mind_map.dart';
@@ -238,6 +239,10 @@ class CanvasMindMaps {
     if (!rename) _focus.requestFocus();
   }
 
+  void show(MapTopicRef topic) {
+    if (_owner) _select(topic.map, topic.topic);
+  }
+
   void arm() {
     if (!_owner || !host.settle() || !finish()) return;
     host.closePopovers();
@@ -257,7 +262,7 @@ class CanvasMindMaps {
   void _place(Offset? at) {
     _disarm();
     final revision = _revision;
-    final id = revision == null ? null : host.controller.addMindMap(revision, 'Mind map', at: at == null ? null : (at.dx, at.dy));
+    final id = revision == null ? null : host.document.start(revision, at: at == null ? null : (at.dx, at.dy));
     if (id == null) {
       host.toasts.show('Could not add a mind map here.');
       return;
@@ -292,17 +297,15 @@ class CanvasMindMaps {
     }
     _turn = null;
     _bound = null;
-    final int? result;
-    try {
-      result = apply(turn);
-    } catch (_) {
-      host.engine.cancelMindMapEdit(turn);
-      return null;
-    }
-    if (result != null) {
-      host.controller.edited();
-      _redraw();
-    }
+    final result = host.document.write(() {
+      try {
+        return apply(turn);
+      } catch (_) {
+        host.engine.cancelMindMapEdit(turn);
+        return null;
+      }
+    });
+    if (result != null) _redraw();
     return result;
   }
 

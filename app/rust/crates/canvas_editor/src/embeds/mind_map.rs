@@ -5,13 +5,37 @@ use std::sync::Arc;
 use canvas_model::asset::sha256;
 use canvas_model::coords::{CanvasPos, LEVEL_SCALE};
 use canvas_model::document::Space;
-use canvas_model::embed::{valid_size, EmbedContent, EmbedPlace, MAX_IMAGES_PER_ADD};
+use canvas_model::embed::{valid_size, EmbedContent, EmbedKind, EmbedPlace, MAX_IMAGES_PER_ADD};
 use canvas_model::mind_map::{MapContent, MapEdit, MindMap, MAX_MAP_ITEMS};
+use canvas_model::scene::{embeds_touch, tile_touches_embed};
 
 use super::images::IntakeItem;
 use super::web::valid_picture;
 use crate::history::EmbedChange;
 use crate::session::Session;
+
+#[derive(Clone)]
+pub struct MindMapPlace {
+    page: u64,
+    place: EmbedPlace,
+    pub rect: [f64; 4],
+}
+
+const CLEAR_STEP: f64 = 24.;
+
+fn overlap([ax, ay, aw, ah]: [f64; 4], [bx, by, bw, bh]: [f64; 4]) -> bool {
+    ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+}
+
+fn starts(wanted: f64, size: f64, [low, high]: [f64; 2]) -> Vec<f64> {
+    let last = high - size;
+    if last < low { return vec![]; }
+    let first = wanted.clamp(low, last);
+    let mut found = vec![first, low, last];
+    found.extend((1..).map(|i| first - f64::from(i) * CLEAR_STEP).take_while(|&at| at > low));
+    found.extend((1..).map(|i| first + f64::from(i) * CLEAR_STEP).take_while(|&at| at < last));
+    found
+}
 
 impl Session {
     pub fn mind_map(&self, id: u32) -> Option<&Arc<MindMap>> {
@@ -25,27 +49,75 @@ impl Session {
     }
 
     pub fn add_mind_map_at(&mut self, name: &str, map: MindMap, at: Option<[f64; 2]>) -> Option<u32> {
+        let place = self.mind_map_place(&map, at)?;
+        self.add_mind_map_in(name, map, place)
+    }
+
+    pub fn add_mind_map_in(&mut self, name: &str, map: MindMap, MindMapPlace { page, place, .. }: MindMapPlace) -> Option<u32> {
+        if !map.asset_ids().is_empty() { return None; }
+        self.insert_placed(page, "Mind map", name, EmbedContent::MindMap(Arc::new(map)), place)
+    }
+
+    pub fn mind_map_fits(&self, map: &MindMap, found: &MindMapPlace) -> bool {
+        self.can_add_embeds([EmbedKind::MindMap]) && EmbedContent::MindMap(Arc::new(map.clone())).fits(&found.place)
+    }
+
+    pub fn mind_map_page(&self, found: &MindMapPlace) -> Option<usize> {
+        Some(self.page_rect_by_id(found.page)?.0)
+    }
+
+    pub fn mind_map_covers(&self, MindMapPlace { page, place, .. }: &MindMapPlace) -> bool {
+        self.scene_by_id(*page).is_some_and(|scene| {
+            scene.embeds.iter().any(|embed| embeds_touch(place, &embed.place))
+                || scene.tiles().iter().any(|tile| tile_touches_embed(tile, place))
+        })
+    }
+
+    pub fn clear_mind_map_place(
+        &self, map: &MindMap, [x, y, width, height]: [f64; 4], panels: &[[f64; 4]],
+    ) -> Option<MindMapPlace> {
+        let centred = self.mind_map_place(map, None)?;
+        let ([left, top], [right, bottom]) = self.visible_page(centred.page)?;
+        let across = [left.max(x), right.min(x + width)];
+        let down = [top.max(y), bottom.min(y + height)];
+        let [x, y, width, height] = centred.rect;
+        let rows = starts(y, height, down);
+        let mut spots: Vec<_> = starts(x, width, across).into_iter()
+            .flat_map(|left| rows.iter().map(move |&top| [left, top])).collect();
+        spots.sort_by(|a, b| (a[0] - x).hypot(a[1] - y).total_cmp(&(b[0] - x).hypot(b[1] - y)));
+        spots.into_iter().map(|[left, top]| [left, top, width, height])
+            .filter(|&rect| !panels.iter().any(|&panel| overlap(rect, panel)))
+            .filter_map(|rect| Some(MindMapPlace { page: centred.page, place: self.place_on_page(centred.page, rect)?, rect }))
+            .find(|found| !self.mind_map_covers(found))
+    }
+
+    fn visible_page(&self, page: u64) -> Option<([f64; 2], [f64; 2])> {
+        let [w, h] = self.view.viewport;
+        let Some((_, [l, t, r, b])) = self.page_rect_by_id(page) else {
+            return matches!(self.document.space, Space::Infinite { .. }).then_some(([0.0; 2], [w, h]));
+        };
+        let project = |point| self.view.camera.canvas_to_screen(&CanvasPos::default().shifted(point), w, h);
+        let ([l, t], [r, b]) = (project([l, t]), project([r, b]));
+        let (l, t, r, b) = (l.max(0.0), t.max(0.0), r.min(w), b.min(h));
+        (l < r && t < b).then_some(([l, t], [r, b]))
+    }
+
+    pub fn mind_map_place(&self, map: &MindMap, at: Option<[f64; 2]>) -> Option<MindMapPlace> {
         let [w, h] = self.view.viewport;
         if !valid_size([w, h]) || at.iter().flatten().any(|v| !v.is_finite()) { return None; }
         let [left, top, width, height] = map.geometry().ok()?.bounds;
-        if !map.asset_ids().is_empty() { return None; }
         let [rw, rh] = map.topic(map.root)?.size;
         let center = at.unwrap_or([w / 2.0, h / 2.0]);
-        let (pid, [x, y]) = match self.document.space {
+        let (page, [x, y]) = match self.document.space {
             Space::Infinite { .. } => (0, center),
             Space::Pages { .. } => {
                 let pid = self.nearest_page(center)?;
-                let (_, [l, t, r, b]) = self.page_rect_by_id(pid)?;
-                let project = |point| self.view.camera.canvas_to_screen(&CanvasPos::default().shifted(point), w, h);
-                let [x0, y0] = project([l, t]);
-                let [x1, y1] = project([r, b]);
-                let (l, t, r, b) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
-                if l >= r || t >= b { return None; }
+                let ([l, t], [r, b]) = self.visible_page(pid)?;
                 (pid, at.map_or([(l + r) / 2.0, (t + b) / 2.0], |[x, y]| [x.clamp(l, r), y.clamp(t, b)]))
             }
         };
         let rect = [x - rw / 2.0 + left, y - rh / 2.0 + top, width, height];
-        self.insert_pinned(pid, "Mind map", name, EmbedContent::MindMap(Arc::new(map)), rect)
+        Some(MindMapPlace { page, place: self.place_on_page(page, rect)?, rect })
     }
 
     pub fn edit_mind_map(

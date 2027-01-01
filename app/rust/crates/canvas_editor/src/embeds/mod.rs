@@ -18,6 +18,7 @@ use crate::history::{EmbedChange, UndoAction};
 use crate::session::Session;
 pub(crate) use clips::CLONE_SHIFT_PX;
 pub use clips::{Clip, ClipContent};
+pub use mind_map::MindMapPlace;
 pub use pdf::MarkChange;
 use pdf::{restore_window, window_size};
 pub use placing::{LayerRoom, LayerStep};
@@ -221,12 +222,22 @@ impl Session {
     }
 
     fn insert_pinned(
-        &mut self, page_id: u64, label: &str, name: &str, content: EmbedContent, [x, y, width, height]: [f64; 4],
+        &mut self, page_id: u64, label: &str, name: &str, content: EmbedContent, rect: [f64; 4],
     ) -> Option<u32> {
+        let place = self.place_on_page(page_id, rect)?;
+        self.insert_placed(page_id, label, name, content, place)
+    }
+
+    fn place_on_page(&self, page_id: u64, [x, y, width, height]: [f64; 4]) -> Option<EmbedPlace> {
         let camera = self.page_camera_for_id(page_id)?;
         let [vw, vh] = self.view.viewport;
         let origin = camera.screen_to_canvas(x, y, vw, vh).at_level(camera.view_level);
-        let place = EmbedPlace::Pinned { origin, size: [width / camera.zoom, height / camera.zoom], window: width };
+        Some(EmbedPlace::Pinned { origin, size: [width / camera.zoom, height / camera.zoom], window: width })
+    }
+
+    fn insert_placed(
+        &mut self, page_id: u64, label: &str, name: &str, content: EmbedContent, place: EmbedPlace,
+    ) -> Option<u32> {
         if !self.embeds_idle() || !self.can_add_embeds([content.kind()]) || !content.fits(&place) {
             return None;
         }

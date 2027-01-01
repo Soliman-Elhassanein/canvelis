@@ -81,6 +81,16 @@ Future<void> blankMap(
     await settle(tester);
     expect(find.byKey(const ValueKey('assistant-draft')), findsOneWidget);
   }
+  await addMap(tester, size, ask: ask, armed: armed, openAssistant: openAssistant);
+}
+
+Future<void> addMap(
+  WidgetTester tester,
+  Size size, {
+  bool ask = false,
+  bool armed = false,
+  bool openAssistant = false,
+}) async {
   await tester.tap(find.byKey(const ValueKey('dock-more-options')));
   await tester.pumpAndSettle();
   if (openAssistant) expect(find.text('Add mind map').hitTestable(), findsOneWidget);

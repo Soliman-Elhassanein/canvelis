@@ -11,9 +11,9 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `commit_map`, `displayed_frame_revision`, `displayed_session`, `document_bytes`, `edit_history`, `export_snapshot_of`, `frames`, `matches`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `start_recording_clock`, `take_map_turn`, `update_brush`, `web_picture`, `with_assistant_frame`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DisplayedFrame`, `MapTurnState`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `checked_map`, `commit_map`, `displayed_frame_revision`, `displayed_session`, `displays`, `document_bytes`, `edit_history`, `export_snapshot_of`, `frames`, `map_landing`, `matches`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `start_recording_clock`, `take_map_turn`, `update_brush`, `web_picture`, `with_assistant_frame`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DisplayedFrame`, `MapTurnState`, `MapWrite`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -1207,6 +1207,32 @@ int? applyMapProposal({
   changes: changes,
 );
 
+BigInt canvasGeneration() => RustLib.instance.api.crateApiCanvasGeneration();
+
+MapCheck checkMap({
+  required BigInt generation,
+  required int id,
+  required BigInt source,
+  required int root,
+  required String changes,
+  required MapSpace space,
+}) => RustLib.instance.api.crateApiCheckMap(
+  generation: generation,
+  id: id,
+  source: source,
+  root: root,
+  changes: changes,
+  space: space,
+);
+
+((int, BigInt, int)?, MapProblem?) applyMap({
+  required MapApproval approval,
+  required BigInt revision,
+}) => RustLib.instance.api.crateApiApplyMap(
+  approval: approval,
+  revision: revision,
+);
+
 MindMapOut? mindMap({required int id, required BigInt revision}) =>
     RustLib.instance.api.crateApiMindMap(id: id, revision: revision);
 
@@ -1261,6 +1287,9 @@ abstract class AddTicket implements RustOpaqueInterface {}
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<IntakeItem>>
 abstract class IntakeItem implements RustOpaqueInterface {}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MapApproval>>
+abstract class MapApproval implements RustOpaqueInterface {}
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MindMapTurn>>
 abstract class MindMapTurn implements RustOpaqueInterface {}
@@ -2108,6 +2137,41 @@ class LoadedCanvas {
           message == other.message;
 }
 
+class MapCheck {
+  final List<MapPreviewTopic> topics;
+  final MapLanding? landing;
+  final MapApproval? approval;
+  final MapProblem? problem;
+  final int? change;
+
+  const MapCheck({
+    required this.topics,
+    this.landing,
+    this.approval,
+    this.problem,
+    this.change,
+  });
+
+  @override
+  int get hashCode =>
+      topics.hashCode ^
+      landing.hashCode ^
+      approval.hashCode ^
+      problem.hashCode ^
+      change.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapCheck &&
+          runtimeType == other.runtimeType &&
+          topics == other.topics &&
+          landing == other.landing &&
+          approval == other.approval &&
+          problem == other.problem &&
+          change == other.change;
+}
+
 class MapContentData {
   final MapTextData? text;
   final MapPhotoData? photo;
@@ -2284,6 +2348,24 @@ class MapItemOut {
           content == other.content;
 }
 
+class MapLanding {
+  final int? page;
+  final (double, double, double, double) rect;
+
+  const MapLanding({this.page, required this.rect});
+
+  @override
+  int get hashCode => page.hashCode ^ rect.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapLanding &&
+          runtimeType == other.runtimeType &&
+          page == other.page &&
+          rect == other.rect;
+}
+
 enum MapLayout { twoSided, horizontal, vertical }
 
 class MapPhotoData {
@@ -2302,6 +2384,65 @@ class MapPhotoData {
           runtimeType == other.runtimeType &&
           assetId == other.assetId &&
           rect == other.rect;
+}
+
+class MapPreviewTopic {
+  final String heading;
+  final (double, double, double, double) rect;
+  final int? parent;
+
+  const MapPreviewTopic({
+    required this.heading,
+    required this.rect,
+    this.parent,
+  });
+
+  @override
+  int get hashCode => heading.hashCode ^ rect.hashCode ^ parent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapPreviewTopic &&
+          runtimeType == other.runtimeType &&
+          heading == other.heading &&
+          rect == other.rect &&
+          parent == other.parent;
+}
+
+enum MapProblem {
+  busy,
+  stale,
+  request,
+  size,
+  heading,
+  repeated,
+  topic,
+  place,
+  room,
+}
+
+class MapSpace {
+  final (double, double)? at;
+  final (double, double, double, double)? area;
+  final List<(double, double, double, double)> panels;
+
+  const MapSpace({this.at, this.area, required this.panels});
+
+  static Future<MapSpace> default_() =>
+      RustLib.instance.api.crateApiMapSpaceDefault();
+
+  @override
+  int get hashCode => at.hashCode ^ area.hashCode ^ panels.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MapSpace &&
+          runtimeType == other.runtimeType &&
+          at == other.at &&
+          area == other.area &&
+          panels == other.panels;
 }
 
 class MapTextData {
