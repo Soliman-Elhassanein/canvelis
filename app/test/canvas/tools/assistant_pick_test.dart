@@ -394,4 +394,77 @@ void main() {
     }
     expect(core.debugSessionStats().strokeCount, BigInt.zero);
   });
+
+  bool samePaint(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    var changed = 0;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i] && ++changed > a.length ~/ 100) return false;
+    }
+    return true;
+  }
+
+  Future<Uint8List> paint(WidgetTester tester, Rect area) async {
+    final image = await look(tester);
+    final data = (await tester.runAsync(() => image.toByteData()))!;
+    final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    final rows = <int>[];
+    final left = area.left.round() * 4;
+    final width = area.width.round() * 4;
+    for (var y = area.top.round(); y < area.bottom.round(); y++) {
+      final row = y * image.width * 4 + left;
+      rows.addAll(bytes.sublist(row, row + width));
+    }
+    image.dispose();
+    return Uint8List.fromList(rows);
+  }
+
+  testWidgets('Pick keeps pinned text and ink painted without a flash', (tester) async {
+    await start(tester);
+    final id = addText('Stable words', at: const Offset(560, 220), width: 200);
+    await press(tester, const Offset(300, 560), to: const Offset(420, 620));
+    coreChanged(tester);
+    await frames(tester);
+    final embed = onlyText(tester).rect;
+    final text = Rect.fromLTWH(embed[0], embed[1], embed[2], embed[3]);
+    final ink = const Rect.fromLTWH(280, 540, 180, 100);
+    final textBefore = await paint(tester, text);
+    final inkBefore = await paint(tester, ink);
+    expect(pick(tester), isTrue);
+    await frames(tester);
+    expect(find.byType(AssistantPickSurface), findsOneWidget);
+    expect(find.byKey(const ValueKey('pinned-layer')), findsOneWidget);
+    expect(find.byKey(ValueKey(id)), findsOneWidget);
+    expect(samePaint(await paint(tester, text), textBefore), isTrue);
+    expect(samePaint(await paint(tester, ink), inkBefore), isTrue);
+    await press(tester, text.center, to: text.bottomRight + const Offset(40, 20));
+    await settle(tester);
+    expect(images, isEmpty);
+    expect(find.text('Choose an unobstructed area of visible handwriting.'), findsOneWidget);
+    expect(samePaint(await paint(tester, text), textBefore), isTrue);
+    CanvasScreen.cancelPick(screen(tester));
+    await frames(tester);
+    expect(find.byType(AssistantPickSurface), findsNothing);
+    expect(samePaint(await paint(tester, text), textBefore), isTrue);
+  });
+
+  testWidgets('Pick keeps a pinned Visual mounted at its place', (tester) async {
+    await start(tester);
+    final id = core.addVisualDraft(rect: [400, 240, 360, 240]);
+    expect(core.setVisualCode(id: id, code: '<!doctype html><html><body>Pulse</body></html>'), isTrue);
+    expect(core.renameEmbed(id: id, name: 'Pulse'), isTrue);
+    coreChanged(tester);
+    await frames(tester);
+    const rect = Rect.fromLTWH(400, 240, 360, 240);
+    final before = await paint(tester, rect);
+    expect(pick(tester), isTrue);
+    await frames(tester);
+    expect(find.byType(AssistantPickSurface), findsOneWidget);
+    expect(find.byKey(const ValueKey('pinned-layer')), findsOneWidget);
+    expect(await paint(tester, rect), before);
+    CanvasScreen.cancelPick(screen(tester));
+    await frames(tester);
+    expect(find.byType(AssistantPickSurface), findsNothing);
+    expect(await paint(tester, rect), before);
+  });
 }

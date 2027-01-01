@@ -1810,10 +1810,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
             if (_feed.recordingAbove case final above?)
               Positioned.fill(child: IgnorePointer(child: CustomPaint(willChange: true, painter: RecordingPainter(above)))),
           ],
-          if (_assistantPick == null) ...[
-          if (!_texts.typing) ?dropRegion,
-          if (!_pointers.temporarilyErasing) ?_embeds.inkOverlay(),
-          ?_recorder.layer(_feed.visibleFrame, frame, tokens.accent),
+          if (!_texts.typing && _assistantPick == null) ?dropRegion,
+          if (_assistantPick == null && !_pointers.temporarilyErasing) ?_embeds.inkOverlay(),
+          if (_assistantPick == null) ?_recorder.layer(_feed.visibleFrame, frame, tokens.accent),
           ?_pages.pullSlot(layout),
           if (!_covered) _drawing.brushCursor(_pointers.position, cursor.kind, erasing: _pointers.temporarilyErasing),
           if (!_covered) ?_drawing.ring,
@@ -1832,8 +1831,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           if (!_covered) ?_embeds.pinnedPrompt(keyboardShown: keyboardShown),
           if (!_covered) ?_maps.layer(layout.floatingArea, _drawing.paletteBounds()),
           ?_texts.field(viewport, layout.floatingArea),
-          if (_texts.typing) ?dropRegion,
-          ],
+          if (_texts.typing && _assistantPick == null) ?dropRegion,
           if (!layout.embedsOverTools || _host.pointing) ...floating,
           ?_pointers.laserSurface(cursor.cursor),
           if (!_covered) ...[
