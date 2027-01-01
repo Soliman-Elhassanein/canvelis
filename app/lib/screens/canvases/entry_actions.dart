@@ -34,15 +34,11 @@ extension _EntryActions on _CanvasesScreenState {
   Future<void> _showUnreadableInfo(FolderEntry entry, CanvasFileState state) async {
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => KitDialog(
         title: Text(state.dialogHeading),
         content: Text(state.dialogMessage(entry.reason)),
         actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            style: FilledButton.styleFrom(minimumSize: const Size(80, 48)),
-            child: const Text('OK'),
-          ),
+          KitAction('OK', () => Navigator.of(ctx).pop(), tone: KitTone.filled, size: const Size(80, 48)),
         ],
       ),
     );
@@ -250,24 +246,22 @@ class _EntryPopupMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PopupMenuButton<_EntryMenuAction>(
-      tooltip: 'More actions for $title',
-      popUpAnimationStyle: AnimationStyle.noAnimation,
+    return KitMenuButton<_EntryMenuAction>(
+      label: 'More actions for $title',
       icon: Icon(
         Icons.more_horiz,
         color: BrandTokens.of(context).graphite,
         semanticLabel: 'More actions for $title',
       ),
       constraints: const BoxConstraints(minWidth: 112),
-      onSelected: onSelected,
-      itemBuilder: (_) => [
-        if (showOpen) const PopupMenuItem(height: 32, value: _EntryMenuAction.open, child: Text('Open')),
-        PopupMenuItem(height: 32, value: _EntryMenuAction.rename, child: Text(renameLabel)),
-        const PopupMenuItem(height: 32, value: _EntryMenuAction.move, child: Text('Move')),
-        const PopupMenuItem(height: 32, value: _EntryMenuAction.copy, child: Text('Copy')),
+      choose: onSelected,
+      items: (_) => [
+        if (showOpen) KitMenuItem(value: _EntryMenuAction.open, child: Text('Open')),
+        KitMenuItem(value: _EntryMenuAction.rename, child: Text(renameLabel)),
+        KitMenuItem(value: _EntryMenuAction.move, child: Text('Move')),
+        KitMenuItem(value: _EntryMenuAction.copy, child: Text('Copy')),
         const PopupMenuDivider(height: 7),
-        PopupMenuItem(
-          height: 32,
+        KitMenuItem(
           value: _EntryMenuAction.delete,
           child: Builder(builder: (context) => Text('Delete', style: TextStyle(color: BrandTokens.of(context).danger))),
         ),
@@ -359,7 +353,7 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return KitDialog(
       title: Text(widget.title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -378,17 +372,14 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          style: TextButton.styleFrom(
-            minimumSize: const Size(64, 48),
-          ),
-          child: const Text('Cancel'),
+        KitAction(
+          'Cancel', _saving ? null : () => Navigator.of(context).pop(),
+          size: const Size(64, 48),
         ),
-        FilledButton(
-          onPressed: _saving ? null : _submit,
-          style: FilledButton.styleFrom(minimumSize: const Size(76, 48)),
-          child: Text(widget.confirmLabel),
+        KitAction(
+          widget.confirmLabel, _saving ? null : _submit,
+          tone: KitTone.filled,
+          size: const Size(76, 48),
         ),
       ],
     );

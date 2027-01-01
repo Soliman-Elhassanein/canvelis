@@ -7,6 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderSliverGrid, RenderSliverPadding;
 
 import '../canvas_folder.dart';
+import '../kit/buttons.dart';
+import '../kit/compact_switch.dart';
+import '../kit/dialog.dart';
+import '../kit/instant_dropdown.dart';
+import '../kit/menus.dart';
 import '../library_paths.dart';
 import '../previews.dart';
 import '../keyboard_shortcuts.dart';
@@ -24,10 +29,8 @@ import 'command_bar.dart';
 import 'library_results.dart';
 import 'package:flutter/services.dart';
 import 'folder_picker.dart';
-import 'instant_dropdown.dart';
 import 'settings_sheet.dart';
 import '../theme/brand.dart';
-import 'compact_switch.dart';
 import '../theme/endless_sheet.dart';
 import '../theme/wordmark.dart';
 

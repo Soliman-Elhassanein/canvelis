@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
+import '../kit/surfaces.dart';
 import '../theme/brand.dart';
 
 class CopyArea extends StatefulWidget {
@@ -60,16 +62,14 @@ class _CopyAreaState extends State<CopyArea> {
       ),
       SafeArea(child: Align(alignment: Alignment.topCenter, child: Padding(
         padding: const EdgeInsets.only(top: 72),
-        child: Material(
-          color: t.surface,
-          shape: StadiumBorder(side: BorderSide(color: t.line)),
-          elevation: 3,
+        child: KitSurface(
+          KitLook.prompt,
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             const SizedBox(width: 14),
             Icon(Icons.crop, color: t.ink, size: 22),
             const SizedBox(width: 12),
             Flexible(child: Text('Drag to screenshot', style: TextStyle(color: t.ink, fontWeight: FontWeight.w600))),
-            TextButton(onPressed: widget.cancel, child: const Text('Cancel')),
+            KitAction('Cancel', widget.cancel),
           ]),
         ),
       ))),

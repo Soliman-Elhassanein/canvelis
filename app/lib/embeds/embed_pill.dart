@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderMetaData;
 
+import '../kit/buttons.dart';
 import '../kit/controls.dart';
 import '../kit/panel.dart';
 import '../src/rust/api.dart' show EmbedKind;

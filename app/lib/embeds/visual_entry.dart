@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../ai/labels.dart';
 import '../ai/service.dart';
+import '../kit/buttons.dart';
 import '../theme/brand.dart';
 import 'visual_request.dart';
 import 'visual_windows.dart';
@@ -228,33 +229,32 @@ class VisualEntry extends StatelessWidget {
                               ],
                             ),
                           ),
-                          control(TextButton(
+                          control(KitAction(
+                            'Stop', draft.stop,
                             style: TextButton.styleFrom(minimumSize: Size(target, target), foregroundColor: t.ink),
-                            onPressed: draft.stop,
-                            child: const Text('Stop'),
                           )),
                         ] else ...[
                           if (!editing)
-                            control(TextButton.icon(
+                            control(KitAction(
+                              code ? 'Describe' : 'Paste code',
+                              code ? _switchMode : () => _paste(button: true),
+                              icon: Icon(code ? Icons.edit_outlined : Icons.code, size: 20),
                               style: TextButton.styleFrom(
                                 foregroundColor: t.ink2,
                                 minimumSize: Size(target, target),
                                 padding: const EdgeInsets.symmetric(horizontal: 6),
                               ),
-                              icon: Icon(code ? Icons.edit_outlined : Icons.code, size: 20),
-                              label: Text(code ? 'Describe' : 'Paste code'),
-                              onPressed: code ? _switchMode : () => _paste(button: true),
                             )),
                           if (editing) ...[
                             Expanded(
-                              child: TextButton(
-                                onPressed: settings,
+                              child: KitAction(
+                                'AI settings', settings,
                                 style: TextButton.styleFrom(
                                   minimumSize: Size(target, target),
                                   padding: const EdgeInsets.symmetric(horizontal: 2),
                                 ),
                                 child: needsSettings
-                                    ? const Text('AI settings')
+                                    ? null
                                     : Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
@@ -264,20 +264,18 @@ class VisualEntry extends StatelessWidget {
                                       ),
                               ),
                             ),
-                            IconButton(
+                            KitIconAction(
+                              Icons.close, 'Close prompt', windows.closePrompt,
+                              iconSize: 19,
                               constraints: BoxConstraints.tightFor(width: target, height: target),
-                              onPressed: windows.closePrompt,
-                              tooltip: 'Close prompt',
-                              icon: const Icon(Icons.close, size: 19),
                             ),
                           ] else
                             const Spacer(),
-                          control(IconButton(
-                            tooltip: 'Generate visual',
+                          control(KitIconAction(
+                            null, 'Generate visual', editing && needsSettings ? null : _submit,
                             constraints: BoxConstraints.tightFor(width: target, height: target),
-                            onPressed: editing && needsSettings ? null : _submit,
                             padding: const EdgeInsets.all(6),
-                            icon: CircleAvatar(
+                            child: CircleAvatar(
                               radius: 18,
                               backgroundColor: t.actionFill,
                               child: Icon(Icons.arrow_upward, color: t.onAction, size: 19),

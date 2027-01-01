@@ -1,6 +1,8 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
+
 class ActionStrip extends StatefulWidget {
   const ActionStrip({super.key, required this.children});
 
@@ -37,11 +39,7 @@ class _ActionStripState extends State<ActionStrip> {
       final behavior = ScrollConfiguration.of(context);
       return Row(
         children: [
-          IconButton(
-            tooltip: 'Previous actions',
-            onPressed: () => _move(-1),
-            icon: const Icon(Icons.chevron_left),
-          ),
+          KitIconAction(Icons.chevron_left, 'Previous actions', () => _move(-1)),
           Expanded(
             child: ScrollConfiguration(
               behavior: behavior.copyWith(
@@ -51,7 +49,7 @@ class _ActionStripState extends State<ActionStrip> {
               child: SingleChildScrollView(controller: _scroll, scrollDirection: Axis.horizontal, child: row),
             ),
           ),
-          IconButton(tooltip: 'Next actions', onPressed: () => _move(1), icon: const Icon(Icons.chevron_right)),
+          KitIconAction(Icons.chevron_right, 'Next actions', () => _move(1)),
         ],
       );
     },

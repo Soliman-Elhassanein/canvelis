@@ -25,7 +25,7 @@ import '../canvas/adapters/web_page.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/autosave.dart';
 import '../canvas/app/canvas_controller.dart';
-import '../canvas/app/canvas_session.dart' show CanvasSession;
+import '../canvas/app/map_registry.dart' show MapRegistry;
 import '../canvas/app/map_requests.dart' show MapRect, MapRoom, MapTopicRef;
 import '../canvas/app/ports.dart';
 import '../canvas/app/values.dart';
@@ -184,7 +184,7 @@ class CanvasScreen extends StatefulWidget {
   final ValueChanged<Future<void> Function()?>? onRegisterQuitFlush;
 
   @visibleForTesting
-  static CanvasSession sessionOf(State<CanvasScreen> state) => (state as _CanvasScreenState)._host.document;
+  static MapRegistry mapsOf(State<CanvasScreen> state) => (state as _CanvasScreenState)._host.maps;
 
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
@@ -558,6 +558,8 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       settle: _settle,
       spaceChanged: _spaceChanged,
       mapRoom: _mapRoom,
+      mapSelection: () => _maps.selection,
+      mapBounds: (map, topics) => _maps.boundsOf(map, topics),
       mapChanged: _mapChanged,
       writableRevision: () => !mounted || _leaving || _covered || !_placementReady
           ? null

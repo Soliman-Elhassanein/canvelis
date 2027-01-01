@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../keyboard_shortcuts.dart';
+import '../kit/buttons.dart';
+import '../kit/surfaces.dart';
 import '../settings.dart';
 import '../theme/brand.dart';
 
@@ -86,16 +88,11 @@ class _InspectorState extends State<Inspector> {
           child: Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: t.ink)),
         ),
         if (bookmarks)
-          IconButton(
-            autofocus: true,
-            tooltip: 'Bookmark this view',
-            icon: const Icon(Icons.add),
-            onPressed: widget.onAddBookmark,
-          ),
-        IconButton(
-          tooltip: section == InspectorSection.embeds ? 'Close embeds' : 'Close',
-          icon: Icon(Icons.close, color: t.ink, semanticLabel: standalone ? 'Close ${title.toLowerCase()}' : 'Close canvas settings'),
-          onPressed: widget.onClose,
+          KitIconAction(Icons.add, 'Bookmark this view', widget.onAddBookmark, autofocus: true),
+        KitIconAction(
+          Icons.close, section == InspectorSection.embeds ? 'Close embeds' : 'Close', widget.onClose,
+          key: const ValueKey('inspector-close'), iconColor: t.ink,
+          spoken: standalone ? 'Close ${title.toLowerCase()}' : 'Close canvas settings',
         ),
       ]),
     );
@@ -104,32 +101,29 @@ class _InspectorState extends State<Inspector> {
       child: Row(spacing: 6, children: [
           for (final s in _sections)
             Expanded(
-              child: Semantics(
+              child: KitPress(
                 button: true,
                 selected: s == section,
                 label: Inspector.label(s),
-                excludeSemantics: true,
-                child: InkWell(
-                  key: ValueKey('inspector-section-${s.name}'),
-                  borderRadius: BorderRadius.circular(9),
-                  onTap: () => widget.onSection(s),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    constraints: const BoxConstraints(minHeight: 34),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: s == section ? t.selected : t.hover,
-                      borderRadius: BorderRadius.circular(9),
-                      border: s == section ? Border.all(color: t.accent, width: 1.5) : null,
-                    ),
-                    child: Text(
-                      Inspector.label(s),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: s == section ? FontWeight.w600 : FontWeight.w500,
-                        color: s == section ? t.actionFill : t.ink,
-                      ),
+                key: ValueKey('inspector-section-${s.name}'),
+                radius: BorderRadius.circular(9),
+                press: () => widget.onSection(s),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  margin: const EdgeInsets.symmetric(vertical: 4),
+                  constraints: const BoxConstraints(minHeight: 34),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: s == section ? t.selected : t.hover,
+                    borderRadius: BorderRadius.circular(9),
+                    border: s == section ? Border.all(color: t.accent, width: 1.5) : null,
+                  ),
+                  child: Text(
+                    Inspector.label(s),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: s == section ? FontWeight.w600 : FontWeight.w500,
+                      color: s == section ? t.actionFill : t.ink,
                     ),
                   ),
                 ),
@@ -155,18 +149,9 @@ class _InspectorState extends State<Inspector> {
         child: scroll,
       ),
     );
-    final panel = Material(
+    final panel = KitPanel(
       key: const ValueKey('inspector'),
-      color: t.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 4,
-      shadowColor: t.shadow.withValues(alpha: 0.22),
-      shape: widget.wide
-          ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: t.line))
-          : RoundedRectangleBorder(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-              side: BorderSide(color: t.line),
-            ),
+      radius: widget.wide ? BorderRadius.circular(16) : const BorderRadius.vertical(top: Radius.circular(20)),
       clipBehavior: Clip.antiAlias,
       child: SafeArea(
         key: widget.panelKey,

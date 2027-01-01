@@ -3,15 +3,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../canvas_folder.dart';
+import '../kit/buttons.dart';
+import '../kit/compact_switch.dart';
+import '../kit/dialog.dart';
+import '../kit/instant_dropdown.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show CoverSpecOut, ImageAssetIn, NewCanvasConfig, PaperPattern, PaperSpecOut, SpaceKind;
 import 'cover_painter.dart';
 import 'image_pick_slot.dart';
-import 'instant_dropdown.dart';
 import 'paper_cover_controls.dart';
 import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
-import 'compact_switch.dart';
 
 class NewCanvasResult {
   const NewCanvasResult({
@@ -55,7 +57,7 @@ Future<NewCanvasResult?> showNewCanvasScreen({
 
   return showDialog<NewCanvasResult>(
     context: context,
-    builder: (context) => Dialog(
+    builder: (context) => KitDialog.frame(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -343,10 +345,10 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
       padding: const EdgeInsets.fromLTRB(8, 10, 12, 10),
       child: Row(
         children: [
-          IconButton(
-            tooltip: 'Cancel',
-            icon: Icon(Icons.close, color: BrandTokens.of(context).ink, semanticLabel: 'Cancel setup'),
-            onPressed: widget.onCancel,
+          KitIconAction(
+            Icons.close, 'Cancel', widget.onCancel,
+            iconColor: BrandTokens.of(context).ink,
+            spoken: 'Cancel setup',
           ),
           const SizedBox(width: 4),
           Expanded(
@@ -370,14 +372,14 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
           Semantics(
             button: true,
             label: 'Create canvas',
-            child: FilledButton(
+            child: KitAction(
+              'Create', _canCreate ? _confirm : null,
               key: const ValueKey('setup-create-button'),
-              onPressed: _canCreate ? _confirm : null,
+              tone: KitTone.filled,
               style: FilledButton.styleFrom(
                 minimumSize: const Size(76, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
-              child: const Text('Create'),
             ),
           ),
         ],
@@ -453,9 +455,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
             children: [
               Column(
                 children: [
-                  InkWell(
-                    onTap: () => setState(() => _tab = _SetupTab.cover),
-                    borderRadius: BorderRadius.circular(6),
+                  KitPress(
+                    press: () => setState(() => _tab = _SetupTab.cover),
+                    radius: BorderRadius.circular(6),
                     child: Container(
                       width: fitWidth,
                       height: fitHeight,
@@ -501,9 +503,9 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
               const SizedBox(width: 16),
               Column(
                 children: [
-                  InkWell(
-                    onTap: () => setState(() => _tab = _SetupTab.pages),
-                    borderRadius: BorderRadius.circular(6),
+                  KitPress(
+                    press: () => setState(() => _tab = _SetupTab.pages),
+                    radius: BorderRadius.circular(6),
                     child: Container(
                       width: fitWidth,
                       height: fitHeight,
@@ -622,13 +624,12 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   selected: !_landscape,
                   label: 'Portrait orientation',
                   excludeSemantics: true,
-                  child: IconButton(
+                  child: KitIconAction(
+                    Icons.crop_portrait, null, () => _toggleOrientation(false),
                     key: const ValueKey('setup-orient-portrait'),
-                    onPressed: () => _toggleOrientation(false),
+                    iconSize: 17,
                     style: selectedButtonStyle(context, selected: !_landscape,
                         minimumSize: const Size(36, 28), padding: EdgeInsets.zero),
-                    iconSize: 17,
-                    icon: const Icon(Icons.crop_portrait),
                   ),
                 ),
               ),
@@ -640,13 +641,12 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   selected: _landscape,
                   label: 'Landscape orientation',
                   excludeSemantics: true,
-                  child: IconButton(
+                  child: KitIconAction(
+                    Icons.crop_landscape, null, () => _toggleOrientation(true),
                     key: const ValueKey('setup-orient-landscape'),
-                    onPressed: () => _toggleOrientation(true),
+                    iconSize: 17,
                     style: selectedButtonStyle(context, selected: _landscape,
                         minimumSize: const Size(36, 28), padding: EdgeInsets.zero),
-                    iconSize: 17,
-                    icon: const Icon(Icons.crop_landscape),
                   ),
                 ),
               ),
@@ -684,15 +684,15 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: () => _switchUnit(
+                KitAction(
+                  _unit == _DimensionUnit.mm ? 'mm' : 'in', () => _switchUnit(
                     _unit == _DimensionUnit.mm ? _DimensionUnit.inches : _DimensionUnit.mm,
                   ),
+                  tone: KitTone.outlined,
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(52, 48),
                     foregroundColor: BrandTokens.of(context).ink,
                   ),
-                  child: Text(_unit == _DimensionUnit.mm ? 'mm' : 'in'),
                 ),
               ],
             ),
@@ -734,20 +734,20 @@ class _NewCanvasSetupBodyState extends State<_NewCanvasSetupBody> {
           Row(
             children: [
               Expanded(
-                child: OutlinedButton(
+                child: KitAction(
+                  'Paper', () => setState(() => _tab = _SetupTab.pages),
                   key: const ValueKey('setup-tab-pages'),
-                  onPressed: () => setState(() => _tab = _SetupTab.pages),
+                  tone: KitTone.outlined,
                   style: selectedButtonStyle(context, selected: _tab == _SetupTab.pages, minimumSize: const Size(0, 48)),
-                  child: const Text('Paper'),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: OutlinedButton(
+                child: KitAction(
+                  'Cover', () => setState(() => _tab = _SetupTab.cover),
                   key: const ValueKey('setup-tab-cover'),
-                  onPressed: () => setState(() => _tab = _SetupTab.cover),
+                  tone: KitTone.outlined,
                   style: selectedButtonStyle(context, selected: _tab == _SetupTab.cover, minimumSize: const Size(0, 48)),
-                  child: const Text('Cover'),
                 ),
               ),
             ],
@@ -874,9 +874,9 @@ class _SpaceCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           side: BorderSide(color: selected ? t.accent : t.edge, width: selected ? 2 : 1),
         ),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(14),
+        child: KitPress(
+          press: onTap,
+          radius: BorderRadius.circular(14),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -4,6 +4,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/buttons.dart';
+import '../kit/surfaces.dart';
 import '../settings.dart';
 import '../theme/brand.dart';
 
@@ -133,16 +135,9 @@ class _FloatingPaletteState extends State<FloatingPalette> with SingleTickerProv
       width: _size.width,
       height: _size.height,
       child: FittedBox(
-        child: Material(
+        child: KitPanel(
           key: widget.surfaceKey,
-          color: t.surface,
-          surfaceTintColor: Colors.transparent,
-          elevation: 4,
-          shadowColor: t.shadow.withValues(alpha: .22),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.elliptical(_panel.width * .15, _panel.height * .15)),
-            side: BorderSide(color: t.line),
-          ),
+          radius: BorderRadius.all(Radius.elliptical(_panel.width * .15, _panel.height * .15)),
           clipBehavior: Clip.antiAlias,
           child: SizedBox(
             key: const ValueKey('floating-palette'),
@@ -160,27 +155,24 @@ class _FloatingPaletteState extends State<FloatingPalette> with SingleTickerProv
                       height: 68,
                       child: Wrap(children: [
                         for (final (name, value) in widget.presets.colors.take(BrushPresets.quickColorCount))
-                          Semantics(
+                          KitPress(
                             selected: value == widget.color,
-                            child: Tooltip(
-                              message: 'Quick color $name',
-                              child: InkResponse(
-                                onTap: () => widget.onChanged(value, widget.width),
-                                child: SizedBox(width: 36, height: 34, child: Center(child: Container(
-                                  width: 23,
-                                  height: 23,
-                                  decoration: BoxDecoration(
-                                    color: Color(value),
-                                    shape: BoxShape.circle,
-                                    boxShadow: [
-                                      BoxShadow(color: t.surface, spreadRadius: 2),
-                                      BoxShadow(color: value == widget.color ? t.accent : t.line,
-                                          spreadRadius: value == widget.color ? 3.5 : 3),
-                                    ],
-                                  ),
-                                ))),
+                            tooltip: 'Quick color $name',
+                            round: true,
+                            press: () => widget.onChanged(value, widget.width),
+                            child: SizedBox(width: 36, height: 34, child: Center(child: Container(
+                              width: 23,
+                              height: 23,
+                              decoration: BoxDecoration(
+                                color: Color(value),
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(color: t.surface, spreadRadius: 2),
+                                  BoxShadow(color: value == widget.color ? t.accent : t.line,
+                                      spreadRadius: value == widget.color ? 3.5 : 3),
+                                ],
                               ),
-                            ),
+                            ))),
                           ),
                       ]),
                     ),
@@ -269,36 +261,32 @@ class _FloatingPaletteState extends State<FloatingPalette> with SingleTickerProv
     final label = size == size.roundToDouble() ? size.toStringAsFixed(0) : size.toStringAsFixed(1);
     final selected = size == widget.width;
     final dot = (size / widget.presets.maxWidth * 15).clamp(4.0, 12.0);
-    return Semantics(
+    return KitPress(
       selected: selected,
-      child: Tooltip(
-        message: 'Quick size $label px',
-        child: InkWell(
+      tooltip: 'Quick size $label px',
+      radius: BorderRadius.circular(9),
+      press: () => widget.onChanged(widget.color, size),
+      child: Container(
+        width: 52,
+        height: 24,
+        decoration: BoxDecoration(
+          color: t.hover,
+          border: selected ? Border.all(color: t.accent) : null,
           borderRadius: BorderRadius.circular(9),
-          onTap: () => widget.onChanged(widget.color, size),
-          child: Container(
-            width: 52,
-            height: 24,
-            decoration: BoxDecoration(
-              color: t.hover,
-              border: selected ? Border.all(color: t.accent) : null,
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Container(
-                width: dot,
-                height: dot,
-                decoration: BoxDecoration(
-                  color: selected ? t.actionFill : t.ink,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, style: TextStyle(
-                color: t.ink, fontSize: 12, fontWeight: FontWeight.w500)))),
-            ]),
-          ),
         ),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Container(
+            width: dot,
+            height: dot,
+            decoration: BoxDecoration(
+              color: selected ? t.actionFill : t.ink,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, style: TextStyle(
+            color: t.ink, fontSize: 12, fontWeight: FontWeight.w500)))),
+        ]),
       ),
     );
   }

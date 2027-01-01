@@ -2,12 +2,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
+import '../kit/compact_switch.dart';
+import '../kit/rows.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show CoverSpecOut, PaperPattern, PaperSpecOut;
 import 'cover_painter.dart';
 import '../canvas/render/paper_painter.dart';
 import '../theme/brand.dart';
-import 'compact_switch.dart';
 import 'paper_color.dart';
 
 PaperSpecOut copyPaper(
@@ -107,13 +109,12 @@ class PaperPickerControls extends StatelessWidget {
       children: [
         Row(children: [
           Expanded(child: heading('Paper style')),
-          TextButton(
-            onPressed: !edited ? null : () => onChanged(copyPaper(
+          KitAction(
+            'Reset', !edited ? null : () => onChanged(copyPaper(
               PaperPalette.defaultPaperSpec,
               pattern: selected,
               paperColor: spec.paperColor,
             )),
-            child: const Text('Reset'),
           ),
         ]),
         const SizedBox(height: 6),
@@ -141,13 +142,8 @@ class PaperPickerControls extends StatelessWidget {
           ]);
         }),
         if (allowImageBackground)
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            minTileHeight: 40,
-            shape: const Border(),
-            collapsedShape: const Border(),
-            title: Text(pageTemplates.contains(selected) ? paperPatternLabel(selected) : 'More templates',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: t.ink)),
+          KitFold(
+            pageTemplates.contains(selected) ? paperPatternLabel(selected) : 'More templates',
             children: [
               LayoutBuilder(builder: (context, constraints) {
                 final columns = (constraints.maxWidth / 100).floor().clamp(2, 6);
@@ -218,18 +214,17 @@ class PaperPickerControls extends StatelessWidget {
         ],
         if (allowImageBackground && spec.pattern == PaperPattern.customImage) ...[
           const SizedBox(height: 12),
-          OutlinedButton.icon(
+          KitAction(
+            pickingImage
+                  ? 'Importing image...'
+                  : (importedFileName != null ? 'Image: $importedFileName' : 'Import image background'),
+            pickingImage ? null : onPickImage,
             key: const ValueKey('paper-import-image-button'),
-            onPressed: pickingImage ? null : onPickImage,
+            tone: KitTone.outlined,
+            icon: const Icon(Icons.image_outlined, size: 18),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(160, 48),
               foregroundColor: BrandTokens.of(context).ink,
-            ),
-            icon: const Icon(Icons.image_outlined, size: 18),
-            label: Text(
-              pickingImage
-                  ? 'Importing image...'
-                  : (importedFileName != null ? 'Image: $importedFileName' : 'Import image background'),
             ),
           ),
           const SizedBox(height: 8),
@@ -349,15 +344,15 @@ class CoverPickerControls extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        OutlinedButton.icon(
+        KitAction(
+          pickingImage ? 'Importing cover...' : 'Import cover image', pickingImage ? null : onPickImage,
           key: const ValueKey('cover-import-image-button'),
-          onPressed: pickingImage ? null : onPickImage,
+          tone: KitTone.outlined,
+          icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(160, 48),
             foregroundColor: BrandTokens.of(context).ink,
           ),
-          icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-          label: Text(pickingImage ? 'Importing cover...' : 'Import cover image'),
         ),
         if (imageError != null) ...[
           const SizedBox(height: 8),
@@ -409,9 +404,9 @@ class _CoverOptionTile extends StatelessWidget {
         selected: selected,
         label: 'Cover $label',
         excludeSemantics: true,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
+        child: KitPress(
+          press: onTap,
+          radius: BorderRadius.circular(8),
           child: Container(
             width: 64,
             height: 84,
@@ -459,9 +454,9 @@ class _PaperCard extends StatelessWidget {
       selected: selected,
       label: 'Paper style $label',
       excludeSemantics: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
+      child: KitPress(
+        press: onTap,
+        radius: BorderRadius.circular(8),
         child: Ink(
           decoration: BoxDecoration(
             color: selected ? t.selected : t.desk,
@@ -537,8 +532,9 @@ class _ChoicePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return OutlinedButton(
-      onPressed: onTap,
+    return KitAction(
+      label, onTap,
+      tone: KitTone.outlined,
       style: selectedButtonStyle(
         context,
         selected: selected,

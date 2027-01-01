@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:canvelis/canvas/render/flutter_presenter.dart';
+import 'package:canvelis/kit/buttons.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/canvas_controls.dart';
 import 'package:canvelis/settings.dart';
@@ -76,16 +77,16 @@ void main() {
     await tester.tap(find.byTooltip('Layer: move up or down'));
     await tester.pump();
     expect(find.text('1 stroke · on top'), findsOneWidget);
-    InkWell row(String step) => tester.widget<InkWell>(find.byKey(ValueKey('layer-$step')));
-    expect(row('up').onTap, isNull);
+    KitPress row(String step) => tester.widget<KitPress>(find.byKey(ValueKey('layer-$step')));
+    expect(row('up').press, isNull);
     log.step('move');
     await tester.tap(find.byKey(const ValueKey('layer-down')));
     await tester.pump();
     expect(log.steps.last.calls.where((call) => call.startsWith('reorder')), ['reorderSelection(down) -> true']);
     expect(core.selectionCount(), 1);
     expect(find.text('1 stroke · at the bottom'), findsOneWidget);
-    expect(row('down').onTap, isNull);
-    expect(row('up').onTap, isNotNull);
+    expect(row('down').press, isNull);
+    expect(row('up').press, isNotNull);
   }));
 
   testWidgets('a selected image has no rotate target and Pen switches tools to write on it',

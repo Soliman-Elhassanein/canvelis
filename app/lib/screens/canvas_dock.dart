@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
+import '../kit/surfaces.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show SelectMode, ShapeKind, Tool;
 import '../theme/brand.dart';
@@ -136,37 +138,31 @@ class CanvasDock extends StatelessWidget {
               : null,
         ),
     ];
+    Widget button(IconData icon, String label, VoidCallback? press, {Key? key, bool enabled = true, bool selected = false}) =>
+        KitIconAction(
+          icon, label, press, key: key, spoken: label, selected: selected,
+          iconColor: enabled ? null : t.graphite.withValues(alpha: 0.5),
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(_tipSize),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            iconSize: 21,
+            padding: EdgeInsets.zero,
+          ),
+        );
     final actions = <Widget>[
       _vertical
           ? SizedBox(width: 30, child: Divider(height: 10, color: t.line))
           : SizedBox(height: 30, child: VerticalDivider(width: 10, color: t.line)),
-      _DockButton(icon: Icons.undo, tooltip: 'Undo', enabled: canUndo, onPressed: onUndo),
-      _DockButton(icon: Icons.redo, tooltip: 'Redo', enabled: canRedo, onPressed: onRedo),
+      button(Icons.undo, 'Undo', canUndo ? onUndo : null, enabled: canUndo),
+      button(Icons.redo, 'Redo', canRedo ? onRedo : null, enabled: canRedo),
       if (onMoreOptions != null)
         KeyedSubtree(
           key: moreOptionsAnchorKey,
-          child: _DockButton(
-            key: const ValueKey('dock-more-options'),
-            icon: _vertical ? Icons.more_vert : Icons.more_horiz,
-            tooltip: 'More options',
-            enabled: true,
-            selected: moreOptionsOpen,
-            onPressed: onMoreOptions,
-          ),
+          child: button(_vertical ? Icons.more_vert : Icons.more_horiz, 'More options', onMoreOptions,
+              key: const ValueKey('dock-more-options'), selected: moreOptionsOpen),
         ),
     ];
-    return Material(
-      key: dockKey,
-      color: t.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 4,
-      shadowColor: t.shadow.withValues(alpha: 0.22),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: t.line),
-      ),
-      child: _DockStrip(vertical: _vertical, tips: tips, actions: actions),
-    );
+    return KitPanel(key: dockKey, child: _DockStrip(vertical: _vertical, tips: tips, actions: actions));
   }
 }
 
@@ -425,40 +421,6 @@ class _DockFaceState extends State<_DockFace> {
           )),
         ]),
       ),
-    );
-  }
-}
-
-class _DockButton extends StatelessWidget {
-  const _DockButton({
-    super.key,
-    required this.icon,
-    required this.tooltip,
-    required this.enabled,
-    this.selected = false,
-    this.onPressed,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final bool enabled;
-  final bool selected;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
-    return IconButton(
-      style: IconButton.styleFrom(
-        minimumSize: const Size.square(CanvasDock._tipSize),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        iconSize: 21,
-        padding: EdgeInsets.zero,
-      ),
-      isSelected: selected,
-      icon: Icon(icon, color: enabled ? null : t.graphite.withValues(alpha: 0.5), semanticLabel: tooltip),
-      tooltip: tooltip,
-      onPressed: enabled ? onPressed : null,
     );
   }
 }

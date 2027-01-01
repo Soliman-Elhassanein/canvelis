@@ -23,11 +23,17 @@ extension _Trash on _CanvasesScreenState {
           : ColoredBox(color: t.hover, child: Icon(icon, size: 32, color: t.accent)),
       onOpen: (_) => _onTapRow(item),
       actions: Row(mainAxisSize: MainAxisSize.min, children: [
-        IconButton(tooltip: 'Restore ${item.displayName}', icon: const Icon(Icons.restore, size: 20),
-          onPressed: _busyAction ? null : () => _restoreItem(item)),
-        IconButton(tooltip: 'Delete ${item.displayName} permanently',
-          icon: Icon(Icons.delete_forever_outlined, color: t.danger, size: 20),
-          onPressed: _busyAction ? null : () => _confirmDeleteItem(item)),
+        KitIconAction(
+          Icons.restore, 'Restore ${item.displayName}', _busyAction ? null : () => _restoreItem(item),
+          iconSize: 20,
+        ),
+        KitIconAction(
+          Icons.delete_forever_outlined,
+          'Delete ${item.displayName} permanently',
+          _busyAction ? null : () => _confirmDeleteItem(item),
+          iconSize: 20,
+          iconColor: t.danger,
+        ),
       ]),
     );
   }
@@ -109,7 +115,7 @@ extension _Trash on _CanvasesScreenState {
     if (_busyAction) return;
     final choice = await showDialog<_RowTapChoice>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => KitDialog(
         title: Text(item.displayName, maxLines: 2, overflow: TextOverflow.ellipsis),
         content: Text(
           switch (item.kind) {
@@ -120,25 +126,16 @@ extension _Trash on _CanvasesScreenState {
           },
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(64, 48),
-            ),
-            child: const Text('Cancel'),
+          KitAction('Cancel', () => Navigator.of(ctx).pop(), size: const Size(64, 48)),
+          KitAction(
+            'Delete permanently', () => Navigator.of(ctx).pop(_RowTapChoice.deleteForever),
+            danger: true,
+            size: const Size(80, 48),
           ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.deleteForever),
-            style: TextButton.styleFrom(
-              foregroundColor: BrandTokens.of(ctx).danger,
-              minimumSize: const Size(80, 48),
-            ),
-            child: const Text('Delete permanently'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(_RowTapChoice.restore),
-            style: FilledButton.styleFrom(minimumSize: const Size(80, 48)),
-            child: const Text('Restore'),
+          KitAction(
+            'Restore', () => Navigator.of(ctx).pop(_RowTapChoice.restore),
+            tone: KitTone.filled,
+            size: const Size(80, 48),
           ),
         ],
       ),
@@ -166,24 +163,16 @@ class _PermanentDeleteDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return KitDialog(
       title: Text(title),
       content: Text(body),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          style: TextButton.styleFrom(
-            minimumSize: const Size(68, 48),
-          ),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          style: FilledButton.styleFrom(
-            backgroundColor: BrandTokens.of(context).danger,
-            minimumSize: const Size(96, 48),
-          ),
-          child: Text(confirmLabel),
+        KitAction('Cancel', () => Navigator.of(context).pop(false), size: const Size(68, 48)),
+        KitAction(
+          confirmLabel, () => Navigator.of(context).pop(true),
+          tone: KitTone.filled,
+          danger: true,
+          size: const Size(96, 48),
         ),
       ],
     );

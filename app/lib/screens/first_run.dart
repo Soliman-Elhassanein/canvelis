@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
 import '../theme/brand.dart';
 import '../theme/endless_sheet.dart';
 import '../theme/wordmark.dart';
@@ -69,24 +70,22 @@ class _FirstRunScreenState extends State<FirstRunScreen> {
           button: true,
           label: 'Choose canvas folder',
           excludeSemantics: true,
-          child: Tooltip(
-            message: 'Choose canvas folder',
-            child: FilledButton.icon(
-              onPressed: _busy ? null : _pick,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(double.infinity, 52),
-                side: BorderSide(color: t.onNight),
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              ),
-              icon: _busy
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: t.onAction),
-                    )
-                  : const Icon(Icons.folder_open),
-              label: const Text('Choose a folder'),
+          child: KitAction(
+            'Choose a folder', _busy ? null : _pick,
+            tone: KitTone.filled,
+            icon: _busy
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: t.onAction),
+                  )
+                : const Icon(Icons.folder_open),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(double.infinity, 52),
+              side: BorderSide(color: t.onNight),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
             ),
+            tooltip: 'Choose canvas folder',
           ),
         ),
       ]),
@@ -172,17 +171,15 @@ class _FolderUnavailableScreenState extends State<FolderUnavailableScreen> {
         Semantics(
           button: true,
           label: 'Choose another folder',
-          child: Tooltip(
-            message: 'Choose another folder',
-            child: FilledButton.icon(
-              onPressed: _busy ? null : () => _run(widget.onChooseFolder),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(200, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-              ),
-              icon: const Icon(Icons.folder_open),
-              label: const Text('Choose another folder'),
+          child: KitAction(
+            'Choose another folder', _busy ? null : () => _run(widget.onChooseFolder),
+            tone: KitTone.filled,
+            icon: const Icon(Icons.folder_open),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(200, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             ),
+            tooltip: 'Choose another folder',
           ),
         ),
         if (widget.onRetry != null) ...[
@@ -190,13 +187,11 @@ class _FolderUnavailableScreenState extends State<FolderUnavailableScreen> {
           Semantics(
             button: true,
             label: 'Try again',
-            child: Tooltip(
-              message: 'Try again',
-              child: OutlinedButton(
-                onPressed: _busy ? null : () => _run(widget.onRetry!),
-                style: OutlinedButton.styleFrom(minimumSize: const Size(160, 48)),
-                child: const Text('Try again'),
-              ),
+            child: KitAction(
+              'Try again', _busy ? null : () => _run(widget.onRetry!),
+              tone: KitTone.outlined,
+              size: const Size(160, 48),
+              tooltip: 'Try again',
             ),
           ),
         ],

@@ -453,8 +453,8 @@ void main() {
   }));
 
   String handTooltip(WidgetTester tester) {
-    final tip = tester.widget<Tooltip>(find.ancestor(of: find.byTooltip('Hand'), matching: find.byType(Tooltip)));
-    return tip.message ?? tip.richMessage!.toPlainText(includeSemanticsLabels: false);
+    String text(Tooltip tip) => tip.message ?? tip.richMessage!.toPlainText(includeSemanticsLabels: false);
+    return text(tester.widget<Tooltip>(find.byWidgetPredicate((widget) => widget is Tooltip && text(widget).startsWith('Hand'))));
   }
 
   testWidgets('H selects Hand and the next drag pans without ink', (tester) async {

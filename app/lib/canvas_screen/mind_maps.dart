@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../canvas/app/map_requests.dart' show MapTopicRef;
+import '../canvas/app/map_requests.dart' show MapBounds, MapResult, MapSelection, MapStatus, MapTopicRef;
 import '../canvas/app/values.dart';
 import '../canvas/render/frame_owner.dart';
 import '../canvas/render/mind_map.dart';
@@ -18,6 +18,7 @@ import '../embeds/floating_layer.dart' show embedDoublePressSlop, embedDoublePre
 import '../embeds/map_control.dart';
 import '../embeds/map_topic.dart';
 import '../input.dart';
+import '../kit/menus.dart';
 import '../screens/canvas_pointers.dart';
 import '../screens/hold_to_paste.dart';
 import '../src/rust/api.dart'
@@ -225,6 +226,29 @@ class CanvasMindMaps {
   }
 
   MapTopic? get _current => _read(_embed, _topic);
+
+  MapSelection? get selection {
+    if ((_embed, _topic) case (final map?, final topic?)) return (map: map, topic: topic);
+    final revision = _revision;
+    if (revision == null || host.controller.selectionCount != 1) return null;
+    final chosen = host.feed.visibleFrame!.pinned.where((embed) => embed.selected && embed.kind == EmbedKind.mindMap).firstOrNull;
+    final map = chosen == null ? null : host.engine.mindMap(chosen.id, revision);
+    return map == null ? null : (map: chosen!.id, topic: map.root);
+  }
+
+  MapResult<MapBounds> boundsOf(int map, Set<int> topics) {
+    final revision = _revision;
+    final shown = revision == null ? null : host.engine.mindMap(map, revision);
+    if (shown == null) return const MapResult(MapStatus.busy);
+    final picture = host.feed.visibleFrame!.pinned.where((embed) => embed.id == map).firstOrNull;
+    if (picture == null) return const MapResult(MapStatus.failed);
+    final drawn = [for (final topic in shown.topics) if (topics.contains(topic.id)) MapTopic(picture, shown, topic)];
+    final box = drawn.map((topic) => topic.screen).reduce((all, next) => all.expandToInclude(next));
+    final scale = drawn.first.scale;
+    return box.isFinite && scale.isFinite && scale > 0
+        ? MapResult(MapStatus.ready, value: (screen: (box.left, box.top, box.width, box.height), screenPerMapUnit: scale))
+        : const MapResult(MapStatus.failed);
+  }
 
   KeyEventResult canvasKey(KeyEvent event) {
     final keys = HardwareKeyboard.instance;
@@ -697,11 +721,10 @@ class CanvasMindMaps {
 
   Future<void> _openMenu(MapTopic target, Offset at) async {
     final context = host.context();
-    final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
     final canvas = host.stackKey.currentContext!.findRenderObject()! as RenderBox;
     final topic = target.topic;
     PopupMenuItem<VoidCallback> item(String label, IconData? icon, VoidCallback press, {bool? checked}) =>
-        PopupMenuItem(
+        KitMenuItem(
           height: 40,
           value: press,
           child: Semantics(
@@ -718,10 +741,10 @@ class CanvasMindMaps {
     PopupMenuItem<VoidCallback> edit(String label, IconData icon, MapEditIn Function() change) =>
         item(label, icon, () => _apply([change()]));
     final document = _document;
-    final choice = await showMenu<VoidCallback>(
+    final choice = await showKitMenu<VoidCallback>(
       context: context,
-      position: RelativeRect.fromSize(canvas.localToGlobal(at, ancestor: overlay) & Size.zero, overlay.size),
-      popUpAnimationStyle: AnimationStyle.noAnimation,
+      from: canvas,
+      at: at & Size.zero,
       items: [
         item('Ask AI', Icons.auto_awesome_outlined, () {
           if (finish()) askMap(target.frame.id, target.id);

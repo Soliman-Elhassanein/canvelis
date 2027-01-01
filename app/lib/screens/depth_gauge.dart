@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../embeds/embed_bar.dart' show EmbedControls;
+import '../kit/buttons.dart';
+import '../kit/menus.dart';
 import '../src/rust/api.dart' show ZoomGaugeOut;
 import '../theme/brand.dart';
 import '../theme/zoom_label.dart';
@@ -187,12 +189,10 @@ class DepthGauge extends StatelessWidget {
           top: 0,
           left: 0,
           right: 0,
-          child: IconButton(
-            key: const ValueKey('gauge-minimap-handle'),
-            tooltip: minimapOpen ? 'Hide minimap' : 'Show minimap',
-            icon: Icon(minimapOpen ? Icons.map : Icons.map_outlined, color: t.ink, size: 20,
-              semanticLabel: minimapOpen ? 'Hide minimap' : 'Show minimap'),
-            onPressed: onToggleMinimap,
+          child: KitIconAction(
+            minimapOpen ? Icons.map : Icons.map_outlined, minimapOpen ? 'Hide minimap' : 'Show minimap', onToggleMinimap,
+            key: const ValueKey('gauge-minimap-handle'), iconColor: t.ink, iconSize: 20,
+            spoken: minimapOpen ? 'Hide minimap' : 'Show minimap',
           ),
         ),
         Positioned(
@@ -209,9 +209,10 @@ class DepthGauge extends StatelessWidget {
               bottom: zoomIn ? null : _button,
               width: width,
               height: _button,
-              child: Center(child: IconButton(
-                tooltip: zoomIn ? 'Zoom in' : 'Zoom out',
-                icon: Icon(zoomIn ? Icons.add : Icons.remove, size: 24, semanticLabel: zoomIn ? 'Zoom in' : 'Zoom out'),
+              child: Center(child: KitIconAction(
+                zoomIn ? Icons.add : Icons.remove, zoomIn ? 'Zoom in' : 'Zoom out',
+                zoomLocked ? null : () => onAction(zoomIn ? GaugeAction.zoomIn : GaugeAction.zoomOut),
+                iconSize: 24, spoken: zoomIn ? 'Zoom in' : 'Zoom out',
                 style: IconButton.styleFrom(
                   padding: EdgeInsets.zero,
                   minimumSize: const Size.square(32),
@@ -225,25 +226,23 @@ class DepthGauge extends StatelessWidget {
                   disabledForegroundColor: t.grip,
                   hoverColor: t.selected,
                 ),
-                onPressed: zoomLocked ? null : () => onAction(zoomIn ? GaugeAction.zoomIn : GaugeAction.zoomOut),
               )),
             ),
         Positioned(
           bottom: 0,
           left: 0,
           right: 0,
-          child: PopupMenuButton<GaugeAction>(
+          child: KitMenuButton<GaugeAction>(
             key: const ValueKey('gauge-menu'),
-            tooltip: 'View',
-            popUpAnimationStyle: AnimationStyle.noAnimation,
+            label: 'View',
             icon: Icon(Icons.menu, color: t.ink, size: 20, semanticLabel: 'View'),
-            onSelected: onAction,
-            itemBuilder: (_) => [
-              const PopupMenuItem(height: 32, value: GaugeAction.fitAll, child: Text('Fit everything')),
-              PopupMenuItem(height: 32, value: GaugeAction.viewBack, enabled: canViewBack, child: const Text('Previous view')),
+            choose: onAction,
+            items: (_) => [
+              const KitMenuItem(value: GaugeAction.fitAll, child: Text('Fit everything')),
+              KitMenuItem(value: GaugeAction.viewBack, enabled: canViewBack, child: const Text('Previous view')),
               if (pages != null) ...const [
-                PopupMenuItem(height: 32, value: GaugeAction.fitPage, child: Text('Fit page')),
-                PopupMenuItem(height: 32, value: GaugeAction.fitWidth, child: Text('Fit width')),
+                KitMenuItem(value: GaugeAction.fitPage, child: Text('Fit page')),
+                KitMenuItem(value: GaugeAction.fitWidth, child: Text('Fit width')),
               ],
             ],
           ),

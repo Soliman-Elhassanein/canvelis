@@ -1,37 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../theme/brand.dart';
+import 'buttons.dart';
+import 'menus.dart';
 import 'panel.dart';
 
 const _menuWidth = 212.0;
 const _buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(8)));
-
-class KitButton extends StatelessWidget {
-  const KitButton(this.icon, this.label, this.press, {this.selected, this.focus, super.key});
-
-  final IconData icon;
-  final String label;
-  final VoidCallback press;
-  final bool? selected;
-  final FocusNode? focus;
-
-  @override
-  Widget build(BuildContext context) {
-    final fill = selected == true ? BrandTokens.of(context).selected : Colors.transparent;
-    return SizedBox(width: 34, child: Center(child: IconButton(
-      focusNode: focus, tooltip: label, padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(
-        minimumSize: Size.zero, fixedSize: const Size.square(28),
-        tapTargetSize: MaterialTapTargetSize.padded,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        foregroundColor: Theme.of(context).brightness == Brightness.dark ? Colors.white : Colors.black,
-        backgroundColor: fill,
-        overlayColor: fill,
-      ),
-      isSelected: selected, icon: Icon(icon, size: 18), onPressed: press,
-    )));
-  }
-}
 
 class KitMenu extends StatefulWidget {
   const KitMenu({super.key, required this.controller, required this.describe, required this.onPress,
@@ -81,27 +56,25 @@ class _KitMenuState extends State<KitMenu> {
     );
   }
 
-  Widget _item(BrandTokens t, PanelDescription panel, PanelButton button) => MenuItemButton(
-    onPressed: () => widget.onPress((panel: panel.id, control: button.id)),
+  Widget _item(BrandTokens t, PanelDescription panel, PanelButton button) => KitMenuAction(
+    button.label, () => widget.onPress((panel: panel.id, control: button.id)),
+    icon: button.icon, wraps: true,
     style: button.danger ? _itemStyle(t, danger: true) : null,
-    leadingIcon: Icon(button.icon, size: 16),
-    overflowAxis: Axis.vertical,
     child: Text(button.label, semanticsLabel: widget.spoken?.call(button.id) ?? button.label),
   );
 
-  Widget _side(BrandTokens t, PanelDescription panel, PanelButton button) => IconButton(
-    tooltip: button.label,
+  Widget _side(BrandTokens t, PanelDescription panel, PanelButton button) => KitIconAction(
+    button.icon, button.label, () {
+      widget.controller.close();
+      widget.onPress((panel: panel.id, control: button.id));
+    },
+    iconSize: 19,
     style: IconButton.styleFrom(
       minimumSize: Size.zero, fixedSize: const Size(34, 32),
       padding: EdgeInsets.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       backgroundColor: t.desk, hoverColor: t.selected,
       shape: _buttonShape, side: BorderSide(color: t.line),
     ),
-    onPressed: () {
-      widget.controller.close();
-      widget.onPress((panel: panel.id, control: button.id));
-    },
-    icon: Icon(button.icon, size: 19),
   );
 
   Widget _control(BrandTokens t, PanelDescription panel, PanelControl control) {

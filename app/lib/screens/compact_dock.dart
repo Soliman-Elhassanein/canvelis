@@ -4,6 +4,9 @@ import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/buttons.dart';
+import '../kit/rows.dart';
+import '../kit/surfaces.dart';
 import '../src/rust/api.dart' show Tool;
 import '../theme/brand.dart';
 import 'canvas_dock.dart';
@@ -68,54 +71,49 @@ class _CompactDockState extends State<CompactDock> {
       bool autofocus = false,
       bool menu = false,
       TextSpan? tooltip,
-    }) => Semantics(
+    }) => KitPress(
+      press: press,
       button: true,
-      enabled: press != null,
+      label: label,
+      spokenPress: true,
       selected: selected,
       expanded: expanded,
-      label: label,
-      excludeSemantics: true,
-      onTap: press,
-      child: Tooltip(
-        message: tooltip == null ? label : null,
-        richMessage: tooltip,
-        child: InkWell(
-          focusNode: node,
-          autofocus: autofocus,
-          onTap: press,
-          onTapUp: node == focus ? (_) {
-            controls.toolsText = _press?.$2;
-            _press = null;
-          } : null,
-          onTapCancel: node == focus ? () => _press = null : null,
-          borderRadius: BorderRadius.circular(22),
-          child: FocusRing(child: SizedBox(
-            width: menu ? 76 : size,
-            height: menu ? 62 : size,
-            child: Center(
-              child: menu
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        child,
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            label,
-                            style: TextStyle(
-                              color: tokens.ink,
-                              fontSize: 12,
-                              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                            ),
-                          ),
+      tooltip: tooltip == null ? label : null,
+      richTooltip: tooltip,
+      tooltipSpoken: false,
+      focus: node,
+      autofocus: autofocus,
+      tapUp: node == focus ? (_) {
+        controls.toolsText = _press?.$2;
+        _press = null;
+      } : null,
+      tapCancel: node == focus ? () => _press = null : null,
+      radius: BorderRadius.circular(22),
+      child: FocusRing(child: SizedBox(
+        width: menu ? 76 : size,
+        height: menu ? 62 : size,
+        child: Center(
+          child: menu
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    child,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          color: tokens.ink,
+                          fontSize: 12,
+                          fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                         ),
-                      ],
-                    )
-                  : child,
-            ),
-          )),
+                      ),
+                    ),
+                  ],
+                )
+              : child,
         ),
-      ),
+      )),
     );
     Widget tip(DockToolKind kind, Color color, bool selected) => DecoratedBox(
       decoration: BoxDecoration(shape: BoxShape.circle, color: selected ? color : Colors.transparent,
@@ -202,14 +200,9 @@ class _CompactDockState extends State<CompactDock> {
       children: [
         Positioned.fromRect(
           rect: layout.compactRect,
-          child: Material(
+          child: KitSurface(
+            KitLook.compactBar,
             key: dock.dockKey,
-            color: tokens.surface,
-            elevation: 3,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
-              side: BorderSide(color: tokens.line),
-            ),
             child: AbsorbPointer(
               absorbing: drawing,
               child: Wrap(direction: vertical ? Axis.vertical : Axis.horizontal, children: buttons),
@@ -231,14 +224,9 @@ class _CompactDockState extends State<CompactDock> {
                   ])
                     SingleActivator(key): () => FocusManager.instance.primaryFocus?.focusInDirection(direction),
                 },
-                child: Material(
+                child: KitSurface(
+                  KitLook.compactPanel,
                   key: panelKey,
-                  color: tokens.surface,
-                  elevation: 6,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    side: BorderSide(color: tokens.line),
-                  ),
                   child: SingleChildScrollView(
                     child: SizedBox(
                       width: 324,
@@ -265,16 +253,15 @@ class _CompactDockState extends State<CompactDock> {
                             ),
                             Divider(color: tokens.divider),
                             for (final (name, icon, action) in actions)
-                              ListTile(
-                                minTileHeight: 44,
-                                leading: Icon(icon),
-                                title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                onTap: action == null
+                              KitRow.command(
+                                name,
+                                action == null
                                     ? null
                                     : () {
                                         controls.close();
                                         action();
                                       },
+                                icon: icon,
                               ),
                           ],
                         ),

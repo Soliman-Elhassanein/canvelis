@@ -14,6 +14,7 @@ import 'canvas/adapters/web_blocking.dart';
 import 'canvas/app/autosave.dart';
 import 'canvas/render/vello_texture.dart';
 import 'canvas_folder.dart';
+import 'kit/dialog.dart';
 import 'library_paths.dart';
 import 'licences.dart';
 import 'canvas/adapters/failure_log.dart';
@@ -271,29 +272,18 @@ class _CanvelisAppState extends State<CanvelisApp> {
       if (mounted && navContext != null) {
         _confirmingExit = true;
         try {
-          final choice = showDialog<bool>(
-            context: navContext,
-            builder: (context) => AlertDialog(
-              key: const ValueKey('exit-confirm-dialog'),
-              title: const Text('Close Canvelis?'),
-              content: Text(
-                _activeSession != null
-                    ? 'Your canvas will be saved before closing.'
-                    : 'Are you sure you want to close Canvelis?',
-              ),
-              actions: [
-                TextButton(
-                  key: const ValueKey('exit-cancel-button'),
-                  onPressed: () => Navigator.of(context).pop(false),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  key: const ValueKey('exit-confirm-button'),
-                  onPressed: () => Navigator.of(context).pop(true),
-                  child: const Text('Close'),
-                ),
-              ],
+          final choice = askKit(
+            navContext,
+            key: const ValueKey('exit-confirm-dialog'),
+            title: const Text('Close Canvelis?'),
+            content: Text(
+              _activeSession != null
+                  ? 'Your canvas will be saved before closing.'
+                  : 'Are you sure you want to close Canvelis?',
             ),
+            yes: 'Close',
+            yesKey: const ValueKey('exit-confirm-button'),
+            noKey: const ValueKey('exit-cancel-button'),
           );
           if (await _exitChoice(choice) != true) return ui.AppExitResponse.cancel;
           return await _finishExit();

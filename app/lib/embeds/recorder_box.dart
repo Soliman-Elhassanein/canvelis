@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/buttons.dart';
 import '../src/rust/api.dart' show AudioMode;
 import '../theme/brand.dart';
 
@@ -75,8 +76,8 @@ class RecorderBox extends StatelessWidget {
     final timeStyle = TextStyle(color: theme.ink, fontWeight: FontWeight.w600, fontSize: 10.5,
         fontFeatures: const [FontFeature.tabularFigures()]);
     final empty = !recording && !ready && !missing;
-    Widget action(String label, bool replace) => Expanded(child: TextButton(
-      onPressed: replace ? onRecord : onKeep,
+    Widget action(String label, bool replace) => Expanded(child: KitAction(
+      label, replace ? onRecord : onKeep,
       style: TextButton.styleFrom(
         backgroundColor: replace ? theme.danger : theme.hover,
         foregroundColor: replace ? theme.onDanger : theme.ink,
@@ -84,7 +85,6 @@ class RecorderBox extends StatelessWidget {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         textStyle: Theme.of(context).textTheme.labelSmall?.copyWith(fontSize: 11, fontWeight: FontWeight.w600),
       ),
-      child: Text(label),
     ));
     final controls = onKeep != null ? RawGestureDetector(
       gestures: {

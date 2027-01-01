@@ -91,7 +91,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  bool mayAdd(WidgetTester tester) => tester.widget<FilledButton>(_add).onPressed != null;
+  bool mayAdd(WidgetTester tester) => widgetIn<FilledButton>(tester, _add).onPressed != null;
 
   for (final size in _sizes) {
     testWidgets('fits ${size.width.toInt()} × ${size.height.toInt()} in every choice', (tester) async {

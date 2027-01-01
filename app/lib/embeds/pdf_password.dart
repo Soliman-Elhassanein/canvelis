@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../canvas/adapters/pdf_reader_web.dart' if (dart.library.ffi) '../canvas/adapters/pdf_reader.dart';
 import '../canvas/app/pdf_pages.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
 
 typedef UnlockedPdf = ({PdfBook book, String? password});
 
@@ -27,18 +29,14 @@ class _PasswordDialog extends StatelessWidget {
   final bool wrong;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => KitDialog(
     title: const Text('This PDF is locked'),
     content: SizedBox(
       width: 320,
       child: PdfPasswordField(wrong: wrong, focused: true, onTyped: (password) => Navigator.of(context).pop(password)),
     ),
     actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        style: TextButton.styleFrom(minimumSize: const Size(80, 48)),
-        child: const Text('Cancel'),
-      ),
+      KitAction('Cancel', () => Navigator.of(context).pop(), size: const Size(80, 48)),
     ],
   );
 }
@@ -88,11 +86,7 @@ class _PdfPasswordFieldState extends State<PdfPasswordField> {
         ),
       ),
       const SizedBox(width: 8),
-      FilledButton(
-        style: FilledButton.styleFrom(minimumSize: const Size(72, 48)),
-        onPressed: _open,
-        child: const Text('Open'),
-      ),
+      KitAction('Open', _open, tone: KitTone.filled, size: const Size(72, 48)),
     ]),
   );
 }

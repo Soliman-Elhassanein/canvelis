@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas/render/text_box.dart';
 import '../canvas/render/typed_page_layout.dart';
+import '../kit/scroll.dart';
 import '../src/rust/api.dart' show TypedPageOut;
 import '../theme/brand.dart';
 import 'embed_pill.dart';
@@ -200,9 +201,9 @@ class TypedPageWindowState extends State<TypedPageWindow> {
                         vertical: typedPageTrayInset + 36,
                       )
                     : typedPagePadding;
-                return Scrollbar(
+                return KitScroll(
                   controller: _scroll,
-                  thumbVisibility: true,
+                  always: true,
                   child: SingleChildScrollView(
                     key: ValueKey('page-scroll-${widget.id}'),
                     controller: _scroll,
@@ -261,9 +262,9 @@ class TypedPageWindowState extends State<TypedPageWindow> {
                 subtleInk: t.graphite,
               );
               final height = math.max(constraints.maxHeight, layout.box.height);
-              return Scrollbar(
+              return KitScroll(
                 controller: _scroll,
-                thumbVisibility: true,
+                always: true,
                 child: SingleChildScrollView(
                   key: ValueKey('page-scroll-${widget.id}'),
                   controller: _scroll,

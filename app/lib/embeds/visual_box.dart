@@ -5,6 +5,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/buttons.dart';
+import '../kit/menus.dart';
 import '../theme/brand.dart';
 import 'embed_pill.dart';
 import 'embed_corner.dart';
@@ -36,11 +38,11 @@ class VisualBar extends StatelessWidget {
         for (final (label, icon, index) in [
           ('Previous version', Icons.chevron_left, visual.$2 - 1),
           ('Next version', Icons.chevron_right, visual.$2 + 1),
-        ]) Tooltip(message: label, child: MenuItemButton(
-          onPressed: index < 0 || index >= visual.$3 ? null : () => windows.choose(id, index),
-          leadingIcon: Icon(icon, size: 16),
-          child: Text(label),
-        )),
+        ]) KitMenuAction(
+          label, index < 0 || index >= visual.$3 ? null : () => windows.choose(id, index),
+          icon: icon,
+          tooltip: label,
+        ),
       ]);
     }
     return Row(mainAxisSize: MainAxisSize.min, children: [
@@ -49,8 +51,9 @@ class VisualBar extends StatelessWidget {
           PdfHeaderButton(Icons.edit_outlined, 'Change it', () => change(id, title.name), width: 40),
         PdfHeaderButton(Icons.code, 'See the code', () => windows.edit(id), width: 40),
       ],
-      if (!floating || active) FilledButton(
-        onPressed: active ? windows.done : () => windows.use(id),
+      if (!floating || active) KitAction(
+        active ? 'Done' : 'Use', active ? windows.done : () => windows.use(id),
+        tone: KitTone.filled,
         child: Text(active ? 'Done' : 'Use', semanticsLabel: active ? 'Done using ${title.name}' : 'Use ${title.name}'),
       ),
     ]);
@@ -145,14 +148,17 @@ class VisualBox extends StatelessWidget {
               const SizedBox(height: 8),
               _Actions(corner: corner, child: Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
                 if (!Platform.isLinux)
-                  FilledButton(onPressed: windows.rest, child: const Text('Done'))
+                  KitAction('Done', windows.rest, tone: KitTone.filled)
                 else ...[
-                  TextButton(onPressed: () => windows.edit(id), child: const Text('See the code')),
-                  if (ask) OutlinedButton(onPressed: windows.rest, child: const Text('Not now')),
+                  KitAction('See the code', () => windows.edit(id)),
+                  if (ask) KitAction('Not now', windows.rest, tone: KitTone.outlined),
                   if (page != null)
-                    FilledButton(onPressed: windows.dismiss, child: const Text('Dismiss'))
+                    KitAction('Dismiss', windows.dismiss, tone: KitTone.filled)
                   else
-                    FilledButton(onPressed: () => ask ? windows.confirm(id) : windows.use(id), child: Text(ask ? 'Run it' : 'Start over')),
+                    KitAction(
+                      ask ? 'Run it' : 'Start over', () => ask ? windows.confirm(id) : windows.use(id),
+                      tone: KitTone.filled,
+                    ),
                 ],
               ])),
             ],
@@ -354,10 +360,12 @@ class _Code extends StatelessWidget {
               style: TextStyle(fontSize: 12, color: tooLong ? Theme.of(context).colorScheme.error : t.graphite),
             ))),
             const SizedBox(width: 6),
-            OutlinedButton(onPressed: windows.cancel, child: const Text('Cancel')),
+            KitAction('Cancel', windows.cancel, tone: KitTone.outlined),
             const SizedBox(width: 6),
-            FilledButton(onPressed: tooLong || value.text.trim().isEmpty ? null : () => save(value.text),
-                child: const Text('Save and run')),
+            KitAction(
+              'Save and run', tooLong || value.text.trim().isEmpty ? null : () => save(value.text),
+              tone: KitTone.filled,
+            ),
           ]))),
         );
       }),

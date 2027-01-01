@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../canvas/app/pdf_marks.dart';
+import '../kit/buttons.dart';
 import '../theme/brand.dart';
 import 'pdf_reading.dart';
 
@@ -70,8 +71,8 @@ class _PdfMarksListState extends State<PdfMarksList> {
 
   Widget _row(({int page, PdfMark mark, bool inCanvas}) row, BrandTokens t) {
     final (title, kind) = _wordsFor(row.mark);
-    return InkWell(
-      onTap: () {
+    return KitPress(
+      press: () {
         widget.reading.reveal(row.page, [row.mark.boundsOn(widget.reading.pdf.contents!.sizes[row.page])]);
         widget.onPicked();
       },

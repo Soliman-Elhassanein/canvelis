@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/buttons.dart';
 import '../theme/brand.dart';
 import '../theme/endless_sheet.dart';
 
@@ -122,12 +123,8 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons> {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    Widget button(String label, IconData icon, VoidCallback action) => IconButton(
-      tooltip: label,
-      icon: Icon(icon, size: 17, semanticLabel: label),
-      color: t.ink,
-      onPressed: action,
-    );
+    Widget button(String label, IconData icon, VoidCallback action) =>
+        KitIconAction(icon, label, action, spoken: label, iconSize: 17, color: t.ink);
     return Material(
       color: t.surface,
       child: SizedBox(width: DesktopWindowButtons.width, height: 48, child: Row(children: [

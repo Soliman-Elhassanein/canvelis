@@ -4,7 +4,10 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
 import 'package:canvelis/canvas/app/autosave.dart';
 import 'package:canvelis/canvas/app/canvas_session.dart';
+import 'package:canvelis/canvas/app/map_registry.dart';
 import 'package:canvelis/canvas/app/map_requests.dart';
+import 'package:canvelis/canvas/render/frame_owner.dart';
+import 'package:canvelis/canvas/render/pinned_card.dart';
 import 'package:canvelis/main.dart';
 import 'package:canvelis/screens/assistant_pick.dart';
 import 'package:canvelis/screens/depth_gauge.dart';
@@ -79,7 +82,7 @@ void main() {
   });
 
   CanvasSession live(WidgetTester tester) =>
-      CanvasScreen.sessionOf(tester.state<State<CanvasScreen>>(find.byType(CanvasScreen)));
+      CanvasScreen.mapsOf(tester.state<State<CanvasScreen>>(find.byType(CanvasScreen))).session;
 
   testWidgets('a live request waits for the topic editor, avoids it and selects its map once', (tester) async {
     const size = Size(1440, 900);
@@ -105,6 +108,141 @@ void main() {
     expect(session.accept(preview).value, applied.value);
     expect(core.listEmbeds(), hasLength(2));
     await autosave.flush();
+  });
+
+  for (final paged in [false, true]) {
+    testWidgets('a live client reads the selection where it is drawn without asking for frames, paged $paged', (tester) async {
+      const size = Size(1440, 900);
+      await blankMap(tester, size, paged: paged);
+      await tester.enterText(editor, 'Journey');
+      await tester.tap(find.byTooltip('Add child'));
+      await settle(tester);
+      await tester.enterText(editor, 'Tickets');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      final state = tester.state<State<CanvasScreen>>(find.byType(CanvasScreen));
+      final map = core.listEmbeds().single.id;
+      final client = CanvasScreen.mapsOf(state).open({...MapGrant.values}, branch: (map: map, topic: shownMap(size).root));
+      await tester.pump(FrameOwner.awakeAfterPointer);
+      await tester.pumpAndSettle();
+      Rect drawn(MapBranch of) {
+        final (left, top, width, height) = client.call(readBounds, of).value!.screen;
+        return Rect.fromLTWH(left, top, width, height);
+      }
+
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      final chosen = client.call(readSelection, ()).value!;
+      expect(chosen.heading, 'Tickets');
+      final child = drawn(chosen);
+      expect(child, rectMoreOrLessEquals(tester.getRect(topic), epsilon: 1));
+      final whole = drawn(client.call(readBranch, ()).value!);
+      expect(whole.expandToInclude(child), whole);
+      expect(whole.width, greaterThan(child.width));
+      expect(client.discover(), hasLength(mapOperations.length));
+      client.call(findPlace, const CreateMap(MapDraft('Trip')));
+      final waiting = client.call(renameTopic, RenameTopic(chosen, 'Hotels')).value!;
+      var told = 0;
+      client.watch((_) => told++);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      final session = CanvasScreen.mapsOf(state).session;
+      expect(session.accept(waiting).status, MapStatus.applied);
+      expect((told, tester.binding.hasScheduledFrame), (0, true));
+      await settle(tester);
+      expect(told, 1);
+      expect(shownMap(size).topics.map((item) => item.heading), ['Journey', 'Hotels']);
+
+      final next = CanvasScreen.mapsOf(state).open({MapGrant.read}, branch: (map: map, topic: shownMap(size).root));
+      await settle(tester);
+      final root = next.call(readBranch, ()).value!;
+      core.pan(dx: 30, dy: 0);
+      expect(next.call(readBounds, root).status, MapStatus.busy);
+      await tester.pumpWidget(const SizedBox());
+      expect(next.discover(), isEmpty);
+      expect(next.call(readSelection, ()).status, MapStatus.stale);
+      expect(next.call(readBounds, root).status, MapStatus.stale);
+    });
+  }
+
+  for (final zoom in [1.0, 2.0]) {
+    for (final resized in [1.0, 1.5]) {
+      testWidgets('bounds convert a drawn distance into a move, zoom $zoom, map scaled $resized', (tester) async {
+        const size = Size(1440, 900);
+        await blankMap(tester, size);
+        await tester.enterText(editor, 'Journey');
+        await tester.tap(find.byTooltip('Add child'));
+        await settle(tester);
+        await tester.enterText(editor, 'Tickets');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settle(tester);
+        final map = core.listEmbeds().single.id;
+        final root = shownMap(size).root;
+        final frame = RustEngine().frame(size.width, size.height, 0).pinned.single;
+        final card = frame.pictureRect;
+        if (resized != 1) {
+          final rect = [card.left, card.top, card.width * resized, card.height * resized];
+          expect(RustEngine().resizePinnedEmbed(map, rect, width: frame.pageWidth, commit: true), isTrue);
+        }
+        core.zoomAt(x: 720, y: 450, factor: zoom);
+        coreChanged(tester);
+        await settle(tester);
+        final registry = CanvasScreen.mapsOf(tester.state<State<CanvasScreen>>(find.byType(CanvasScreen)));
+        MapClient open() => registry.open({...MapGrant.values}, branch: (map: map, topic: root));
+        MapBounds child(MapClient client) =>
+            client.call(readBounds, client.call(readBranch, ()).value!.children.single).value!;
+        final client = open();
+        final before = child(client);
+        expect(before.screenPerMapUnit, moreOrLessEquals(zoom * resized, epsilon: .001));
+        const right = 30.0, down = 90.0;
+        final move = MoveTopic(
+          client.call(readBranch, ()).value!.children.single,
+          by: (right / before.screenPerMapUnit, down / before.screenPerMapUnit),
+        );
+        expect(registry.session.accept(client.call(moveTopic, move).value!).status, MapStatus.applied);
+        await settle(tester);
+        final after = child(open());
+        expect(after.screen.$1 - before.screen.$1, moreOrLessEquals(right, epsilon: .01));
+        expect(after.screen.$2 - before.screen.$2, moreOrLessEquals(down, epsilon: .01));
+        expect(after.screenPerMapUnit, moreOrLessEquals(before.screenPerMapUnit, epsilon: .001));
+        const command = CreateMap(MapDraft('Trip'), at: (300, 250));
+        final landing = client.call(findPlace, command).value!.rect;
+        final made = registry.session.accept(client.call(createMap, command).value!).value!;
+        await settle(tester);
+        final drawn = RustEngine().frame(size.width, size.height, 0).pinned.singleWhere((card) => card.id == made.map).pictureRect;
+        expect(drawn, rectMoreOrLessEquals(Rect.fromLTWH(landing.$1, landing.$2, landing.$3, landing.$4), epsilon: .5));
+      });
+    }
+  }
+
+  testWidgets('selecting a whole map selects its central topic for a client', (tester) async {
+    const size = Size(1440, 900);
+    core.loadScene(seed: BigInt.zero, strokes: 0);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('ink_layer'), (_) async => null);
+    final engine = RustEngine();
+    final revision = engine.frame(size.width, size.height, 0).assistantRevision!;
+    final map = engine.addPopulatedMindMap(revision, ['Journey', 'Tickets'])!;
+    await tester.pumpWidget(const MaterialApp(home: CanvasScreen(
+      inkLayer: false,
+      settings: DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'pinchExit'}),
+    )));
+    await settle(tester);
+    final maps = CanvasScreen.mapsOf(tester.state<State<CanvasScreen>>(find.byType(CanvasScreen)));
+    final client = maps.open({MapGrant.read}, branch: (map: map, topic: 1));
+    expect(client.call(readSelection, ()).status, MapStatus.stale);
+    core.setTool(tool: core.Tool.select);
+    core.selectEmbeds(ids: [map]);
+    await tester.pumpWidget(MaterialApp(home: CanvasScreen(
+      key: tester.widget<CanvasScreen>(find.byType(CanvasScreen)).key,
+      inkLayer: false,
+      settings: const DeviceSettings(penPopupShown: true, seenHints: {'penMenuHint', 'pinchExit'}),
+    )));
+    await settle(tester);
+    expect(client.call(readSelection, ()).value!.heading, 'Journey');
+    core.clearSelection();
+    expect(client.call(readSelection, ()).status, MapStatus.stale);
   });
 
   testWidgets('folding the branch that holds the selected topic selects the folded topic', (tester) async {

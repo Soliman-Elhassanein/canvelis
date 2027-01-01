@@ -8,14 +8,19 @@ import '../canvas/adapters/rust_engine.dart' show dashSample;
 import '../canvas/render/embed_images.dart' show EmbedKindName;
 import '../canvas/render/highlighter.dart' show inkPaint;
 import '../canvas/render/paper_painter.dart' show isDarkPaper;
+import '../kit/buttons.dart';
+import '../kit/chip.dart';
+import '../kit/compact_switch.dart';
+import '../kit/dialog.dart';
+import '../kit/instant_dropdown.dart';
+import '../kit/segments.dart';
+import '../kit/surfaces.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show EmbedKind, EmbedListItem, LayerRoom, LayerStep, SelectMode, ShapeKind;
 import 'action_strip.dart';
 import 'color_picker_panel.dart';
-import 'instant_dropdown.dart';
 import 'settings_sheet.dart' show OneFingerChoice;
 import '../theme/brand.dart';
-import 'compact_switch.dart';
 import '../theme/endless_sheet.dart';
 import '../theme/wordmark.dart';
 import 'desktop_window.dart';
@@ -85,12 +90,9 @@ class CanvasTopBar extends StatelessWidget {
     final brand = !topDock && available >= 620;
     final narrow = available < 300;
     final tight = onBack != null && available < actionSize * 4 + 10;
-    Widget action(String key, String label, IconData icon, VoidCallback? press) => IconButton(
-      key: ValueKey(key),
+    Widget action(String key, String label, IconData icon, VoidCallback? press) => KitIconAction(
+      icon, label, press, key: ValueKey(key), iconSize: 20, spoken: label == 'More' ? 'Canvas settings' : label,
       style: tight ? IconButton.styleFrom(minimumSize: const Size(40, actionSize), tapTargetSize: MaterialTapTargetSize.shrinkWrap) : null,
-      tooltip: label,
-      icon: Icon(icon, size: 20, semanticLabel: label == 'More' ? 'Canvas settings' : label),
-      onPressed: press,
     );
     final titleLabel = Text(
       title,
@@ -140,7 +142,7 @@ class CanvasTopBar extends StatelessWidget {
                   color: t.surface,
                   child: SizedBox(height: actionSize, child: Row(mainAxisSize: MainAxisSize.min, children: [
                     if (onBack != null)
-                      IconButton(tooltip: 'Back', icon: Semantics(label: 'Back to canvases', child: EndlessSheet.header), onPressed: onBack)
+                      KitIconAction(null, 'Back', onBack, child: Semantics(label: 'Back to canvases', child: EndlessSheet.header))
                     else if (brand)
                       Padding(padding: const EdgeInsets.symmetric(horizontal: 9), child: EndlessSheet.header),
                     if (brand) ...[
@@ -191,18 +193,7 @@ class _ToolMenu extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final t = BrandTokens.of(context);
-    return Material(
-      clipBehavior: Clip.antiAlias,
-      color: t.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 4,
-      shadowColor: t.shadow.withValues(alpha: .22),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: t.line)),
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => KitPanel(clipBehavior: Clip.antiAlias, child: child);
 }
 
 class _ToolHeading extends StatelessWidget {
@@ -218,12 +209,34 @@ class _ToolHeading extends StatelessWidget {
     Expanded(child: Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: BrandTokens.of(context).ink))),
     ?settings,
     if (close != null)
-      IconButton(
-        tooltip: title == 'More' ? 'Close more options' : 'Close ${title.toLowerCase()} options',
-        onPressed: close,
-        icon: const Icon(Icons.close, size: 20),
+      KitIconAction(
+        Icons.close, title == 'More' ? 'Close more options' : 'Close ${title.toLowerCase()} options', close, iconSize: 20,
       ),
   ]);
+}
+
+class _ToolSettings extends StatelessWidget {
+  const _ToolSettings(this.title, this.children);
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = BrandTokens.of(context);
+    return Material(
+      key: const ValueKey('tool-settings-panel'),
+      color: t.desk,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: t.line)),
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(title, style: _popoverLabelStyle(context)),
+          ...children,
+        ]),
+      ),
+    );
+  }
 }
 
 class DrawingStylePopover extends StatefulWidget {
@@ -553,33 +566,26 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                     )),
                     if (_drag != null) _trash(t),
                     if (!forSelection)
-                      IconButton(
-                        tooltip: 'How presets work',
-                        isSelected: _showHelp,
-                        icon: const Icon(Icons.help_outline, size: 19),
-                        onPressed: () => setState(() {
+                      KitIconAction(
+                        Icons.help_outline, 'How presets work',
+                        () => setState(() {
                           _showHelp = !_showHelp;
                           if (_showHelp) _showSettings = false;
                         }),
+                        iconSize: 19, selected: _showHelp,
                       ),
                     if (!forSelection &&
                         (widget.onSmoothingChanged != null || widget.onPredictionChanged != null || widget.extraSetting != null))
-                      IconButton(
-                        key: const ValueKey('tool-settings-button'),
-                        tooltip: '$toolName settings',
-                        isSelected: _showSettings,
-                        icon: const Icon(Icons.tune, size: 19),
-                        onPressed: () => setState(() {
+                      KitIconAction(
+                        Icons.tune, '$toolName settings',
+                        () => setState(() {
                           _showSettings = !_showSettings;
                           if (_showSettings) _showHelp = false;
                         }),
+                        key: const ValueKey('tool-settings-button'), iconSize: 19, selected: _showSettings,
                       ),
                     if (widget.onClose case final close?)
-                      IconButton(
-                        tooltip: 'Close presets',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: close,
-                      ),
+                      KitIconAction(Icons.close, 'Close presets', close, iconSize: 18),
                   ]),
                 ),
                 Flexible(
@@ -602,71 +608,52 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                         if (_showSettings && !forSelection)
                           Padding(
                             padding: contentInset.add(const EdgeInsets.only(bottom: 8)),
-                            child: Material(
-                              key: const ValueKey('tool-settings-panel'),
-                              color: t.desk,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                side: BorderSide(color: t.line),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(10),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    Text('$toolName settings', style: _popoverLabelStyle(context)),
-                                    if (presets.isHighlighter && widget.onRedTrail != null)
-                                      SegmentedButton<bool>(
-                                        showSelectedIcon: false,
-                                        segments: const [
-                                          ButtonSegment(value: false, label: Text('Highlight')),
-                                          ButtonSegment(value: true, label: Text('Red trail')),
-                                        ],
-                                        selected: {widget.redTrail},
-                                        onSelectionChanged: (value) => widget.onRedTrail!(value.single),
-                                      ),
-                                    const SizedBox(height: 6),
-                                    if (widget.shapes == null) ...[
-                                      Row(children: [
-                                        Expanded(
-                                          child: Text(
-                                            'Smoothing',
-                                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink),
-                                          ),
-                                        ),
-                                        Text(
-                                          '${(widget.smoothing * 100).round()}%',
-                                          key: const ValueKey('tool-smoothing-value'),
-                                          style: TextStyle(fontSize: 12, color: t.graphite),
-                                        ),
-                                      ]),
-                                      Slider(
-                                        key: const ValueKey('tool-smoothing-slider'),
-                                        value: widget.smoothing.clamp(0.0, 1.0),
-                                        activeColor: t.ink,
-                                        semanticFormatterCallback: (value) => '${(value * 100).round()}%',
-                                        label: '$toolName smoothing',
-                                        onChanged: widget.onSmoothingChanged,
-                                      ),
-                                      CompactSwitchTile(
-                                        key: const ValueKey('tool-prediction-switch'),
-                                        title: Text(
-                                          'Prediction',
-                                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink),
-                                        ),
-                                        subtitle: Text(
-                                          'Extends stroke tip ahead of input',
-                                          style: TextStyle(fontSize: 11, color: t.graphite),
-                                        ),
-                                        value: widget.prediction,
-                                        onChanged: widget.onPredictionChanged,
-                                      ),
-                                    ],
-                                    ?widget.extraSetting,
-                                  ],
+                            child: _ToolSettings('$toolName settings', [
+                              if (presets.isHighlighter && widget.onRedTrail != null)
+                                KitSegments<bool>(
+                                  options: const {false: 'Highlight', true: 'Red trail'},
+                                  selected: widget.redTrail,
+                                  choose: widget.onRedTrail,
                                 ),
-                              ),
-                            ),
+                              const SizedBox(height: 6),
+                              if (widget.shapes == null) ...[
+                                Row(children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Smoothing',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${(widget.smoothing * 100).round()}%',
+                                    key: const ValueKey('tool-smoothing-value'),
+                                    style: TextStyle(fontSize: 12, color: t.graphite),
+                                  ),
+                                ]),
+                                Slider(
+                                  key: const ValueKey('tool-smoothing-slider'),
+                                  value: widget.smoothing.clamp(0.0, 1.0),
+                                  activeColor: t.ink,
+                                  semanticFormatterCallback: (value) => '${(value * 100).round()}%',
+                                  label: '$toolName smoothing',
+                                  onChanged: widget.onSmoothingChanged,
+                                ),
+                                CompactSwitchTile(
+                                  key: const ValueKey('tool-prediction-switch'),
+                                  title: Text(
+                                    'Prediction',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink),
+                                  ),
+                                  subtitle: Text(
+                                    'Extends stroke tip ahead of input',
+                                    style: TextStyle(fontSize: 11, color: t.graphite),
+                                  ),
+                                  value: widget.prediction,
+                                  onChanged: widget.onPredictionChanged,
+                                ),
+                              ],
+                              ?widget.extraSetting,
+                            ]),
                           ),
                         if (widget.shapes case final shapes?)
                           Padding(padding: contentInset.add(const EdgeInsets.only(bottom: 8)), child: shapes),
@@ -708,37 +695,32 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                           boxPad: boxPad,
                           items: [
                             for (final (index, (name, value)) in presets.colors.indexed)
-                              _movable(_PresetKind.color, index, Tooltip(
-                                message: name,
-                                child: Semantics(
-                                  button: true,
-                                  selected: value == color,
-                                  label: '$toolName color $name',
-                                  excludeSemantics: true,
-                                  child: InkResponse(
-                                    radius: 24,
-                                    onTap: () { _color(value); widget.onPreset?.call(); },
-                                    child: SizedBox.square(
-                                      dimension: 48,
-                                      child: Center(
-                                        child: Container(
-                                          width: 22,
-                                          height: 22,
-                                          decoration: BoxDecoration(
-                                            color: Color(value),
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                              color: BrandTokens.of(context).graphite,
-                                              width: 1.5,
-                                            ),
-                                            boxShadow: value == color
-                                                ? [
-                                                    BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
-                                                    BoxShadow(color: t.accent, spreadRadius: 3.5),
-                                                  ]
-                                                : null,
-                                          ),
+                              _movable(_PresetKind.color, index, KitPress(
+                                button: true,
+                                selected: value == color,
+                                label: '$toolName color $name',
+                                tooltip: name,
+                                splashRadius: 24,
+                                press: () { _color(value); widget.onPreset?.call(); },
+                                child: SizedBox.square(
+                                  dimension: 48,
+                                  child: Center(
+                                    child: Container(
+                                      width: 22,
+                                      height: 22,
+                                      decoration: BoxDecoration(
+                                        color: Color(value),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: BrandTokens.of(context).graphite,
+                                          width: 1.5,
                                         ),
+                                        boxShadow: value == color
+                                            ? [
+                                                BoxShadow(color: BrandTokens.of(context).surface, spreadRadius: 2),
+                                                BoxShadow(color: t.accent, spreadRadius: 3.5),
+                                              ]
+                                            : null,
                                       ),
                                     ),
                                   ),
@@ -757,30 +739,25 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                           ],
                           addButton: onAddColor == null
                               ? null
-                              : Tooltip(
-                                  message: 'Add a color',
-                                  child: Semantics(
-                                    button: true,
-                                    selected: adding,
-                                    label: 'Add a ${toolName.toLowerCase()} color',
-                                    excludeSemantics: true,
-                                    child: InkResponse(
-                                      key: const ValueKey('add-color'),
-                                      radius: 24,
-                                      onTap: () => widget.onAdding?.call(!adding),
-                                      child: SizedBox.square(
-                                        dimension: 48,
-                                        child: Center(child: CustomPaint(
-                                          size: const Size.square(26),
-                                          painter: _DashedCircle(BrandTokens.of(context).graphite),
-                                          child: SizedBox.square(
-                                            dimension: 26,
-                                            child: Icon(Icons.add, size: 18, color: BrandTokens.of(context).graphite)),
-                                        )),
-                                      ),
-                                    ),
-                                  ),
+                              : KitPress(
+                                button: true,
+                                selected: adding,
+                                label: 'Add a ${toolName.toLowerCase()} color',
+                                tooltip: 'Add a color',
+                                key: const ValueKey('add-color'),
+                                splashRadius: 24,
+                                press: () => widget.onAdding?.call(!adding),
+                                child: SizedBox.square(
+                                  dimension: 48,
+                                  child: Center(child: CustomPaint(
+                                    size: const Size.square(26),
+                                    painter: _DashedCircle(BrandTokens.of(context).graphite),
+                                    child: SizedBox.square(
+                                      dimension: 26,
+                                      child: Icon(Icons.add, size: 18, color: BrandTokens.of(context).graphite)),
+                                  )),
                                 ),
+                              ),
                         ),
                         const SizedBox(height: 6),
                         Padding(
@@ -809,8 +786,8 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                   selected: size == width,
                                   label: '$toolName size ${_px(size)} px',
                                   excludeSemantics: true,
-                                  child: OutlinedButton(
-                                    onPressed: () { _width(size); widget.onPreset?.call(); },
+                                  child: KitAction(
+                                    '${_px(size)} px', () { _width(size); widget.onPreset?.call(); }, tone: KitTone.outlined,
                                     style: OutlinedButton.styleFrom(
                                       minimumSize: const Size(48, 30),
                                       tapTargetSize: MaterialTapTargetSize.padded,
@@ -849,21 +826,19 @@ class _DrawingStylePopoverState extends State<DrawingStylePopover> {
                                   ),
                                 ),
                               ),
-                              ), Chip(label: Text('${_px(size)} px'))),
+                              ), KitTag('${_px(size)} px')),
                           ],
                           addButton: widget.onAddSize == null
                               ? null
-                              : IconButton(
-                                  key: const ValueKey('add-size'),
-                                  tooltip: 'Save current size',
-                                  onPressed: () {
+                              : KitIconAction(
+                                  Icons.add, 'Save current size', key: const ValueKey('add-size'),
+                                  () {
                                     if (presets.sizes.contains(width)) {
                                       setState(() => _sizeAlreadySaved = true);
                                     } else {
                                       widget.onAddSize!();
                                     }
                                   },
-                                  icon: const Icon(Icons.add),
                                 ),
                         ),
                         if (_sizeAlreadySaved && presets.sizes.contains(width))
@@ -1089,11 +1064,9 @@ class ViewLockPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
+    return KitSurface(
+      KitLook.status,
       key: const ValueKey('view-lock-pill'),
-      color: BrandTokens.of(context).desk,
-      elevation: 2,
-      shape: StadiumBorder(side: BorderSide(color: BrandTokens.of(context).edge)),
       child: Padding(
         padding: const EdgeInsets.only(left: 12, right: 4),
         child: Row(
@@ -1114,13 +1087,9 @@ class ViewLockPill extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 4),
-            TextButton(
-              onPressed: onUnlock,
-              style: TextButton.styleFrom(
-                minimumSize: const Size(64, 48),
-                foregroundColor: BrandTokens.of(context).ink,
-              ),
-              child: const Text('Unlock'),
+            KitAction(
+              'Unlock', onUnlock, size: const Size(64, 48),
+              style: TextButton.styleFrom(foregroundColor: BrandTokens.of(context).ink),
             ),
           ],
         ),
@@ -1131,9 +1100,9 @@ class ViewLockPill extends StatelessWidget {
 
 Widget _menuSwitch(String label, bool value, ValueChanged<bool> onChanged, TextStyle style, {Key? key}) =>
     MergeSemantics(
-      child: InkWell(
+      child: KitPress(
         key: key,
-        onTap: () => onChanged(!value),
+        press: () => onChanged(!value),
         child: Row(children: [
           Expanded(child: Text(label, style: style)),
           SizedBox(
@@ -1249,8 +1218,8 @@ Widget canvasViewSection({
           if (onExportRecords != null) ('Export run records', onExportRecords),
           if (onEmbeds != null) ('Embeds', onEmbeds),
         ])
-          OutlinedButton(
-            onPressed: onPressed,
+          KitAction(
+            label, onPressed, tone: KitTone.outlined,
             style: OutlinedButton.styleFrom(
               foregroundColor: tokens.ink,
               minimumSize: const Size(112, 32),
@@ -1289,7 +1258,7 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
+    return KitDialog.frame(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
@@ -1345,16 +1314,13 @@ class _PenDetectedDialogState extends State<_PenDetectedDialog> {
                 child: Semantics(
                   button: true,
                   label: 'Done',
-                  child: Tooltip(
-                    message: 'Done',
-                    child: FilledButton(
-                      onPressed: () => Navigator.of(context).pop((
-                        palmRejection: _palmRejection,
-                        fingerToPan: _fingerToPan,
-                      )),
-                      style: FilledButton.styleFrom(minimumSize: const Size(88, 48)),
-                      child: const Text('Done'),
-                    ),
+                  child: KitAction(
+                    'Done',
+                    () => Navigator.of(context).pop((
+                      palmRejection: _palmRejection,
+                      fingerToPan: _fingerToPan,
+                    )),
+                    tone: KitTone.filled, tooltip: 'Done', size: const Size(88, 48),
                   ),
                 ),
               ),
@@ -1441,32 +1407,20 @@ class _AutoUnselectHeadingState extends State<_AutoUnselectHeading> {
     final t = BrandTokens.of(context);
     final label = '${widget.title} settings';
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _ToolHeading(widget.title, widget.close, settings: IconButton(
-        key: const ValueKey('tool-settings-button'),
-        tooltip: label,
-        isSelected: _open,
-        icon: const Icon(Icons.tune, size: 19),
-        onPressed: () => setState(() => _open = !_open),
+      _ToolHeading(widget.title, widget.close, settings: KitIconAction(
+        Icons.tune, label, () => setState(() => _open = !_open),
+        key: const ValueKey('tool-settings-button'), iconSize: 19, selected: _open,
       )),
       if (_open)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Material(
-            key: const ValueKey('tool-settings-panel'),
-            color: t.desk,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: t.line)),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(label, style: _popoverLabelStyle(context)),
-                CompactSwitchTile(
-                  title: Text('Auto unselect', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink)),
-                  value: widget.setting.$1,
-                  onChanged: widget.setting.$2,
-                ),
-              ]),
+          child: _ToolSettings(label, [
+            CompactSwitchTile(
+              title: Text('Auto unselect', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink)),
+              value: widget.setting.$1,
+              onChanged: widget.setting.$2,
             ),
-          ),
+          ]),
         ),
     ]);
   }
@@ -1517,21 +1471,19 @@ class TextChoicePopover extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: _AutoUnselectHeading('Text', onClose, autoUnselect),
             ),
-            Semantics(
+            KitPress(
+              key: const ValueKey('text-choice-box'),
               button: true,
               selected: true,
-              child: InkWell(
-                key: const ValueKey('text-choice-box'),
-                onTap: onSelect,
-                child: Ink(
-                  color: t.selected,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                  child: Row(children: [
-                    Icon(Icons.text_fields, size: 18, color: t.ink),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text('Text box', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.ink))),
-                  ]),
-                ),
+              press: onSelect,
+              child: Ink(
+                color: t.selected,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                child: Row(children: [
+                  Icon(Icons.text_fields, size: 18, color: t.ink),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('Text box', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: t.ink))),
+                ]),
               ),
             ),
             colorRows,
@@ -1596,24 +1548,22 @@ class _DockMoreOptionsPopoverState extends State<DockMoreOptionsPopover> {
     final style = TextStyle(fontSize: 14, color: t.ink);
     Widget addRow(String key, String label, VoidCallback? onTap, {String? keys, bool? expanded}) => onTap == null
         ? const SizedBox.shrink()
-        : Semantics(
+        : KitPress(
             button: true,
             expanded: expanded,
-            child: InkWell(
-              key: ValueKey(key),
-              borderRadius: BorderRadius.circular(9),
-              onTap: onTap,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 32),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Expanded(child: Text(label, style: style)),
-                    if (expanded != null) Icon(expanded ? Icons.expand_less : Icons.expand_more, size: 18, color: t.ink),
-                    if (keys != null) Flexible(child: Text(keys, textAlign: TextAlign.end,
-                        style: TextStyle(fontSize: 12, color: t.graphite))),
-                  ]),
-                ),
+            key: ValueKey(key),
+            radius: BorderRadius.circular(9),
+            press: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 32),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  Expanded(child: Text(label, style: style)),
+                  if (expanded != null) Icon(expanded ? Icons.expand_less : Icons.expand_more, size: 18, color: t.ink),
+                  if (keys != null) Flexible(child: Text(keys, textAlign: TextAlign.end,
+                      style: TextStyle(fontSize: 12, color: t.graphite))),
+                ]),
               ),
             ),
           );
@@ -1714,8 +1664,8 @@ class _ModeChoices<T> extends StatelessWidget {
             label: semantics,
             excludeSemantics: true,
             onTap: () => onChanged(option),
-            child: OutlinedButton(
-              onPressed: () => onChanged(option),
+            child: KitAction(
+              label, () => onChanged(option), tone: KitTone.outlined,
               style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 minimumSize: const Size(48, 32),
@@ -1726,7 +1676,6 @@ class _ModeChoices<T> extends StatelessWidget {
                 side: option == selected ? BorderSide(color: t.accent, width: 1.5) : BorderSide.none,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              child: Text(label),
             ),
           ),
         ),
@@ -1779,10 +1728,8 @@ class SelectionActionBar extends StatelessWidget {
   final ValueChanged<BuildContext> onLayer;
   final VoidCallback? onRename;
 
-  Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => IconButton(
-    icon: Icon(icon, color: color ?? BrandTokens.of(context).ink, semanticLabel: label),
-    tooltip: tooltip,
-    onPressed: onPressed,
+  Widget _button(BuildContext context, IconData icon, String tooltip, String label, VoidCallback onPressed, {Color? color}) => KitIconAction(
+    icon, tooltip, onPressed, key: ValueKey(tooltip), iconColor: color ?? BrandTokens.of(context).ink, spoken: label,
   );
 
   @override
@@ -1792,7 +1739,7 @@ class SelectionActionBar extends StatelessWidget {
     final float = image && onFloat != null
         ? _button(context, Icons.picture_in_picture, 'Float on screen', 'Float on screen', onFloat!)
         : null;
-    final layer = Builder(builder: (anchor) =>
+    final layer = Builder(key: const ValueKey('layer'), builder: (anchor) =>
         _button(context, Icons.layers, 'Layer: move up or down', 'Layer', () => onLayer(anchor)));
     final rename = image ? _button(context, Icons.edit, 'Rename', 'Rename', onRename!) : null;
     final clone = _button(context, Icons.library_add, 'Clone (Ctrl+D)', 'Clone', onClone);
@@ -1857,32 +1804,29 @@ class LayerMenu extends StatelessWidget {
     final sub = TextStyle(fontSize: 12, color: t.graphite);
     final note = this.note;
     final first = enabled.firstOrNull;
-    Widget row(LayerStep step, IconData icon, String label, bool enabled) => Semantics(
+    Widget row(LayerStep step, IconData icon, String label, bool enabled) => KitPress(
       button: true,
-      enabled: enabled,
       label: label,
-      child: Tooltip(
-        message: label,
-        excludeFromSemantics: true,
-        child: InkWell(
-          key: ValueKey('layer-${step.name}'),
-          autofocus: enabled && step == first,
-          onTap: enabled ? () => onStep(step) : null,
-          child: ExcludeSemantics(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 32),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(children: [
-                  Icon(icon, size: 18, color: enabled ? t.ink : t.graphite),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14,
-                    fontWeight: FontWeight.w500, color: enabled ? t.ink : t.graphite))),
-                  const SizedBox(width: 8),
-                  Text(keys[step] ?? '', style: sub),
-                ]),
-              ),
-            ),
+      replace: false,
+      spokenPress: true,
+      key: ValueKey('layer-${step.name}'),
+      tooltip: label,
+      tooltipSpoken: false,
+      autofocus: enabled && step == first,
+      press: enabled ? () => onStep(step) : null,
+      child: ExcludeSemantics(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 32),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(children: [
+              Icon(icon, size: 18, color: enabled ? t.ink : t.graphite),
+              const SizedBox(width: 12),
+              Expanded(child: Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14,
+                fontWeight: FontWeight.w500, color: enabled ? t.ink : t.graphite))),
+              const SizedBox(width: 8),
+              Text(keys[step] ?? '', style: sub),
+            ]),
           ),
         ),
       ),
@@ -1922,19 +1866,13 @@ class OneTimeHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = BrandTokens.of(context);
-    return Material(
-      color: t.ink,
-      shape: const StadiumBorder(),
-      elevation: 3,
+    return KitSurface(
+      KitLook.hint,
       child: Padding(
         padding: const EdgeInsets.only(left: 16),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Flexible(child: Text(text, style: TextStyle(color: t.onInk, fontSize: 13, fontWeight: FontWeight.w500))),
-          IconButton(
-            tooltip: 'Dismiss hint',
-            icon: Icon(Icons.close, size: 18, color: t.onInk, semanticLabel: 'Dismiss hint'),
-            onPressed: onDismiss,
-          ),
+          KitIconAction(Icons.close, 'Dismiss hint', onDismiss, iconSize: 18, iconColor: t.onInk, spoken: 'Dismiss hint'),
         ]),
       ),
     );
@@ -1955,8 +1893,8 @@ class _SampleButton extends StatelessWidget {
     final tokens = BrandTokens.of(context);
     return Semantics(
       selected: selected,
-      child: OutlinedButton(
-        onPressed: select,
+      child: KitAction(
+        label, select, tone: KitTone.outlined,
         style: OutlinedButton.styleFrom(
           padding: painter.straight ? EdgeInsets.zero : const EdgeInsets.only(top: 13, bottom: 5),
           minimumSize: const Size(48, 36),

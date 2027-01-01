@@ -10,6 +10,8 @@ import '../canvas/adapters/failure_log.dart';
 import '../canvas/adapters/performance_history.dart';
 import '../canvas/render/preview_ink.dart';
 import '../input.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
 import '../performance.dart';
 import '../records.dart' show nowUs;
 import '../settings.dart' show HighlighterOverlap;
@@ -40,7 +42,7 @@ Future<void> showBenchmark(BuildContext context, {required bool run}) async {
   }
   if (!context.mounted) return;
   final lines = result?.split('\n');
-  await showDialog<void>(context: context, builder: (context) => AlertDialog(
+  await showDialog<void>(context: context, builder: (context) => KitDialog(
     title: const Text('Benchmark results'),
     scrollable: true,
     content: SizedBox(width: 460, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -65,7 +67,7 @@ Future<void> showBenchmark(BuildContext context, {required bool run}) async {
           const Text('Simulated input advances once per Flutter frame on a temporary Vello preview canvas. $timingNote'),
       ],
     ])),
-    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+    actions: [KitAction('Close', () => Navigator.pop(context))],
   ));
 }
 
@@ -145,7 +147,7 @@ class _BenchmarkState extends State<_Benchmark> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => KitDialog(
     title: const Text('Ink benchmark'),
     scrollable: true,
     content: _failed ? const Text('The ink renderer couldn’t complete the benchmark.') : Column(
@@ -159,7 +161,7 @@ class _BenchmarkState extends State<_Benchmark> {
         ))),
       ],
     ),
-    actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(_failed ? 'Close' : 'Cancel'))],
+    actions: [KitAction(_failed ? 'Close' : 'Cancel', () => Navigator.pop(context))],
   );
 }
 

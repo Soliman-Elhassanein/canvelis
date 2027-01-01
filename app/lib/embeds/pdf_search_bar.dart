@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/buttons.dart';
 import '../theme/brand.dart';
 import 'pdf_finder.dart';
 
@@ -101,13 +102,12 @@ class PdfHeaderButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: picture,
-      tooltip: label,
-      isSelected: selected,
+    return KitIconAction(
+      null, label, onPressed,
+      selected: selected,
       padding: EdgeInsets.zero,
       constraints: BoxConstraints.tightFor(width: width, height: 48),
-      onPressed: onPressed,
+      child: picture,
     );
   }
 }

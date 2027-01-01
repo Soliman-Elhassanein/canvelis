@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
 import '../pdf_links.dart';
 import '../theme/brand.dart';
 import 'open_pdf.dart';
@@ -39,11 +40,7 @@ class PdfTroubleView extends StatelessWidget {
               }),
             ] else ...[
               const SizedBox(height: 16),
-              FilledButton(
-                style: FilledButton.styleFrom(minimumSize: const Size(120, 48)),
-                onPressed: onFind,
-                child: const Text('Find file'),
-              ),
+              KitAction('Find file', onFind, tone: KitTone.filled, size: const Size(120, 48)),
             ],
           ]),
         ),

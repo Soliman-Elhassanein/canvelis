@@ -6,10 +6,10 @@ import 'text_color_rows.dart';
 import '../canvas/adapters/rust_engine.dart' show AppSelectMode, AppShape;
 import '../canvas/app/canvas_controller.dart';
 import '../canvas_prefs.dart';
+import '../kit/compact_switch.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show SelectMode, ShapeKind, Tool;
 import 'canvas_controls.dart';
-import 'compact_switch.dart';
 import 'text_colors.dart';
 
 enum CompactPanel { tools, map, gauge }

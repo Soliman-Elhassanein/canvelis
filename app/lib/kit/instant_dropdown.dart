@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../theme/brand.dart';
+import 'menus.dart';
+import 'surfaces.dart';
 
 class _DropdownTheme extends InheritedTheme {
   const _DropdownTheme({required super.child});
@@ -57,32 +59,23 @@ class _InstantDropdownState<T> extends State<InstantDropdown<T>> {
     final onChanged = widget.onChanged;
     if (onChanged == null || widget.items.isEmpty) return;
     final box = context.findRenderObject() as RenderBox?;
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
-    if (box == null || overlay == null) return;
-    final position = RelativeRect.fromRect(
-      Rect.fromPoints(
-        box.localToGlobal(Offset.zero, ancestor: overlay),
-        box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
-      ),
-      Offset.zero & overlay.size,
-    );
+    if (box == null) return;
     final selected = _selectedIndex;
     setState(() => _open = true);
     int? picked;
     try {
-      picked = await showMenu<int>(
+      picked = await showKitMenu<int>(
         context: context,
-        position: position,
-        initialValue: selected,
+        from: box,
+        at: Offset.zero & box.size,
+        selected: selected,
         elevation: 4,
-        popUpAnimationStyle: AnimationStyle.noAnimation,
         constraints: widget.isExpanded ? BoxConstraints.tightFor(width: box.size.width) : BoxConstraints(minWidth: box.size.width),
         items: [
           for (var i = 0; i < widget.items.length; i++)
-            PopupMenuItem<int>(
+            KitMenuItem<int>(
               value: i,
               enabled: widget.items[i].enabled,
-              height: 32,
               padding: const EdgeInsets.symmetric(horizontal: 3),
               child: MenuChoice(
                 selected: i == selected,

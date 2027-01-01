@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
+import '../kit/menus.dart';
+import '../kit/rows.dart';
+import '../kit/surfaces.dart';
 import '../src/rust/api.dart' show EmbedKind, EmbedListItem, FloatingState;
 import '../theme/brand.dart';
 import '../canvas/render/embed_images.dart';
@@ -115,12 +119,12 @@ class EmbedsList extends StatefulWidget {
       String label,
       VoidCallback run, {
       Color? color,
-    }) => IconButton(
-      tooltip: label,
+    }) => KitIconAction(
+      icon, label, run,
+      iconSize: 20,
+      iconColor: color ?? t.ink,
       constraints: const BoxConstraints.tightFor(width: 48, height: 48),
       padding: EdgeInsets.zero,
-      icon: Icon(icon, size: 20, color: color ?? t.ink),
-      onPressed: run,
     );
     return Padding(
       key: ValueKey('embed-list-row-${item.id}'),
@@ -134,46 +138,44 @@ class EmbedsList extends StatefulWidget {
               label: '${item.kind.title}, ${item.name}, ${mode.toLowerCase()}, $place',
               hint: 'Go to ${item.name}',
               onTap: () => onGoTo(item),
-              child: Tooltip(
-                message: 'Go to ${item.name}',
-                excludeFromSemantics: true,
-                child: InkWell(
-                  onTap: () => onGoTo(item),
-                  excludeFromSemantics: true,
-                  child: ExcludeSemantics(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Row(
-                        children: [
-                          EmbedThumbnail(
-                            images: images,
-                            id: item.picture,
-                            damaged: item.damaged,
-                            icon: item.kind == EmbedKind.text || item.kind == EmbedKind.page || item.kind == EmbedKind.sound || item.kind == EmbedKind.mindMap ? item.kind.icon : null,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+              child: KitPress(
+                press: () => onGoTo(item),
+                silent: true,
+                tooltip: 'Go to ${item.name}',
+                tooltipSpoken: false,
+                child: ExcludeSemantics(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Row(
+                      children: [
+                        EmbedThumbnail(
+                          images: images,
+                          id: item.picture,
+                          damaged: item.damaged,
+                          icon: item.kind == EmbedKind.text || item.kind == EmbedKind.page || item.kind == EmbedKind.sound || item.kind == EmbedKind.mindMap ? item.kind.icon : null,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                '$mode · $place${item.layerCount > 1 ? ' · ${item.layerIndex + 1} of ${item.layerCount}' : ''}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: t.graphite,
                                 ),
-                                Text(
-                                  '$mode · $place${item.layerCount > 1 ? ' · ${item.layerIndex + 1} of ${item.layerCount}' : ''}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: t.graphite,
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -227,17 +229,17 @@ class _EmbedsListState extends State<EmbedsList> {
 
   Widget _sortButton(BuildContext context) {
     final t = BrandTokens.of(context);
-    return PopupMenuButton<_EmbedSort>(
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      tooltip: 'Sort embeds: ${_sort.label}',
-      position: PopupMenuPosition.under,
+    return KitMenuButton<_EmbedSort>(
+      label: 'Sort embeds: ${_sort.label}',
       color: t.surface,
-      borderRadius: BorderRadius.circular(12),
-      onSelected: (choice) => setState(() => _sort = choice),
-      itemBuilder: (_) => [
+      radius: BorderRadius.circular(12),
+      under: true,
+      choose: (choice) => setState(() => _sort = choice),
+      items: (_) => [
         for (final choice in _EmbedSort.values)
-          PopupMenuItem(
+          KitMenuItem(
             value: choice,
+            height: kMinInteractiveDimension,
             padding: const EdgeInsets.symmetric(horizontal: 6),
             child: MenuChoice(
               selected: choice == _sort,
@@ -280,12 +282,7 @@ class _EmbedsListState extends State<EmbedsList> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.onOpenMarkdown case final open?)
-          ListTile(
-            key: const ValueKey('embeds-open-md'),
-            leading: const Icon(Icons.folder_open_outlined),
-            title: const Text('Open .md'),
-            onTap: open,
-          ),
+          KitRow('Open .md', open, key: const ValueKey('embeds-open-md'), icon: Icons.folder_open_outlined),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
           child: widget.items.isEmpty

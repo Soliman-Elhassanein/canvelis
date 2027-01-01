@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../embeds/pdf_popup.dart' show ColorDot;
+import '../kit/buttons.dart';
 import '../settings.dart';
 import '../theme/brand.dart';
 import 'color_picker_panel.dart';
@@ -37,17 +38,16 @@ class _TextColorRowsState extends State<TextColorRows> {
       Text(label, style: TextStyle(color: BrandTokens.of(context).graphite, fontSize: 13, fontWeight: FontWeight.w500)),
       Row(children: [
         for (final (name, color) in colors)
-          Expanded(child: IconButton(
-            tooltip: '$label: $name',
+          Expanded(child: KitIconAction(
+            null, '$label: $name', () => choose(color),
             padding: EdgeInsets.zero,
-            icon: ColorDot(color: color == null ? null : Color(color), chosen: current == color),
-            onPressed: () => choose(color),
+            child: ColorDot(color: color == null ? null : Color(color), chosen: current == color),
           )),
-        Expanded(child: IconButton(
-          tooltip: 'Custom ${label.toLowerCase()} color',
+        Expanded(child: KitIconAction(
+          null, 'Custom ${label.toLowerCase()} color',
+          () => setState(() => _picker = _picker == background ? null : background),
           padding: EdgeInsets.zero,
-          onPressed: () => setState(() => _picker = _picker == background ? null : background),
-          icon: Container(
+          child: Container(
             width: 26, height: 26, alignment: Alignment.center,
             decoration: const BoxDecoration(shape: BoxShape.circle, gradient: SweepGradient(colors: [
               Colors.red, Colors.yellow, Colors.green, Colors.blue, Colors.purple, Colors.red,

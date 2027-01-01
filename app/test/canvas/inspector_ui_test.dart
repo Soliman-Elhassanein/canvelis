@@ -86,7 +86,7 @@ void main() {
       }
       await tester.tap(find.byKey(const ValueKey('Minimap')));
       await tester.pumpAndSettle();
-      final options = find.byType(PopupMenuItem<int>);
+      final options = find.bySubtype<PopupMenuItem<int>>();
       expect(options, findsNWidgets(5));
       for (final option in tester.elementList(options)) {
         expect(option.size!.width, fields.first.width);

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../ai/writing.dart';
+import '../kit/buttons.dart';
+import '../kit/chip.dart';
 
 class AssistantWriting extends StatelessWidget {
   const AssistantWriting({
@@ -33,11 +35,7 @@ class AssistantWriting extends StatelessWidget {
           (WritingAction.shorten, 'Shorten'),
           (WritingAction.translate, 'Translate'),
         ])
-          TextButton(
-            key: ValueKey('writing-$label'),
-            onPressed: () => onAsk(action),
-            child: Text(label),
-          ),
+          KitAction(label, () => onAsk(action), key: ValueKey('writing-$label')),
       ];
       final confirm = proposals == null
           ? answered && onApply != null
@@ -59,15 +57,13 @@ class AssistantWriting extends StatelessWidget {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(left: 8),
-                    child: InputChip(
+                    child: KitChip(
+                      name,
+                      width: math.max(48, constraints.maxWidth - 288),
+                      press: onInspect,
+                      remove: onRemove,
+                      removeLabel: 'Remove $name',
                       avatar: const Icon(Icons.notes_outlined, size: 18),
-                      label: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: math.max(48, constraints.maxWidth - 288)),
-                        child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ),
-                      onPressed: onInspect,
-                      onDeleted: onRemove,
-                      deleteButtonTooltipMessage: 'Remove $name',
                     ),
                   ),
                   ...actions,
@@ -85,10 +81,10 @@ class AssistantWriting extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 8, top: 4),
                 child: Row(
                   children: [
-                    TextButton(
+                    KitAction(
+                      apply == WritingApply.replaceRange ? 'Replace selection' : 'Insert below',
+                      () => onApply!(apply),
                       key: ValueKey(apply == WritingApply.replaceRange ? 'writing-replace' : 'writing-insert'),
-                      onPressed: () => onApply!(apply),
-                      child: Text(apply == WritingApply.replaceRange ? 'Replace selection' : 'Insert below'),
                     ),
                     const SizedBox(width: 8),
                     Expanded(

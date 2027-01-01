@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
 import 'web_address_field.dart';
 
 Future<String?> askWebAddress(BuildContext context) =>
@@ -16,7 +18,7 @@ class _WebSheetState extends State<_WebSheet> {
   final _field = GlobalKey<WebAddressFieldState>();
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => KitDialog(
     title: const Text('Add website'),
     content: SizedBox(
       width: 360,
@@ -27,15 +29,11 @@ class _WebSheetState extends State<_WebSheet> {
       ),
     ),
     actions: [
-      TextButton(
-        style: TextButton.styleFrom(minimumSize: const Size(80, 48)),
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        style: FilledButton.styleFrom(minimumSize: const Size(80, 48)),
-        onPressed: () => _field.currentState!.submit(),
-        child: const Text('Add'),
+      KitAction('Cancel', () => Navigator.of(context).pop(), size: const Size(80, 48)),
+      KitAction(
+        'Add', () => _field.currentState!.submit(),
+        tone: KitTone.filled,
+        size: const Size(80, 48),
       ),
     ],
   );

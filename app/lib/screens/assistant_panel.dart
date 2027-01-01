@@ -28,6 +28,9 @@ import '../embeds/floating_layer.dart' show FloatingCard, FloatingFit, floatingM
 import '../embeds/image_intake.dart';
 import '../embeds/pdf_excerpt.dart';
 import '../embeds/text_typing.dart' show mostTypedLetters;
+import '../kit/buttons.dart';
+import '../kit/chip.dart';
+import '../kit/dialog.dart';
 import '../settings.dart';
 import '../src/rust/api.dart' show EmbedKind;
 import '../theme/brand.dart';
@@ -229,17 +232,12 @@ class AssistantPanelState extends State<AssistantPanel> {
       return;
     }
     if (!mounted || !current()) return;
-    final add = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        scrollable: true,
-        title: const Text('Use last answer'),
-        content: Text(answer.text),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Add answer')),
-        ],
-      ),
+    final add = await askKit(
+      context,
+      scrollable: true,
+      title: const Text('Use last answer'),
+      content: Text(answer.text),
+      yes: 'Add answer',
     );
     if (add != true || !current() || !await validatePdf(current, checks: sources.checks) || !current()) return;
     for (final entry in sources.named.entries) {
@@ -484,13 +482,12 @@ class AssistantPanelState extends State<AssistantPanel> {
       overflow: TextOverflow.ellipsis,
       style: Theme.of(context).textTheme.titleSmall,
     );
-    final apply = FilledButton(
-      onPressed: applying ? null : _applyEdit,
-      child: applying
-          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-          : const Text('Apply'),
+    final apply = KitAction(
+      'Apply', applying ? null : _applyEdit,
+      tone: KitTone.filled,
+      child: applying ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : null,
     );
-    final cancel = TextButton(onPressed: applying ? null : _chat.discardEdit, child: const Text('Cancel'));
+    final cancel = KitAction('Cancel', applying ? null : _chat.discardEdit);
     final mono = TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.3, color: t.ink);
     Widget span(String text) => Text(text, style: mono);
     return Container(
@@ -871,17 +868,12 @@ class AssistantPanelState extends State<AssistantPanel> {
     final label = 'Browser excerpt ${_browserNumber + 1}';
     var attached = false;
     try {
-      final add = await showDialog<bool>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          scrollable: true,
-          title: Text(label),
-          content: Text(excerpt.text),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Add')),
-          ],
-        ),
+      final add = await askKit(
+        context,
+        scrollable: true,
+        title: Text(label),
+        content: Text(excerpt.text),
+        yes: 'Add',
       );
       if (!mounted || add != true || ModalRoute.isCurrentOf(context) != true) return;
       if (!excerpt.valid) {
@@ -1476,13 +1468,18 @@ class AssistantPanelState extends State<AssistantPanel> {
     final send = TextFieldTapRegion(
       child: ValueListenableBuilder(
         valueListenable: _draft,
-        builder: (_, value, _) => IconButton.filled(
-          tooltip: _chat.busy
+        builder: (_, value, _) => KitIconAction(
+          _chat.busy
+                ? Icons.stop
+                : !retry()
+                ? Icons.arrow_upward
+                : Icons.refresh,
+          _chat.busy
               ? 'Stop'
               : !retry()
               ? 'Send'
               : 'Retry',
-          onPressed: _chat.busy
+          _chat.busy
               ? () {
                   _pendingWriting = null;
                   _chat.stop();
@@ -1490,13 +1487,7 @@ class AssistantPanelState extends State<AssistantPanel> {
               : _pendingWriting != null || value.text.trim().isNotEmpty
               ? _send
               : null,
-          icon: Icon(
-            _chat.busy
-                ? Icons.stop
-                : !retry()
-                ? Icons.arrow_upward
-                : Icons.refresh,
-          ),
+          filled: true,
         ),
       ),
     );
@@ -1519,20 +1510,15 @@ class AssistantPanelState extends State<AssistantPanel> {
     final showEdit = _oneVisual || _authorized != null;
     final icons = logical.width < (showEdit ? 488 : 392) || MediaQuery.textScalerOf(context).scale(14) > 16;
     final besideDraft = logical.width < 256;
-    final attach = IconButton(
-      tooltip: 'Attach images',
-      onPressed: _chooseImages,
-      icon: const Icon(Icons.add_photo_alternate_outlined),
-    );
+    final attach = KitIconAction(Icons.add_photo_alternate_outlined, 'Attach images', _chooseImages);
     final controls = Row(
       children: [
         AssistantPickTrigger(
-          child: IconButton(
+          child: KitIconAction(
+            null, _active == null ? 'Pick from canvas' : 'Cancel picking', () => _pick(),
             key: const ValueKey('assistant-pick'),
-            tooltip: _active == null ? 'Pick from canvas' : 'Cancel picking',
-            isSelected: _active != null,
-            onPressed: () => _pick(),
-            icon: icons
+            selected: _active != null,
+            child: icons
                 ? const Icon(Icons.highlight_alt)
                 : const Row(
                     children: [
@@ -1544,12 +1530,11 @@ class AssistantPanelState extends State<AssistantPanel> {
           ),
         ),
         if (showEdit)
-          IconButton(
+          KitIconAction(
+            null, _authorized == null ? 'Edit this Visual' : 'Stop editing', _toggleEdit,
             key: const ValueKey('assistant-edit'),
-            tooltip: _authorized == null ? 'Edit this Visual' : 'Stop editing',
-            isSelected: _authorized != null,
-            onPressed: _toggleEdit,
-            icon: icons
+            selected: _authorized != null,
+            child: icons
                 ? const Icon(Icons.edit_outlined)
                 : const Row(
                     children: [
@@ -1559,17 +1544,12 @@ class AssistantPanelState extends State<AssistantPanel> {
                     ],
                   ),
           ),
-        IconButton(
+        KitIconAction(
+          null, 'Inspect context', () => review(),
           key: const ValueKey('assistant-context'),
-          tooltip: 'Inspect context',
-          onPressed: () => review(),
-          icon: Row(
+          child: Row(
             children: [
-              Badge.count(
-                count: selectedText == null ? items.length : 1,
-                isLabelVisible: selectedText != null || items.isNotEmpty,
-                child: const Icon(Icons.layers_outlined),
-              ),
+              KitCount(selectedText == null ? items.length : 1, child: const Icon(Icons.layers_outlined)),
               if (!icons) ...[const SizedBox(width: 8), const Text('Context', style: TextStyle(fontSize: 14))],
             ],
           ),
@@ -1689,13 +1669,13 @@ class AssistantPanelState extends State<AssistantPanel> {
                     const SizedBox(height: 8),
                     Text(preview.text),
                     Wrap(children: [
-                      TextButton(onPressed: _chat.discardMap, child: const Text('Cancel')),
-                      FilledButton(
-                        onPressed: () {
+                      KitAction('Cancel', _chat.discardMap),
+                      KitAction(
+                        'Apply', () {
                           if (!_visible || _chat.preview != preview) return;
                           if (!_chat.confirmMap()) widget.notice('The map or canvas changed. Ask for a fresh preview.');
                         },
-                        child: const Text('Apply'),
+                        tone: KitTone.filled,
                       ),
                     ]),
                   ],
@@ -1732,15 +1712,13 @@ class AssistantPanelState extends State<AssistantPanel> {
               if (_authorized case final edit?)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: InputChip(
+                  child: KitChip(
+                    'Editing ${edit.name}',
+                    width: logical.width - 130,
+                    press: () => _focus.requestFocus(),
+                    remove: _toggleEdit,
+                    removeLabel: 'Stop editing ${edit.name}',
                     avatar: const Icon(Icons.edit_outlined, size: 16),
-                    label: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: logical.width - 130),
-                      child: Text('Editing ${edit.name}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                    onPressed: () => _focus.requestFocus(),
-                    onDeleted: _toggleEdit,
-                    deleteButtonTooltipMessage: 'Stop editing ${edit.name}',
                   ),
                 ),
               if (showStrip)
@@ -1752,10 +1730,7 @@ class AssistantPanelState extends State<AssistantPanel> {
                     child: Row(
                       children: [
                         if (offered != null)
-                          TextButton(
-                            onPressed: () => _chooseAnswer(offered),
-                            child: const Text('Use last answer'),
-                          ),
+                          KitAction('Use last answer', () => _chooseAnswer(offered)),
                         if (writingName != null)
                           SizedBox(
                             width: logical.width,
@@ -1773,17 +1748,15 @@ class AssistantPanelState extends State<AssistantPanel> {
                           for (final item in strip)
                           Padding(
                             padding: const EdgeInsets.only(left: 8),
-                            child: InputChip(
+                            child: KitChip(
+                              item.name,
+                              width: logical.width - 110,
+                              press: () => review(item),
+                              remove: () => remove(item),
+                              removeLabel: 'Remove ${item.name}',
                               avatar: item.image == null
                                   ? null
                                   : Image.memory(item.image!, cacheWidth: 64, cacheHeight: 64, fit: BoxFit.contain),
-                              label: ConstrainedBox(
-                                constraints: BoxConstraints(maxWidth: logical.width - 110),
-                                child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              ),
-                              onPressed: () => review(item),
-                              onDeleted: () => remove(item),
-                              deleteButtonTooltipMessage: 'Remove ${item.name}',
                             ),
                           ),
                       ],

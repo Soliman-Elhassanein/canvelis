@@ -29,6 +29,8 @@ enum MapBranchAction { move, before, after, reparent, collapse, expand }
 
 typedef MapBranchStep = ({MapBranchAction action, int topic, int? target, (double, double)? by});
 
+typedef MapSelection = ({int map, int topic});
+
 typedef MapTopicRef = ({int map, BigInt source, int topic});
 
 typedef MapRow = ({int id, int? parent, String heading, bool collapsed});
@@ -36,6 +38,8 @@ typedef MapRow = ({int id, int? parent, String heading, bool collapsed});
 typedef MapPreviewTopic = ({String heading, MapRect rect, int? parent, bool collapsed});
 
 typedef MapRect = (double, double, double, double);
+
+typedef MapBounds = ({MapRect screen, double screenPerMapUnit});
 
 typedef MapRoom = ({MapRect area, List<MapRect> panels});
 

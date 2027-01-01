@@ -7,6 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../export/save_target.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
+import '../kit/menus.dart';
+import '../kit/segments.dart';
+import '../kit/surfaces.dart';
 import '../settings.dart';
 import '../theme/brand.dart';
 import '../theme/palette.dart';
@@ -87,8 +92,9 @@ class Themes extends StatelessWidget {
             (ThemeChoice.light, 'Light', Icons.light_mode_outlined),
             (ThemeChoice.dark, 'Dark', Icons.dark_mode_outlined),
           ]) ...[
-            Expanded(child: Semantics(selected: mode == settings.themeChoice, child: OutlinedButton(
-              onPressed: () => save(settings.copyWith(themeChoice: mode)),
+            Expanded(child: Semantics(selected: mode == settings.themeChoice, child: KitAction(
+              name, () => save(settings.copyWith(themeChoice: mode)),
+              tone: KitTone.outlined,
               style: OutlinedButton.styleFrom(
                 backgroundColor: mode == settings.themeChoice ? t.selected : t.surface,
                 side: mode == settings.themeChoice ? BorderSide(color: t.accent, width: 2) : null,
@@ -104,18 +110,17 @@ class Themes extends StatelessWidget {
             ))),
             const SizedBox(width: 4),
           ],
-          PopupMenuButton<_Action>(
-            popUpAnimationStyle: AnimationStyle.noAnimation,
-            tooltip: 'Theme options',
+          KitMenuButton<_Action>(
+            label: 'Theme options',
             icon: const Icon(Icons.more_horiz),
-            onSelected: (action) => _act(context, action),
-            itemBuilder: (context) => [
+            choose: (action) => _act(context, action),
+            items: (context) => [
               for (final (action, text) in [
                 (_Action.import, 'Import…'),
                 (_Action.export, 'Export…'),
                 if (library.custom) (_Action.remove, 'Remove theme'),
                 (_Action.restore, 'Restore Canvelis'),
-              ]) PopupMenuItem(height: 32, value: action, child: Text(text)),
+              ]) KitMenuItem(value: action, child: Text(text)),
             ],
           ),
         ]),
@@ -134,9 +139,9 @@ class Themes extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: palette == null ? () => _customize(context) : () => save(settings.copyWith(themes: library.select(palette.name))),
+      child: KitPress(
+        press: palette == null ? () => _customize(context) : () => save(settings.copyWith(themes: library.select(palette.name))),
+        radius: BorderRadius.circular(12),
         child: FocusRing(child: Padding(
           padding: const EdgeInsets.all(4),
           child: Column(children: [
@@ -271,14 +276,14 @@ class _ThemeEditorState extends State<_ThemeEditor> {
     final t = BrandTokens.of(context);
     final preview = BrandTokens.resolve(draft, mode);
     final part = editing;
-    return Dialog(
+    return KitDialog.frame(
       insetPadding: const EdgeInsets.all(16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: t.edge)),
       child: SizedBox(width: 380, child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (part != null) Row(children: [
-            IconButton(tooltip: 'Back', onPressed: () => setState(() => editing = null), icon: const BackButtonIcon()),
+            KitIconAction(null, 'Back', () => setState(() => editing = null), child: const BackButtonIcon()),
             Expanded(child: Text(mode == Brightness.light ? 'Light' : 'Dark', style: Theme.of(context).textTheme.titleLarge)),
           ]),
           Flexible(child: SingleChildScrollView(
@@ -287,14 +292,10 @@ class _ThemeEditorState extends State<_ThemeEditor> {
               if (part == null) ...[
                 Text('Customize theme', style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 12),
-                SegmentedButton<Brightness>(
-                  segments: const [
-                    ButtonSegment(value: Brightness.light, label: Text('Light')),
-                    ButtonSegment(value: Brightness.dark, label: Text('Dark')),
-                  ],
-                  selected: {mode},
-                  onSelectionChanged: (value) => setState(() => mode = value.single),
-                  showSelectedIcon: false,
+                KitSegments<Brightness>(
+                  options: const {Brightness.light: 'Light', Brightness.dark: 'Dark'},
+                  selected: mode,
+                  choose: (value) => setState(() => mode = value),
                   style: SegmentedButton.styleFrom(
                     minimumSize: const Size(48, 48), backgroundColor: t.surface, foregroundColor: t.ink,
                     selectedBackgroundColor: t.selected, selectedForegroundColor: t.ink,
@@ -319,8 +320,8 @@ class _ThemeEditorState extends State<_ThemeEditor> {
           )),
           const SizedBox(height: 12),
           Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(context, draft), child: const Text('Save')),
+            KitAction('Cancel', () => Navigator.pop(context)),
+            KitAction('Save', () => Navigator.pop(context, draft), tone: KitTone.filled),
           ]),
         ]),
       )),
@@ -350,8 +351,8 @@ class _ThemeEditorState extends State<_ThemeEditor> {
       ]),
     );
     if (editing != null) return Semantics(liveRegion: true, child: content);
-    return Semantics(button: true, child: InkWell(
-      onTap: () => setState(() => editing = part),
+    return Semantics(button: true, child: KitPress(
+      press: () => setState(() => editing = part),
       child: FocusRing(child: content),
     ));
   }

@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart' show PointerSignalEvent;
 import 'package:flutter/material.dart';
 
 import '../canvas/render/preview_ink.dart';
+import '../kit/buttons.dart';
 import '../settings.dart' show HighlighterOverlap;
 import '../src/rust/api.dart' show MinimapPageRect, MinimapPin, MinimapSnapshot, MinimapUpdate;
 import '../canvas/render/paper_painter.dart' show isDarkPaper, pageEdgeColor;
@@ -323,13 +324,12 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                 Positioned(
                   top: 0,
                   left: 0,
-                  child: IconButton(
+                  child: KitIconAction(
+                    null, 'Expand canvas map', widget.onExpand,
                     key: const ValueKey('minimap-expand'),
-                    tooltip: 'Expand canvas map',
                     alignment: Alignment.topLeft,
                     padding: const EdgeInsets.only(left: 6, top: 6),
-                    onPressed: widget.onExpand,
-                    icon: Container(
+                    child: Container(
                       width: 26,
                       height: 26,
                       decoration: BoxDecoration(
@@ -367,16 +367,15 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
     final brand = BrandTokens.of(context);
     final wide = panel.width >= 400;
     Widget action(String label, IconData icon, VoidCallback onPressed) {
-      return TextButton.icon(
-        onPressed: onPressed,
+      return KitAction(
+        label, onPressed,
+        icon: wide ? Icon(icon, size: 17) : null,
         style: TextButton.styleFrom(
           foregroundColor: brand.ink,
           minimumSize: const Size(56, 32),
           padding: EdgeInsets.symmetric(horizontal: wide ? 12 : 8),
           textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
         ),
-        icon: wide ? Icon(icon, size: 17) : null,
-        label: Text(label),
       );
     }
 
@@ -447,15 +446,11 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                               ),
                             ],
                           ),
-                          IconButton(
+                          KitIconAction(
+                            Icons.fullscreen_exit_rounded, 'Collapse canvas map', widget.onCollapse,
                             key: const ValueKey('minimap-collapse'),
-                            tooltip: 'Collapse canvas map',
-                            onPressed: widget.onCollapse,
-                            icon: Icon(
-                              Icons.fullscreen_exit_rounded,
-                              color: BrandTokens.of(context).ink,
-                              semanticLabel: 'Collapse canvas map',
-                            ),
+                            iconColor: BrandTokens.of(context).ink,
+                            spoken: 'Collapse canvas map',
                           ),
                         ],
                       ),
@@ -487,12 +482,12 @@ class _CanvasMinimapOverlayState extends State<CanvasMinimapOverlay>
                                   button: true,
                                   label: 'Jump to bookmark ${pin.name}',
                                   excludeSemantics: true,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(999),
-                                    onTap: () {
+                                  child: KitPress(
+                                    press: () {
                                       widget.onJumpBookmark(pin.bookmarkIndex);
                                       widget.onCollapse();
                                     },
+                                    radius: BorderRadius.circular(999),
                                     child: ConstrainedBox(
                                       constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                                       child: Center(

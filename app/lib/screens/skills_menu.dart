@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../ai/chat_skills.dart';
+import '../kit/buttons.dart';
+import '../kit/dialog.dart';
+import '../kit/menus.dart';
 
 class _SkillRow extends PopupMenuEntry<VoidCallback> {
   const _SkillRow(this.name, this.selected, this.select, this.edit);
@@ -27,8 +30,9 @@ class _SkillRowState extends State<_SkillRow> {
   Widget build(BuildContext context) => Row(
     children: [
       Expanded(
-        child: PopupMenuItem<VoidCallback>(
+        child: KitMenuItem<VoidCallback>(
           value: widget.select,
+          height: kMinInteractiveDimension,
           child: Row(
             children: [
               if (widget.selected)
@@ -38,10 +42,9 @@ class _SkillRowState extends State<_SkillRow> {
           ),
         ),
       ),
-      IconButton(
-        tooltip: 'Edit ${widget.name}',
-        icon: const Icon(Icons.edit_outlined, size: 18),
-        onPressed: () => Navigator.pop(context, widget.edit),
+      KitIconAction(
+        Icons.edit_outlined, 'Edit ${widget.name}', () => Navigator.pop(context, widget.edit),
+        iconSize: 18,
       ),
     ],
   );
@@ -52,9 +55,9 @@ class _Conflict extends StatelessWidget {
   final bool removed;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => KitDialog(
     content: Text(removed ? 'This skill no longer exists.' : 'Skills changed. Reopen Skills and try again.'),
-    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+    actions: [KitAction('Close', () => Navigator.pop(context))],
   );
 }
 
@@ -88,8 +91,12 @@ class _SkillsMenuState extends State<SkillsMenu> {
     };
 
     return [
-      PopupMenuItem(value: choose(null, edit: true), child: const Text('New skill')),
-      if (selected != null) PopupMenuItem(value: choose(null), child: const Text('Clear skill')),
+      KitMenuItem(value: choose(null, edit: true), height: kMinInteractiveDimension, child: const Text('New skill')),
+      if (selected != null) KitMenuItem(
+        value: choose(null),
+        height: kMinInteractiveDimension,
+        child: const Text('Clear skill'),
+      ),
       for (final name in items.keys) _SkillRow(name, selected == name, choose(name), choose(name, edit: true)),
     ];
   }
@@ -111,13 +118,10 @@ class _SkillsMenuState extends State<SkillsMenu> {
     final raised = wanted > below && above > below;
     final height = math.min(wanted, above);
     setState(() => _expanded = true);
-    final choice = await showMenu<VoidCallback>(
+    final choice = await showKitMenu<VoidCallback>(
       context: context,
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(rect.left, raised ? rect.top - height : rect.bottom, rect.width, 0),
-        Offset.zero & field.size,
-      ),
+      from: field,
+      at: Rect.fromLTWH(rect.left, raised ? rect.top - height : rect.bottom, rect.width, 0),
       constraints: BoxConstraints(
         minWidth: 112,
         maxWidth: 280,
@@ -137,7 +141,7 @@ class _SkillsMenuState extends State<SkillsMenu> {
     return Semantics(
       button: true,
       expanded: _expanded,
-      child: Tooltip(message: 'Skills', child: InkWell(onTap: _open, child: Padding(
+      child: KitPress(press: _open, tooltip: 'Skills', child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -155,7 +159,7 @@ class _SkillsMenuState extends State<SkillsMenu> {
             const SizedBox(height: 48, child: Icon(Icons.arrow_drop_down, size: 18)),
           ],
         ),
-      ))),
+      )),
     );
   }
 }
@@ -239,7 +243,7 @@ class _SkillEditorState extends State<_SkillEditor> {
     final title = editing ? 'Edit skill' : 'New skill';
     return PopScope(
       canPop: !_busy,
-      child: AlertDialog(
+      child: KitDialog(
         scrollable: true,
         insetPadding: const EdgeInsets.all(20),
         constraints: const BoxConstraints.tightFor(width: 420),
@@ -277,20 +281,16 @@ class _SkillEditorState extends State<_SkillEditor> {
               ),
         actions: [
           if (editing && !_deleting && !_unconfirmed)
-            TextButton(onPressed: _busy ? null : () => setState(() => _deleting = true), child: const Text('Delete')),
-          TextButton(
-            onPressed: _busy ? null : () => Navigator.pop(context),
-            child: Text(_unconfirmed ? 'Close' : 'Cancel'),
-          ),
-          FilledButton(
-            onPressed: _busy ? null : _submit,
-            child: Text(
-              _unconfirmed
+            KitAction('Delete', _busy ? null : () => setState(() => _deleting = true)),
+          KitAction(_unconfirmed ? 'Close' : 'Cancel', _busy ? null : () => Navigator.pop(context)),
+          KitAction(
+            _unconfirmed
                   ? 'Retry'
                   : _deleting
                   ? 'Delete'
                   : 'Save',
-            ),
+            _busy ? null : _submit,
+            tone: KitTone.filled,
           ),
         ],
       ),
