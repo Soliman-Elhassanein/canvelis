@@ -250,9 +250,9 @@ class RustEngine implements CanvasEngine, MapEngine {
   bool floatEmbed(int id) => core.floatEmbed(id: id);
 
   @override
-  int? addMindMap(BigInt revision, String name, {(double, double)? at}) =>
+  int? addMindMap(BigInt revision, String name, {(double, double)? at, NewMapLayout layout = NewMapLayout.twoSided}) =>
       _revision(revision) && name.length <= 255 && utf8.encode(name).length <= 255
-          ? core.addMindMap(revision: revision, name: name, at: at)
+          ? core.addMindMap(revision: revision, name: name, at: at, layout: layout.bridge)
           : null;
 
   int? addPopulatedMindMap(BigInt revision, List<String> headings) =>
@@ -291,6 +291,7 @@ class RustEngine implements CanvasEngine, MapEngine {
       root: branch?.topic ?? 0,
       changes: jsonEncode([for (final step in steps) [step.action.name, step.target, step.heading]]),
       space: core.MapSpace(at: space.at, area: space.room?.area, panels: space.room?.panels ?? const []),
+      layout: space.layout.bridge,
     ),
   );
 
@@ -315,7 +316,19 @@ class RustEngine implements CanvasEngine, MapEngine {
     return (
       topics: [
         for (final topic in check.topics)
-          (heading: topic.heading, rect: topic.rect, parent: topic.parent, collapsed: topic.collapsed),
+          (
+            heading: topic.heading,
+            rect: topic.rect,
+            parent: topic.parent,
+            collapsed: topic.collapsed,
+            depth: topic.depth,
+            primary: topic.primary,
+            headingAt: topic.headingAt,
+            headingSize: topic.headingSize,
+            centered: topic.centered,
+            connector: topic.connector,
+            items: topic.items,
+          ),
       ],
       revealsHidden: check.revealsHidden,
       landing: landing == null ? null : (page: landing.page, rect: landing.rect),
@@ -691,6 +704,14 @@ extension AppMapProblem on core.MapProblem {
     core.MapProblem.topic => MapProblem.topic,
     core.MapProblem.place => MapProblem.place,
     core.MapProblem.room => MapProblem.room,
+  };
+}
+
+extension BridgeNewMapLayout on NewMapLayout {
+  core.MapLayout get bridge => switch (this) {
+    NewMapLayout.twoSided => core.MapLayout.twoSided,
+    NewMapLayout.horizontal => core.MapLayout.horizontal,
+    NewMapLayout.vertical => core.MapLayout.vertical,
   };
 }
 

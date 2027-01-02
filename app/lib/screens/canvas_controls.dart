@@ -1504,6 +1504,7 @@ class DockMoreOptionsPopover extends StatefulWidget {
     this.onAddVisual,
     this.onAddMindMap,
     this.onAskMindMap,
+    this.extra = const [],
     required this.onPage,
     this.onAddRecorder,
     this.onCopyArea,
@@ -1523,6 +1524,7 @@ class DockMoreOptionsPopover extends StatefulWidget {
   final VoidCallback? onAddVisual;
   final VoidCallback? onAddMindMap;
   final VoidCallback? onAskMindMap;
+  final List<({String id, String label, VoidCallback run})> extra;
   final ValueChanged<PageSizePreset?> onPage;
   final VoidCallback? onAddRecorder;
   final VoidCallback? onCopyArea;
@@ -1604,6 +1606,7 @@ class _DockMoreOptionsPopoverState extends State<DockMoreOptionsPopover> {
             addRow('dock-copy-area', 'Screenshot', widget.onCopyArea, keys: widget.copyAreaKeys),
             addRow('dock-search-canvas', 'Search this canvas', widget.onSearch),
             addRow('dock-embeds', 'Embeds', widget.onEmbeds),
+            for (final item in widget.extra) addRow(item.id, item.label, item.run),
             Divider(height: 16, thickness: 1, color: t.line),
             _menuSwitch('Floating palette', widget.floatingPaletteVisible, widget.onFloatingPaletteChanged, style,
                 key: const ValueKey('floating-palette-switch')),

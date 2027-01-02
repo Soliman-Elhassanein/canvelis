@@ -14,6 +14,9 @@ import 'canvas/adapters/web_blocking.dart';
 import 'canvas/app/autosave.dart';
 import 'canvas/render/vello_texture.dart';
 import 'canvas_folder.dart';
+import 'extensions/host.dart';
+import 'extensions/runtime/runtime.dart';
+import 'extensions/store.dart';
 import 'kit/dialog.dart';
 import 'library_paths.dart';
 import 'licences.dart';
@@ -218,6 +221,10 @@ class CanvelisApp extends StatefulWidget {
 }
 
 class _CanvelisAppState extends State<CanvelisApp> {
+  late final _extensions = ExtensionHost(
+    runtime: platformExtensionRuntime(),
+    store: ExtensionStore(directory: widget.settingsStore.directory),
+  );
   final _toasts = CanvasToasts();
   final _canvasRoutes = CanvasRoutes();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
@@ -249,6 +256,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   @override
   void initState() {
     super.initState();
+    unawaited(_extensions.open());
     final folder = _settings.canvasFolder;
     if (folder != null && folder.isNotEmpty) {
       _rootMissing = !_isFolderReadable(folder);
@@ -344,6 +352,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
 
   @override
   void dispose() {
+    _extensions.dispose();
     _toasts.dispose();
     _index?.dispose();
     _exitListener?.dispose();
@@ -678,6 +687,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
     if (activeSession != null) {
       return CanvasScreen(
         key: ValueKey(activeSession),
+        extensions: _extensions,
         routes: _canvasRoutes,
         skills: widget.settingsStore.skills,
         toasts: _toasts,
@@ -710,6 +720,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
       );
     }
     return CanvasesScreen(
+      extensions: _extensions,
       toasts: _toasts,
       rootPath: folder,
       initialFolder: _currentFolder ?? folder,
@@ -784,7 +795,7 @@ class _CanvelisAppState extends State<CanvelisApp> {
   }
 }
 
-class SpikeApp extends StatelessWidget {
+class SpikeApp extends StatefulWidget {
   const SpikeApp({
     super.key,
     this.autosave,
@@ -805,8 +816,30 @@ class SpikeApp extends StatelessWidget {
   final String? pdfRoot;
 
   @override
+  State<SpikeApp> createState() => _SpikeAppState();
+}
+
+class _SpikeAppState extends State<SpikeApp> {
+  final routes = CanvasRoutes();
+  ExtensionHost? _extensions;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.settingsStore case final store?) {
+      _extensions = ExtensionHost(runtime: platformExtensionRuntime(), store: ExtensionStore(directory: store.directory));
+      unawaited(_extensions!.open());
+    }
+  }
+
+  @override
+  void dispose() {
+    _extensions?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final routes = CanvasRoutes();
     return MaterialApp(
       navigatorObservers: [routes],
       theme: CanvelisTheme.light(),
@@ -814,15 +847,17 @@ class SpikeApp extends StatelessWidget {
       builder: (context, child) => VelloGlCollector(child: DesktopWindow.wrap(child ?? const SizedBox.shrink())),
       home: CanvasScreen(
         routes: routes,
-        skills: settingsStore?.skills,
-        settings: settingsStore?.aiSettings,
-        onSaveAi: settingsStore?.saveAi,
-        toasts: toasts,
-        autosave: autosave,
-        title: title,
-        canvasIdHex: canvasIdHex,
-        canvasPath: canvasPath,
-        pdfRoot: pdfRoot,
+        extensions: _extensions,
+        onPickFolder: () => getDirectoryPath(),
+        skills: widget.settingsStore?.skills,
+        settings: widget.settingsStore?.aiSettings,
+        onSaveAi: widget.settingsStore?.saveAi,
+        toasts: widget.toasts,
+        autosave: widget.autosave,
+        title: widget.title,
+        canvasIdHex: widget.canvasIdHex,
+        canvasPath: widget.canvasPath,
+        pdfRoot: widget.pdfRoot,
       ),
     );
   }

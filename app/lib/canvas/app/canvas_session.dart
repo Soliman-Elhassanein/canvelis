@@ -9,10 +9,11 @@ sealed class MapCommand {
 }
 
 final class CreateMap extends MapCommand {
-  const CreateMap(this.root, {this.at});
+  const CreateMap(this.root, {this.at, this.layout});
 
   final MapDraft root;
   final (double, double)? at;
+  final NewMapLayout? layout;
 }
 
 final class AddTopic extends MapCommand {
@@ -63,6 +64,40 @@ final class ExpandTopic extends MapCommand {
   final MapBranch topic;
 }
 
+final class RemoveTopic extends MapCommand {
+  const RemoveTopic(this.topic);
+
+  final MapBranch topic;
+}
+
+final class ChangeTopics extends MapCommand {
+  const ChangeTopics(this.changes);
+
+  final List<TopicChange> changes;
+}
+
+final class TopicChange {
+  const TopicChange.add(MapBranch parent, this.heading) : _action = MapAction.add, _topic = parent, _step = null;
+
+  const TopicChange.addUnder(int step, this.heading) : _action = MapAction.add, _topic = null, _step = step;
+
+  const TopicChange.rename(MapBranch topic, this.heading)
+    : _action = MapAction.rename,
+      _topic = topic,
+      _step = null;
+
+  final String heading;
+  final MapAction _action;
+  final MapBranch? _topic;
+  final int? _step;
+
+  int get _target => switch (_step) {
+    null => _topic!._row.id,
+    final step when step > 0 => -step,
+    _ => 0,
+  };
+}
+
 final class CanvasSession {
   CanvasSession(
     this._engine,
@@ -73,6 +108,7 @@ final class CanvasSession {
     this._selected,
     this._bounds,
     this._committed,
+    this._layout,
   }) : _generation = _engine.canvasGeneration();
 
   final MapEngine _engine;
@@ -83,15 +119,18 @@ final class CanvasSession {
   final MapSelection? Function()? _selected;
   final MapResult<MapBounds> Function(int map, Set<int> topics)? _bounds;
   final void Function(int map, MapAccess by)? _committed;
+  final NewMapLayout Function()? _layout;
   final BigInt _generation;
   bool _closed = false;
 
   bool get open => !_closed && _engine.canvasGeneration() == _generation;
 
+  NewMapLayout get newMapLayout => _layout?.call() ?? NewMapLayout.twoSided;
+
   void close() => _closed = true;
 
   int? start(BigInt revision, {(double, double)? at}) =>
-      open ? _controller.addMindMap(revision, 'Mind map', at: at) : null;
+      open ? _controller.addMindMap(revision, 'Mind map', at: at, layout: newMapLayout) : null;
 
   int? write(int? Function() change) {
     final result = open ? change() : null;
@@ -203,8 +242,18 @@ final class MapAccess {
     _session._generation,
     null,
     _steps(request.root, MapAction.root, 0),
-    (at: request.at, room: request.at == null ? _session._room?.call() : null),
+    (
+      at: request.at,
+      room: request.at == null ? _session._room?.call() : null,
+      layout: request.layout ?? _session.newMapLayout,
+    ),
   );
+
+  MapRemoval? _removal(MapBranch topic) {
+    final rows = _session._engine.mapBranch(_target!) ?? const [];
+    final parent = rows.where((row) => row.id == topic._row.parent).firstOrNull;
+    return parent == null ? null : (heading: topic._row.heading, parent: parent.heading);
+  }
 
   MapResult<MapPreview> preview(MapCommand request) {
     final need = request is CreateMap ? MapGrant.create : MapGrant.edit;
@@ -212,14 +261,16 @@ final class MapAccess {
     final topics = switch (request) {
       CreateMap() => const <MapBranch>[],
       AddTopic(:final parent) => [parent],
-      RenameTopic(:final topic) || MoveTopic(:final topic) || CollapseTopic(:final topic) || ExpandTopic(:final topic) => [topic],
+      RenameTopic(:final topic) || MoveTopic(:final topic) || CollapseTopic(:final topic) || ExpandTopic(:final topic) || RemoveTopic(:final topic) => [topic],
       MoveTopicBeside(:final topic, :final sibling) => [topic, sibling],
       ReparentTopic(:final topic, :final parent) => [topic, parent],
+      ChangeTopics(:final changes) => [for (final change in changes) ?change._topic],
     };
     if (topics.any((topic) => !identical(topic._access, this))) return const MapResult(MapStatus.refused);
     final engine = _session._engine;
     final generation = _session._generation;
-    MapCheck change(List<MapStep> steps) => engine.checkMap(generation, _target, steps, (at: null, room: null));
+    MapCheck change(List<MapStep> steps) =>
+        engine.checkMap(generation, _target, steps, (at: null, room: null, layout: NewMapLayout.twoSided));
     MapCheck branch(MapBranchAction action, MapBranch topic, {MapBranch? target, (double, double)? by}) => engine
         .checkMapBranch(generation, _target!, (action: action, topic: topic._row.id, target: target?._row.id, by: by));
     final check = switch (request) {
@@ -237,6 +288,13 @@ final class MapAccess {
       ReparentTopic(:final topic, :final parent) => branch(MapBranchAction.reparent, topic, target: parent),
       CollapseTopic(:final topic) => branch(MapBranchAction.collapse, topic),
       ExpandTopic(:final topic) => branch(MapBranchAction.expand, topic),
+      RemoveTopic(:final topic) => change([
+        (action: MapAction.delete, target: topic._row.id, heading: topic._row.heading),
+      ]),
+      ChangeTopics(:final changes) => change([
+        for (final step in changes.take(mostDraftTopics + 1))
+          (action: step._action, target: step._target, heading: step.heading),
+      ]),
     };
     final approval = check.approval;
     if (approval == null) {
@@ -253,6 +311,7 @@ final class MapAccess {
       List.unmodifiable(check.topics),
       check.landing,
       check.revealsHidden,
+      request is RemoveTopic ? _removal(topics.single) : null,
     );
     return MapResult(MapStatus.ready, value: preview);
   }
@@ -272,7 +331,7 @@ final class MapBranch {
 }
 
 final class MapPreview {
-  MapPreview._(this._access, this._need, this._approval, this._topics, this._landing, this._revealsHidden);
+  MapPreview._(this._access, this._need, this._approval, this._topics, this._landing, this._revealsHidden, this._removed);
 
   final MapAccess _access;
   final MapGrant _need;
@@ -280,12 +339,14 @@ final class MapPreview {
   final List<MapPreviewTopic> _topics;
   final MapLanding? _landing;
   final bool _revealsHidden;
+  final MapRemoval? _removed;
   MapResult<MapTopicRef>? _result;
 
   bool get _readable => _access._denied(_need) == null;
   List<MapPreviewTopic> get topics => _readable ? _topics : const [];
   MapLanding? get landing => _readable ? _landing : null;
   bool get revealsHidden => _readable && _revealsHidden;
+  MapRemoval? get removed => _readable ? _removed : null;
 
   void cancel() => _result ??= const MapResult(MapStatus.cancelled);
 }

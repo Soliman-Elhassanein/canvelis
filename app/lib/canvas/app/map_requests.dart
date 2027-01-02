@@ -21,7 +21,7 @@ final class MapDraft {
   final List<MapDraft> children;
 }
 
-enum MapAction { root, add, rename }
+enum MapAction { root, add, rename, delete }
 
 typedef MapStep = ({MapAction action, int target, String heading});
 
@@ -35,7 +35,21 @@ typedef MapTopicRef = ({int map, BigInt source, int topic});
 
 typedef MapRow = ({int id, int? parent, String heading, bool collapsed});
 
-typedef MapPreviewTopic = ({String heading, MapRect rect, int? parent, bool collapsed});
+typedef MapPreviewTopic = ({
+  String heading,
+  MapRect rect,
+  int? parent,
+  bool collapsed,
+  int depth,
+  int primary,
+  (double, double) headingAt,
+  double headingSize,
+  bool centered,
+  ((double, double), (double, double))? connector,
+  int items,
+});
+
+typedef MapRemoval = ({String heading, String parent});
 
 typedef MapRect = (double, double, double, double);
 
@@ -43,7 +57,9 @@ typedef MapBounds = ({MapRect screen, double screenPerMapUnit});
 
 typedef MapRoom = ({MapRect area, List<MapRect> panels});
 
-typedef MapSpace = ({(double, double)? at, MapRoom? room});
+enum NewMapLayout { twoSided, horizontal, vertical }
+
+typedef MapSpace = ({(double, double)? at, MapRoom? room, NewMapLayout layout});
 
 typedef MapLanding = ({int? page, MapRect rect});
 

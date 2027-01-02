@@ -414,6 +414,39 @@ fn changes_keep_notes_and_hold_the_map_root_still() {
     }
 }
 
+fn a_branch_preview_keeps_the_look_and_links_nothing_outside() {
+    use MapBranchAction::*;
+    let map = trip();
+    by_hand(map, MapEditIn { size: Some((220., 160.)), ..edit(MapEditKind::Resize, TOKYO) });
+    let note = MapContentData {
+        text: Some(MapTextData { text: "Hotel".into(), rect: (10., 90., 80., 30.) }), photo: None, ink: None,
+    };
+    by_hand(map, MapEditIn { content: Some(note), ..edit(MapEditKind::Add, TOKYO) });
+    let looks = |found: &MapCheck| -> Vec<_> {
+        found.topics.iter().map(|t| (t.heading.clone(), t.parent, t.depth, t.primary, t.connector.is_some(), t.items)).collect()
+    };
+    let whole = looks(&check(map, TRIP_ROOT, step(Collapse, TOKYO)));
+    assert!(whole.contains(&("Food".into(), Some(0), 1, 1, true, 0)) && whole.contains(&("Travel".into(), Some(0), 1, 2, true, 0)));
+    assert_eq!(whole[0], ("Trip".into(), None, 0, 0, false, 0));
+    let places = check(map, PLACES, step(Collapse, TOKYO));
+    assert_eq!(looks(&places), [
+        ("Places".into(), None, 1, 0, false, 0), ("Tokyo".into(), Some(0), 2, 0, true, 1), ("Kyoto".into(), Some(0), 2, 0, true, 0),
+    ]);
+    assert_eq!(places.topics.iter().map(|t| t.heading_size).collect::<Vec<_>>(), [18., 16., 16.]);
+    by_hand(map, MapEditIn { text: Some("More".into()), ..edit(MapEditKind::Heading, FLIGHTS) });
+    fold(map, TOKYO, true);
+    let source = source_revision(map).unwrap();
+    let travel = check_map(
+        canvas_generation(), map, source, TRAVEL, r#"[["add",4,"Trains"]]"#.into(), MapSpace::default(), None,
+    );
+    assert_eq!(looks(&travel), [
+        ("Travel".into(), None, 1, 2, false, 0), ("More".into(), Some(0), 2, 2, true, 0), ("Trains".into(), Some(0), 2, 2, true, 0),
+    ]);
+    let unfolded = check(map, PLACES, step(Expand, TOKYO));
+    assert!(unfolded.reveals_hidden);
+    assert_eq!(looks(&unfolded), looks(&places));
+}
+
 fn the_assistant_bridge_still_refuses_every_branch_change() {
     let map = trip();
     let source = source_revision(map).unwrap();
@@ -442,5 +475,6 @@ fn branch_requests_follow_the_manual_edits() {
     hidden_or_outside_edits_end_an_approval();
     limits_count_hidden_topics();
     changes_keep_notes_and_hold_the_map_root_still();
+    a_branch_preview_keeps_the_look_and_links_nothing_outside();
     the_assistant_bridge_still_refuses_every_branch_change();
 }

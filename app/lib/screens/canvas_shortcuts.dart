@@ -8,11 +8,26 @@ import '../src/rust/api.dart' show Tool;
 class CanvasShortcuts extends CallbackShortcuts {
   CanvasShortcuts({
     super.key,
-    required super.child,
+    required Widget child,
+    Map<SingleActivator, VoidCallback> extensions = const {},
     required Map<ShortcutActivator, VoidCallback> bindings,
     required this.areaKeys,
     required VoidCallback onAreaKey,
-  }) : super(bindings: {
+  }) : super(child: Focus(
+    canRequestFocus: false,
+    includeSemantics: false,
+    onKeyEvent: (_, event) {
+      if (extensions.isEmpty || event is KeyUpEvent || _typing) return KeyEventResult.ignored;
+      for (final entry in extensions.entries) {
+        if (entry.key.accepts(event, HardwareKeyboard.instance)) {
+          if (event is KeyDownEvent) entry.value();
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    },
+    child: child,
+  ), bindings: {
     ...bindings,
     for (final key in areaKeys) key: () {
       if (!_typing) onAreaKey();

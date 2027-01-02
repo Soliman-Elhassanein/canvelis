@@ -22,6 +22,8 @@ const _edits = {
   'map.reparent_topic',
   'map.collapse_topic',
   'map.expand_topic',
+  'map.remove_topic',
+  'map.change_topics',
 };
 
 class _Controller extends CanvasController {
@@ -102,6 +104,8 @@ void main() {
     'map.reparent_topic': ReparentTopic(topic, topic),
     'map.collapse_topic': CollapseTopic(topic),
     'map.expand_topic': ExpandTopic(topic),
+    'map.remove_topic': RemoveTopic(topic),
+    'map.change_topics': ChangeTopics([TopicChange.add(topic, 'New')]),
   };
 
   setUp(() {
@@ -226,6 +230,12 @@ void main() {
       'map.reparent_topic': (heart) => ReparentTopic(muscle(heart), valves(heart)),
       'map.collapse_topic': (heart) => CollapseTopic(valves(heart)),
       'map.expand_topic': (heart) => ExpandTopic(valves(heart)),
+      'map.remove_topic': (heart) => RemoveTopic(valves(heart).children.single),
+      'map.change_topics': (heart) => ChangeTopics([
+        TopicChange.add(muscle(heart), 'Fibres'),
+        const TopicChange.addUnder(1, 'Septum'),
+        TopicChange.rename(valves(heart), 'Flow'),
+      ]),
     };
     expect(commands.keys, unorderedEquals([for (final operation in mapOperations) if (operation.needsApproval) operation.id]));
     for (final MapEntry(key: id, value: command) in commands.entries) {
@@ -267,7 +277,9 @@ void main() {
   test('declared limits are the ones the engine holds', () async {
     final root = createMap.fields.singleWhere((field) => field.type == MapFieldType.tree);
     final heading = renameTopic.fields.singleWhere((field) => field.type == MapFieldType.text);
+    final batch = changeTopics.fields.single;
     expect((root.bytes, addTopic.fields.last.topics), (heading.bytes, root.topics));
+    expect((batch.type, batch.bytes, batch.topics), (MapFieldType.changes, heading.bytes, mostDraftTopics));
     final map = heart();
     final client = registry.open(_all, branch: (map: map, topic: 1));
     MapDraft tree(int topics) => MapDraft('T', [for (var i = 1; i < topics; i++) MapDraft('$i')]);
@@ -279,6 +291,9 @@ void main() {
         expect(client.call(createMap, CreateMap(MapDraft(text), at: (700, 400))).status, status);
         expect(client.call(addTopic, AddTopic(topic, tree(root.topics! + over))).status, status);
         expect(client.call(createMap, CreateMap(tree(root.topics! + over), at: (700, 400))).status, status);
+        expect(client.call(changeTopics, ChangeTopics([TopicChange.rename(topic, text)])).status, status);
+        final changes = [for (var i = 0; i < batch.topics! + over; i++) TopicChange.add(topic, '$i')];
+        expect(client.call(changeTopics, ChangeTopics(changes)).status, status);
       }
     });
   });

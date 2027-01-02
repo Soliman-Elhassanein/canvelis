@@ -394,6 +394,7 @@ class CanvasDrawing {
   );
 
   Widget? popover(CanvasChromeLayout layout, {required Future<int?> Function() onPickColor, required bool picking,
+      required List<({String id, String label, VoidCallback run})> extra,
       required int paperColor, required VoidCallback onAddImage, required VoidCallback? onAddPdf,
       required VoidCallback onCopyArea, required VoidCallback onAddWebsite, required VoidCallback? onAddVisual, required VoidCallback onAddMindMap, required VoidCallback onAskMindMap, required VoidCallback? onAddRecorder,
       required VoidCallback onSearch, required VoidCallback onEmbeds}) {
@@ -406,6 +407,7 @@ class CanvasDrawing {
           ? AppShortcuts.display(copyArea, apple: apple)
           : copyArea.keys.map(AppShortcuts.capNames);
       final more = _styleRegion(DockMoreOptionsPopover(
+          extra: extra,
           onClose: closePopovers,
           onCopyArea: inMore ? onCopyArea : null,
           copyAreaKeys: keys.map((parts) => parts.join(' ')).join(' / '),

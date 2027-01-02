@@ -2,22 +2,27 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:canvelis/ai/map_request.dart';
+import 'package:canvelis/assistant/map_request.dart';
+import 'package:canvelis/assistant/map_target.dart';
+import 'package:canvelis/canvas/app/canvas_controller.dart';
+import 'package:canvelis/canvas/app/map_registry.dart';
+import 'package:canvelis/embeds/native_map_preview.dart';
 import 'package:canvelis/ai/reference_read.dart';
 import 'package:canvelis/ai/service.dart';
 import 'package:canvelis/canvas/adapters/rust_engine.dart';
+import 'package:canvelis/screens/answer_body.dart';
 import 'package:canvelis/screens/assistant_pick.dart';
 import 'package:canvelis/src/rust/api.dart' as core;
 import 'package:canvelis/src/rust/frb_generated.dart';
 import 'package:canvelis/embeds/add_images.dart';
 import 'package:canvelis/screens/assistant_panel.dart';
 import 'package:canvelis/screens/canvas_layout.dart';
-import 'package:canvelis/screens/map_target.dart';
 import 'package:canvelis/settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/fake_map_target.dart';
 import '../../support/map_loopback.dart';
 import '../../support/openrouter_reply.dart';
 import '../../support/pump.dart';
@@ -47,7 +52,7 @@ class _Layout extends Fake implements CanvasChromeLayout {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async => RustLib.init());
-  final target = MapTarget(
+  final target = FakeMapTarget(
     'Branch · Valves',
     MapRequest('[[7,null,"Valves",false],[9,7,"Leaflets /home/student/private.png",true]]', () => true),
     (_) => null,
@@ -103,7 +108,7 @@ void main() {
       await show(tester, narrow: true);
       for (final id in [1, 2]) {
         final label = 'Branch · Valves · Heart #$id/7';
-        panel.currentState!.askMap(MapTarget(label, target.request, target.preview, target.apply));
+        panel.currentState!.askMap(FakeMapTarget(label, target.request, target.preview, target.apply));
         await tester.pumpAndSettle();
         expect(tester.getSize(find.text(label)).width, greaterThan(120));
         expect(find.byTooltip(label), findsOneWidget);
@@ -124,6 +129,11 @@ void main() {
       final server = (await tester.runAsync(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         server.listen((request) async {
+          if (request.method == 'GET') {
+            request.response.write(jsonEncode({'data': [{'id': openRouterModel, 'supported_parameters': ['tools']}]}));
+            await request.response.close();
+            return;
+          }
           bodies.add(jsonDecode(await utf8.decoder.bind(request).join()) as Map);
           final response = request.response..persistentConnection = false;
           switch (bodies.length) {
@@ -155,7 +165,7 @@ void main() {
       await pumpUntil(tester, () => find.text('Plain answer').evaluate().isNotEmpty);
 
       final applied = <String>[];
-      panel.currentState!.askMap(MapTarget('New mind map', MapRequest(null, () => true), (_) => 'Map preview', (changes) {
+      panel.currentState!.askMap(FakeMapTarget('New mind map', MapRequest(null, () => true), (_) => 'Map preview', (changes) {
         applied.add(changes);
         return true;
       }));
@@ -248,7 +258,7 @@ void main() {
       await show(tester, narrow: true);
       const label = 'Branch · Valves · Heart #2/7';
       var applied = 0;
-      panel.currentState!.askMap(MapTarget(
+      panel.currentState!.askMap(FakeMapTarget(
         label,
         MapRequest('[[7,null,"Valves",false],[8,7,"Mitral",false]]', () => true),
         (_) => 'Remove Mitral',
@@ -312,7 +322,10 @@ void main() {
     expect(find.text('No references selected.'), findsNothing);
   });
 
-  for (final mode in ['selected', 'untouched', 'removed', 'retargeted', 'account', 'stale',
+  for (final mode in [
+    'leave out', 'leave out without chip', 'instead', 'instead without chip',
+    'no dates', 'no dates without chip', 'unclear', 'unclear without chip',
+    'selected', 'excluded', 'excluded without chip', 'positive', 'untouched', 'removed', 'retargeted', 'account', 'stale',
     'comparison', 'comparison cancel', 'comparison revoked', 'comparison PDF', 'comparison account']) {
     testWidgets('map sends only an explicitly selected completed answer, $mode', (tester) async {
       var account = 'local-key';
@@ -379,10 +392,10 @@ void main() {
       final choose = find.text('Use last answer');
       expect(choose, findsNothing);
       var current = true;
-      panel.currentState!.askMap(MapTarget('New mind map', MapRequest(null, () => current), (_) => null, (_) => false));
+      panel.currentState!.askMap(FakeMapTarget('New mind map', MapRequest(null, () => current), (_) => null, (_) => false));
       await tester.pumpAndSettle();
       expect(choose.hitTestable(), findsOneWidget);
-      if (mode != 'untouched') {
+      if (mode != 'untouched' && !mode.endsWith('without chip')) {
         await tester.tap(choose);
         await tester.pumpAndSettle();
         if (comparison) {
@@ -410,11 +423,27 @@ void main() {
       if (mode == 'comparison PDF') fresh = false;
       if (mode == 'account' || mode == 'comparison account') account = 'new-key';
       if (mode == 'stale') current = false;
-      await tester.enterText(draft, 'Map these concepts');
+      final command = switch (mode) {
+        'excluded' || 'excluded without chip' => 'Create a map of Spain without using the last answer.',
+        'leave out' || 'leave out without chip' => 'Create a map of Spain. Leave out the last answer.',
+        'instead' || 'instead without chip' => 'Create a map of Spain instead of using the last answer.',
+        'no dates' || 'no dates without chip' => 'Create a map from the last answer with no dates',
+        'unclear' || 'unclear without chip' => 'Create a map of Spain. What about the last answer?',
+        'positive' => 'Create a map from the last answer',
+        _ => 'Map these concepts',
+      };
+      await tester.enterText(draft, command);
       await tester.pump();
       await tester.tap(find.byTooltip('Send'));
+      if (mode == 'no dates without chip') {
+        await settle(tester);
+        expect(bodies, hasLength(1));
+        expect(choose.hitTestable(), findsOneWidget);
+        return;
+      }
       await pumpUntil(tester, () => find.byTooltip('Stop').evaluate().isEmpty && (bodies.length == 2 || find.byTooltip('Retry').evaluate().isNotEmpty));
-      if (mode == 'account' || mode == 'stale' || mode.startsWith('comparison ')) {
+      if (mode == 'excluded' || mode == 'leave out' || mode == 'instead' || mode.startsWith('unclear') ||
+          mode == 'account' || mode == 'stale' || mode.startsWith('comparison ')) {
         expect(bodies, hasLength(1));
         return;
       }
@@ -423,150 +452,195 @@ void main() {
       expect(jsonEncode(body), isNot(contains('Private original question')));
       expect(body['messages'], hasLength(2));
       final content = body['messages'].last['content'];
-      if (mode == 'selected' || comparison) {
+      if (mode == 'selected' || mode == 'positive' || mode == 'no dates' || comparison) {
         expect(jsonEncode(body), isNot(contains('Hidden source words')));
         expect(jsonEncode(body), isNot(contains('Diagram')));
         expect(jsonEncode(body), isNot(contains('Page one')));
         expect(jsonEncode(body), isNot(contains('read_reference')));
         expect(content, hasLength(2));
-        expect(jsonDecode(content.first['text'])['question'], 'Map these concepts');
+        expect(jsonDecode(content.first['text'])['question'], command);
         expect(content.last['text'], 'Last answer\n$exact');
       } else {
-        expect(jsonDecode(content)['question'], 'Map these concepts');
+        expect(jsonDecode(content)['question'], command);
         expect(jsonEncode(body), isNot(contains('First point')));
       }
     });
   }
 
-  testWidgets('a reviewed Visual and PDF comparison adds one branch child only on Apply and undoes once', (tester) async {
-    core.loadScene(seed: BigInt.zero, strokes: 0);
-    final engine = RustEngine();
-    BigInt revision() => engine.frame(1440, 900, 0).assistantRevision!;
-    const html = '<!doctype html><html><body>DiagramPulse and other private details</body></html>';
-    final visual = engine.addVisual([340, 220, 360, 240]);
-    expect(engine.saveVisual(visual, html, first: true), isTrue);
-    expect(core.renameEmbed(id: visual, name: 'Diagram'), isTrue);
-    const initial = '[["root",0,"Heart"],["add",-1,"Valves"],["add",-1,"Muscle"]]';
-    final map = engine.applyMapProposal(revision(), 0, BigInt.zero, 0, initial)!;
-    final source = engine.sourceRevision(map)!;
-    final stamp = engine.sourceRevision(visual)!;
-    final grant = NamedReference.capture(engine, visual, 'Diagram', current: () => engine.sourceRevision(visual) == stamp);
-    final branch = engine.mapBranchHeadings(map, source, 2)!;
-    final before = core.debugSessionStats().undoLen;
-    final bodies = <Map>[];
-    const answer = 'The missing step is Leaflets.';
-    const question = 'Compare this diagram to the selected words.';
-    const words = 'Private PDF selection';
-    const command = 'Add the missing step';
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-      (call) async => 'local-key',
-    );
-    final server = (await tester.runAsync(() async {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      server.listen((request) async {
-        final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
-        bodies.add(body);
-        final response = request.response..persistentConnection = false;
-        final reading = bodies.length == 1;
-        final comparing = bodies.length == 2;
-        final message = <String, Object?>{'role': 'assistant', 'content': comparing ? answer : null};
-        if (!comparing) {
-          final data = jsonDecode(body['messages'].last['content'].first['text'] as String);
-          final arguments = reading
-              ? {'id': data['references'].single['id'], 'start': html.indexOf('DiagramPulse'), 'length': 12}
-              : {'changes': [
-                  {'action': 'add', 'target': data['branch'].first[0], 'heading': 'Leaflets'},
-                ]};
-          message['tool_calls'] = [
-            {
-              'id': reading ? 'read' : 'add',
-              'type': 'function',
-              'function': {'name': reading ? 'read_reference' : 'propose_map', 'arguments': jsonEncode(arguments)},
-            },
-          ];
-        }
-        response.write(jsonEncode({
-          'choices': [
-            {'index': 0, 'finish_reason': comparing ? 'stop' : 'tool_calls', 'message': message},
-          ],
-          'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15},
-        }));
-        await response.close();
+  for (final source in ['current', 'revoked', 'changed PDF', 'cancel while checking']) {
+    testWidgets('a reviewed Visual and PDF comparison checks sources at Apply, $source', (tester) async {
+      var pdfCurrent = true;
+      Completer<bool>? checking;
+      var pending = false;
+      core.loadScene(seed: BigInt.zero, strokes: 0);
+      final engine = RustEngine();
+      BigInt revision() => engine.frame(1440, 900, 0).assistantRevision!;
+      const html = '<!doctype html><html><body>DiagramPulse and other private details</body></html>';
+      final visual = engine.addVisual([340, 220, 360, 240]);
+      expect(engine.saveVisual(visual, html, first: true), isTrue);
+      expect(core.renameEmbed(id: visual, name: 'Diagram'), isTrue);
+      const initial = '[["root",0,"Heart"],["add",-1,"Valves"],["add",-1,"Muscle"]]';
+      final map = engine.applyMapProposal(revision(), 0, BigInt.zero, 0, initial)!;
+      final stamp = engine.sourceRevision(visual)!;
+      final grant = NamedReference.capture(engine, visual, 'Diagram', current: () => engine.sourceRevision(visual) == stamp);
+      final before = core.debugSessionStats().undoLen;
+      final bodies = <Map>[];
+      const answer = 'The missing step is Leaflets.';
+      const question = 'Compare this diagram to the selected words.';
+      const words = 'Private PDF selection';
+      const command = 'Add the missing step';
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+        (call) async => 'local-key',
+      );
+      final server = (await tester.runAsync(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        server.listen((request) async {
+          final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+          bodies.add(body);
+          final response = request.response..persistentConnection = false;
+          final reading = bodies.length == 1;
+          final comparing = bodies.length == 2;
+          final message = <String, Object?>{'role': 'assistant', 'content': comparing ? answer : null};
+          if (!comparing) {
+            final data = jsonDecode(body['messages'].last['content'].first['text'] as String);
+            final arguments = reading
+                ? {'id': data['references'].single['id'], 'start': html.indexOf('DiagramPulse'), 'length': 12}
+                : {'changes': [
+                    {'action': 'add', 'target': data['branch'].first[0], 'heading': 'Leaflets'},
+                  ]};
+            message['tool_calls'] = [
+              {
+                'id': reading ? 'read' : 'add',
+                'type': 'function',
+                'function': {'name': reading ? 'read_reference' : 'propose_map', 'arguments': jsonEncode(arguments)},
+              },
+            ];
+          }
+          response.write(jsonEncode({
+            'choices': [
+              {'index': 0, 'finish_reason': comparing ? 'stop' : 'tool_calls', 'message': message},
+            ],
+            'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15},
+          }));
+          await response.close();
+        });
+        return server;
+      }))!;
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = MapLoopback(server.port);
+      addTearDown(() async {
+        HttpOverrides.global = previous;
+        await server.close(force: true);
       });
-      return server;
-    }))!;
-    final previous = HttpOverrides.current;
-    HttpOverrides.global = MapLoopback(server.port);
-    addTearDown(() async {
-      HttpOverrides.global = previous;
-      await server.close(force: true);
+      await show(tester, reference: grant);
+      panel.currentState!.toggle();
+      await tester.pump();
+      await tester.tap(find.byTooltip('Pick from canvas'));
+      await tester.pump();
+      picker.add(visual, 'Diagram');
+      picker.pdfText!('Page one', words, () async {
+        if (checking case final wait?) {
+          pending = true;
+          return wait.future;
+        }
+        return pdfCurrent;
+      });
+      await pumpUntil(tester, () => find.byType(InputChip).evaluate().length == 2);
+      picker.done();
+      await tester.pump();
+      await tester.enterText(draft, question);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await pumpUntil(tester, () => bodies.length == 2 && find.byTooltip('Stop').evaluate().isEmpty);
+      expect(jsonEncode(bodies.first), contains(words));
+      expect(jsonEncode(bodies.first), isNot(contains('DiagramPulse')));
+      expect(bodies.last['messages'].last['role'], 'tool');
+      expect(bodies.last['messages'].last['content'], contains('DiagramPulse'));
+      expect(jsonEncode(bodies.last), isNot(contains('other private details')));
+      final maps = MapRegistry(
+        engine,
+        CanvasController(engine),
+        platform: MapPlatform.linux,
+        shown: revision,
+        changed: (_) {},
+      );
+      panel.currentState!.askMap(MapTarget(maps, () => true, branch: (map: map, topic: 2), label: 'Branch · Valves'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InputChip), findsNothing);
+      await tester.tap(find.text('Use last answer'));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byType(AlertDialog), matching: find.text(answer)), findsOneWidget);
+      await tester.tap(find.text('Add answer'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InputChip), findsOneWidget);
+      expect(bodies, hasLength(2));
+      await tester.enterText(draft, command);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await pumpUntilFound(tester, find.text('Review map changes'));
+      expect(bodies, hasLength(3));
+      final outgoing = bodies.last;
+      expect(outgoing['messages'], hasLength(2));
+      final parts = outgoing['messages'].last['content'] as List;
+      expect(parts, hasLength(2));
+      final context = jsonDecode(parts.first['text'] as String);
+      expect(context['question'], command);
+      expect(context['branch'].single[2], 'Valves');
+      expect(parts.last['text'], 'Last answer\n$answer');
+      for (final secret in [question, words, 'Diagram', 'read_reference', 'Muscle', 'Page one']) {
+        expect(jsonEncode(outgoing), isNot(contains(secret)));
+      }
+      expect(core.debugSessionStats().undoLen, before);
+      expect(engine.mindMap(map, revision())!.topics, hasLength(3));
+      final preview = tester.widget<NativeMapPreview>(find.byType(NativeMapPreview)).preview;
+      expect(preview.topics.map((topic) => topic.heading), ['Valves', 'Leaflets']);
+      if (source == 'revoked') panel.currentState!.revoke(visual);
+      if (source == 'changed PDF') pdfCurrent = false;
+      if (source == 'cancel while checking') checking = Completer<bool>();
+      await tester.ensureVisible(find.text('Apply'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      if (checking case final wait?) {
+        expect(pending, isTrue);
+        await tester.tap(find.text('Cancel'));
+        await tester.pump();
+        wait.complete(true);
+        await tester.pumpAndSettle();
+        expect(preview.topics, isEmpty);
+        expect(core.debugSessionStats().undoLen, before);
+        expect(engine.mindMap(map, revision())!.topics, hasLength(3));
+        expect(bodies, hasLength(3));
+        return;
+      }
+      if (source != 'current') {
+        expect(find.text('Review map changes'), findsNothing);
+        expect(preview.topics, isEmpty);
+        expect(core.debugSessionStats().undoLen, before);
+        expect(engine.mindMap(map, revision())!.topics, hasLength(3));
+        expect(bodies, hasLength(3));
+        await tester.tap(find.text('Use last answer'));
+        await tester.pumpAndSettle();
+        expect(find.text('Add answer'), findsNothing);
+        expect(find.byType(InputChip), findsNothing);
+        expect(bodies, hasLength(3));
+        return;
+      }
+      expect(find.text('Branch · Valves #$map/2'), findsOneWidget);
+      expect(tester.widgetList<AnswerBody>(find.byType(AnswerBody)).map((body) => body.source),
+          contains('Applied changes to Branch · Valves #$map/2.'));
+      final topics = engine.mindMap(map, revision())!.topics;
+      expect(topics, hasLength(4));
+      expect(topics.singleWhere((t) => t.heading == 'Valves').children, [topics.singleWhere((t) => t.heading == 'Leaflets').id]);
+      expect(core.debugSessionStats().undoLen, before + BigInt.one);
+      core.undo();
+      expect(engine.mindMap(map, revision())!.topics.map((t) => t.heading), unorderedEquals(['Heart', 'Valves', 'Muscle']));
+      expect(core.debugSessionStats().undoLen, before);
+      expect(engine.visual(visual)!.$1, html);
+      expect(bodies, hasLength(3));
     });
-    await show(tester, reference: grant);
-    panel.currentState!.toggle();
-    await tester.pump();
-    await tester.tap(find.byTooltip('Pick from canvas'));
-    await tester.pump();
-    picker.add(visual, 'Diagram');
-    picker.pdfText!('Page one', words, () async => true);
-    await pumpUntil(tester, () => find.byType(InputChip).evaluate().length == 2);
-    picker.done();
-    await tester.pump();
-    await tester.enterText(draft, question);
-    await tester.pump();
-    await tester.tap(find.byTooltip('Send'));
-    await pumpUntil(tester, () => bodies.length == 2 && find.byTooltip('Stop').evaluate().isEmpty);
-    expect(jsonEncode(bodies.first), contains(words));
-    expect(jsonEncode(bodies.first), isNot(contains('DiagramPulse')));
-    expect(bodies.last['messages'].last['role'], 'tool');
-    expect(bodies.last['messages'].last['content'], contains('DiagramPulse'));
-    expect(jsonEncode(bodies.last), isNot(contains('other private details')));
-    panel.currentState!.askMap(MapTarget(
-      'Branch · Valves',
-      MapRequest(branch, () => engine.sourceRevision(map) == source),
-      (changes) => engine.previewMapProposal(map, source, 2, changes),
-      (changes) => engine.applyMapProposal(revision(), map, source, 2, changes) == map,
-    ));
-    await tester.pumpAndSettle();
-    expect(find.byType(InputChip), findsNothing);
-    await tester.tap(find.text('Use last answer'));
-    await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text(answer)), findsOneWidget);
-    await tester.tap(find.text('Add answer'));
-    await tester.pumpAndSettle();
-    expect(find.byType(InputChip), findsOneWidget);
-    expect(bodies, hasLength(2));
-    await tester.enterText(draft, command);
-    await tester.pump();
-    await tester.tap(find.byTooltip('Send'));
-    await pumpUntilFound(tester, find.text('Review map changes'));
-    expect(bodies, hasLength(3));
-    final outgoing = bodies.last;
-    expect(outgoing['messages'], hasLength(2));
-    final parts = outgoing['messages'].last['content'] as List;
-    expect(parts, hasLength(2));
-    final context = jsonDecode(parts.first['text'] as String);
-    expect(context['question'], command);
-    expect(context['branch'].single[2], 'Valves');
-    expect(parts.last['text'], 'Last answer\n$answer');
-    for (final secret in [question, words, 'Diagram', 'read_reference', 'Muscle', 'Page one']) {
-      expect(jsonEncode(outgoing), isNot(contains(secret)));
-    }
-    expect(core.debugSessionStats().undoLen, before);
-    expect(engine.mindMap(map, revision())!.topics, hasLength(3));
-    expect(find.textContaining('Leaflets'), findsWidgets);
-    await tester.tap(find.text('Apply'));
-    await tester.pumpAndSettle();
-    final topics = engine.mindMap(map, revision())!.topics;
-    expect(topics, hasLength(4));
-    expect(topics.singleWhere((t) => t.heading == 'Valves').children, [topics.singleWhere((t) => t.heading == 'Leaflets').id]);
-    expect(core.debugSessionStats().undoLen, before + BigInt.one);
-    core.undo();
-    expect(engine.mindMap(map, revision())!.topics.map((t) => t.heading), unorderedEquals(['Heart', 'Valves', 'Muscle']));
-    expect(core.debugSessionStats().undoLen, before);
-    expect(engine.visual(visual)!.$1, html);
-    expect(bodies, hasLength(3));
-  });
+  }
 
   testWidgets('removing a photo cancels lookup and retries the same branch with one image', (tester) async {
     final png = File('test/fixtures/embeds/intake/corners.png').readAsBytesSync();

@@ -2238,10 +2238,17 @@ fn displayed_session(revision: u64) -> Option<MutexGuard<'static, Session>> {
     displays(&session, revision).then_some(session)
 }
 
+fn new_map(layout: Option<MapLayout>) -> MindMap {
+    let blank = MindMap::default();
+    MindMap { layout: layout.unwrap_or(blank.layout), ..blank }
+}
+
 #[flutter_rust_bridge::frb(sync)]
-pub fn add_mind_map(revision: u64, name: String, at: Option<(f64, f64)>) -> Option<u32> {
+pub fn add_mind_map(
+    revision: u64, name: String, at: Option<(f64, f64)>, layout: Option<MapLayout>,
+) -> Option<u32> {
     if name.len() > canvas_model::embed::MAX_NAME_BYTES { return None; }
-    displayed_session(revision)?.add_mind_map_at(&name, MindMap::default(), at.map(Into::into))
+    displayed_session(revision)?.add_mind_map_at(&name, new_map(layout), at.map(Into::into))
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -2302,6 +2309,13 @@ pub struct MapPreviewTopic {
     pub rect: (f64, f64, f64, f64),
     pub parent: Option<u32>,
     pub collapsed: bool,
+    pub depth: u32,
+    pub primary: u32,
+    pub heading_at: (f64, f64),
+    pub heading_size: f64,
+    pub centered: bool,
+    pub connector: Option<((f64, f64), (f64, f64))>,
+    pub items: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2364,9 +2378,10 @@ fn map_landing(session: &Session, map: &MindMap, space: MapSpace) -> Result<Mind
 pub fn canvas_generation() -> u64 { session().canvas_generation() }
 
 fn checked_map(
-    session: &mut Session, id: u32, source: u64, root: u32, changes: &str, space: MapSpace,
+    session: &mut Session, id: u32, source: u64, root: u32, changes: &str, space: MapSpace, layout: Option<MapLayout>,
 ) -> Result<MapCheck, Fault> {
-    let (original, Proposal { map, edits, .. }) = crate::map_proposal::resolve(session, id, source, root, changes)?;
+    let (original, Proposal { mut map, edits, .. }) = crate::map_proposal::resolve(session, id, source, root, changes)?;
+    if id == 0 { map.layout = layout.unwrap_or(map.layout); }
     let (topics, reveals_hidden) = crate::map_proposal::preview_topics(&original, &map, if id == 0 { original.root } else { root })?;
     let (write, landing) = if id == 0 {
         let clear = space.at.is_none();
@@ -2405,8 +2420,9 @@ fn checked(generation: u64, check: impl FnOnce(&mut Session) -> Result<MapCheck,
 #[flutter_rust_bridge::frb(sync)]
 pub fn check_map(
     generation: u64, id: u32, source: u64, root: u32, changes: String, space: MapSpace,
+    layout: Option<MapLayout>,
 ) -> MapCheck {
-    checked(generation, |session| checked_map(session, id, source, root, &changes, space))
+    checked(generation, |session| checked_map(session, id, source, root, &changes, space, layout))
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -2518,4 +2534,89 @@ pub fn erase_mind_map(turn: &MindMapTurn, topic: u32, scale: f64, path: Vec<(f64
         let path: Vec<_> = path.into_iter().map(Into::into).collect();
         session.mind_map_erase(map, topic, scale, &path)
     })
+}
+
+#[derive(Debug)]
+pub struct LuaFailure {
+    pub problem: String,
+    pub message: String,
+}
+
+#[derive(Debug)]
+pub struct LuaManifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub api: u32,
+    pub entry: String,
+    pub permissions: Vec<String>,
+    pub digest: String,
+}
+
+#[derive(Debug)]
+pub struct LuaCommand {
+    pub id: String,
+    pub title: String,
+    pub menus: Vec<String>,
+    pub shortcut: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct LuaControl {
+    pub kind: String,
+    pub label: String,
+    pub command: Option<String>,
+    pub preference: Option<String>,
+    pub options: Vec<(String, String)>,
+    pub initial: Option<String>,
+    pub scope: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct LuaPanel {
+    pub id: String,
+    pub title: String,
+    pub controls: Vec<LuaControl>,
+}
+
+#[derive(Debug)]
+pub struct LuaOffer {
+    pub handle: u32,
+    pub commands: Vec<LuaCommand>,
+    pub panels: Vec<LuaPanel>,
+    pub events: Vec<String>,
+    pub defaults: Vec<(String, String)>,
+}
+
+#[derive(Debug)]
+pub struct LuaRequest {
+    pub id: u32,
+    pub operation: String,
+    pub input: String,
+}
+
+pub fn lua_inspect(folder: String) -> Result<LuaManifest, LuaFailure> {
+    crate::extensions::inspect(&folder)
+}
+
+pub fn lua_load(folder: String, digest: String) -> Result<LuaOffer, LuaFailure> {
+    crate::extensions::load(&folder, &digest)
+}
+
+pub fn lua_start(handle: u32, call: u32, name: String, event: bool) -> Result<Option<LuaRequest>, LuaFailure> {
+    crate::extensions::start(handle, call, name, event)
+}
+
+pub fn lua_answer(handle: u32, request: u32, status: String, value: Option<String>, problem: Option<String>) -> Result<Option<LuaRequest>, LuaFailure> {
+    crate::extensions::answer(handle, request, canvas_extensions::Reply { status, value, problem })
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn lua_cancel(handle: u32, call: u32) {
+    crate::extensions::cancel(handle, call);
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn lua_close(handle: u32) {
+    crate::extensions::close(handle);
 }

@@ -233,6 +233,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InkMark dco_decode_box_autoadd_ink_mark(dynamic raw);
 
   @protected
+  LuaRequest dco_decode_box_autoadd_lua_request(dynamic raw);
+
+  @protected
   MapBranchStep dco_decode_box_autoadd_map_branch_step(dynamic raw);
 
   @protected
@@ -534,6 +537,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<LuaCommand> dco_decode_list_lua_command(dynamic raw);
+
+  @protected
+  List<LuaControl> dco_decode_list_lua_control(dynamic raw);
+
+  @protected
+  List<LuaPanel> dco_decode_list_lua_panel(dynamic raw);
+
+  @protected
   List<MapEditIn> dco_decode_list_map_edit_in(dynamic raw);
 
   @protected
@@ -614,6 +626,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(SkipReason, int)> dco_decode_list_record_skip_reason_u_32(dynamic raw);
 
   @protected
+  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
+
+  @protected
   List<(int, String)> dco_decode_list_record_u_32_string(dynamic raw);
 
   @protected
@@ -665,6 +680,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoadedCanvas dco_decode_loaded_canvas(dynamic raw);
+
+  @protected
+  LuaCommand dco_decode_lua_command(dynamic raw);
+
+  @protected
+  LuaControl dco_decode_lua_control(dynamic raw);
+
+  @protected
+  LuaFailure dco_decode_lua_failure(dynamic raw);
+
+  @protected
+  LuaManifest dco_decode_lua_manifest(dynamic raw);
+
+  @protected
+  LuaOffer dco_decode_lua_offer(dynamic raw);
+
+  @protected
+  LuaPanel dco_decode_lua_panel(dynamic raw);
+
+  @protected
+  LuaRequest dco_decode_lua_request(dynamic raw);
 
   @protected
   MapBranchAction dco_decode_map_branch_action(dynamic raw);
@@ -813,6 +849,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   InkMark? dco_decode_opt_box_autoadd_ink_mark(dynamic raw);
+
+  @protected
+  LuaRequest? dco_decode_opt_box_autoadd_lua_request(dynamic raw);
 
   @protected
   MapContentData? dco_decode_opt_box_autoadd_map_content_data(dynamic raw);
@@ -1027,6 +1066,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (SkipReason, int) dco_decode_record_skip_reason_u_32(dynamic raw);
+
+  @protected
+  (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
   (String, BigInt) dco_decode_record_string_u_64(dynamic raw);
@@ -1389,6 +1431,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   InkMark sse_decode_box_autoadd_ink_mark(SseDeserializer deserializer);
+
+  @protected
+  LuaRequest sse_decode_box_autoadd_lua_request(SseDeserializer deserializer);
 
   @protected
   MapBranchStep sse_decode_box_autoadd_map_branch_step(
@@ -1754,6 +1799,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LuaCommand> sse_decode_list_lua_command(SseDeserializer deserializer);
+
+  @protected
+  List<LuaControl> sse_decode_list_lua_control(SseDeserializer deserializer);
+
+  @protected
+  List<LuaPanel> sse_decode_list_lua_panel(SseDeserializer deserializer);
+
+  @protected
   List<MapEditIn> sse_decode_list_map_edit_in(SseDeserializer deserializer);
 
   @protected
@@ -1854,6 +1908,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<(String, String)> sse_decode_list_record_string_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<(int, String)> sse_decode_list_record_u_32_string(
     SseDeserializer deserializer,
   );
@@ -1919,6 +1978,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoadedCanvas sse_decode_loaded_canvas(SseDeserializer deserializer);
+
+  @protected
+  LuaCommand sse_decode_lua_command(SseDeserializer deserializer);
+
+  @protected
+  LuaControl sse_decode_lua_control(SseDeserializer deserializer);
+
+  @protected
+  LuaFailure sse_decode_lua_failure(SseDeserializer deserializer);
+
+  @protected
+  LuaManifest sse_decode_lua_manifest(SseDeserializer deserializer);
+
+  @protected
+  LuaOffer sse_decode_lua_offer(SseDeserializer deserializer);
+
+  @protected
+  LuaPanel sse_decode_lua_panel(SseDeserializer deserializer);
+
+  @protected
+  LuaRequest sse_decode_lua_request(SseDeserializer deserializer);
 
   @protected
   MapBranchAction sse_decode_map_branch_action(SseDeserializer deserializer);
@@ -2079,6 +2159,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   InkMark? sse_decode_opt_box_autoadd_ink_mark(SseDeserializer deserializer);
+
+  @protected
+  LuaRequest? sse_decode_opt_box_autoadd_lua_request(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MapContentData? sse_decode_opt_box_autoadd_map_content_data(
@@ -2361,6 +2446,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (SkipReason, int) sse_decode_record_skip_reason_u_32(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (String, String) sse_decode_record_string_string(
     SseDeserializer deserializer,
   );
 
@@ -2775,6 +2865,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_ink_mark(InkMark self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_lua_request(
+    LuaRequest self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_map_branch_step(
@@ -3243,6 +3339,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_lua_command(
+    List<LuaCommand> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_lua_control(
+    List<LuaControl> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_lua_panel(List<LuaPanel> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_map_edit_in(
     List<MapEditIn> self,
     SseSerializer serializer,
@@ -3396,6 +3507,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_string_string(
+    List<(String, String)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_record_u_32_string(
     List<(int, String)> self,
     SseSerializer serializer,
@@ -3487,6 +3604,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_loaded_canvas(LoadedCanvas self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lua_command(LuaCommand self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lua_control(LuaControl self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lua_failure(LuaFailure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lua_manifest(LuaManifest self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lua_offer(LuaOffer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lua_panel(LuaPanel self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lua_request(LuaRequest self, SseSerializer serializer);
 
   @protected
   void sse_encode_map_branch_action(
@@ -3680,6 +3818,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_ink_mark(
     InkMark? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_lua_request(
+    LuaRequest? self,
     SseSerializer serializer,
   );
 
@@ -4026,6 +4170,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_skip_reason_u_32(
     (SkipReason, int) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_string_string(
+    (String, String) self,
     SseSerializer serializer,
   );
 

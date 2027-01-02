@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'autosave.dart';
+import 'map_requests.dart' show NewMapLayout;
 import 'pdf_layout.dart';
 import 'pdf_marks.dart';
 import 'pdf_pages.dart';
@@ -252,8 +253,8 @@ class CanvasController {
 
   bool floatImage(int id) => _editedIf(_engine.floatEmbed(id));
 
-  int? addMindMap(BigInt revision, String name, {(double, double)? at}) {
-    final id = _engine.addMindMap(revision, name, at: at);
+  int? addMindMap(BigInt revision, String name, {(double, double)? at, NewMapLayout layout = NewMapLayout.twoSided}) {
+    final id = _engine.addMindMap(revision, name, at: at, layout: layout);
     if (id != null) edited();
     return id;
   }

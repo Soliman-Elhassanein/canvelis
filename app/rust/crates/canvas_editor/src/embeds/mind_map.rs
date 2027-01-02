@@ -22,19 +22,35 @@ pub struct MindMapPlace {
 }
 
 const CLEAR_STEP: f64 = 24.;
+const SEARCH_STEPS: i32 = 96;
+const ROOT_INSET: f64 = 16.;
+const MAX_PANEL_STARTS: usize = 32;
 
 fn overlap([ax, ay, aw, ah]: [f64; 4], [bx, by, bw, bh]: [f64; 4]) -> bool {
     ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
 }
 
-fn starts(wanted: f64, size: f64, [low, high]: [f64; 2]) -> Vec<f64> {
-    let last = high - size;
+fn starts(wanted: f64, [low, last]: [f64; 2]) -> Vec<f64> {
     if last < low { return vec![]; }
     let first = wanted.clamp(low, last);
+    let step = CLEAR_STEP.max((last - low) / f64::from(SEARCH_STEPS));
     let mut found = vec![first, low, last];
-    found.extend((1..).map(|i| first - f64::from(i) * CLEAR_STEP).take_while(|&at| at > low));
-    found.extend((1..).map(|i| first + f64::from(i) * CLEAR_STEP).take_while(|&at| at < last));
+    found.extend((1..=SEARCH_STEPS).map(|i| first - f64::from(i) * step).take_while(|&at| at > low));
+    found.extend((1..=SEARCH_STEPS).map(|i| first + f64::from(i) * step).take_while(|&at| at < last));
     found
+}
+
+fn panel_starts(panels: &[[f64; 4]], axis: usize, size: f64, [low, last]: [f64; 2]) -> Vec<f64> {
+    let mut edges = Vec::new();
+    for panel in panels {
+        for at in [panel[axis] - size, panel[axis] + panel[axis + 2]] {
+            if (low..=last).contains(&at) && !edges.contains(&at) {
+                edges.push(at);
+                if edges.len() == MAX_PANEL_STARTS { return edges; }
+            }
+        }
+    }
+    edges
 }
 
 impl Session {
@@ -81,23 +97,70 @@ impl Session {
         let across = [left.max(x), right.min(x + width)];
         let down = [top.max(y), bottom.min(y + height)];
         let [x, y, width, height] = centred.rect;
-        let rows = starts(y, height, down);
-        let mut spots: Vec<_> = starts(x, width, across).into_iter()
-            .flat_map(|left| rows.iter().map(move |&top| [left, top])).collect();
-        spots.sort_by(|a, b| (a[0] - x).hypot(a[1] - y).total_cmp(&(b[0] - x).hypot(b[1] - y)));
-        spots.into_iter().map(|[left, top]| [left, top, width, height])
-            .filter(|&rect| !panels.iter().any(|&panel| overlap(rect, panel)))
-            .filter_map(|rect| Some(MindMapPlace { page: centred.page, place: self.place_on_page(centred.page, rect)?, rect }))
-            .find(|found| !self.mind_map_covers(found))
+        let search = |horizontal, vertical, edges: bool| {
+            let mut columns = starts(x, horizontal);
+            let mut rows = starts(y, vertical);
+            if columns.is_empty() || rows.is_empty() { return None; }
+            let mut spots = Vec::new();
+            if edges {
+                let extra_rows = panel_starts(panels, 1, height, vertical);
+                for &left in &columns {
+                    spots.extend(extra_rows.iter().map(|&top| [left, top]));
+                }
+                columns = panel_starts(panels, 0, width, horizontal);
+                rows.extend(extra_rows);
+            }
+            for left in columns {
+                spots.extend(rows.iter().map(|&top| [left, top]));
+            }
+            spots.sort_by(|a, b| (a[0] - x).hypot(a[1] - y).total_cmp(&(b[0] - x).hypot(b[1] - y)));
+            spots.into_iter().map(|[left, top]| [left, top, width, height])
+                .filter(|&rect| !panels.iter().any(|&panel| overlap(rect, panel)))
+                .filter_map(|rect| Some(MindMapPlace { page: centred.page, place: self.place_on_page(centred.page, rect)?, rect }))
+                .find(|found| !self.mind_map_covers(found))
+        };
+        let full = ([across[0], across[1] - width], [down[0], down[1] - height]);
+        if let Some(place) = search(full.0, full.1, false) {
+            return Some(place);
+        }
+        let [rw, rh] = map.topic(map.root)?.size;
+        let [l, t, r, b] = self.paper_edges(centred.page)?;
+        let dx = (left + right) / 2. - x;
+        let dy = (top + bottom) / 2. - y;
+        let overflow = [[rw / 2., rh / 2.], [ROOT_INSET; 2]].map(|[mx, my]| {
+            let horizontal = [(across[0] + mx - dx).max(l), (across[1] - mx - dx).min(r - width)];
+            let vertical = [(down[0] + my - dy).max(t), (down[1] - my - dy).min(b - height)];
+            (horizontal, vertical)
+        });
+        for (horizontal, vertical) in overflow {
+            if let Some(place) = search(horizontal, vertical, false) {
+                return Some(place);
+            }
+        }
+        if !panels.is_empty() {
+            for (horizontal, vertical) in [full, overflow[0], overflow[1]] {
+                if let Some(place) = search(horizontal, vertical, true) {
+                    return Some(place);
+                }
+            }
+        }
+        None
+    }
+
+    fn paper_edges(&self, page: u64) -> Option<[f64; 4]> {
+        let Some((_, [l, t, r, b])) = self.page_rect_by_id(page) else {
+            return matches!(self.document.space, Space::Infinite { .. })
+                .then_some([f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY]);
+        };
+        let [w, h] = self.view.viewport;
+        let project = |point| self.view.camera.canvas_to_screen(&CanvasPos::default().shifted(point), w, h);
+        let ([l, t], [r, b]) = (project([l, t]), project([r, b]));
+        Some([l, t, r, b])
     }
 
     fn visible_page(&self, page: u64) -> Option<([f64; 2], [f64; 2])> {
         let [w, h] = self.view.viewport;
-        let Some((_, [l, t, r, b])) = self.page_rect_by_id(page) else {
-            return matches!(self.document.space, Space::Infinite { .. }).then_some(([0.0; 2], [w, h]));
-        };
-        let project = |point| self.view.camera.canvas_to_screen(&CanvasPos::default().shifted(point), w, h);
-        let ([l, t], [r, b]) = (project([l, t]), project([r, b]));
+        let [l, t, r, b] = self.paper_edges(page)?;
         let (l, t, r, b) = (l.max(0.0), t.max(0.0), r.min(w), b.min(h));
         (l < r && t < b).then_some(([l, t], [r, b]))
     }

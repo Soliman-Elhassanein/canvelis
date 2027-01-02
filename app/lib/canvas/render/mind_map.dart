@@ -60,21 +60,28 @@ Rect mapHeadingBox(MapTopicOut topic, [String? draft]) {
 
 typedef MapLook = ({int depth, Color line, Color fill, Color ink, double radius, double stroke});
 
+MapLook _look(int depth, ({Color line, Color fill}) branch, {required bool bare}) {
+  final bold = depth == 0 && bare;
+  return (
+    depth: depth,
+    line: depth == 0 ? mapRootFill : branch.line,
+    fill: depth == 0 ? (bold ? mapRootFill : mapRootTint) : depth == 1 ? branch.fill : BrandTokens.light.sheetPlain,
+    ink: bold ? BrandTokens.light.sheetPlain : darkTextColor,
+    radius: const [20.0, 17.0, 14.0][math.min(depth, 2)],
+    stroke: 1.5,
+  );
+}
+
+MapLook mapTopicLook({required int depth, required int primary, required bool bare}) =>
+    _look(depth, mapBranchColors[primary % mapBranchColors.length], bare: bare);
+
 Map<int, MapLook> mapLooks(MindMapOut map) {
   final topics = {for (final topic in map.topics) topic.id: topic};
   final looks = <int, MapLook>{};
   void visit(int id, int depth, ({Color line, Color fill}) branch) {
     final topic = topics[id];
     if (topic == null || looks.containsKey(id)) return;
-    final bold = depth == 0 && topic.items.isEmpty;
-    looks[id] = (
-      depth: depth,
-      line: depth == 0 ? mapRootFill : branch.line,
-      fill: depth == 0 ? (bold ? mapRootFill : mapRootTint) : depth == 1 ? branch.fill : BrandTokens.light.sheetPlain,
-      ink: bold ? BrandTokens.light.sheetPlain : darkTextColor,
-      radius: const [20.0, 17.0, 14.0][math.min(depth, 2)],
-      stroke: 1.5,
-    );
+    looks[id] = _look(depth, branch, bare: topic.items.isEmpty);
     for (final (index, child) in topic.children.indexed) {
       visit(child, depth + 1, depth == 0 ? mapBranchColors[index % mapBranchColors.length] : branch);
     }
@@ -147,12 +154,17 @@ class MapPicture extends MapLayer {
   final int assetId;
 }
 
-Iterable<MapLayer> mapLayers(MindMapOut map, {Rect? visible, HighlighterOverlap overlap = HighlighterOverlap.blend}) sync* {
+Iterable<MapLayer> mapLayers(
+  MindMapOut map, {
+  Rect? visible,
+  HighlighterOverlap overlap = HighlighterOverlap.blend,
+  Map<int, MapLook>? shownAs,
+}) sync* {
   final bounds = mapRect(map.bounds);
   final origin = -bounds.topLeft;
   final area = Offset.zero & bounds.size;
   Offset point((double, double) xy) => origin + Offset(xy.$1, xy.$2);
-  final looks = mapLooks(map);
+  final looks = shownAs ?? mapLooks(map);
   yield MapShapes(area, [
     for (final topic in map.topics)
       if ((topic.connectorEndpoints, looks[topic.id]!) case ((final from, final to), final look))
@@ -215,6 +227,7 @@ void paintMindMap(
   Rect target,
   MindMapOut map, {
   HighlighterOverlap overlap = HighlighterOverlap.blend,
+  Map<int, MapLook>? looks,
   required Image? Function(int assetId, double shownSide) image,
 }) {
   final scale = target.width / map.bounds.$3;
@@ -226,7 +239,7 @@ void paintMindMap(
     ..scale(scale);
   try {
     final visible = canvas.getLocalClipBounds();
-    for (final layer in mapLayers(map, visible: visible, overlap: overlap)) {
+    for (final layer in mapLayers(map, visible: visible, overlap: overlap, shownAs: looks)) {
       if (!visible.overlaps(layer.clip)) continue;
       canvas.save();
       try {

@@ -108,6 +108,7 @@ extension _Toolbar on _CanvasesScreenState {
 
   Future<void> _openSettings(double width) async {
     await showSettingsSheet(
+      extensions: widget.extensions,
       context: context,
       initialSettings: widget.settings,
       viewportWidth: width,

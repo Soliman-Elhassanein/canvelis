@@ -217,11 +217,21 @@ fn same_tree(original: &MindMap, map: &MindMap, id: u32) -> bool {
 
 pub(crate) fn preview_topics(original: &MindMap, map: &MindMap, root: u32) -> Result<(Vec<MapPreviewTopic>, bool), MapProblem> {
     let readable: HashSet<_> = scope(original, root).ok_or(MapProblem::Topic)?.into_iter().map(|row| row.0).collect();
+    let mut primaries = HashMap::new();
     let mut rows = HashMap::new();
     let mut topics = Vec::new();
     let mut reveals_hidden = false;
     for shown in map.geometry().map_err(|_| MapProblem::Size)?.topics {
-        let parent = map.parent(shown.id).and_then(|id| rows.get(&id).copied());
+        let above = map.parent(shown.id);
+        let primary = match above {
+            Some(id) if id == map.root => {
+                map.topic(id).and_then(|root| root.children.iter().position(|&child| child == shown.id)).unwrap_or(0) as u32
+            }
+            Some(id) => primaries.get(&id).copied().unwrap_or(0),
+            None => 0,
+        };
+        primaries.insert(shown.id, primary);
+        let parent = above.and_then(|id| rows.get(&id).copied());
         if shown.id != root && parent.is_none() { continue; }
         if original.topic(shown.id).is_some() && !readable.contains(&shown.id) {
             reveals_hidden = true;
@@ -231,6 +241,10 @@ pub(crate) fn preview_topics(original: &MindMap, map: &MindMap, root: u32) -> Re
         rows.insert(shown.id, topics.len() as u32);
         topics.push(MapPreviewTopic {
             heading: topic.heading.clone(), rect: shown.rect.into(), parent, collapsed: topic.collapsed,
+            depth: shown.depth as u32, primary, heading_at: topic.heading_at.into(),
+            heading_size: crate::map_bridge::shown_size(map, shown.depth),
+            centered: topic.centered, connector: parent.and(shown.connector).map(|[from, to]| (from.into(), to.into())),
+            items: topic.items.len() as u32,
         });
     }
     Ok((topics, reveals_hidden))

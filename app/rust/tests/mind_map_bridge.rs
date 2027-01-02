@@ -20,8 +20,8 @@ fn heading() -> MapEditIn {
 fn turns_bind_the_visible_map_to_one_atomic_change() {
     new_canvas();
     let absent = revision();
-    let id = add_mind_map(absent, "Map".into(), None).unwrap();
-    assert_eq!(add_mind_map(absent, "Again".into(), None), None);
+    let id = add_mind_map(absent, "Map".into(), None, None).unwrap();
+    assert_eq!(add_mind_map(absent, "Again".into(), None, None), None);
     let first = revision();
     assert!(mind_map(id, absent).is_none());
     assert_eq!(mind_map_hit(absent, 600., 400.), None);
@@ -119,14 +119,14 @@ fn turns_bind_the_visible_map_to_one_atomic_change() {
     assert_eq!(cleared.topics[0].heading, "");
     let old = begin_mind_map_edit(id, revision()).unwrap();
     new_canvas();
-    assert_eq!(add_mind_map(revision(), "Replacement".into(), None), Some(id));
+    assert_eq!(add_mind_map(revision(), "Replacement".into(), None, None), Some(id));
     assert_eq!(edit_mind_map(&old, vec![heading()], vec![]), None);
 
     new_configured_canvas(NewCanvasConfig {
         space_kind: SpaceKind::Pages, page_width_mm: 210., page_height_mm: 297.,
         infinite_zoom: false, default_paper: Default::default(), assets: vec![], cover: CoverSpecOut::none(),
     });
-    let id = add_mind_map(revision(), "Paged".into(), None).unwrap();
+    let id = add_mind_map(revision(), "Paged".into(), None, None).unwrap();
     let page = shown();
     let card = &page.pages[0].pinned_embeds[0];
     assert!(card.map_revision.is_some() && card.see_through);
@@ -198,7 +198,7 @@ fn preview_keeps_only_frozen_topics_samples_and_allocated_photo_slots() {
 
 fn a_clicked_map_starts_at_the_click_and_a_new_proposal_is_balanced_by_rows() {
     new_canvas();
-    let id = add_mind_map(revision(), "Clicked".into(), Some((300., 200.))).unwrap();
+    let id = add_mind_map(revision(), "Clicked".into(), Some((300., 200.)), None).unwrap();
     assert_eq!(mind_map_hit(revision(), 300. - 90., 200. - 30.), Some((id, 1)));
     assert_eq!(mind_map_hit(revision(), 600., 400.), Some((0, 0)));
     undo();

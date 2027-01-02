@@ -16,6 +16,7 @@ canvas_audio = { path = "crates/canvas_audio" }
 canvas_format = { path = "crates/canvas_format" }
 canvas_editor = { path = "crates/canvas_editor" }
 canvas_export = { path = "crates/canvas_export" }
+canvas_extensions = { path = "crates/canvas_extensions" }
 canvas_mesh = { path = "crates/canvas_mesh" }
 canvas_model = { path = "crates/canvas_model" }
 canvas_render = { path = "crates/canvas_render" }
@@ -26,6 +27,9 @@ num-bigint = "0.4"
 num-traits = "0.2"
 sha2 = "=0.11.3"
 serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.150"

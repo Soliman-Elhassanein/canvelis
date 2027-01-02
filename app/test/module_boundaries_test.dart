@@ -11,6 +11,9 @@ const legacyBridgeCallers = [
 
 const legacyCeiling = 4;
 
+const _runtime = 'extensions/runtime/runtime.dart';
+final _luaImport = RegExp(r'^\s*as\s+core\s+show\s+([Ll]ua\w+\s*,\s*)*[Ll]ua\w+\s*$');
+
 const _appImports = {'dart:async', 'dart:math', 'dart:typed_data', 'dart:collection'};
 const _widgetLibraries = {
   'package:flutter/widgets.dart',
@@ -66,6 +69,30 @@ List<String> layerErrors(String file, String source) {
             'dart:collection and other canvas/app/ files. Flutter, file and bridge code belongs in '
             'canvas/adapters/ or canvas/render/ behind a port.');
       }
+    } else if (file.startsWith('assistant/')) {
+      if (!i.uri.startsWith('dart:') && !_under(i.target, 'assistant/') &&
+          !_under(i.target, 'ai/') && !_under(i.target, 'canvas/app/')) {
+        fail(i, 'assistant uses scoped canvas operations and provider contracts only.');
+      }
+    } else if (file.startsWith('ai/')) {
+      if (_under(i.target, 'assistant/') || _under(i.target, 'screens/') ||
+          _under(i.target, 'canvas_screen/') || _under(i.target, 'extensions/')) {
+        fail(i, 'provider transport may not depend on assistant decisions, screens or extensions.');
+      }
+    } else if (file.startsWith('extensions/runtime/')) {
+      final bridge = file == _runtime && i.target == 'src/rust/api.dart' && _luaImport.hasMatch(i.clause);
+      if (!bridge && i.target != 'extensions/contract.dart' && i.uri != 'dart:convert' &&
+          !(i.uri == 'package:flutter/foundation.dart' && i.clause.trim() == 'show kIsWeb')) {
+        fail(i, 'the runtime uses the extension contract and Lua bridge only.');
+      }
+    } else if (file.startsWith('extensions/')) {
+      if (i.bridge || _under(i.target, 'ai/') || _under(i.target, 'assistant/') ||
+          _under(i.target, 'canvas_screen/') || i.target == 'canvas/adapters/rust_engine.dart' ||
+          _under(i.target, 'extensions/runtime/')) {
+        fail(i, 'extensions use the runtime contract and scoped map registry.');
+      }
+    } else if (file.startsWith('kit/') && _under(i.target, 'extensions/')) {
+      fail(i, 'kit controls are independent of extensions.');
     } else if (file.startsWith('canvas/adapters/')) {
       if (_widgetLibraries.contains(i.uri) || _under(i.target, 'screens/')) {
         fail(i, 'adapters hold no widgets; widget code belongs in screens/ or canvas/render/.');
@@ -145,6 +172,7 @@ List<String> limitErrors(String file, String source) => [
 ];
 
 bool _mayCallBridge(String file) =>
+    file == _runtime ||
     file.startsWith('src/rust/') ||
     file.startsWith('export/') ||
     file.startsWith('updates/') ||
@@ -405,6 +433,37 @@ part of 'owner_test.dart';
       }
       expect(limitErrors(_memory, old.first), isEmpty);
       expect(limitErrors('canvas/render/x.dart', 'int maxPixels = 1 << 21; final bytes = width * 4;'), isEmpty);
+    });
+
+    test('extension runtime imports only the package contract and its own bridge functions', () {
+      const runtime = 'extensions/runtime/runtime.dart';
+      const bridge = "import '../../src/rust/api.dart' as core show LuaRequest, luaStart;";
+      expect(layerErrors(runtime, bridge), isEmpty);
+      expect(legacyErrors({runtime: bridge}, const [], 0), isEmpty);
+      for (final bad in [
+        "import '../../src/rust/api.dart' as core;",
+        "import '../../src/rust/api.dart' as core show luaStart, addMindMap;",
+        "import '../host.dart';",
+        "import '../../canvas/app/map_registry.dart';",
+        "import 'dart:io';",
+      ]) {
+        expect(layerErrors(runtime, bad), hasLength(1), reason: bad);
+      }
+      expect(layerErrors('extensions/host.dart', types), hasLength(1));
+      expect(layerErrors('extensions/host.dart', "import '../canvas/app/map_registry.dart';"), isEmpty);
+      expect(layerErrors('extensions/host.dart', "import '../canvas/adapters/rust_engine.dart';"), hasLength(1));
+    });
+
+    test('keep extension code separate from assistant, transport and kit', () {
+      for (final folder in ['ai', 'assistant', 'kit']) {
+        expect(layerErrors('$folder/a.dart', "import '../extensions/host.dart';"), hasLength(1));
+      }
+      for (final folder in ['ai', 'assistant', 'canvas_screen']) {
+        expect(layerErrors('extensions/a.dart', "import '../$folder/a.dart';"), hasLength(1));
+      }
+      expect(layerErrors('assistant/a.dart', "import '../canvas/app/map_registry.dart';"), isEmpty);
+      expect(layerErrors('assistant/a.dart', "import '../canvas/adapters/rust_engine.dart';"), hasLength(1));
+      expect(layerErrors('ai/a.dart', "import '../assistant/a.dart';"), hasLength(1));
     });
 
     test('keep the other folders in their direction', () {

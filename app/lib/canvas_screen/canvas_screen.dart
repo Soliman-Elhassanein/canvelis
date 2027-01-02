@@ -13,7 +13,6 @@ import 'package:flutter/services.dart' show HardwareKeyboard, LogicalKeyboardKey
 
 import '../ai/chat_skills.dart';
 import '../ai/client.dart';
-import '../ai/map_request.dart';
 import '../ai/reference_read.dart';
 import '../ai/visual_proposal.dart';
 import '../ai/writing.dart';
@@ -26,7 +25,7 @@ import '../canvas/adapters/web_pages.dart';
 import '../canvas/app/autosave.dart';
 import '../canvas/app/canvas_controller.dart';
 import '../canvas/app/map_registry.dart' show MapRegistry;
-import '../canvas/app/map_requests.dart' show MapRect, MapRoom, MapTopicRef;
+import '../canvas/app/map_requests.dart' show MapRect, MapRoom, MapTopicRef, NewMapLayout;
 import '../canvas/app/ports.dart';
 import '../canvas/app/values.dart';
 import '../canvas/render/embed_images.dart';
@@ -44,7 +43,11 @@ import '../canvas_prefs.dart';
 import '../embeds/add_images.dart';
 import '../embeds/embed_clipboard.dart';
 import '../embeds/embed_surface.dart';
+import '../embeds/embed_pill.dart' show PdfMenuActions;
 import '../embeds/web_window.dart';
+import '../extensions/contract.dart';
+import '../extensions/host.dart';
+import '../extensions/surface.dart';
 import '../export/export_runner.dart';
 import '../export/markdown_page.dart';
 import '../export/open_export.dart';
@@ -59,7 +62,7 @@ import '../screens/answer_actions.dart';
 import '../screens/answer_render.dart';
 import '../screens/assistant_chat.dart';
 import '../screens/assistant_panel.dart';
-import '../screens/map_target.dart';
+import '../assistant/map_target.dart';
 import '../screens/canvas_commands.dart';
 import '../screens/performance_overlay.dart';
 import '../screens/canvas_controls.dart' show canvasViewSection;
@@ -126,6 +129,7 @@ class CanvasScreen extends StatefulWidget {
     this.pdfRoot,
     this.settings,
     this.skills,
+    this.extensions,
     this.routes,
     this.onBack,
     this.onRename,
@@ -163,6 +167,7 @@ class CanvasScreen extends StatefulWidget {
   final String? pdfRoot;
   final DeviceSettings? settings;
   final ChatSkillLibrary? skills;
+  final ExtensionHost? extensions;
   final CanvasRoutes? routes;
   final VoidCallback? onBack;
   final VoidCallback? onRename;
@@ -196,6 +201,33 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   static final _rendererPolicy = RendererPolicy.fromEnvironment();
 
   late final CanvasHost _host;
+  ExtensionSurface? _extensions;
+
+  void _attachExtensions() {
+    _extensions?.close();
+    final extensions = widget.extensions;
+    _extensions = extensions == null || !extensions.supported ? null : ExtensionSurface(
+      host: extensions,
+      id: widget.canvasIdHex,
+      context: () => context,
+      refresh: _refreshTools,
+      maps: () => _host.maps,
+      selection: () => _maps.selection,
+      ready: () {
+        if (!mounted || _leaving || _covered || _copyArea != null || _host.route?.isCurrent != true ||
+            _pointers.held || _host.input.drawing || _rust.gestureActive() || _texts.typing || _maps.busyForPick) {
+          return false;
+        }
+        _drawing.closePopovers();
+        return true;
+      },
+      beforeReview: () {
+        if (_embeds.actions.actionsFor != null) _embeds.dismissMenus();
+      },
+      notice: _host.toasts.show,
+    );
+  }
+
   late final CanvasController _controller;
   late final CanvasRecorder _recorder;
   late final _maps = CanvasMindMaps(
@@ -216,6 +248,14 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     },
     everyFrame: () {
       _feed.align(_host.stackKey);
+      if (_extensions case final extensions? when extensions.host.watchesMaps && _host.route?.isCurrent == true) {
+        if (_feed.visibleFrame case final shown?) {
+          extensions.follow({
+            for (final embed in shown.pinned)
+              embed.id: ?embed.mapRevision,
+          });
+        }
+      }
       _view.remeasure();
       _drawing.remeasure();
       if (_host.ink.enabled) _embeds.followNativeInk();
@@ -249,6 +289,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     return showSettingsSheet(
       context: context,
       initialSection: SettingsSection.ai,
+      extensions: widget.extensions,
       aiClient: client,
       visualWords: _embeds.visualWords,
       initialSettings: _prefs.settings,
@@ -561,6 +602,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       mapSelection: () => _maps.selection,
       mapBounds: (map, topics) => _maps.boundsOf(map, topics),
       mapChanged: _mapChanged,
+      newMapLayout: () => widget.extensions?.newMapLayout ?? NewMapLayout.twoSided,
       writableRevision: () => !mounted || _leaving || _covered || !_placementReady
           ? null
           : _feed.visibleFrame?.assistantRevision,
@@ -624,6 +666,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     _frames.open();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointed);
     _openDirect();
+    _attachExtensions();
   }
 
   bool _beforeSave() {
@@ -667,6 +710,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       _assistant = GlobalKey<AssistantPanelState>();
       _maps.replaceDocument();
       _host.closeDocument();
+      _attachExtensions();
+    } else if (oldWidget.extensions != widget.extensions) {
+      _attachExtensions();
     }
     if (oldWidget.autosave != widget.autosave) {
       final old = oldWidget.autosave;
@@ -950,28 +996,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     if (panel == null || revision == null || _leaving || _covered) return;
     final map = id == 0 ? null : _rust.mindMap(id, revision);
     final root = topic ?? map?.root ?? 0;
-    final source = id == 0 ? BigInt.zero : _rust.sourceRevision(id);
-    if (source == null || id != 0 && map == null || _maps.busyForPick) {
+    if (id != 0 && map == null || _maps.busyForPick) {
       _host.toasts.show('Finish editing the map and try again.');
       return;
-    }
-    final headings = id == 0 ? null : _rust.mapBranchHeadings(id, source, root);
-    if (id != 0 && headings == null) {
-      _host.toasts.show('Select a smaller branch and try again.');
-      return;
-    }
-    bool current() => mounted && !_leaving && owner == _assistant &&
-        TickerMode.valuesOf(context).enabled && _host.route?.isCurrent == true &&
-        (id == 0 || !_maps.busyForPick && _rust.sourceRevision(id) == source);
-    bool apply(String changes) {
-      final shown = _feed.visibleFrame?.assistantRevision;
-      if (!current() || shown == null || _covered || !_placementReady ||
-          _rust.applyMapProposal(shown, id, source, root, changes) == null) {
-        return false;
-      }
-      _controller.edited();
-      _frames.changed(FrameReason.image);
-      return true;
     }
     _drawing.clearPopovers();
     if (id != 0) _releaseMap(id);
@@ -984,15 +1011,38 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         : root == map.root
         ? 'Map · ${title(root)} #$id'
         : 'Branch · ${title(root)} · ${title(map.root)} #$id/$root';
-    panel.askMap(MapTarget(
-      label,
-      MapRequest(headings, current),
-      (changes) => current() ? _rust.previewMapProposal(id, source, root, changes) : null,
-      apply,
-    ));
+    final target = MapTarget(
+      _host.maps,
+      () => _canAskMap(owner),
+      branch: id == 0 ? null : (map: id, topic: root),
+      mapTitle: () {
+        final shown = _feed.visibleFrame?.assistantRevision;
+        if (shown == null) return null;
+        final current = _rust.mindMap(id, shown);
+        if (current == null) return null;
+        final name = current.topics.where((item) => item.id == current.root).firstOrNull?.heading;
+        return name != null && name.isNotEmpty ? name : '#${current.root}';
+      },
+      label: label,
+    );
+    if (id != 0 && target.headings == null) {
+      _host.toasts.show('Select a smaller branch and try again.');
+      return;
+    }
+    panel.askMap(target);
   }
 
+  MapTarget _assistantMap() {
+    final owner = _assistant;
+    return MapTarget(_host.maps, () => _canAskMap(owner));
+  }
+
+  bool _canAskMap(GlobalKey<AssistantPanelState> owner) =>
+      mounted && !_leaving && !_covered && owner == _assistant && !_maps.busyForPick &&
+      TickerMode.valuesOf(context).enabled && _host.route?.isCurrent == true;
+
   List<Rect> _panels() => [
+    ?_host.rectInStack(_extensions?.panelContext),
     ?_host.rectInStack(_assistant.currentState?.frameContext),
     ?_drawing.paletteBounds(),
     ?_assistant.currentState?.widget.minimap,
@@ -1329,7 +1379,12 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
   }
 
   void _openCommandBar() {
-    if (!_surfaces.finish()) return;
+    final extra = _extensions?.actions() ?? const <ExtensionAction>[];
+    if (extra.isNotEmpty && !_maps.busyForPick && _maps.selection != null) {
+      if (!_texts.surface.finish()) return;
+    } else if (!_surfaces.finish()) {
+      return;
+    }
     _drawing.closePopovers();
     final pages = _host.space.pages;
     final folder = _settings.canvasFolder;
@@ -1337,28 +1392,32 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     final library = folder == null ? null : LibrarySearch(folder, activeLinks: _pdfLinks);
     unawaited(showCommandBar(
       context: context,
-      items: canvasCommands(
-        bookmarks: folder == null || open == null ? _rust.bookmarks() : const [],
-        pages: pages,
-        images: _embeds.actions.commands(),
-        on: CanvasCommandActions(
-          jumpBookmark: _bookmarks.jump,
-          paper: _pages.setPattern,
-          embeds: _embeds.openList,
-          addImage: _embeds.add,
-          fitAll: _navigation.fitAll,
-          fitPage: _navigation.fitPage,
-          fitWidth: _navigation.fitWidth,
-          addPage: _pages.append,
-          previousView: _navigation.viewBack,
-          home: _navigation.home,
-          addBookmark: () => _bookmarks.add(announce: true),
-          toggleMinimap: _host.compact ? _drawing.toggleMap : _minimap.toggle,
-          toggleLockZoom: () => _navigation.setLockZoom(!_navigation.lockZoom),
-          toggleLockPan: () => _navigation.setLockPan(!_navigation.lockPan),
-          settings: () => _openInspector(InspectorSection.paper),
+      items: [
+        for (final action in extra)
+          CommandItem(kind: CommandKind.command, label: action.label, keywords: [action.id], run: action.run),
+        ...canvasCommands(
+          bookmarks: folder == null || open == null ? _rust.bookmarks() : const [],
+          pages: pages,
+          images: _embeds.actions.commands(),
+          on: CanvasCommandActions(
+            jumpBookmark: _bookmarks.jump,
+            paper: _pages.setPattern,
+            embeds: _embeds.openList,
+            addImage: _embeds.add,
+            fitAll: _navigation.fitAll,
+            fitPage: _navigation.fitPage,
+            fitWidth: _navigation.fitWidth,
+            addPage: _pages.append,
+            previousView: _navigation.viewBack,
+            home: _navigation.home,
+            addBookmark: () => _bookmarks.add(announce: true),
+            toggleMinimap: _host.compact ? _drawing.toggleMap : _minimap.toggle,
+            toggleLockZoom: () => _navigation.setLockZoom(!_navigation.lockZoom),
+            toggleLockPan: () => _navigation.setLockPan(!_navigation.lockPan),
+            settings: () => _openInspector(InspectorSection.paper),
+          ),
         ),
-      ),
+      ],
       excluded: _settings.excludedSearchKinds,
       change: folder == null ? null : _changeSearchFilters,
       search: library == null || open == null ? null : (query, kinds, wanted) => library.query(
@@ -1498,6 +1557,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
     if (_embeds.closeSearch()) return;
     if (_pointers.dropShape()) return;
     if (_embeds.dismissMenus()) return;
+    if (_extensions?.dismiss() == true) return;
     if (_drawing.popoverOpen) {
       _drawing.closePopovers();
       if (_host.compact) _drawing.toolsFocus.requestFocus();
@@ -1614,6 +1674,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
 
   @override
   void dispose() {
+    _extensions?.close();
     _finishPick(null);
     widget.onRegisterQuitFlush?.call(null);
     if (widget.autosave case final autosave? when autosave.beforeSave == _beforeSave) {
@@ -1675,6 +1736,9 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
       actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (_) => _paste())},
       child: CanvasShortcuts(
         bindings: _covered || _copyArea != null ? const {} : _shortcuts,
+        extensions: _covered || _copyArea != null || _texts.typing || _maps.busyForPick
+            ? const {}
+            : _extensions?.shortcuts(_settings.shortcutOverrides) ?? const {},
         areaKeys: _covered ? const [] : _copyArea == null ? AppShortcuts.effective(AppShortcuts.copyArea, _settings.shortcutOverrides).keys
             : const [SingleActivator(LogicalKeyboardKey.escape)],
         onAreaKey: _copyArea == null ? _startArea : _cancelArea,
@@ -1814,6 +1878,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         final popover = _assistantPick == null ? _drawing.popover(layout, onSearch: _searchCanvas, picking: _picking, onPickColor: _pick, paperColor: _paperColor(frame),
               onAddRecorder: kIsWeb ? null : _recorder.add,
               onAskMindMap: _askMap,
+              extra: _extensions?.actions(ExtensionMenu.more) ?? const [],
               onAddMindMap: () {
                 _texts.finish(restore: false);
                 if (_texts.typing) return;
@@ -1966,6 +2031,7 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
           ..._embeds.pdfPopups(layout),
           ?_embeds.searchBar(),
           ?_embeds.layerMenu(),
+          if (_copyArea == null) ?_extensions?.panel(_selection.count),
           if (_host.announcer.text.isNotEmpty) LiveRegion(text: _host.announcer.text),
           if (_host.toasts.shown case final toast?) CanvasToastSlot(layout: layout, child: toast),
           ],
@@ -2019,12 +2085,13 @@ class _CanvasScreenState extends State<CanvasScreen> with WidgetsBindingObserver
         return CallbackShortcuts(
           bindings: {if (_assistantPick != null) const SingleActivator(LogicalKeyboardKey.escape): _endPick},
           child: Stack(fit: StackFit.expand, children: [
-          canvasKeys(canvasView),
+          canvasKeys(PdfMenuActions(actions: _extensions?.actions(ExtensionMenu.pdf) ?? const [], child: canvasView)),
           AssistantPanel(
             key: _assistant,
             minimap: map == null ? null : layout.minimapBounds,
             controls: _embeds.openControls,
             capture: _captureReference,
+            mapTarget: _assistantMap,
             editTarget: Platform.isLinux ? _authorizeEdit : null,
             addAnswer: _addAnswer,
             settings: _settings,

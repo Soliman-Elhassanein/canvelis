@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderSliverGrid, RenderSliverPadding;
 
 import '../canvas_folder.dart';
+import '../extensions/host.dart';
 import '../kit/buttons.dart';
 import '../kit/compact_switch.dart';
 import '../kit/dialog.dart';
@@ -59,6 +60,7 @@ class CanvasesScreen extends StatefulWidget {
     required this.onOpenFile,
     required this.onSettingsChanged,
     required this.onPickFolder,
+    this.extensions,
     this.pickImagePath,
     required this.onRootMissing,
     this.updates,
@@ -78,6 +80,7 @@ class CanvasesScreen extends StatefulWidget {
   final Future<void> Function(String folderPath, CanvasSetupDefaults paper)? onPaperShortcut;
   final Future<void> Function() onOpenFile;
   final Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged;
+  final ExtensionHost? extensions;
   final Future<String?> Function() onPickFolder;
   final Future<String?> Function()? pickImagePath;
   final VoidCallback onRootMissing;

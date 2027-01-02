@@ -17,6 +17,12 @@ for library, version in [("opus", "1.6.1"), ("ogg", "1.3.6")]:
 for package in metadata["packages"]:
     root = Path(package["manifest_path"]).parent
     name = f"{package['name']} {package['version']}"
+    if package["name"] == "lua-src":
+        header, = root.glob("lua-5.4.*/lua.h")
+        source = header.read_text()
+        start = source.rindex("* Copyright (C)")
+        notice = source[start:source.index("\n***", start)]
+        entries["\n".join(line[2:] for line in notice.splitlines())] = ["Lua " + header.parent.name.removeprefix("lua-")]
     texts = [
         file.read_text().strip() for file in sorted(root.iterdir())
         if file.name.lower().startswith(("license", "copying", "unlicense", "notice")) and file.is_file()

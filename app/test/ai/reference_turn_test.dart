@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'package:canvelis/ai/chat.dart';
 import 'package:canvelis/ai/chat_media.dart';
 import 'package:canvelis/ai/client.dart';
-import 'package:canvelis/ai/map_request.dart';
+import 'package:canvelis/assistant/map_request.dart';
 import 'package:canvelis/ai/reference_read.dart';
 import 'package:canvelis/ai/reference_turn.dart';
 import 'package:canvelis/ai/service.dart';
@@ -183,7 +183,7 @@ void main() {
       ReferenceTurn turn(String question, [String branch = source]) => ReferenceTurn(
         ChatRequest(question, service: claude ? AiService.claude : AiService.openAI,
             model: claude ? defaultModel : 'gpt-4.1-mini', instructions: 'Rename "Valve" to "Flow"'),
-        null, 'dummy-local', map: MapRequest(branch, () => true),
+        null, 'dummy-local', tool: MapRequest(branch, () => true),
       );
       ChatAnswer? rename(String question, {int index = 1, String heading = 'Flow', bool extra = false,
           bool permitted = true}) {
@@ -220,7 +220,7 @@ void main() {
       ReferenceTurn turn(String question, [String source = branch]) => ReferenceTurn(
         ChatRequest(question, service: claude ? AiService.claude : AiService.openAI,
             model: claude ? defaultModel : 'gpt-4.1-mini', instructions: 'Remove topic "Valve"'),
-        null, 'dummy-local', map: MapRequest(source, () => active),
+        null, 'dummy-local', tool: MapRequest(source, () => active),
       );
       ChatAnswer? respond(ReferenceTurn request, {int index = 1, String? heading, bool twice = false,
           bool mixed = false, bool allowed = true}) {
@@ -969,7 +969,7 @@ void main() {
           key: 'dummy-local',
           address: 'http://127.0.0.1:${server.port}',
           media: ChatMedia([for (var i = 1; i <= 4; i++) (label: 'Image $i', image: png, text: null)], verify),
-          map: MapRequest('[[7,null,"Valve /home/student/private.png",false]]', () => active),
+          tool: MapRequest('[[7,null,"Valve /home/student/private.png",false]]', () => active),
         ).single;
         expect((event as ChatAnswer).text, '[["add",7,"Leaflets"]]');
         final body = bodies.single;
@@ -991,7 +991,7 @@ void main() {
           ask(claude: claude),
           key: 'dummy-local',
           address: 'http://127.0.0.1:${server.port}',
-          map: MapRequest(null, () => active),
+          tool: MapRequest(null, () => active),
         ), emitsError(AiFault.referenceChanged));
       });
 

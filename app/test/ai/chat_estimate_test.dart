@@ -15,7 +15,7 @@ void main() {
     expect(request('').estimatedInputTokens(endpoint), 0);
     expect(() => request('').body(endpoint), throwsA(AiFault.empty));
     expect(request('abcd').estimatedInputTokens(endpoint), 9 + (utf8.encode(ChatRequest.answerInstructions).length + 3) ~/ 4);
-    expect(request('abcd', skill: 'Explain simply').estimatedInputTokens(endpoint), 13);
+    expect(request('abcd', skill: 'Explain simply').estimatedInputTokens(endpoint), 9 + (utf8.encode(ChatRequest.answerPrompt('Explain simply')).length + 3) ~/ 4);
     expect(request('界' * ChatRequest.inputBytes).estimatedInputTokens(endpoint), isNull);
   });
 
@@ -34,13 +34,13 @@ void main() {
     ChatRequest claude(String draft, {String? skill}) =>
         ChatRequest(draft, service: claudeService, model: claudeModel, instructions: skill);
     final body = claude('abcd', skill: 'Explain simply').body(claudeEndpoint);
-    expect(body['system'], 'Explain simply');
+    expect(body['system'], ChatRequest.answerPrompt('Explain simply'));
     expect((body['messages'] as List<Map<String, String>>).map((message) => message['role']), ['user']);
     expect(claude('abcd').body(claudeEndpoint)['system'], ChatRequest.answerInstructions);
     final plain = claude('abcd').estimatedInputTokens(claudeEndpoint)!;
     final skilled = claude('abcd', skill: 'Explain simply').estimatedInputTokens(claudeEndpoint)!;
     expect(plain, 9 + (utf8.encode(ChatRequest.answerInstructions).length + 3) ~/ 4);
-    expect(skilled, 13);
+    expect(skilled, 9 + (utf8.encode(ChatRequest.answerPrompt('Explain simply')).length + 3) ~/ 4);
   });
 
   test('estimate follows actual trimmed history and destination boundaries', () {
