@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart' show RenderMetaData;
 
 import '../kit/buttons.dart';
 import '../kit/controls.dart';
+import '../kit/menus.dart';
 import '../kit/panel.dart';
 import '../src/rust/api.dart' show EmbedKind;
 import '../theme/brand.dart';
@@ -13,6 +14,15 @@ import 'embed_bar.dart';
 import 'embed_title.dart';
 
 typedef PillAction = (IconData, String, VoidCallback);
+
+class PdfMenuActions extends InheritedWidget {
+  const PdfMenuActions({super.key, required this.actions, required super.child});
+
+  final List<({String id, String label, VoidCallback run})> actions;
+
+  @override
+  bool updateShouldNotify(PdfMenuActions oldWidget) => actions != oldWidget.actions;
+}
 
 class PillTools extends InheritedWidget {
   const PillTools({required this.extra, required super.child, super.key});
@@ -128,7 +138,7 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
     };
   }
 
-  PanelDescription _describe(BuildContext anchor, PillAction? pin, bool overflow) {
+  PanelDescription _describe(BuildContext anchor, PillAction? pin, bool overflow, bool pdfActions) {
     const general = [Icons.layers, Icons.library_add];
     const clipboard = [Icons.content_cut, Icons.content_copy];
     final actions = _identified(widget.actions!(anchor));
@@ -155,6 +165,7 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
       if (extras.isNotEmpty || widget.kind == EmbedKind.pdf && overflow) const PanelDivider(),
       ...extras,
       if (overflow && widget.tools != null) const PanelSlot(_tools),
+      if (pdfActions) const PanelSlot('pdf-actions'),
       if (end.isNotEmpty) const PanelDivider(),
       ...end,
       if (named((icon) => icon == Icons.delete_outline).firstOrNull case final delete?) ...[
@@ -176,6 +187,7 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
 
   Widget _bar(BrandTokens t, double width) {
     final more = widget.actions != null;
+    final pdf = widget.kind == EmbedKind.pdf ? context.dependOnInheritedWidgetOfExactType<PdfMenuActions>() : null;
     final narrow = more && width < 254 && widget.tools != null;
     final overflow = !widget.fullLength && const {EmbedKind.pdf, EmbedKind.visual, EmbedKind.web}.contains(widget.kind);
     final pin = switch (widget.pin) {
@@ -212,9 +224,12 @@ class _EmbedPillState extends State<EmbedPill> with EmbedMenu {
           controller: menu,
           focus: narrow || pin == null ? widget.focus : null,
           tapGroup: pinnedEmbedGroup,
-          describe: (anchor) => _describe(anchor, narrow ? pin : null, overflow),
+          describe: (anchor) => _describe(anchor, narrow ? pin : null, overflow, pdf?.actions.isNotEmpty == true),
           spoken: _spoken,
-          slot: (_) => MetaData(
+          slot: (slot) => slot == 'pdf-actions' ? Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final action in pdf!.actions)
+              KitMenuAction(action.label, action.run, key: ValueKey(action.id), icon: Icons.extension_outlined, wraps: true),
+          ]) : MetaData(
             metaData: (#embedPill, widget.id),
             child: PillTools(extra: true, child: widget.tools!),
           ),

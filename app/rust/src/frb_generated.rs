@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -140335651;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1994436141;
 
 // Section: executor
 
@@ -350,10 +350,15 @@ fn wire__crate__api__add_mind_map_impl(
             let api_revision = <u64>::sse_decode(&mut deserializer);
             let api_name = <String>::sse_decode(&mut deserializer);
             let api_at = <Option<(f64, f64)>>::sse_decode(&mut deserializer);
+            let api_layout = <Option<crate::api::MapLayout>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
-                let output_ok =
-                    Ok::<_, ()>(crate::api::add_mind_map(api_revision, api_name, api_at))?;
+                let output_ok = Ok::<_, ()>(crate::api::add_mind_map(
+                    api_revision,
+                    api_name,
+                    api_at,
+                    api_layout,
+                ))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -1653,6 +1658,7 @@ fn wire__crate__api__check_map_impl(
             let api_root = <u32>::sse_decode(&mut deserializer);
             let api_changes = <String>::sse_decode(&mut deserializer);
             let api_space = <crate::api::MapSpace>::sse_decode(&mut deserializer);
+            let api_layout = <Option<crate::api::MapLayout>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::api::check_map(
@@ -1662,6 +1668,7 @@ fn wire__crate__api__check_map_impl(
                     api_root,
                     api_changes,
                     api_space,
+                    api_layout,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -3758,6 +3765,218 @@ fn wire__crate__api__log_panics_impl(
                 })?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__lua_answer_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "lua_answer",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <u32>::sse_decode(&mut deserializer);
+            let api_request = <u32>::sse_decode(&mut deserializer);
+            let api_status = <String>::sse_decode(&mut deserializer);
+            let api_value = <Option<String>>::sse_decode(&mut deserializer);
+            let api_problem = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::LuaFailure>((move || {
+                    let output_ok = crate::api::lua_answer(
+                        api_handle,
+                        api_request,
+                        api_status,
+                        api_value,
+                        api_problem,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__lua_cancel_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "lua_cancel",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <u32>::sse_decode(&mut deserializer);
+            let api_call = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::lua_cancel(api_handle, api_call);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__lua_close_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "lua_close",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::lua_close(api_handle);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__lua_inspect_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "lua_inspect",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_folder = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::LuaFailure>((move || {
+                    let output_ok = crate::api::lua_inspect(api_folder)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__lua_load_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "lua_load",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_folder = <String>::sse_decode(&mut deserializer);
+            let api_digest = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::LuaFailure>((move || {
+                    let output_ok = crate::api::lua_load(api_folder, api_digest)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__lua_start_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "lua_start",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <u32>::sse_decode(&mut deserializer);
+            let api_call = <u32>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            let api_event = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::LuaFailure>((move || {
+                    let output_ok =
+                        crate::api::lua_start(api_handle, api_call, api_name, api_event)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -9308,6 +9527,42 @@ impl SseDecode for Vec<Vec<u8>> {
     }
 }
 
+impl SseDecode for Vec<crate::api::LuaCommand> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::LuaCommand>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::LuaControl> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::LuaControl>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::LuaPanel> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::LuaPanel>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::MapEditIn> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9572,6 +9827,18 @@ impl SseDecode for Vec<(crate::api::SkipReason, u32)> {
     }
 }
 
+impl SseDecode for Vec<(String, String)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<(String, String)>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<(u32, String)> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9776,6 +10043,124 @@ impl SseDecode for crate::api::LoadedCanvas {
             canvas_id: var_canvasId,
             handle: var_handle,
             message: var_message,
+        };
+    }
+}
+
+impl SseDecode for crate::api::LuaCommand {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_menus = <Vec<String>>::sse_decode(deserializer);
+        let mut var_shortcut = <Option<String>>::sse_decode(deserializer);
+        return crate::api::LuaCommand {
+            id: var_id,
+            title: var_title,
+            menus: var_menus,
+            shortcut: var_shortcut,
+        };
+    }
+}
+
+impl SseDecode for crate::api::LuaControl {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_label = <String>::sse_decode(deserializer);
+        let mut var_command = <Option<String>>::sse_decode(deserializer);
+        let mut var_preference = <Option<String>>::sse_decode(deserializer);
+        let mut var_options = <Vec<(String, String)>>::sse_decode(deserializer);
+        let mut var_initial = <Option<String>>::sse_decode(deserializer);
+        let mut var_scope = <Option<String>>::sse_decode(deserializer);
+        return crate::api::LuaControl {
+            kind: var_kind,
+            label: var_label,
+            command: var_command,
+            preference: var_preference,
+            options: var_options,
+            initial: var_initial,
+            scope: var_scope,
+        };
+    }
+}
+
+impl SseDecode for crate::api::LuaFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_problem = <String>::sse_decode(deserializer);
+        let mut var_message = <String>::sse_decode(deserializer);
+        return crate::api::LuaFailure {
+            problem: var_problem,
+            message: var_message,
+        };
+    }
+}
+
+impl SseDecode for crate::api::LuaManifest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_version = <String>::sse_decode(deserializer);
+        let mut var_api = <u32>::sse_decode(deserializer);
+        let mut var_entry = <String>::sse_decode(deserializer);
+        let mut var_permissions = <Vec<String>>::sse_decode(deserializer);
+        let mut var_digest = <String>::sse_decode(deserializer);
+        return crate::api::LuaManifest {
+            id: var_id,
+            name: var_name,
+            version: var_version,
+            api: var_api,
+            entry: var_entry,
+            permissions: var_permissions,
+            digest: var_digest,
+        };
+    }
+}
+
+impl SseDecode for crate::api::LuaOffer {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_handle = <u32>::sse_decode(deserializer);
+        let mut var_commands = <Vec<crate::api::LuaCommand>>::sse_decode(deserializer);
+        let mut var_panels = <Vec<crate::api::LuaPanel>>::sse_decode(deserializer);
+        let mut var_events = <Vec<String>>::sse_decode(deserializer);
+        let mut var_defaults = <Vec<(String, String)>>::sse_decode(deserializer);
+        return crate::api::LuaOffer {
+            handle: var_handle,
+            commands: var_commands,
+            panels: var_panels,
+            events: var_events,
+            defaults: var_defaults,
+        };
+    }
+}
+
+impl SseDecode for crate::api::LuaPanel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_controls = <Vec<crate::api::LuaControl>>::sse_decode(deserializer);
+        return crate::api::LuaPanel {
+            id: var_id,
+            title: var_title,
+            controls: var_controls,
+        };
+    }
+}
+
+impl SseDecode for crate::api::LuaRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <u32>::sse_decode(deserializer);
+        let mut var_operation = <String>::sse_decode(deserializer);
+        let mut var_input = <String>::sse_decode(deserializer);
+        return crate::api::LuaRequest {
+            id: var_id,
+            operation: var_operation,
+            input: var_input,
         };
     }
 }
@@ -9989,11 +10374,25 @@ impl SseDecode for crate::api::MapPreviewTopic {
         let mut var_rect = <(f64, f64, f64, f64)>::sse_decode(deserializer);
         let mut var_parent = <Option<u32>>::sse_decode(deserializer);
         let mut var_collapsed = <bool>::sse_decode(deserializer);
+        let mut var_depth = <u32>::sse_decode(deserializer);
+        let mut var_primary = <u32>::sse_decode(deserializer);
+        let mut var_headingAt = <(f64, f64)>::sse_decode(deserializer);
+        let mut var_headingSize = <f64>::sse_decode(deserializer);
+        let mut var_centered = <bool>::sse_decode(deserializer);
+        let mut var_connector = <Option<((f64, f64), (f64, f64))>>::sse_decode(deserializer);
+        let mut var_items = <u32>::sse_decode(deserializer);
         return crate::api::MapPreviewTopic {
             heading: var_heading,
             rect: var_rect,
             parent: var_parent,
             collapsed: var_collapsed,
+            depth: var_depth,
+            primary: var_primary,
+            heading_at: var_headingAt,
+            heading_size: var_headingSize,
+            centered: var_centered,
+            connector: var_connector,
+            items: var_items,
         };
     }
 }
@@ -10475,6 +10874,17 @@ impl SseDecode for Option<crate::api::InkMark> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::InkMark>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::LuaRequest> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::LuaRequest>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -11347,6 +11757,15 @@ impl SseDecode for (crate::api::SkipReason, u32) {
     }
 }
 
+impl SseDecode for (String, String) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <String>::sse_decode(deserializer);
+        let mut var_field1 = <String>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
 impl SseDecode for (String, u64) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -12190,34 +12609,38 @@ fn pde_ffi_dispatcher_primary_impl(
         93 => wire__crate__api__intake_file_impl(port, ptr, rust_vec_len, data_len),
         94 => wire__crate__api__intake_result_default_impl(port, ptr, rust_vec_len, data_len),
         105 => wire__crate__api__load_canvas_path_impl(port, ptr, rust_vec_len, data_len),
-        109 => wire__crate__api__map_space_default_impl(port, ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__open_document_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__paper_spec_out_default_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__pause_audio_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__pause_audio_request_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__play_audio_impl(port, ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__press_record_impl(port, ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__rasterize_ink_fills_impl(port, ptr, rust_vec_len, data_len),
-        157 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
-        165 => wire__crate__api__save_canvas_impl(port, ptr, rust_vec_len, data_len),
-        166 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
-        168 => wire__crate__api__search_document_impl(port, ptr, rust_vec_len, data_len),
-        169 => wire__crate__api__seek_audio_impl(port, ptr, rust_vec_len, data_len),
-        170 => wire__crate__api__seek_audio_request_impl(port, ptr, rust_vec_len, data_len),
-        195 => wire__crate__api__shape_text_impl(port, ptr, rust_vec_len, data_len),
-        197 => wire__crate__api__sound_samples_impl(port, ptr, rust_vec_len, data_len),
-        201 => wire__crate__api__stop_audio_impl(port, ptr, rust_vec_len, data_len),
-        202 => wire__crate__api__stop_audio_request_impl(port, ptr, rust_vec_len, data_len),
-        213 => wire__crate__api__unused_media_impl(port, ptr, rust_vec_len, data_len),
-        214 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
-        217 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
-        218 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
-        220 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
-        221 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
-        223 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
-        225 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
-        230 => wire__crate__api__write_failure_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__lua_answer_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__lua_inspect_impl(port, ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__lua_load_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__lua_start_impl(port, ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__map_space_default_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__open_document_impl(port, ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__paper_spec_out_default_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__pause_audio_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__pause_audio_request_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__play_audio_impl(port, ptr, rust_vec_len, data_len),
+        147 => wire__crate__api__press_record_impl(port, ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__preview_strokes_impl(port, ptr, rust_vec_len, data_len),
+        150 => wire__crate__api__rasterize_ink_fills_impl(port, ptr, rust_vec_len, data_len),
+        163 => wire__crate__api__replace_canvas_id_impl(port, ptr, rust_vec_len, data_len),
+        171 => wire__crate__api__save_canvas_impl(port, ptr, rust_vec_len, data_len),
+        172 => wire__crate__api__save_document_impl(port, ptr, rust_vec_len, data_len),
+        174 => wire__crate__api__search_document_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__seek_audio_impl(port, ptr, rust_vec_len, data_len),
+        176 => wire__crate__api__seek_audio_request_impl(port, ptr, rust_vec_len, data_len),
+        201 => wire__crate__api__shape_text_impl(port, ptr, rust_vec_len, data_len),
+        203 => wire__crate__api__sound_samples_impl(port, ptr, rust_vec_len, data_len),
+        207 => wire__crate__api__stop_audio_impl(port, ptr, rust_vec_len, data_len),
+        208 => wire__crate__api__stop_audio_request_impl(port, ptr, rust_vec_len, data_len),
+        219 => wire__crate__api__unused_media_impl(port, ptr, rust_vec_len, data_len),
+        220 => wire__crate__api__update_verify_file_impl(port, ptr, rust_vec_len, data_len),
+        223 => wire__crate__api__vello_compose_impl(port, ptr, rust_vec_len, data_len),
+        224 => wire__crate__api__vello_direct_close_impl(port, ptr, rust_vec_len, data_len),
+        226 => wire__crate__api__vello_direct_open_impl(port, ptr, rust_vec_len, data_len),
+        227 => wire__crate__api__vello_direct_render_impl(port, ptr, rust_vec_len, data_len),
+        229 => wire__crate__api__vello_image_put_impl(port, ptr, rust_vec_len, data_len),
+        231 => wire__crate__api__vello_trim_impl(port, ptr, rust_vec_len, data_len),
+        236 => wire__crate__api__write_failure_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -12314,105 +12737,107 @@ fn pde_ffi_dispatcher_sync_impl(
         104 => wire__crate__api__list_pages_impl(ptr, rust_vec_len, data_len),
         106 => wire__crate__api__load_scene_impl(ptr, rust_vec_len, data_len),
         107 => wire__crate__api__log_panics_impl(ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__map_branch_headings_impl(ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__mind_map_impl(ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__mind_map_hit_impl(ptr, rust_vec_len, data_len),
-        112 => wire__crate__api__minimap_begin_navigation_impl(ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__minimap_end_navigation_impl(ptr, rust_vec_len, data_len),
-        114 => wire__crate__api__minimap_jump_normalized_impl(ptr, rust_vec_len, data_len),
-        115 => wire__crate__api__minimap_update_impl(ptr, rust_vec_len, data_len),
-        116 => wire__crate__api__move_assistant_pin_impl(ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__move_floating_embed_impl(ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__move_page_impl(ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__navigation_revision_impl(ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__new_canvas_impl(ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__new_configured_canvas_impl(ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__new_sound_name_impl(ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__nudge_selection_impl(ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__page_image_budget_impl(ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__pan_impl(ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__paste_impl(ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__path_target_impl(ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__pdf_embed_impl(ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__pdf_grew_over_content_impl(ptr, rust_vec_len, data_len),
-        134 => wire__crate__api__pdf_marks_impl(ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__pin_embed_impl(ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__pin_web_impl(ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__preview_map_proposal_impl(ptr, rust_vec_len, data_len),
-        145 => wire__crate__api__record_laser_impl(ptr, rust_vec_len, data_len),
-        146 => wire__crate__api__record_outside_change_impl(ptr, rust_vec_len, data_len),
-        147 => wire__crate__api__recorder_sound_impl(ptr, rust_vec_len, data_len),
-        148 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
-        149 => wire__crate__api__register_image_asset_impl(ptr, rust_vec_len, data_len),
-        150 => wire__crate__api__register_page_images_impl(ptr, rust_vec_len, data_len),
-        151 => wire__crate__api__relink_pdf_impl(ptr, rust_vec_len, data_len),
-        152 => wire__crate__api__rename_bookmark_impl(ptr, rust_vec_len, data_len),
-        153 => wire__crate__api__rename_embed_impl(ptr, rust_vec_len, data_len),
-        154 => wire__crate__api__renew_web_impl(ptr, rust_vec_len, data_len),
-        155 => wire__crate__api__reorder_embed_impl(ptr, rust_vec_len, data_len),
-        156 => wire__crate__api__reorder_selection_impl(ptr, rust_vec_len, data_len),
-        158 => wire__crate__api__replay_layer_paths_impl(ptr, rust_vec_len, data_len),
-        159 => wire__crate__api__resize_assistant_pin_impl(ptr, rust_vec_len, data_len),
-        160 => wire__crate__api__resize_pinned_embed_impl(ptr, rust_vec_len, data_len),
-        161 => wire__crate__api__resize_selection_step_impl(ptr, rust_vec_len, data_len),
-        162 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
-        163 => wire__crate__api__reveal_assistant_pin_impl(ptr, rust_vec_len, data_len),
-        164 => wire__crate__api__save_bookmark_impl(ptr, rust_vec_len, data_len),
-        167 => wire__crate__api__save_target_impl(ptr, rust_vec_len, data_len),
-        171 => wire__crate__api__select_embeds_impl(ptr, rust_vec_len, data_len),
-        172 => wire__crate__api__selection_count_impl(ptr, rust_vec_len, data_len),
-        173 => wire__crate__api__selection_layer_room_impl(ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__set_assistant_pin_impl(ptr, rust_vec_len, data_len),
-        175 => wire__crate__api__set_cover_impl(ptr, rust_vec_len, data_len),
-        176 => wire__crate__api__set_floating_embed_state_impl(ptr, rust_vec_len, data_len),
-        177 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
-        178 => wire__crate__api__set_paper_impl(ptr, rust_vec_len, data_len),
-        179 => wire__crate__api__set_pdf_length_impl(ptr, rust_vec_len, data_len),
-        180 => wire__crate__api__set_pdf_view_impl(ptr, rust_vec_len, data_len),
-        181 => wire__crate__api__set_pen_kind_impl(ptr, rust_vec_len, data_len),
-        182 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
-        183 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
-        184 => wire__crate__api__set_recorder_sound_impl(ptr, rust_vec_len, data_len),
-        185 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
-        186 => wire__crate__api__set_shape_exact_impl(ptr, rust_vec_len, data_len),
-        187 => wire__crate__api__set_shape_style_impl(ptr, rust_vec_len, data_len),
-        188 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
-        189 => wire__crate__api__set_text_background_impl(ptr, rust_vec_len, data_len),
-        190 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
-        191 => wire__crate__api__set_visual_code_impl(ptr, rust_vec_len, data_len),
-        192 => wire__crate__api__set_visual_picture_impl(ptr, rust_vec_len, data_len),
-        193 => wire__crate__api__set_web_address_impl(ptr, rust_vec_len, data_len),
-        194 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
-        196 => wire__crate__api__silent_audio_impl(ptr, rust_vec_len, data_len),
-        198 => wire__crate__api__source_revision_impl(ptr, rust_vec_len, data_len),
-        199 => wire__crate__api__start_pull_impl(ptr, rust_vec_len, data_len),
-        200 => wire__crate__api__start_text_impl(ptr, rust_vec_len, data_len),
-        203 => wire__crate__api__straighten_stroke_impl(ptr, rust_vec_len, data_len),
-        204 => wire__crate__api__take_back_dot_impl(ptr, rust_vec_len, data_len),
-        205 => wire__crate__api__take_outside_steps_impl(ptr, rust_vec_len, data_len),
-        206 => wire__crate__api__text_embed_impl(ptr, rust_vec_len, data_len),
-        207 => wire__crate__api__text_place_impl(ptr, rust_vec_len, data_len),
-        208 => wire__crate__api__typed_page_impl(ptr, rust_vec_len, data_len),
-        209 => wire__crate__api__typed_page_images_impl(ptr, rust_vec_len, data_len),
-        210 => wire__crate__api__typed_page_place_impl(ptr, rust_vec_len, data_len),
-        211 => wire__crate__api__typed_page_stamp_impl(ptr, rust_vec_len, data_len),
-        212 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
-        215 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
-        216 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
-        219 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
-        222 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
-        224 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
-        226 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
-        227 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
-        228 => wire__crate__api__visual_impl(ptr, rust_vec_len, data_len),
-        229 => wire__crate__api__web_address_impl(ptr, rust_vec_len, data_len),
-        231 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
-        232 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
-        233 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
-        234 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__lua_cancel_impl(ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__lua_close_impl(ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__map_branch_headings_impl(ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__mind_map_impl(ptr, rust_vec_len, data_len),
+        117 => wire__crate__api__mind_map_hit_impl(ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__minimap_begin_navigation_impl(ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__minimap_end_navigation_impl(ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__minimap_jump_normalized_impl(ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__minimap_update_impl(ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__move_assistant_pin_impl(ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__move_floating_embed_impl(ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__move_page_impl(ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__navigation_revision_impl(ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__new_canvas_impl(ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__new_configured_canvas_impl(ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__new_sound_name_impl(ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__nudge_selection_impl(ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__page_image_budget_impl(ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__pan_impl(ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__paste_impl(ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__path_target_impl(ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__pdf_embed_impl(ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__pdf_grew_over_content_impl(ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__pdf_marks_impl(ptr, rust_vec_len, data_len),
+        141 => wire__crate__api__pin_embed_impl(ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__pin_web_impl(ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__pointer_down_impl(ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__pointer_move_impl(ptr, rust_vec_len, data_len),
+        146 => wire__crate__api__pointer_up_impl(ptr, rust_vec_len, data_len),
+        148 => wire__crate__api__preview_map_proposal_impl(ptr, rust_vec_len, data_len),
+        151 => wire__crate__api__record_laser_impl(ptr, rust_vec_len, data_len),
+        152 => wire__crate__api__record_outside_change_impl(ptr, rust_vec_len, data_len),
+        153 => wire__crate__api__recorder_sound_impl(ptr, rust_vec_len, data_len),
+        154 => wire__crate__api__redo_impl(ptr, rust_vec_len, data_len),
+        155 => wire__crate__api__register_image_asset_impl(ptr, rust_vec_len, data_len),
+        156 => wire__crate__api__register_page_images_impl(ptr, rust_vec_len, data_len),
+        157 => wire__crate__api__relink_pdf_impl(ptr, rust_vec_len, data_len),
+        158 => wire__crate__api__rename_bookmark_impl(ptr, rust_vec_len, data_len),
+        159 => wire__crate__api__rename_embed_impl(ptr, rust_vec_len, data_len),
+        160 => wire__crate__api__renew_web_impl(ptr, rust_vec_len, data_len),
+        161 => wire__crate__api__reorder_embed_impl(ptr, rust_vec_len, data_len),
+        162 => wire__crate__api__reorder_selection_impl(ptr, rust_vec_len, data_len),
+        164 => wire__crate__api__replay_layer_paths_impl(ptr, rust_vec_len, data_len),
+        165 => wire__crate__api__resize_assistant_pin_impl(ptr, rust_vec_len, data_len),
+        166 => wire__crate__api__resize_pinned_embed_impl(ptr, rust_vec_len, data_len),
+        167 => wire__crate__api__resize_selection_step_impl(ptr, rust_vec_len, data_len),
+        168 => wire__crate__api__restyle_selection_impl(ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__reveal_assistant_pin_impl(ptr, rust_vec_len, data_len),
+        170 => wire__crate__api__save_bookmark_impl(ptr, rust_vec_len, data_len),
+        173 => wire__crate__api__save_target_impl(ptr, rust_vec_len, data_len),
+        177 => wire__crate__api__select_embeds_impl(ptr, rust_vec_len, data_len),
+        178 => wire__crate__api__selection_count_impl(ptr, rust_vec_len, data_len),
+        179 => wire__crate__api__selection_layer_room_impl(ptr, rust_vec_len, data_len),
+        180 => wire__crate__api__set_assistant_pin_impl(ptr, rust_vec_len, data_len),
+        181 => wire__crate__api__set_cover_impl(ptr, rust_vec_len, data_len),
+        182 => wire__crate__api__set_floating_embed_state_impl(ptr, rust_vec_len, data_len),
+        183 => wire__crate__api__set_highlighter_style_impl(ptr, rust_vec_len, data_len),
+        184 => wire__crate__api__set_paper_impl(ptr, rust_vec_len, data_len),
+        185 => wire__crate__api__set_pdf_length_impl(ptr, rust_vec_len, data_len),
+        186 => wire__crate__api__set_pdf_view_impl(ptr, rust_vec_len, data_len),
+        187 => wire__crate__api__set_pen_kind_impl(ptr, rust_vec_len, data_len),
+        188 => wire__crate__api__set_pen_style_impl(ptr, rust_vec_len, data_len),
+        189 => wire__crate__api__set_prediction_impl(ptr, rust_vec_len, data_len),
+        190 => wire__crate__api__set_recorder_sound_impl(ptr, rust_vec_len, data_len),
+        191 => wire__crate__api__set_select_mode_impl(ptr, rust_vec_len, data_len),
+        192 => wire__crate__api__set_shape_exact_impl(ptr, rust_vec_len, data_len),
+        193 => wire__crate__api__set_shape_style_impl(ptr, rust_vec_len, data_len),
+        194 => wire__crate__api__set_smoothing_impl(ptr, rust_vec_len, data_len),
+        195 => wire__crate__api__set_text_background_impl(ptr, rust_vec_len, data_len),
+        196 => wire__crate__api__set_tool_impl(ptr, rust_vec_len, data_len),
+        197 => wire__crate__api__set_visual_code_impl(ptr, rust_vec_len, data_len),
+        198 => wire__crate__api__set_visual_picture_impl(ptr, rust_vec_len, data_len),
+        199 => wire__crate__api__set_web_address_impl(ptr, rust_vec_len, data_len),
+        200 => wire__crate__api__set_zoom_log10_impl(ptr, rust_vec_len, data_len),
+        202 => wire__crate__api__silent_audio_impl(ptr, rust_vec_len, data_len),
+        204 => wire__crate__api__source_revision_impl(ptr, rust_vec_len, data_len),
+        205 => wire__crate__api__start_pull_impl(ptr, rust_vec_len, data_len),
+        206 => wire__crate__api__start_text_impl(ptr, rust_vec_len, data_len),
+        209 => wire__crate__api__straighten_stroke_impl(ptr, rust_vec_len, data_len),
+        210 => wire__crate__api__take_back_dot_impl(ptr, rust_vec_len, data_len),
+        211 => wire__crate__api__take_outside_steps_impl(ptr, rust_vec_len, data_len),
+        212 => wire__crate__api__text_embed_impl(ptr, rust_vec_len, data_len),
+        213 => wire__crate__api__text_place_impl(ptr, rust_vec_len, data_len),
+        214 => wire__crate__api__typed_page_impl(ptr, rust_vec_len, data_len),
+        215 => wire__crate__api__typed_page_images_impl(ptr, rust_vec_len, data_len),
+        216 => wire__crate__api__typed_page_place_impl(ptr, rust_vec_len, data_len),
+        217 => wire__crate__api__typed_page_stamp_impl(ptr, rust_vec_len, data_len),
+        218 => wire__crate__api__undo_impl(ptr, rust_vec_len, data_len),
+        221 => wire__crate__api__update_verify_signature_impl(ptr, rust_vec_len, data_len),
+        222 => wire__crate__api__update_verify_signature_with_key_impl(ptr, rust_vec_len, data_len),
+        225 => wire__crate__api__vello_direct_discard_impl(ptr, rust_vec_len, data_len),
+        228 => wire__crate__api__vello_image_drop_impl(ptr, rust_vec_len, data_len),
+        230 => wire__crate__api__vello_screen_runs_impl(ptr, rust_vec_len, data_len),
+        232 => wire__crate__api__view_back_impl(ptr, rust_vec_len, data_len),
+        233 => wire__crate__api__visible_tiles_impl(ptr, rust_vec_len, data_len),
+        234 => wire__crate__api__visual_impl(ptr, rust_vec_len, data_len),
+        235 => wire__crate__api__web_address_impl(ptr, rust_vec_len, data_len),
+        237 => wire__crate__api__zoom_at_impl(ptr, rust_vec_len, data_len),
+        238 => wire__crate__api__zoom_gauge_impl(ptr, rust_vec_len, data_len),
+        239 => wire__crate__api__zoom_readout_impl(ptr, rust_vec_len, data_len),
+        240 => wire__crate__api__zoom_step_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -13512,6 +13937,135 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::LoadedCanvas> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::LuaCommand {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.menus.into_into_dart().into_dart(),
+            self.shortcut.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::LuaCommand {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::LuaCommand> for crate::api::LuaCommand {
+    fn into_into_dart(self) -> crate::api::LuaCommand {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::LuaControl {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.label.into_into_dart().into_dart(),
+            self.command.into_into_dart().into_dart(),
+            self.preference.into_into_dart().into_dart(),
+            self.options.into_into_dart().into_dart(),
+            self.initial.into_into_dart().into_dart(),
+            self.scope.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::LuaControl {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::LuaControl> for crate::api::LuaControl {
+    fn into_into_dart(self) -> crate::api::LuaControl {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::LuaFailure {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.problem.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::LuaFailure {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::LuaFailure> for crate::api::LuaFailure {
+    fn into_into_dart(self) -> crate::api::LuaFailure {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::LuaManifest {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.version.into_into_dart().into_dart(),
+            self.api.into_into_dart().into_dart(),
+            self.entry.into_into_dart().into_dart(),
+            self.permissions.into_into_dart().into_dart(),
+            self.digest.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::LuaManifest {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::LuaManifest> for crate::api::LuaManifest {
+    fn into_into_dart(self) -> crate::api::LuaManifest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::LuaOffer {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.handle.into_into_dart().into_dart(),
+            self.commands.into_into_dart().into_dart(),
+            self.panels.into_into_dart().into_dart(),
+            self.events.into_into_dart().into_dart(),
+            self.defaults.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::LuaOffer {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::LuaOffer> for crate::api::LuaOffer {
+    fn into_into_dart(self) -> crate::api::LuaOffer {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::LuaPanel {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.controls.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::LuaPanel {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::LuaPanel> for crate::api::LuaPanel {
+    fn into_into_dart(self) -> crate::api::LuaPanel {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::LuaRequest {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.operation.into_into_dart().into_dart(),
+            self.input.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::LuaRequest {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::LuaRequest> for crate::api::LuaRequest {
+    fn into_into_dart(self) -> crate::api::LuaRequest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::MapBranchAction {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -13755,6 +14309,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::MapPreviewTopic {
             self.rect.into_into_dart().into_dart(),
             self.parent.into_into_dart().into_dart(),
             self.collapsed.into_into_dart().into_dart(),
+            self.depth.into_into_dart().into_dart(),
+            self.primary.into_into_dart().into_dart(),
+            self.heading_at.into_into_dart().into_dart(),
+            self.heading_size.into_into_dart().into_dart(),
+            self.centered.into_into_dart().into_dart(),
+            self.connector.into_into_dart().into_dart(),
+            self.items.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -16132,6 +16693,36 @@ impl SseEncode for Vec<Vec<u8>> {
     }
 }
 
+impl SseEncode for Vec<crate::api::LuaCommand> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::LuaCommand>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::LuaControl> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::LuaControl>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::LuaPanel> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::LuaPanel>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::MapEditIn> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -16352,6 +16943,16 @@ impl SseEncode for Vec<(crate::api::SkipReason, u32)> {
     }
 }
 
+impl SseEncode for Vec<(String, String)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <(String, String)>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<(u32, String)> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -16522,6 +17123,79 @@ impl SseEncode for crate::api::LoadedCanvas {
     }
 }
 
+impl SseEncode for crate::api::LuaCommand {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <Vec<String>>::sse_encode(self.menus, serializer);
+        <Option<String>>::sse_encode(self.shortcut, serializer);
+    }
+}
+
+impl SseEncode for crate::api::LuaControl {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.label, serializer);
+        <Option<String>>::sse_encode(self.command, serializer);
+        <Option<String>>::sse_encode(self.preference, serializer);
+        <Vec<(String, String)>>::sse_encode(self.options, serializer);
+        <Option<String>>::sse_encode(self.initial, serializer);
+        <Option<String>>::sse_encode(self.scope, serializer);
+    }
+}
+
+impl SseEncode for crate::api::LuaFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.problem, serializer);
+        <String>::sse_encode(self.message, serializer);
+    }
+}
+
+impl SseEncode for crate::api::LuaManifest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.version, serializer);
+        <u32>::sse_encode(self.api, serializer);
+        <String>::sse_encode(self.entry, serializer);
+        <Vec<String>>::sse_encode(self.permissions, serializer);
+        <String>::sse_encode(self.digest, serializer);
+    }
+}
+
+impl SseEncode for crate::api::LuaOffer {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.handle, serializer);
+        <Vec<crate::api::LuaCommand>>::sse_encode(self.commands, serializer);
+        <Vec<crate::api::LuaPanel>>::sse_encode(self.panels, serializer);
+        <Vec<String>>::sse_encode(self.events, serializer);
+        <Vec<(String, String)>>::sse_encode(self.defaults, serializer);
+    }
+}
+
+impl SseEncode for crate::api::LuaPanel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <Vec<crate::api::LuaControl>>::sse_encode(self.controls, serializer);
+    }
+}
+
+impl SseEncode for crate::api::LuaRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.operation, serializer);
+        <String>::sse_encode(self.input, serializer);
+    }
+}
+
 impl SseEncode for crate::api::MapBranchAction {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -16686,6 +17360,13 @@ impl SseEncode for crate::api::MapPreviewTopic {
         <(f64, f64, f64, f64)>::sse_encode(self.rect, serializer);
         <Option<u32>>::sse_encode(self.parent, serializer);
         <bool>::sse_encode(self.collapsed, serializer);
+        <u32>::sse_encode(self.depth, serializer);
+        <u32>::sse_encode(self.primary, serializer);
+        <(f64, f64)>::sse_encode(self.heading_at, serializer);
+        <f64>::sse_encode(self.heading_size, serializer);
+        <bool>::sse_encode(self.centered, serializer);
+        <Option<((f64, f64), (f64, f64))>>::sse_encode(self.connector, serializer);
+        <u32>::sse_encode(self.items, serializer);
     }
 }
 
@@ -17058,6 +17739,16 @@ impl SseEncode for Option<crate::api::InkMark> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::InkMark>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::LuaRequest> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::LuaRequest>::sse_encode(value, serializer);
         }
     }
 }
@@ -17786,6 +18477,14 @@ impl SseEncode for (crate::api::SkipReason, u32) {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::SkipReason>::sse_encode(self.0, serializer);
         <u32>::sse_encode(self.1, serializer);
+    }
+}
+
+impl SseEncode for (String, String) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.0, serializer);
+        <String>::sse_encode(self.1, serializer);
     }
 }
 

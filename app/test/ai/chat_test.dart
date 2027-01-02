@@ -109,7 +109,7 @@ void main() {
       expect(bodies.first['model'], model);
       expect(bodies.first['stream'], true);
       expect(bodies.first[service == AiService.openAI ? 'max_completion_tokens' : 'max_tokens'], 4096);
-      expect(bodies.first['system'] ?? bodies.first['messages'].first['content'], 'Use examples');
+      expect(bodies.first['system'] ?? bodies.first['messages'].first['content'], ChatRequest.answerPrompt('Use examples'));
       if (anthropic) expect(bodies.last['system'], ChatRequest.answerInstructions);
       expect(bodies.last['messages'], [
         if (!anthropic) {'role': 'system', 'content': ChatRequest.answerInstructions},
@@ -140,8 +140,9 @@ void main() {
 
   test('a user skill keeps priority over the default answer instructions', () async {
     await send(ask(instructions: 'Use examples')).last;
-    expect(bodies.single['messages'].first, {'role': 'system', 'content': 'Use examples'});
+    expect(bodies.single['messages'].first, {'role': 'system', 'content': ChatRequest.answerPrompt('Use examples')});
     expect(jsonEncode(bodies.single), isNot(contains('mermaid')));
+    expect(jsonEncode(bodies.single), contains('Canvelis assistant'));
   });
 
   test('bounded complete pairs cannot cross model, service or endpoint boundaries', () async {

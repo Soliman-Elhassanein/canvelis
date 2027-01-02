@@ -17,7 +17,7 @@ enum MapAnswer { branch, bounds, landing, preview }
 
 enum MapUnit { screen, map }
 
-enum MapFieldType { topic, tree, text, point, flag }
+enum MapFieldType { topic, tree, text, point, flag, changes, layout }
 
 final class MapField {
   const MapField(this.name, this.type, {this.optional = false, this.topics, this.bytes, this.unit});
@@ -80,7 +80,11 @@ const _editing = {
   MapStatus.failed,
 };
 const _edits = {MapGrant.read, MapGrant.edit};
-const _newMap = [MapField.tree('root'), MapField.point('at', MapUnit.screen, optional: true)];
+const _newMap = [
+  MapField.tree('root'),
+  MapField.point('at', MapUnit.screen, optional: true),
+  MapField('layout', MapFieldType.layout, optional: true),
+];
 
 MapResult<MapBranch> _readSelection(MapAccess access, () _) => access.selected();
 MapResult<MapBranch> _readBranch(MapAccess access, () _) => access.read();
@@ -226,6 +230,28 @@ const expandTopic = MapOperation<ExpandTopic, MapPreview>(
   run: _propose,
 );
 
+const removeTopic = MapOperation<RemoveTopic, MapPreview>(
+  'map.remove_topic',
+  1,
+  needs: _edits,
+  scope: MapScope.branch,
+  fields: [MapField.topic('topic')],
+  answer: MapAnswer.preview,
+  failures: _editing,
+  run: _propose,
+);
+
+const changeTopics = MapOperation<ChangeTopics, MapPreview>(
+  'map.change_topics',
+  1,
+  needs: _edits,
+  scope: MapScope.branch,
+  fields: [MapField('changes', MapFieldType.changes, topics: mostDraftTopics, bytes: _mostHeadingBytes)],
+  answer: MapAnswer.preview,
+  failures: _editing,
+  run: _propose,
+);
+
 const mapOperations = <MapOperation>[
   readSelection,
   readBranch,
@@ -239,6 +265,8 @@ const mapOperations = <MapOperation>[
   reparentTopic,
   collapseTopic,
   expandTopic,
+  removeTopic,
+  changeTopics,
 ];
 
 typedef MapCommit = ({bool own});
@@ -253,6 +281,7 @@ final class MapRegistry {
     MapRoom Function()? room,
     MapSelection? Function()? selected,
     MapResult<MapBounds> Function(int map, Set<int> topics)? bounds,
+    NewMapLayout Function()? layout,
     Iterable<MapOperation> operations = mapOperations,
   }) {
     for (final operation in operations) {
@@ -267,6 +296,7 @@ final class MapRegistry {
       room: room,
       selected: selected,
       bounds: bounds,
+      layout: layout,
       committed: _publish,
     );
   }

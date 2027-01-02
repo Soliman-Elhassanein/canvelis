@@ -2,19 +2,44 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:canvelis/ai/map_request.dart';
+import 'package:canvelis/ai/chat.dart';
+import 'package:canvelis/assistant/map_request.dart';
 import 'package:canvelis/ai/service.dart';
 import 'package:canvelis/screens/assistant_chat.dart';
-import 'package:canvelis/screens/map_target.dart';
 import 'package:canvelis/settings.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/fake_map_target.dart';
 import '../../support/map_loopback.dart';
+import '../../support/openrouter_reply.dart';
 import '../../support/pump.dart';
 
 void main() {
   final png = File('test/fixtures/embeds/intake/corners.png').readAsBytesSync();
+
+  testWidgets('identity, ambiguity and disabled tools never reach the provider', (tester) async {
+    var reads = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (call) async {
+        reads++;
+        return null;
+      },
+    );
+    final chat = AssistantChat();
+    addTearDown(chat.dispose);
+    final canvas = FakeMapTarget('New mind map', MapRequest(null, () => true), (_) => null, (_) => false);
+    const settings = DeviceSettings(aiService: AiService.google, aiModel: 'configured-model');
+    await chat.send(settings, 'Who are you?', null, () {}, canvas: canvas);
+    expect(chat.last?.text, allOf(contains('Canvelis'), contains('configured-model'), contains('Google')));
+    await chat.send(settings, 'Add two children', null, () => fail('Keep the draft'), canvas: canvas);
+    expect(chat.error, contains('Which topic'));
+    await chat.send(settings, 'Create a mind map with two nodes', null, () => fail('Keep the draft'), canvas: canvas);
+    expect(chat.error, contains('supports map proposals'));
+    expect(chat.preview, isNull);
+    expect(reads, 0);
+  });
 
   testWidgets('a map that goes stale during media validation stops before key lookup', (tester) async {
     var reads = 0;
@@ -33,7 +58,7 @@ void main() {
       chat.stop();
       if (!lookup.isCompleted) lookup.complete(null);
     });
-    chat.askMap(MapTarget(
+    chat.askMap(FakeMapTarget(
       'Branch · Valves',
       MapRequest('[[7,null,"Valves",false]]', () => fresh),
       (changes) => 'Scoped preview',
@@ -65,7 +90,7 @@ void main() {
     );
     final chat = AssistantChat();
     addTearDown(chat.dispose);
-    chat.askMap(MapTarget('New mind map', MapRequest(null, () => true), (_) => null, (_) => false));
+    chat.askMap(FakeMapTarget('New mind map', MapRequest(null, () => true), (_) => null, (_) => false));
     await chat.send(
       const DeviceSettings(aiService: AiService.openRouter, aiModel: 'deepseek/deepseek-v4.1-flash-1214'),
       'Map this',
@@ -87,6 +112,11 @@ void main() {
     final server = (await tester.runAsync(() async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
+        if (request.method == 'GET') {
+          request.response.write(jsonEncode({'data': [{'id': openRouterModel, 'supported_parameters': ['tools']}]}));
+          await request.response.close();
+          return;
+        }
         await request.drain<void>();
         final response = request.response..persistentConnection = false;
         response
@@ -104,7 +134,7 @@ void main() {
     HttpOverrides.global = MapLoopback(server.port);
     final chat = AssistantChat();
     addTearDown(chat.dispose);
-    chat.askMap(MapTarget('New mind map', MapRequest(null, () => true), (_) => null, (_) => false));
+    chat.askMap(FakeMapTarget('New mind map', MapRequest(null, () => true), (_) => null, (_) => false));
     unawaited(chat.send(
       const DeviceSettings(aiService: AiService.openRouter, aiModel: 'deepseek/deepseek-v4.1-flash-1214'),
       'Map this',
@@ -114,6 +144,118 @@ void main() {
     await pumpUntil(tester, () => !chat.busy, waitingFor: 'the refusal');
     expect(chat.error, allOf(contains('Check its name'), contains('supports tools')));
     expect(chat.target, isNotNull);
+  });
+
+  for (final reason in ['Stop', 'account change', 'branch revocation']) {
+    testWidgets('$reason during OpenRouter lookup prevents a branch POST', (tester) async {
+      var account = 'local-key';
+      var current = true;
+      var waiting = false;
+      var released = false;
+      var posts = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+        (call) async => account,
+      );
+      final release = Completer<void>();
+      final server = (await tester.runAsync(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        server.listen((request) async {
+          await request.drain<void>();
+          if (request.method == 'GET') {
+            waiting = true;
+            await release.future;
+            request.response.write(jsonEncode({'data': [
+              {'id': openRouterModel, 'supported_parameters': ['tools']},
+            ]}));
+          } else {
+            posts++;
+            request.response.statusCode = 400;
+          }
+          try {
+            await request.response.close();
+          } on SocketException {
+            return;
+          } finally {
+            released = true;
+          }
+        });
+        return server;
+      }))!;
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = MapLoopback(server.port);
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        HttpOverrides.global = previous;
+        await server.close(force: true);
+      });
+      final chat = AssistantChat();
+      addTearDown(chat.dispose);
+      chat.askMap(FakeMapTarget(
+        'Branch · Private',
+        MapRequest('[[7,null,"Private",false]]', () => current),
+        (_) => fail('No preview after revocation'),
+        (_) => fail('No change after revocation'),
+      ));
+      unawaited(chat.send(
+        const DeviceSettings(aiService: AiService.openRouter, aiModel: openRouterModel),
+        'Add a topic',
+        null,
+        () => fail('Keep the draft'),
+      ));
+      await pumpUntil(tester, () => waiting);
+      if (reason == 'Stop') chat.stop();
+      if (reason == 'account change') account = 'replacement-key';
+      if (reason == 'branch revocation') current = false;
+      release.complete();
+      await pumpUntil(tester, () => released && !chat.busy);
+      expect(posts, 0);
+      expect(chat.preview, isNull);
+    });
+  }
+
+  testWidgets('rotating the account during a text proposal prevents the paid correction', (tester) async {
+    var account = 'initial-key';
+    var posts = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (call) async => account,
+    );
+    final server = (await tester.runAsync(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        await request.drain<void>();
+        posts++;
+        account = 'rotated-key';
+        request.response.write(jsonEncode({
+          'choices': [
+            {'index': 0, 'finish_reason': 'tool_calls', 'message': {
+              'role': 'assistant', 'content': null, 'tool_calls': [
+                {'id': 'one', 'type': 'function', 'function': {'name': 'propose_map', 'arguments': '{"changes":[]}'}},
+              ],
+            }},
+          ],
+          'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15},
+        }));
+        await request.response.close();
+      });
+      return server;
+    }))!;
+    final previous = HttpOverrides.current;
+    HttpOverrides.global = MapLoopback(server.port);
+    addTearDown(() async {
+      HttpOverrides.global = previous;
+      await server.close(force: true);
+    });
+    final chat = AssistantChat();
+    addTearDown(chat.dispose);
+    chat.askMap(FakeMapTarget('New mind map', MapRequest(null, () => true), (_) => null, (_) => false));
+    unawaited(chat.send(const DeviceSettings(aiService: AiService.openAI, aiModel: 'gpt-4.1-mini'),
+        'Map this', null, () => fail('Keep the draft')));
+    await pumpUntil(tester, () => posts > 0 && !chat.busy);
+    expect(posts, 1);
+    expect(chat.target, isNull);
+    expect(chat.preview, isNull);
   });
 
   testWidgets('a failed map apply keeps the preview and the branch for a retry', (tester) async {
@@ -174,7 +316,7 @@ void main() {
     var applyOk = false;
     final chat = AssistantChat();
     addTearDown(chat.dispose);
-    chat.askMap(MapTarget(
+    chat.askMap(FakeMapTarget(
       'Branch · Valves',
       MapRequest('[[7,null,"Valves",false]]', () => true),
       (changes) => 'Scoped preview',
@@ -203,7 +345,7 @@ void main() {
 
     var current = true;
     final applied = <String>[];
-    chat.askMap(MapTarget(
+    chat.askMap(FakeMapTarget(
       'Branch · Valves',
       MapRequest('[[7,null,"Valves",false],[8,7,"Mitral",false]]', () => current),
       (changes) => 'Remove Mitral',
@@ -229,7 +371,31 @@ void main() {
     }
     current = false;
     expect(chat.confirmMap(), isFalse);
+    expect(chat.preview, isNull);
     expect(applied, isEmpty);
+
+    final beforeStop = bodies.length;
+    chat.askMap(FakeMapTarget(
+      'Branch · Valves',
+      MapRequest('[[7,null,"Valves",false]]', () => true),
+      (_) {
+        chat.stop();
+        throw AiFault.malformed;
+      },
+      (_) => fail('A stopped turn cannot apply'),
+    ));
+    unawaited(chat.send(
+      const DeviceSettings(aiService: AiService.openAI, aiModel: 'gpt-4.1-mini'),
+      'Add a topic',
+      null,
+      () => fail('Stop must keep the draft'),
+    ));
+    await pumpUntil(tester, () => bodies.length > beforeStop && !chat.busy, waitingFor: 'Stop during validation');
+    await settle(tester);
+    expect(bodies, hasLength(beforeStop + 1));
+    expect(chat.target, isNull);
+    expect(chat.error, isNull);
+    expect(chat.preview, isNull);
   });
 
   testWidgets('a skill change keeps the map branch for the next request', (tester) async {
@@ -286,7 +452,7 @@ void main() {
     final chat = AssistantChat();
     addTearDown(chat.dispose);
     final map = MapRequest('[[7,null,"Valves",false]]', () => true);
-    chat.askMap(MapTarget(
+    chat.askMap(FakeMapTarget(
       'Branch · Valves',
       map,
       (changes) => 'Scoped preview',
@@ -305,6 +471,6 @@ void main() {
     expect((jsonDecode(bodies.single['messages'].last['content'] as String) as Map).containsKey('branch'), isTrue);
     final branch = jsonDecode(bodies.single['messages'].last['content'] as String)['branch'] as List;
     expect(branch.single, [isNot(7), null, 'Valves', false]);
-    expect(bodies.single['messages'].first, {'role': 'system', 'content': '${map.instructions}\nNew skill'});
+    expect(bodies.single['messages'].first, {'role': 'system', 'content': '${ChatRequest.identity}\n${map.instructions}\nNew skill'});
   });
 }

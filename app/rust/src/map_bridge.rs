@@ -16,6 +16,10 @@ impl From<canvas_export::ExportMap> for MindMapOut {
     }
 }
 
+pub(crate) fn shown_size(map: &MindMap, depth: usize) -> f64 {
+    if map.fitted { heading_size(depth) } else { 20. }
+}
+
 pub(crate) fn visible(map: &MindMap, geometry: MapGeometry) -> MindMapOut {
     let visible_ids: std::collections::HashSet<_> = geometry.topics.iter().map(|b| b.id).collect();
     let topics = geometry.topics.into_iter().filter_map(|b| {
@@ -24,7 +28,7 @@ pub(crate) fn visible(map: &MindMap, geometry: MapGeometry) -> MindMapOut {
             id: topic.id,
             heading: topic.heading.clone(),
             heading_at: topic.heading_at.into(),
-            heading_size: if map.fitted { heading_size(b.depth) } else { 20. },
+            heading_size: shown_size(map, b.depth),
             centered: topic.centered,
             rect: b.rect.into(),
             connector_endpoints: b.connector.map(|[a, b]| (a.into(), b.into())),

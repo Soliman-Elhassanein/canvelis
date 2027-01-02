@@ -3,13 +3,13 @@ import 'dart:convert';
 import 'answer.dart';
 import 'chat.dart';
 import 'chat_media.dart';
-import 'map_request.dart';
+import 'chat_tools.dart';
 import 'reference_read.dart';
 import 'service.dart';
 import 'visual_proposal.dart';
 import 'writing.dart';
 
-Map<String, dynamic> _object(String source) {
+Map<String, dynamic> decodeScopedObject(String source) {
   final levels = <Set<String>>[];
   for (var i = 0; i < source.length; i++) {
     final c = source[i];
@@ -17,6 +17,7 @@ Map<String, dynamic> _object(String source) {
       if (levels.length >= 32) throw AiFault.malformed;
       levels.add({});
     } else if (c == '}' || c == ']') {
+      if (levels.isEmpty) throw AiFault.malformed;
       levels.removeLast();
     } else if (c == '"') {
       final start = i;
@@ -29,11 +30,13 @@ Map<String, dynamic> _object(String source) {
       }
       if (next < source.length && source[next] == ':') {
         final key = jsonDecode(source.substring(start, i + 1)) as String;
-        if (!levels.last.add(key)) throw AiFault.malformed;
+        if (levels.isEmpty || !levels.last.add(key)) throw AiFault.malformed;
       }
     }
   }
-  return jsonDecode(source) as Map<String, dynamic>;
+  final value = jsonDecode(source);
+  if (value is! Map<String, dynamic>) throw AiFault.malformed;
+  return value;
 }
 
 final class WritingRequest {
@@ -75,23 +78,23 @@ final class WritingRequest {
   }
 
   ChatAnswer structured(ChatAnswer answer) => ChatAnswer.scoped(
-    answer.question, decode(_object(answer.text)), answer.inputTokens, answer.outputTokens, answer.dollars,
+    answer.question, decode(decodeScopedObject(answer.text)), answer.inputTokens, answer.outputTokens, answer.dollars,
   );
 }
 
 final class ReferenceTurn {
-  ReferenceTurn(this._request, this._refs, this._key, {this._edit, this._media, this._map, this._writing}) {
-    if (_writing != null && (_refs != null || _edit != null || _media != null || _map != null)) {
+  ReferenceTurn(this._request, this._refs, this._key, {this._edit, this._media, this._tool, this._writing}) {
+    if (_writing != null && (_refs != null || _edit != null || _media != null || _tool != null)) {
       throw AiFault.malformed;
     }
-    if (_edit != null && (_refs != null || _map != null || _media?.imagesOnly == false) ||
-        _map != null && _refs != null ||
-        _edit == null && _refs == null && _media == null && _map == null && _writing == null) {
+    if (_edit != null && (_refs != null || _tool != null || _media?.imagesOnly == false) ||
+        _tool != null && _refs != null ||
+        _edit == null && _refs == null && _media == null && _tool == null && _writing == null) {
       throw AiFault.malformed;
     }
     if (!valid) throw AiFault.referenceChanged;
     if (!supports(_request.service, _request.model) &&
-        !(_map != null && supportsMap(_request.service, _request.model, images: (_media?.encodedBytes ?? 0) > 0))) {
+        !(_tool != null && supportsTool(_request.service, _request.model, images: (_media?.encodedBytes ?? 0) > 0))) {
       throw AiFault.referenceUnavailable;
     }
     final maximum = _openRouter
@@ -103,11 +106,11 @@ final class ReferenceTurn {
       throw AiFault.referenceLimit;
     }
     if (_request.question.trim().isEmpty) throw AiFault.empty;
-    if (_map != null) _mapIntent = _map.intent(_request.question);
+    if (_tool != null) _plan = _tool.prepare(_request.question);
     if (!_claude) _messages.add({'role': 'system', 'content': _instructions});
     final manifest = _edit?.manifest ?? _refs?.manifest;
-    final question = _map != null
-        ? jsonEncode({'question': _request.question, 'branch': _map.manifest(_topics)})
+    final question = _tool != null
+        ? _plan.question
         : manifest == null
         ? _request.question
         : jsonEncode({'question': _request.question, 'references': manifest});
@@ -118,7 +121,7 @@ final class ReferenceTurn {
       service == AiService.claude && model == defaultModel ||
       service == AiService.openAI && model == 'gpt-4.1-mini';
 
-  static bool supportsMap(AiService service, String model, {required bool images}) =>
+  static bool supportsTool(AiService service, String model, {required bool images}) =>
       supports(service, model) || service == AiService.openRouter && !images && model.trim().isNotEmpty;
 
   static const _openRouterPrice = (prompt: 5, completion: 20);
@@ -126,12 +129,11 @@ final class ReferenceTurn {
   final ChatRequest _request;
   final ReferenceRequest? _refs;
   final VisualEdit? _edit;
-  final MapRequest? _map;
-  late final MapIntent _mapIntent;
+  final ChatTool? _tool;
+  late final ToolPlan _plan;
   final WritingRequest? _writing;
-  final _topics = <int, int>{};
   bool _repairing = false;
-  bool get valid => _edit?.valid ?? _refs?.valid ?? _map?.current() ?? _writing?.current() ?? true;
+  bool get valid => _edit?.valid ?? _refs?.valid ?? _tool?.current() ?? _writing?.current() ?? true;
   final ChatMedia? _media;
   int _imageBytes = 0;
   final String _key;
@@ -141,15 +143,19 @@ final class ReferenceTurn {
   int _input = 0;
   int _cached = 0;
   int _output = 0;
-  double? _reported;
+  double _reported = 0;
+  bool _completeCost = true;
   bool get _openRouter => _request.service == AiService.openRouter;
   bool get _claude => _request.service == AiService.claude;
-  String get _instructions {
+  String get _instructions => '${ChatRequest.identity}\n$_task';
+
+  String get _task {
     if (_writing != null) return '${_writing.instructions(true)}\n${_request.instructions ?? ''}';
-    if (_map != null) {
-      final prompt = _mapIntent.actions.contains('delete') ? MapRequest.removeInstructions : _map.instructions;
-      final closing = _openRouter ? '\nReply only with one propose_map call, never with text.' : '';
-      return '$prompt\n${_request.instructions ?? ''}$closing';
+    if (_tool != null) {
+      final name = _plan.schema?['name'];
+      final closing = _openRouter && name != null ? '\nReply only with one $name call, never with text.' : '';
+      final correction = _repairing ? '\nInvalid arguments. Correct the structure, targets and counts once.' : '';
+      return '${_plan.instructions}\n${_request.instructions ?? ''}$correction$closing';
     }
     if (_edit != null) {
       final task = _repairing
@@ -183,7 +189,7 @@ final class ReferenceTurn {
     if (!valid) throw AiFault.referenceChanged;
     final remaining = ChatRequest.outputTokens - _output;
     if (remaining <= 0 || _edit?.exhausted == true) throw AiFault.referenceLimit;
-    final forced = _writing?.tool ?? (_map == null ? null : MapRequest.tool(_mapIntent));
+    final forced = _writing?.tool ?? (_tool == null ? null : _plan.schema);
     final body = <String, Object>{
       'model': _request.model,
       if (_claude) 'system': _instructions else if (!_openRouter && (_refs != null || _edit != null || forced != null)) 'parallel_tool_calls': false,
@@ -224,6 +230,10 @@ final class ReferenceTurn {
       }
     }
     if (_bytes + size > ChatRequest.inputBytes || _input + size > ChatRequest.inputBytes) throw AiFault.referenceLimit;
+    if (_openRouter) {
+      final reserve = (size * _openRouterPrice.prompt + remaining * _openRouterPrice.completion) / 1000000;
+      if (_reported + reserve > 0.25) throw AiFault.referenceLimit;
+    }
     _imageBytes += images;
     _bytes += size;
     return body;
@@ -231,7 +241,7 @@ final class ReferenceTurn {
 
   ChatAnswer? accept(String data) {
     if (!valid) throw AiFault.referenceChanged;
-    final response = _object(data);
+    final response = decodeScopedObject(data);
     if (response['error'] case final error?) {
       throw responseFault(error is Map && error['code'] is int ? error['code'] : 0, error);
     }
@@ -268,7 +278,7 @@ final class ReferenceTurn {
         if (block['citations'] != null || block.keys.any((key) => !const {'type', 'text', 'citations'}.contains(key))) {
           throw AiFault.malformed;
         }
-        if (_map != null || _writing != null) throw AiFault.malformed;
+        if (_tool != null && _plan.schema != null || _writing != null) throw AiFault.malformed;
         return _answer(block['text'] as String);
       }
       final caller = block['caller'];
@@ -293,7 +303,7 @@ final class ReferenceTurn {
       if (message['annotations'] != null && (message['annotations'] as List).isNotEmpty) throw AiFault.malformed;
       final calls = message['tool_calls'];
       final reason = choice['finish_reason'];
-      if (_edit == null && _map == null && _writing == null && reason == 'stop' && calls == null) return _answer(message['content'] as String);
+      if (_edit == null && (_tool == null || _plan.schema == null) && _writing == null && reason == 'stop' && calls == null) return _answer(message['content'] as String);
       if (_openRouter && reason == 'length') throw AiFault.capped;
       if (_openRouter && reason == 'content_filter') throw AiFault.refused;
       if (reason != 'tool_calls' || !_openRouter && message['content'] != null && message['content'] != '') throw AiFault.malformed;
@@ -301,23 +311,32 @@ final class ReferenceTurn {
       final function = call['function'] as Map;
       if (call['type'] != 'function' || call.length != (_openRouter && call.containsKey('index') ? 4 : 3) || function.length != 2) throw AiFault.malformed;
       final raw = function['arguments'] as String;
-      return _invoke(call['id'] as String, function['name'] as String, _object(raw), raw: raw);
+      return _invoke(call['id'] as String, function['name'] as String, decodeScopedObject(raw), raw: raw);
     }
   }
 
   ChatAnswer? _invoke(String id, String name, Map<String, dynamic> args, {String? raw}) {
     if (_refs == null && _edit == null && (_writing == null || name != 'propose_writing') &&
-        (_map == null || name != 'propose_map')) {
+        (_tool == null || name != _plan.schema?['name'])) {
       throw AiFault.malformed;
     }
     final proposal = _edit != null && name == 'propose_visual';
-    if (_repairing && !proposal) throw AiFault.malformed;
+    if (_repairing && _tool == null && !proposal) throw AiFault.malformed;
     if (_ids.length >= 8 || !proposal && _output >= ChatRequest.outputTokens) throw AiFault.referenceLimit;
     if (!RegExp(_openRouter ? r'^[a-zA-Z0-9_.:-]{1,128}$' : r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(id) || !_ids.add(id)) throw AiFault.malformed;
     final arguments = jsonEncode(args);
     if (id.contains(_key) || arguments.contains(_key)) throw AiFault.malformed;
     if (_writing != null) return _answer(_writing.decode(args));
-    if (_map != null) return _answer(_map.decode(args, _topics, _mapIntent));
+    if (_tool != null) {
+      try {
+        return _answer(_plan.decode(args));
+      } on AiFault catch (fault) {
+        if (!_plan.correctable || _repairing || fault != AiFault.malformed) rethrow;
+        _repairing = true;
+        if (!_claude) _messages.first['content'] = _instructions;
+        return null;
+      }
+    }
     final value = _edit?.invoke(name, raw ?? arguments) ?? _refs!.invoke(name, args);
     if (proposal) {
       if (value.length != 1 || value['proposed'] != true) throw AiFault.malformed;
@@ -377,7 +396,11 @@ final class ReferenceTurn {
       next.output = usage['output_tokens'] as int;
     } else if (_openRouter) {
       next.readCompatible(usage, _request.service);
-      _reported = next.dollars(_request.service, _request.model);
+      if (!next.valid) throw AiFault.malformed;
+      final cost = next.dollars(_request.service, _request.model);
+      if (cost == null) _completeCost = false;
+      _reported += cost ?? (next.input! * _openRouterPrice.prompt + next.output! * _openRouterPrice.completion) / 1000000;
+      if (_reported > 0.25) throw AiFault.referenceLimit;
     } else {
       _only(usage, const {
         'prompt_tokens', 'completion_tokens', 'total_tokens', 'prompt_tokens_details', 'completion_tokens_details',
@@ -408,7 +431,9 @@ final class ReferenceTurn {
     if (text.trim().isEmpty) throw AiFault.empty;
     if (text.contains(_key) || utf8.decode(utf8.encode(text)) != text) throw AiFault.malformed;
     if (utf8.encode(text).length > 64 * 1024) throw AiFault.referenceLimit;
-    final cost = _openRouter ? _reported : _request.service.cost(_request.model, _input, _output, cached: _cached);
+    final cost = _openRouter
+        ? (_completeCost ? _reported : null)
+        : _request.service.cost(_request.model, _input, _output, cached: _cached);
     if (cost == null && !_openRouter) throw AiFault.referenceUnavailable;
     return ChatAnswer.scoped(_request.question, text, _input, _output, cost);
   }

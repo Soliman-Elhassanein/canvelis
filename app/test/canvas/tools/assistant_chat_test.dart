@@ -103,7 +103,9 @@ void main() {
             chunk(writing ? '{' : 'Answer ', null);
             await response.flush();
             if (input == 'wait' || input.contains('hold')) await paused.future;
-            final answer = input == 'echo' ? body['messages'].first['content'] : input;
+            final answer = input == 'echo'
+                ? (body['messages'].first['content'] as String).replaceFirst('${ChatRequest.identity}\n', '')
+                : input;
             final proposal = jsonEncode({'action': translating ? 'translate' : 'shorten', 'text': 'Answer $input'});
             chunk(writing ? proposal.substring(1) : answer, 'stop');
             response.write('data: [DONE]\n\n');
@@ -142,7 +144,7 @@ void main() {
       expect(keys, isNotEmpty);
       expect(keys, everyElement(startsWith('ai.other.')));
       expect(requests.single['messages'], [
-        {'role': 'system', 'content': 'One line'},
+        {'role': 'system', 'content': ChatRequest.answerPrompt('One line')},
         {'role': 'user', 'content': 'first'},
       ]);
       expect(requests.single['model'], 'local-test');
@@ -155,7 +157,7 @@ void main() {
       await tap(tester, send);
       await pumpUntilFound(tester, find.text('Answer second'));
       expect(requests.last['messages'], [
-        {'role': 'system', 'content': 'One line'},
+        {'role': 'system', 'content': ChatRequest.answerPrompt('One line')},
         {'role': 'user', 'content': 'first'},
         {'role': 'assistant', 'content': 'Answer first'},
         {'role': 'user', 'content': 'second'},
@@ -181,6 +183,7 @@ void main() {
       await tap(tester, find.byTooltip('Skills'));
       await tap(tester, find.text('Explain'));
       await ask(tester, 'echo', 'old wording');
+      expect(requests.single['messages'].first['content'], ChatRequest.answerPrompt('old wording'));
       await ask(tester, 'wait', '');
       if (action == 'edit') {
         await skills.save('Explain', 'revised', replacing: 'Explain');
@@ -198,7 +201,7 @@ void main() {
       await ask(tester, 'next', 'next');
       expect(jsonEncode(requests.last), isNot(contains('old wording')));
       expect(requests.last['messages'], [
-        {'role': 'system', 'content': skills.instructions ?? ChatRequest.answerInstructions},
+        {'role': 'system', 'content': ChatRequest.answerPrompt(skills.instructions)},
         {'role': 'user', 'content': 'next'},
       ]);
     });

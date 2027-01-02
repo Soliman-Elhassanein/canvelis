@@ -71,6 +71,7 @@ class CanvasHost {
     required this.mapSelection,
     required this.mapBounds,
     required this.mapChanged,
+    required this.newMapLayout,
   });
 
   final ValueChanged<int> editingSource;
@@ -97,6 +98,7 @@ class CanvasHost {
   final MapSelection? Function() mapSelection;
   final MapResult<MapBounds> Function(int map, Set<int> topics) mapBounds;
   final ValueChanged<MapTopicRef> mapChanged;
+  final NewMapLayout Function() newMapLayout;
 
   MapRegistry? _maps;
   MapRegistry get maps {
@@ -111,6 +113,7 @@ class CanvasHost {
       selected: mapSelection,
       bounds: mapBounds,
       changed: mapChanged,
+      layout: newMapLayout,
     );
   }
 

@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:canvelis/ai/chat.dart';
 import 'package:canvelis/ai/chat_media.dart';
 import 'package:canvelis/ai/client.dart';
-import 'package:canvelis/ai/map_request.dart';
+import 'package:canvelis/assistant/map_request.dart';
 import 'package:canvelis/ai/service.dart';
 import 'package:test/test.dart';
 
@@ -17,9 +17,19 @@ void main() {
   late String Function(Map body) reply;
   late int status;
   late bool current;
+  late List<Map> catalog;
+  late List<(String, String, String)> lookups;
+  String? catalogText;
+  var redirect = false;
 
   setUp(() async {
     bodies = [];
+    lookups = [];
+    redirect = false;
+    catalogText = null;
+    catalog = [
+      {'id': openRouterModel, 'supported_parameters': ['tools']},
+    ];
     status = 200;
     current = true;
     reply = (body) => openRouterMap([
@@ -27,6 +37,21 @@ void main() {
     ]);
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((http) async {
+      if (http.method == 'GET') {
+        lookups.add((http.method, http.uri.toString(), await utf8.decoder.bind(http).join()));
+        if (redirect) {
+          http.response.statusCode = 307;
+          http.response.headers.set(HttpHeaders.locationHeader, '/other');
+        } else {
+          http.response.write(catalogText ?? jsonEncode({'data': catalog}));
+        }
+        try {
+          await http.response.close();
+        } on SocketException {
+          return;
+        }
+        return;
+      }
       final body = jsonDecode(await utf8.decoder.bind(http).join()) as Map;
       bodies.add(body);
       http.response
@@ -41,11 +66,13 @@ void main() {
     String question = 'Add a topic',
     AiService service = AiService.openRouter,
     ChatMedia? media,
+    String Function(String)? review,
+    bool readOnly = false,
   }) => const AiClient().chat(
     ChatRequest(question, service: service, model: openRouterModel, instructions: 'Be concise.'),
     key: 'dummy-local',
     address: 'http://127.0.0.1:${server.port}/v1',
-    map: MapRequest('[[7,null,"Valves",false],[8,7,"Mitral",false]]', () => current),
+    tool: MapRequest('[[7,null,"Valves",false],[8,7,"Mitral",false]]', () => current, review: review, readOnly: readOnly),
     media: media,
   );
   ChatMedia attach(ChatAttachment item) => ChatMedia([item], (active, handoff) async {
@@ -61,6 +88,83 @@ void main() {
     change(body, choice, choice['message']['tool_calls'][0] as Map);
     return jsonEncode(body);
   }
+
+  test('a missing or tools-disabled model receives no branch POST', () async {
+    catalog.clear();
+    await expectLater(send().single, throwsA(AiFault.referenceUnavailable));
+    catalog.add({'id': openRouterModel, 'supported_parameters': ['temperature']});
+    await expectLater(send().single, throwsA(AiFault.referenceUnavailable));
+    expect(bodies, isEmpty);
+  });
+
+  test('an ambiguous model or tools-disabled read never posts the branch', () async {
+    catalog.add(catalog.single);
+    await expectLater(send().single, throwsA(AiFault.referenceUnavailable));
+    catalog = [{'id': openRouterModel, 'supported_parameters': []}];
+    await expectLater(send(question: 'Explain this branch', readOnly: true).single, throwsA(AiFault.referenceUnavailable));
+    expect(bodies, isEmpty);
+  });
+
+  test('a model lookup never follows a redirect or sends a prompt', () async {
+    redirect = true;
+    await expectLater(send().single, throwsA(AiFault.address));
+    expect(lookups, [('GET', '/v1/models', '')]);
+    expect(bodies, isEmpty);
+  });
+
+  test('invalid and oversized catalogs fail closed as unavailable models', () async {
+    for (final text in [
+      '{"data":[{"id":"$openRouterModel","supported_parameters":[],"supported_parameters":["tools"]}]}',
+      '{', '{"data":false}', ' ' * ((4 << 20) + 1)]) {
+      catalogText = text;
+      await expectLater(send().single, throwsA(AiFault.referenceUnavailable));
+      expect(bodies, isEmpty);
+    }
+  });
+
+  test('a paid correction cannot exceed the remaining reported budget', () async {
+    reply = (_) => altered((body, _, _) => body['usage']['cost'] = 0.25);
+    await expectLater(send(review: (_) => throw AiFault.malformed).single, throwsA(AiFault.referenceLimit));
+    expect(bodies, hasLength(1));
+  });
+
+  for (final missing in [1, 2]) {
+    test('missing cost on leg $missing leaves total cost unknown', () async {
+      reply = (body) {
+        final data = jsonDecode(openRouterMap([
+          {'action': 'add', 'target': mapAlias(body), 'heading': 'Leaflets'},
+        ], id: 'leg${bodies.length}')) as Map;
+        if (bodies.length == missing) data['usage'].remove('cost');
+        return jsonEncode(data);
+      };
+      final answer = await send(review: (changes) {
+        if (bodies.length == 1) throw AiFault.malformed;
+        return changes;
+      }).single as ChatAnswer;
+      expect(bodies, hasLength(2));
+      expect(answer.dollars, isNull);
+      expect(answer.inputTokens, 600);
+      expect(answer.outputTokens, 240);
+    });
+  }
+
+  test('repeated invalid arguments stop after one correction', () async {
+    reply = (body) => openRouterMap([
+      {'action': 'add', 'target': mapAlias(body), 'heading': 'Leaflets'},
+    ], id: 'leg${bodies.length}');
+    await expectLater(send(review: (_) => throw AiFault.malformed).single, throwsA(AiFault.malformed));
+    expect(bodies, hasLength(2));
+    expect(bodies.last['max_tokens'], ChatRequest.outputTokens - 120);
+    expect(lookups, [('GET', '/v1/models', '')]);
+  });
+
+  test('loss of scope during rejection stops a paid retry', () async {
+    await expectLater(send(review: (_) {
+      current = false;
+      throw AiFault.malformed;
+    }).single, throwsA(AiFault.referenceChanged));
+    expect(bodies, hasLength(1));
+  });
 
   test('one capped text-only tool turn returns a reviewed proposal', () async {
     final answer = await send().single as ChatAnswer;
@@ -105,7 +209,7 @@ void main() {
       ChatRequest('Plan a Japan trip', service: AiService.openRouter, model: openRouterModel, instructions: 'Be concise.'),
       key: 'dummy-local',
       address: 'http://127.0.0.1:${server.port}/v1',
-      map: MapRequest(null, () => current),
+      tool: MapRequest(null, () => current),
     ).single as ChatAnswer;
     expect(jsonDecode(answer.text), japanTrip);
     final body = bodies.single;
@@ -181,6 +285,8 @@ void main() {
       body['usage']['completion_tokens'] = 4097;
       body['usage']['total_tokens'] = 4397;
     }),
+    ('inconsistent total', AiFault.malformed, (body, _, _) => body['usage']['total_tokens'] = 1),
+    ('missing prompt count', AiFault.malformed, (body, _, _) => body['usage'].remove('prompt_tokens')),
     ('negative price', AiFault.malformed, (body, _, _) => body['usage']['cost'] = -1),
     ('length stop', AiFault.capped, (_, choice, _) => choice['finish_reason'] = 'length'),
     ('filtered answer', AiFault.refused, (_, choice, _) => choice['finish_reason'] = 'content_filter'),

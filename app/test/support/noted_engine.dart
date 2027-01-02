@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:canvelis/canvas/app/map_requests.dart' show NewMapLayout;
 import 'package:canvelis/canvas/app/pdf_layout.dart';
 import 'package:canvelis/canvas/app/pdf_marks.dart';
 import 'package:canvelis/canvas/app/pdf_pages.dart';
@@ -173,8 +174,9 @@ abstract class NotedEngine implements CanvasEngine {
   bool floatEmbed(int id) => answer('floatEmbed($id)', (e) => e.floatEmbed(id));
 
   @override
-  int? addMindMap(BigInt revision, String name, {(double, double)? at}) =>
-      answer('addMindMap($revision, $name${at == null ? '' : ', $at'})', (e) => e.addMindMap(revision, name, at: at));
+  int? addMindMap(BigInt revision, String name, {(double, double)? at, NewMapLayout layout = NewMapLayout.twoSided}) =>
+      answer('addMindMap($revision, $name${at == null ? '' : ', $at'}${layout == NewMapLayout.twoSided ? '' : ', ${layout.name}'})',
+          (e) => e.addMindMap(revision, name, at: at, layout: layout));
 
   @override
   bool setAssistantPin(BigInt revision, (double, double, double, double) shown, double logicalWidth) =>

@@ -337,11 +337,17 @@ void main() {
       MoveTopic(theirs.children.first, by: (10, 10)),
       CollapseTopic(theirs.children.first),
       ExpandTopic(theirs.children.first),
+      RemoveTopic(theirs.children.last),
+      ChangeTopics([TopicChange.add(mine, 'Own'), TopicChange.add(theirs, 'Foreign')]),
+      ChangeTopics([TopicChange.add(mine, 'Own'), TopicChange.rename(theirs, 'Foreign')]),
     ]) {
       await refuses(() => own.preview(command), MapStatus.refused);
     }
     final reader = session.grant({MapGrant.read, MapGrant.create}, branch: (map: map, topic: 1));
-    await refuses(() => reader.preview(CollapseTopic(reader.read().value!)), MapStatus.refused);
+    final readOnly = reader.read().value!;
+    await refuses(() => reader.preview(CollapseTopic(readOnly)), MapStatus.refused);
+    await refuses(() => reader.preview(RemoveTopic(readOnly.children.last)), MapStatus.refused);
+    await refuses(() => reader.preview(ChangeTopics([TopicChange.add(readOnly, 'A')])), MapStatus.refused);
     final scoped = grant(2);
     final valves = scoped.read().value!;
     for (final command in [
@@ -363,6 +369,8 @@ void main() {
       (heart) => MoveTopicBeside(heart.children.first, heart.children.last, after: true),
       (heart) => ReparentTopic(heart.children.last, heart.children.first),
       (heart) => CollapseTopic(heart.children.first),
+      (heart) => RemoveTopic(heart.children.last),
+      (heart) => ChangeTopics([TopicChange.add(heart, 'A'), const TopicChange.addUnder(1, 'B')]),
       (heart) => ExpandTopic(heart.children.first),
     ];
     final ends = <(void Function(MapAccess, MapPreview), MapStatus)>[
@@ -395,6 +403,79 @@ void main() {
         await refuses(() => session.accept(preview), status);
       }
     }
+  });
+
+  test('removal takes one empty, unfolded, uniquely named leaf and says what disappears', () async {
+    final map = heart();
+    final access = session.grant(_all, branch: (map: map, topic: 2));
+    final valves = access.read().value!;
+    final preview = access.preview(RemoveTopic(valves.children.single)).value!;
+    expect(preview.removed, (heading: 'Mitral', parent: 'Valves'));
+    expect([for (final topic in preview.topics) topic.heading], ['Valves']);
+    final applied = session.accept(preview).value!;
+    expect((applied.map, applied.topic), (map, 2));
+    expect(headings(map), unorderedEquals(['Heart', 'Valves', 'Muscle']));
+    core.undo();
+    expect(headings(map), contains('Mitral'));
+
+    final whole = session.grant(_all, branch: (map: map, topic: 1));
+    final root = whole.read().value!;
+    for (final kept in [root, root.children.first]) {
+      await refuses(() => whole.preview(RemoveTopic(kept)), MapStatus.invalid);
+    }
+    final shared = session.grant(_all, branch: (map: map, topic: 4));
+    await refuses(() => shared.preview(RemoveTopic(shared.read().value!)), MapStatus.invalid);
+    session.accept(whole.preview(AddTopic(root.children.last, const MapDraft('mitral'))).value!);
+    final repeated = session.grant(_all, branch: (map: map, topic: 1));
+    final twin = repeated.read().value!.children.last.children.single;
+    final refused = repeated.preview(RemoveTopic(twin));
+    expect((refused.status, refused.fault?.problem), (MapStatus.invalid, MapProblem.repeated));
+
+    final turn = engine.beginMindMapEdit(map, shown())!;
+    engine.editMindMap(turn, [
+      const core.MapEditIn(kind: core.MapEditKind.collapse, topic: 2, collapsed: true),
+    ], const []);
+    final folded = session.grant(_all, branch: (map: map, topic: 1));
+    await refuses(() => folded.preview(RemoveTopic(folded.read().value!.children.first)), MapStatus.invalid);
+  });
+
+  test('a revoked removal no longer names the topic', () {
+    final access = session.grant(_all, branch: (map: heart(), topic: 1));
+    final preview = access.preview(RemoveTopic(access.read().value!.children.last)).value!;
+    access.revoke();
+    expect((preview.removed, preview.topics.length), (null, 0));
+  });
+
+  test('a batch of changes is checked as a whole and undone in one step', () async {
+    final map = heart();
+    final access = session.grant(_all, branch: (map: map, topic: 2));
+    final valves = access.read().value!;
+    final mitral = valves.children.single;
+    for (final (changes, problem, topic) in <(List<TopicChange>, MapProblem, int?)>[
+      (const [], MapProblem.request, null),
+      (List.generate(40, (i) => TopicChange.add(valves, '$i')), MapProblem.size, null),
+      ([TopicChange.add(valves, 'A'), const TopicChange.addUnder(2, 'B')], MapProblem.topic, 1),
+      ([TopicChange.add(valves, 'A'), const TopicChange.addUnder(0, 'B')], MapProblem.topic, 1),
+      ([TopicChange.add(valves, 'A'), const TopicChange.addUnder(-4, 'B')], MapProblem.topic, 1),
+      ([TopicChange.rename(valves, 'A'), const TopicChange.addUnder(1, 'B')], MapProblem.topic, 1),
+      ([TopicChange.add(valves, 'A'), TopicChange.add(mitral, ' ')], MapProblem.heading, 1),
+      ([TopicChange.add(valves, 'A'), TopicChange.add(valves, ' mitral')], MapProblem.repeated, 1),
+    ]) {
+      await untouched(() {
+        final result = access.preview(ChangeTopics(changes));
+        expect((result.status, result.fault), (MapStatus.invalid, (problem: problem, topic: topic)));
+      });
+    }
+    final changes = [TopicChange.add(mitral, 'Leaflets'), const TopicChange.addUnder(1, 'Front')];
+    final preview = access.preview(ChangeTopics(changes)).value!;
+    changes.add(TopicChange.rename(valves, 'Late'));
+    expect(preview.removed, isNull);
+    expect([for (final topic in preview.topics) topic.heading], ['Valves', 'Mitral', 'Leaflets', 'Front']);
+    expect(session.accept(preview).status, MapStatus.applied);
+    await refuses(() => session.accept(preview), MapStatus.applied);
+    expect(headings(map), isNot(contains('Late')));
+    core.undo();
+    expect(headings(map), unorderedEquals(['Heart', 'Valves', 'Mitral', 'Muscle']));
   });
 
   test('a busy canvas keeps the approval for a retry', () async {

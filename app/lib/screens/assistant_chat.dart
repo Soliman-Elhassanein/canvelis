@@ -17,7 +17,11 @@ import '../ai/service.dart';
 import '../ai/visual_proposal.dart';
 import '../ai/writing.dart';
 import '../settings.dart';
-import 'map_target.dart';
+import '../assistant/map_goal.dart';
+import '../assistant/map_target.dart';
+import '../canvas/app/canvas_session.dart' show MapPreview;
+import '../canvas/app/map_requests.dart' show MapStatus;
+import '../embeds/native_map_preview.dart' show mapRefusal;
 
 class VisualEditRequest {
   VisualEditRequest({
@@ -50,10 +54,17 @@ class VisualEditRequest {
 class AssistantChat extends ChangeNotifier {
   AssistantChat({this.onAccountChange});
 
+  static final _identity = RegExp(
+    r'^(?:who are you|what (?:model|ai|assistant) are you(?: using)?|what is your (?:name|model)|are you claude)[?!.]*$',
+    caseSensitive: false,
+  );
+
   static const stalePdfText = 'Remove or reselect the linked PDF text. You can keep any snapshots.';
 
   final VoidCallback? onAccountChange;
   final _answers = <ChatAnswer>[];
+  final _mapReplies = <ChatAnswer>{};
+  List<ChatAnswer> get _history => _answers.skip(_boundary).where((answer) => !_mapReplies.contains(answer)).toList();
   int _boundary = 0;
   int _turn = 0;
   ValueListenable<int>? _writes;
@@ -85,9 +96,22 @@ class AssistantChat extends ChangeNotifier {
   String? _question;
   bool _hasMedia = false;
   MapTarget? _target;
+  bool _newMapDraft = false;
   MapTarget? get target => _target;
-  ({String changes, ChatAnswer summary})? _proposal;
-  ChatAnswer? get preview => _proposal?.summary;
+  MapTurn? _mapTurn;
+  ChatAnswer? _proposal;
+  ChatAnswer? get preview => _proposal;
+  MapPreview? get nativePreview => _mapTurn?.native;
+  String get mapFailure => switch (_mapTurn?.refusal) {
+    null => 'The map or canvas changed. Ask for a fresh preview.',
+    final status => mapRefusal(status),
+  };
+
+  void _closeMap() {
+    _proposal = null;
+    _mapTurn?.close();
+    _mapTurn = null;
+  }
 
   ChatAnswer? _candidate;
   ChatAnswer? get candidate => _candidate;
@@ -97,8 +121,11 @@ class AssistantChat extends ChangeNotifier {
       identical(_candidate, last) ? _candidate : null;
 
   void chooseAnswer(ChatAnswer? answer) {
-    if (answer != null && (!identical(answer, offeredAnswer) || !_target!.request.current())) return;
-    if (answer == null) cancelMedia();
+    if (answer != null && (!identical(answer, offeredAnswer) || !_target!.current())) return;
+    if (answer == null) {
+      cancelMedia();
+      _boundary = _answers.length;
+    }
     _mapAnswer = answer;
     notifyListeners();
   }
@@ -107,35 +134,45 @@ class AssistantChat extends ChangeNotifier {
     if (busy || _proposal != null) return;
     _mapAnswer = null;
     _target = target;
+    _newMapDraft = !target.hasBranch;
+    _boundary = _answers.length;
     error = null;
     notifyListeners();
   }
 
   bool confirmMap() {
     final proposal = _proposal;
-    final map = _target;
+    final map = _mapTurn;
     if (proposal == null || map == null) return false;
-    final applied = map.request.current() && map.apply(proposal.changes);
-    if (!applied) {
+    if (!map.request.current() || !map.apply()) {
+      if (!map.request.current() || map.refusal != null && map.refusal != MapStatus.busy) _closeMap();
       notifyListeners();
       return false;
     }
-    _proposal = null;
-    _target = null;
+    _target = map.followUp;
+    _newMapDraft = false;
     _candidate = null;
-    _answers.add(proposal.summary);
+    final target = _target;
+    final receipt = target == null ? proposal : ChatAnswer.scoped(
+      proposal.question, 'Applied changes to ${target.label}.',
+      proposal.inputTokens, proposal.outputTokens, proposal.dollars,
+    );
+    _mapReplies.add(receipt);
+    _answers.add(receipt);
+    _closeMap();
     notifyListeners();
     return true;
   }
 
   void discardMap() {
     if (_proposal == null) return;
-    _proposal = null;
+    if (!_newMapDraft && _target?.hasBranch == false) _target = null;
+    _closeMap();
     notifyListeners();
   }
 
   void draftChanged() {
-    if (_hasMedia || _target != null && busy) _cancelTurn();
+    if (_hasMedia || _mapTurn != null && busy) _cancelTurn();
     discardMap();
   }
 
@@ -144,6 +181,7 @@ class AssistantChat extends ChangeNotifier {
   }
 
   void _release() {
+    if (_proposal == null) _closeMap();
     _hasMedia = false;
     _references?.cancel();
     _references = null;
@@ -182,6 +220,7 @@ class AssistantChat extends ChangeNotifier {
   void stop({bool keepVisual = true}) {
     _proposal = null;
     _target = null;
+    _newMapDraft = false;
     _mapAnswer = null;
     _cancelTurn(keepVisual: keepVisual);
   }
@@ -213,11 +252,12 @@ class AssistantChat extends ChangeNotifier {
       service: service,
       model: settings.aiModel,
       instructions: instructions,
-      history: _answers.sublist(_boundary),
+      history: _history,
     ).estimatedInputTokens(endpoint);
   }
 
   void changeSkill() {
+    _closeMap();
     _candidate = null;
     _mapAnswer = null;
     _boundary = _answers.length;
@@ -238,7 +278,10 @@ class AssistantChat extends ChangeNotifier {
 
   void changeDestination({bool clearHistory = false}) {
     _candidate = null;
-    if (clearHistory) _answers.clear();
+    if (clearHistory) {
+      _answers.clear();
+      _mapReplies.clear();
+    }
     _account = null;
     _boundary = _answers.length;
     stop(keepVisual: false);
@@ -246,6 +289,7 @@ class AssistantChat extends ChangeNotifier {
 
   @override
   void dispose() {
+    _closeMap();
     _release();
     _forgetAccount();
     _turn++;
@@ -266,6 +310,7 @@ class AssistantChat extends ChangeNotifier {
     bool scoped = false,
     bool Function()? guard,
     WritingAction? writingAction,
+    MapTarget? canvas,
   }) async {
     if (busy || _proposal != null || _edit != null || _applying || question.trim().isEmpty) {
       edit?.cancel();
@@ -273,10 +318,75 @@ class AssistantChat extends ChangeNotifier {
     }
     retryVisual = null;
     _edit = edit;
-    final map = _target;
-    if (map == null) _candidate = null;
-    final turn = ++_turn;
+    final focus = _target;
+    final goal = (focus == null && canvas == null) || edit != null || guard != null || scoped
+        ? MapGoal.answer
+        : mapGoal(question, branch: focus?.hasBranch == true, newMap: _newMapDraft);
     final service = settings.aiService;
+    final source = answerSource(question);
+    if (source == AnswerSource.unclear && (goal == MapGoal.create || _mapAnswer != null) ||
+        source == AnswerSource.exclude && _mapAnswer != null) {
+      error = _mapAnswer == null
+          ? 'Clarify whether to use the last answer.'
+          : 'Remove the selected answer or clarify which sources to use.';
+      notifyListeners();
+      return;
+    }
+    if (goal == MapGoal.create && _mapAnswer == null && source == AnswerSource.include) {
+      _target = canvas ?? focus;
+      error = _candidate == null ? 'Choose an answer to share before asking for a map.' : null;
+      notifyListeners();
+      return;
+    }
+    if (goal == MapGoal.clarify || goal != MapGoal.answer && selected.isNotEmpty ||
+        (goal == MapGoal.answer || goal == MapGoal.read) && _mapAnswer != null) {
+      error = selected.isNotEmpty
+          ? 'Remove named references to work on just this map.'
+          : _mapAnswer != null
+          ? 'Remove the last answer or specify the map change.'
+          : 'Which topic should change? Select its branch and describe the change.';
+      notifyListeners();
+      return;
+    }
+    if (goal == MapGoal.answer && guard == null && edit == null && !scoped &&
+        selected.isEmpty && attachments.isEmpty && _identity.hasMatch(question.trim())) {
+      error = null;
+      _candidate = null;
+      _answers.add(ChatAnswer.scoped(
+        question,
+        'I’m the Canvelis assistant. Your settings specify ${settings.aiModel} through ${aiNames[service]}. '
+        'I can’t verify which model serves a request.',
+        null, null, null,
+      ));
+      accepted();
+      notifyListeners();
+      return;
+    }
+    final destination = goal == MapGoal.create && focus?.hasBranch == true && !asksForMapSource(question)
+        ? canvas ?? focus
+        : focus ?? canvas;
+    final MapTurn? map;
+    if (goal != MapGoal.answer) {
+      try {
+        if (destination == null) throw AiFault.referenceChanged;
+        map = _mapTurn = destination.begin(goal, question);
+        _target = destination;
+      } on AiFault catch (fault) {
+        error = switch (fault) {
+          AiFault.referenceUnavailable => 'Map operations are unavailable for this canvas.',
+          AiFault.malformed when goal == MapGoal.remove =>
+            'To remove one topic, type Remove topic “Exact heading”. Choose a unique leaf below the selected root.',
+          AiFault.malformed => 'Choose a unique topic. To rename it, type Rename “Exact heading” to “New heading”.',
+          _ => 'Which branch do you mean? Select it on the map and ask again.',
+        };
+        notifyListeners();
+        return;
+      }
+    } else {
+      map = null;
+      _candidate = null;
+    }
+    final turn = ++_turn;
     final address = _address(settings);
     final keys = AiKeys();
     final writes = watchAccount(settings);
@@ -295,6 +405,7 @@ class AssistantChat extends ChangeNotifier {
       _dropEdit();
       if (edit != null) retryVisual = (id: edit.id, name: edit.name);
       error = switch (fault) {
+        AiFault.referenceChanged when map != null && map.refusal != null => mapRefusal(map.refusal!),
         ReferenceFailure.limit => aiFaultMessage(AiFault.referenceLimit, aiNames[service]!),
         ReferenceFailure() => aiFaultMessage(AiFault.referenceChanged, aiNames[service]!),
         AiFault.malformed when writingAction != null && writingAction != WritingAction.explain =>
@@ -305,7 +416,7 @@ class AssistantChat extends ChangeNotifier {
         AiFault.malformed when map != null && map.request.asksToRename(question) =>
           'To rename one topic, type Rename “Exact heading” to “New heading”. Choose a unique heading.',
         AiFault.malformed when map != null => 'No valid map proposal was returned. Try a smaller change or another model.',
-        AiFault.referenceUnavailable when map != null && ReferenceTurn.supportsMap(service, settings.aiModel, images: false) &&
+        AiFault.referenceUnavailable when map != null && ReferenceTurn.supportsTool(service, settings.aiModel, images: false) &&
             attachments.any((item) => item.image != null) =>
           'Map requests to ${aiNames[service]} are text only. Remove the images and try again.',
         AiFault.referenceUnavailable when map != null => 'Choose a model that supports map proposals.',
@@ -334,7 +445,7 @@ class AssistantChat extends ChangeNotifier {
       if (map != null && (!map.request.current() || selected.isNotEmpty)) throw AiFault.referenceChanged;
       final supported = map == null
           ? ReferenceTurn.supports(service, settings.aiModel)
-          : ReferenceTurn.supportsMap(service, settings.aiModel, images: attachments.any((item) => item.image != null));
+          : ReferenceTurn.supportsTool(service, settings.aiModel, images: attachments.any((item) => item.image != null));
       if ((selected.isNotEmpty || _hasMedia || map != null || edit != null) && !supported) {
         throw AiFault.referenceUnavailable;
       }
@@ -388,7 +499,7 @@ class AssistantChat extends ChangeNotifier {
         service: service,
         model: settings.aiModel,
         instructions: instructions,
-        history: guard == null && map == null && edit == null ? _answers.sublist(_boundary) : const [],
+        history: guard == null && map == null && edit == null ? _history : const [],
       );
       var verifying = false;
       Future<void> finish(ChatAnswer answer) async {
@@ -399,8 +510,12 @@ class AssistantChat extends ChangeNotifier {
           void accept() {
             if (!fresh()) throw AiFault.referenceChanged;
             if (edit != null) _review = edit.transaction.proposal ?? (throw AiFault.malformed);
-            if (map == null) {
-              if (!scoped && guard == null && edit == null &&
+            if (map == null || goal == MapGoal.read) {
+              if (goal == MapGoal.read) {
+                _candidate = null;
+                _mapReplies.add(answer);
+              }
+              if (map == null && !scoped && guard == null && edit == null &&
                   writingAction == null && utf8.encode(answer.text).length <= 16372 &&
                   !ChatMedia.excerptSensitive(answer.text) && !sensitiveSelection(answer.text)) {
                 _candidate = answer;
@@ -409,11 +524,9 @@ class AssistantChat extends ChangeNotifier {
                   ? ChatAnswer.scoped(answer.question, answer.text, answer.inputTokens, answer.outputTokens, answer.dollars)
                   : answer);
             } else {
-              final text = map.preview(answer.text);
-              if (text == null) throw AiFault.malformed;
-              final summary = ChatAnswer.scoped(question, text, answer.inputTokens, answer.outputTokens, answer.dollars);
+              if (map.native != null && map.native!.topics.isEmpty) throw AiFault.referenceChanged;
               _mapAnswer = null;
-              _proposal = (changes: answer.text, summary: summary);
+              _proposal = answer;
             }
             _turn++;
             _release();
@@ -440,7 +553,8 @@ class AssistantChat extends ChangeNotifier {
           : WritingRequest(writingAction, guard ?? (throw AiFault.referenceChanged));
       final events = edit == null
           ? client.chat(request, key: stored.key ?? '', address: address, references: _references,
-              media: media, map: map?.request, guard: writing == null ? guard : null, writing: writing)
+              sameAccount: sameAccount,
+              media: media, tool: map?.request, guard: writing == null ? guard : null, writing: writing)
           : client.editVisual(request, edit.transaction, validate: edit.validate, media: media, key: stored.key ?? '', address: address);
       _stream = events.listen(
             (event) {

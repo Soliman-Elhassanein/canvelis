@@ -10,6 +10,8 @@ import '../canvas/adapters/web_blocking.dart';
 import '../canvas/adapters/web_pages.dart';
 import '../embeds/sign_in_page.dart';
 import '../embeds/web_address_field.dart';
+import '../extensions/host.dart';
+import '../extensions/settings.dart';
 import '../keyboard_shortcuts.dart';
 import '../kit/buttons.dart';
 import '../kit/compact_switch.dart';
@@ -35,6 +37,7 @@ import 'themes.dart';
 
 Future<void> showSettingsSheet({
   required BuildContext context,
+  ExtensionHost? extensions,
   required DeviceSettings initialSettings,
   required double viewportWidth,
   required Future<DeviceSettings> Function(DeviceSettings updated) onSettingsChanged,
@@ -47,6 +50,7 @@ Future<void> showSettingsSheet({
   String visualWords = '',
 }) {
   Widget buildBody(BuildContext context) => SettingsSheetContent(
+    extensions: extensions,
     initialSettings: initialSettings,
     initialSection: initialSection,
     aiClient: aiClient,
@@ -92,7 +96,8 @@ enum SettingsSection {
   ai('AI', 'Service, model and key', Icons.auto_awesome_outlined),
   performance('Performance', 'Diagnostics, overlay and benchmark', Icons.speed_outlined),
   messageUs('Message us', 'Report a bug or request a feature', Icons.chat_bubble_outline),
-  about('About', 'Version, updates', Icons.info_outline);
+  about('About', 'Version, updates', Icons.info_outline),
+  extensions('Extensions', 'Local packages', Icons.extension_outlined);
 
   const SettingsSection(this.label, this.summary, this.icon);
   final String label;
@@ -104,6 +109,7 @@ class SettingsSheetContent extends StatefulWidget {
   const SettingsSheetContent({
     super.key,
     required this.initialSettings,
+    this.extensions,
     this.updates,
     this.initialSection,
     this.aiClient = const AiClient(),
@@ -116,6 +122,7 @@ class SettingsSheetContent extends StatefulWidget {
     required this.onClose,
   });
 
+  final ExtensionHost? extensions;
   final DeviceSettings initialSettings;
   final WebPage Function(String) openWebsite;
   final AppUpdates? updates;
@@ -237,6 +244,12 @@ class _SettingsSheetContentState extends State<SettingsSheetContent> {
               includeSemantics: false,
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: _keyboard(t)),
             ),
+          ],
+          SettingsSection.extensions => [
+            if (widget.extensions case final host? when host.supported)
+              ExtensionSettings(host: host, pick: widget.onPickFolder, overrides: _settings.shortcutOverrides)
+            else
+              const Text('Local packages are unavailable on this device.'),
           ],
           SettingsSection.websites => _websites(t),
           SettingsSection.ai => [

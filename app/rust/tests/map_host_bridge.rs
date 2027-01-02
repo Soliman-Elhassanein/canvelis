@@ -25,7 +25,7 @@ fn refused(problem: MapProblem) -> Applied {
 }
 
 fn create(changes: &str) -> MapCheck {
-    check_map(canvas_generation(), 0, 0, 0, changes.into(), MapSpace::default())
+    check_map(canvas_generation(), 0, 0, 0, changes.into(), MapSpace::default(), None)
 }
 
 fn a_new_map_check_matches_its_commit_and_changes_nothing() {
@@ -33,7 +33,7 @@ fn a_new_map_check_matches_its_commit_and_changes_nothing() {
     let uneven = r#"[["root",0,"A"],["add",-1,"B"],["add",-1,"C"],["add",-1,"D"],["add",-4,"E"],["add",-4,"F"]]"#;
     for (changes, count) in [(JOURNEY, 2), (uneven, 6)] {
         let (before, screen) = (saved(), shown());
-        let found = check_map(canvas_generation(), 0, 0, 0, changes.into(), at(300., 200.));
+        let found = check_map(canvas_generation(), 0, 0, 0, changes.into(), at(300., 200.), None);
         assert_eq!((problem(&found), found.topics.len()), (None, count));
         assert_eq!((saved(), shown(), can_undo()), (before, screen, false));
         let approval = found.approval.as_ref().unwrap();
@@ -54,6 +54,57 @@ fn a_new_map_check_matches_its_commit_and_changes_nothing() {
     }
 }
 
+fn a_new_map_keeps_the_layout_it_was_checked_with() {
+    let blank = || {
+        new_canvas();
+        shown()
+    };
+    for layout in [MapLayout::TwoSided, MapLayout::Horizontal, MapLayout::Vertical] {
+        let screen = blank();
+        let changes = r#"[["root",0,"A"],["add",-1,"B"],["add",-1,"C"],["add",-2,"D"]]"#;
+        let found = check_map(canvas_generation(), 0, 0, 0, changes.into(), MapSpace::default(), Some(layout));
+        let landing = found.landing.unwrap().rect;
+        let (id, source, _) = apply_map(found.approval.as_ref().unwrap(), screen).0.unwrap();
+        let made = mind_map(id, shown()).unwrap();
+        assert_eq!(made.layout, layout);
+        let rects = |map: &MindMapOut| map.topics.iter().map(|topic| topic.rect).collect::<Vec<_>>();
+        assert_eq!(found.topics.iter().map(|topic| topic.rect).collect::<Vec<_>>(), rects(&made));
+        assert_eq!((landing.2, landing.3), (made.bounds.2, made.bounds.3));
+
+        let renamed = check_map(
+            canvas_generation(), id, source, 1, r#"[["rename",1,"Z"]]"#.into(), MapSpace::default(), Some(MapLayout::TwoSided),
+        );
+        assert!(apply_map(renamed.approval.as_ref().unwrap(), shown()).0.is_some());
+        assert_eq!(mind_map(id, shown()).unwrap().layout, layout);
+        undo();
+        undo();
+        assert!(!can_undo(), "one new map is one step");
+
+        let id = add_mind_map(blank(), "Map".into(), None, Some(layout)).unwrap();
+        assert_eq!(mind_map(id, shown()).unwrap().layout, layout);
+        undo();
+        assert!(!can_undo());
+    }
+}
+
+fn a_preview_carries_the_look_of_the_finished_map() {
+    new_canvas();
+    let uneven = r#"[["root",0,"A"],["add",-1,"B"],["add",-1,"C"],["add",-1,"D"],["add",-4,"E"],["add",-4,"F"]]"#;
+    let found = create(uneven);
+    let screen = shown();
+    let (id, ..) = apply_map(found.approval.as_ref().unwrap(), screen).0.unwrap();
+    let made = mind_map(id, shown()).unwrap();
+    for (preview, topic) in found.topics.iter().zip(&made.topics) {
+        assert_eq!(
+            (preview.heading_size, preview.heading_at, preview.centered, preview.connector, preview.items),
+            (topic.heading_size, topic.heading_at, topic.centered, topic.connector_endpoints, 0),
+        );
+    }
+    let mut looks: Vec<_> = found.topics.iter().map(|topic| (topic.heading.as_str(), topic.depth, topic.primary)).collect();
+    looks.sort_unstable();
+    assert_eq!(looks, [("A", 0, 0), ("B", 1, 0), ("C", 1, 1), ("D", 1, 2), ("E", 2, 2), ("F", 2, 2)]);
+}
+
 fn faults_name_the_topic_that_caused_them() {
     new_canvas();
     let long = "x".repeat(257);
@@ -70,7 +121,7 @@ fn faults_name_the_topic_that_caused_them() {
     for (changes, expected) in cases {
         assert_eq!(problem(&create(&changes)), Some(expected), "{changes}");
     }
-    assert_eq!(problem(&check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), at(f64::NAN, 1.))), Some((MapProblem::Place, None)));
+    assert_eq!(problem(&check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), at(f64::NAN, 1.), None)), Some((MapProblem::Place, None)));
     assert!(!can_undo());
 }
 
@@ -79,10 +130,10 @@ fn a_branch_check_returns_only_that_branch() {
     let initial = r#"[["root",0,"Journey"],["add",-1,"Tickets"],["add",-1,"Payments"]]"#;
     let id = apply_map_proposal(shown(), 0, 0, 0, initial.into()).unwrap();
     let source = source_revision(id).unwrap();
-    let found = check_map(canvas_generation(), id, source, 2, r#"[["add",2,"Trains"]]"#.into(), MapSpace::default());
+    let found = check_map(canvas_generation(), id, source, 2, r#"[["add",2,"Trains"]]"#.into(), MapSpace::default(), None);
     let headings: Vec<_> = found.topics.iter().map(|topic| (topic.heading.as_str(), topic.parent)).collect();
     assert_eq!(headings, [("Tickets", None), ("Trains", Some(0))]);
-    let outside = check_map(canvas_generation(), id, source, 2, r#"[["rename",3,"Leak"]]"#.into(), MapSpace::default());
+    let outside = check_map(canvas_generation(), id, source, 2, r#"[["rename",3,"Leak"]]"#.into(), MapSpace::default(), None);
     assert_eq!((problem(&outside), outside.topics.len()), (Some((MapProblem::Topic, Some(0))), 0));
 }
 
@@ -92,11 +143,11 @@ fn another_document_never_takes_an_old_request() {
         let id = apply_map_proposal(shown(), 0, 0, 0, JOURNEY.into()).unwrap();
         let source = source_revision(id).unwrap();
         let old = canvas_generation();
-        let pending = [create(JOURNEY), check_map(old, id, source, 2, r#"[["rename",2,"Late"]]"#.into(), MapSpace::default())]
+        let pending = [create(JOURNEY), check_map(old, id, source, 2, r#"[["rename",2,"Late"]]"#.into(), MapSpace::default(), None)]
             .map(|found| found.approval.unwrap());
         replace();
         let (screen, before) = (shown(), saved());
-        assert_eq!(problem(&check_map(old, 0, 0, 0, JOURNEY.into(), MapSpace::default())), Some((MapProblem::Stale, None)));
+        assert_eq!(problem(&check_map(old, 0, 0, 0, JOURNEY.into(), MapSpace::default(), None)), Some((MapProblem::Stale, None)));
         for approval in &pending {
             assert_eq!(apply_map(approval, screen), refused(MapProblem::Stale));
         }
@@ -108,7 +159,7 @@ fn a_busy_canvas_can_be_retried_and_undo_makes_a_source_stale() {
     new_canvas();
     let id = apply_map_proposal(shown(), 0, 0, 0, JOURNEY.into()).unwrap();
     let source = source_revision(id).unwrap();
-    let check = || check_map(canvas_generation(), id, source, 2, r#"[["add",2,"Trains"]]"#.into(), MapSpace::default()).approval.unwrap();
+    let check = || check_map(canvas_generation(), id, source, 2, r#"[["add",2,"Trains"]]"#.into(), MapSpace::default(), None).approval.unwrap();
     let (first, second) = (check(), check());
     let edit = |screen| apply_map(&first, screen);
     let old = shown();
@@ -134,7 +185,7 @@ fn a_new_map_lands_where_it_was_previewed_after_the_view_moves() {
     new_canvas();
     shown();
     let changes = r#"[["root",0,"Journey"]]"#;
-    let check = || check_map(canvas_generation(), 0, 0, 0, changes.into(), at(300., 200.)).approval.unwrap();
+    let check = || check_map(canvas_generation(), 0, 0, 0, changes.into(), at(300., 200.), None).approval.unwrap();
     let (kept, moved) = (check(), check());
     let (still, _) = apply_map(&kept, shown());
     pan(75., -40., None);
@@ -151,12 +202,12 @@ fn overlap(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
 fn a_new_map_finds_clear_space_near_the_centre_or_reports_none() {
     let request = |area, panels| {
         let space = MapSpace { at: None, area, panels };
-        check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), space)
+        check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), space, None)
     };
     new_canvas();
     shown();
     let whole = request(None, vec![]).landing.unwrap();
-    let centred = check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), at(600., 400.)).landing.unwrap();
+    let centred = check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), at(600., 400.), None).landing.unwrap();
     assert_eq!((&whole, whole.page), (&centred, None));
     let panel = (500., 300., 200., 200.);
     let beside = request(None, vec![panel]).landing.unwrap();
@@ -176,7 +227,7 @@ fn a_new_map_finds_clear_space_near_the_centre_or_reports_none() {
     assert_eq!((shown(), saved()), before);
     frame(375., 812., 0, None, None);
     assert_eq!(problem(&create(JOURNEY)), Some((MapProblem::Room, None)));
-    let narrow = check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), at(187., 400.)).landing.unwrap();
+    let narrow = check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), at(187., 400.), None).landing.unwrap();
     assert_eq!((narrow.rect.2, narrow.rect.3), (whole.rect.2, whole.rect.3));
     shown();
 
@@ -195,7 +246,7 @@ fn a_new_map_finds_clear_space_near_the_centre_or_reports_none() {
     assert!(card.rect.iter().zip(rect).all(|(shown, kept)| (shown - kept).abs() < 0.001));
     let tight = request(Some(whole.rect), vec![]);
     assert_eq!((problem(&tight), tight.landing), (Some((MapProblem::Room, None)), None));
-    let over = check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), at(600., 400.));
+    let over = check_map(canvas_generation(), 0, 0, 0, JOURNEY.into(), at(600., 400.), None);
     assert!(apply_map(&over.approval.unwrap(), shown()).0.is_some());
 
     new_canvas();
@@ -232,7 +283,7 @@ fn a_full_canvas_refuses_a_new_map_at_preview() {
     new_canvas();
     shown();
     for _ in 0..embeds_left() {
-        assert!(add_mind_map(shown(), "Map".into(), None).is_some());
+        assert!(add_mind_map(shown(), "Map".into(), None, None).is_some());
     }
     assert_eq!(problem(&create(JOURNEY)), Some((MapProblem::Place, None)));
 }
@@ -240,6 +291,8 @@ fn a_full_canvas_refuses_a_new_map_at_preview() {
 #[test]
 fn checked_map_requests_bind_the_document_and_change_it_once() {
     a_new_map_check_matches_its_commit_and_changes_nothing();
+    a_new_map_keeps_the_layout_it_was_checked_with();
+    a_preview_carries_the_look_of_the_finished_map();
     faults_name_the_topic_that_caused_them();
     a_branch_check_returns_only_that_branch();
     another_document_never_takes_an_old_request();

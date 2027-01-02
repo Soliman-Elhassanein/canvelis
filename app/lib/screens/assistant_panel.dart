@@ -42,7 +42,8 @@ import 'assistant_model.dart';
 import 'assistant_pick.dart';
 import 'assistant_writing.dart';
 import 'canvas_layout.dart';
-import 'map_target.dart';
+import '../assistant/map_target.dart';
+import '../embeds/native_map_preview.dart';
 import 'skills_menu.dart';
 
 enum AssistantPinAction { pin, move, resize, clear, reveal }
@@ -62,6 +63,7 @@ class AssistantPanel extends StatefulWidget {
     this.routes,
     this.capture,
     this.editTarget,
+    this.mapTarget,
     required this.clipboard,
     required this.acceptsDrops,
     required this.pick,
@@ -86,6 +88,7 @@ class AssistantPanel extends StatefulWidget {
   final Listenable? routes;
   final NamedReference Function(int, String)? capture;
   final VisualEditRequest? Function(int, String)? editTarget;
+  final MapTarget Function()? mapTarget;
   final EmbedClipboard? clipboard;
   final bool acceptsDrops;
   final bool Function(AssistantPick) pick;
@@ -153,6 +156,7 @@ class AssistantPanelState extends State<AssistantPanel> {
     _skills.changes.addListener(_skillChanged);
     _chat.watchAccount(widget.settings);
     _chat.addListener(() => setState(() {
+      if (_chat.preview == null) _validateMap = null;
       if (!identical(_answerSources?.answer, _chat.candidate)) _answerSources = null;
     }));
     _draft.addListener(() {
@@ -175,7 +179,7 @@ class AssistantPanelState extends State<AssistantPanel> {
     if (!_open || _offscreen || widget.hidden) toggle();
     if (!_visible) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _visible && target.request.current()) askMap(target);
+        if (mounted && _visible && target.current()) askMap(target);
       });
       return;
     }
@@ -217,6 +221,29 @@ class AssistantPanelState extends State<AssistantPanel> {
 
   ({ChatAnswer answer, Map<int, NamedReference> named, List<Future<bool> Function()> checks})? _answerSources;
 
+  Future<bool> Function(bool Function(), VoidCallback)? _validateMap;
+  bool _checkingMap = false;
+
+  Future<void> _confirmMap(ChatAnswer preview) async {
+    bool current() => mounted && _visible && identical(_chat.preview, preview) && ModalRoute.of(context)?.isCurrent == true;
+    if (_checkingMap || !current()) return;
+    void apply() {
+      if (current() && !_chat.confirmMap()) widget.notice(_chat.mapFailure);
+    }
+
+    final validate = _validateMap;
+    if (validate == null) {
+      apply();
+      return;
+    }
+    _checkingMap = true;
+    try {
+      if (!await validate(current, apply) && current()) _chat.discardMap();
+    } finally {
+      _checkingMap = false;
+    }
+  }
+
   Future<void> _chooseAnswer(ChatAnswer answer) async {
     final sources = _answerSources;
     if (sources == null) {
@@ -224,7 +251,7 @@ class AssistantPanelState extends State<AssistantPanel> {
       return;
     }
     final target = _chat.target;
-    bool current() => mounted && _visible && identical(target, _chat.target) && target!.request.current() &&
+    bool current() => mounted && _visible && identical(target, _chat.target) && target!.current() &&
         identical(answer, sources.answer) && identical(answer, _chat.offeredAnswer) &&
         sources.named.values.every((ref) => ref.current);
     if (!current() || !await validatePdf(current, checks: sources.checks)) {
@@ -252,10 +279,6 @@ class AssistantPanelState extends State<AssistantPanel> {
   void _dispatch(String question, {bool writing = false, WritingAction? action}) {
     if (_chat.busy) return;
     if (_authorized != null && widget.editTarget == null) return widget.notice(_visualUnavailable);
-    if (_chat.target != null && _names.isNotEmpty) {
-      widget.notice('Remove named references to work on just this map.');
-      return;
-    }
     if (!mounted || !_visible || ModalRoute.isCurrentOf(context) != true) return;
     if (_cancelImport != null) return widget.notice('Finish adding images before sending.');
     final picking = _active != null;
@@ -310,8 +333,17 @@ class AssistantPanelState extends State<AssistantPanel> {
             _writingAnswer = _chat.last;
           }
         }
+        if (_chat.preview != null && (sources != null || items.isNotEmpty)) {
+          final checks = [...?sources?.checks, for (final item in items) ?item.current];
+          _validateMap = (active, apply) async {
+            bool valid() => active() && (sources == null || sources.named.values.every((ref) => ref.current));
+            final accepted = valid() && await validatePdf(valid, handoff: apply, checks: checks);
+            if (!accepted && active() && !valid()) widget.notice('The source changed. Ask again before applying.');
+            return accepted;
+          };
+        }
         final candidate = _chat.candidate;
-        final retain = candidate != null && _chat.target == null && (items.isNotEmpty || named.isNotEmpty);
+        final retain = candidate != null && _chat.preview == null && (items.isNotEmpty || named.isNotEmpty);
         if (retain) {
           _answerSources = (
             answer: candidate,
@@ -334,6 +366,7 @@ class AssistantPanelState extends State<AssistantPanel> {
           _excerpts.clear();
         }
       },
+      canvas: widget.mapTarget?.call(),
       edit: edit,
       selected: edit != null || writingTarget != null ? const [] : _sources.values.toList(),
       attachments: [
@@ -1436,7 +1469,7 @@ class AssistantPanelState extends State<AssistantPanel> {
         widget.notice('A browser selection changed. Remove its excerpt and select the words again.');
         return;
       }
-      final map = _chat.target?.request;
+      final map = _chat.target;
       if (item == null && map != null && !map.current()) {
         widget.notice('Check the selected branch and attachments, then ask again.');
         return;
@@ -1608,12 +1641,13 @@ class AssistantPanelState extends State<AssistantPanel> {
     );
 
     final controlsOpen = _pill || target != null;
+    final targetLabel = target?.label;
     final pill = EmbedPill(
       id: 'assistant',
       title: EmbedTitle(
-        name: splitTitle ? 'Assistant' : target?.label ?? 'Assistant',
+        name: splitTitle ? 'Assistant' : targetLabel ?? 'Assistant',
         onRename: null,
-        hint: splitTitle ? null : target?.label,
+        hint: splitTitle ? null : targetLabel,
       ),
       rect: box,
       area: area,
@@ -1642,9 +1676,9 @@ class AssistantPanelState extends State<AssistantPanel> {
                 alignment: AlignmentDirectional.centerStart,
                 padding: const EdgeInsetsDirectional.only(start: 14, end: 14),
                 child: Tooltip(
-                  message: target!.label,
+                  message: targetLabel!,
                   child: Text(
-                    target.label,
+                    targetLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.titleMedium,
@@ -1664,17 +1698,17 @@ class AssistantPanelState extends State<AssistantPanel> {
                   padding: const EdgeInsets.all(12),
                   children: [
                     Text('Review map changes', style: Theme.of(context).textTheme.titleSmall),
-                    if (target != null) Text(target.label),
+                    if (targetLabel != null) Text(targetLabel),
                     Text(preview.question),
                     const SizedBox(height: 8),
-                    Text(preview.text),
+                    if (_chat.nativePreview case final native?)
+                      NativeMapPreview(native)
+                    else
+                      Text(preview.text),
                     Wrap(children: [
                       KitAction('Cancel', _chat.discardMap),
                       KitAction(
-                        'Apply', () {
-                          if (!_visible || _chat.preview != preview) return;
-                          if (!_chat.confirmMap()) widget.notice('The map or canvas changed. Ask for a fresh preview.');
-                        },
+                        'Apply', () => _confirmMap(preview),
                         tone: KitTone.filled,
                       ),
                     ]),

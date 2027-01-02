@@ -5,6 +5,7 @@ const ROOT: &str = "canvelis_core";
 
 const TABLE: &[(&str, &[&str], &[&str])] = &[
     ("canvas_audio", &[], &[]),
+    ("canvas_extensions", &[], &["mlua", "serde", "serde_json"]),
     ("canvas_model", &[], &["num-bigint", "num-traits", "sha2"]),
     ("canvas_format", &["canvas_model"], &[]),
     ("canvas_editor", &["canvas_model"], &[]),
@@ -18,7 +19,7 @@ const TABLE: &[(&str, &[&str], &[&str])] = &[
     ]),
 ];
 
-const PURE: &[&str] = &["canvas_model", "canvas_format", "canvas_editor", "canvas_render"];
+const PURE: &[&str] = &["canvas_extensions", "canvas_model", "canvas_format", "canvas_editor", "canvas_render"];
 const PURE_TOKENS: &[&str] = &["std::fs", "std::net", "std::thread", "std::process", "flutter_rust_bridge"];
 const UNGUARDED: &[&str] = &["canvas_model", "canvas_format"];
 const GUARD_TOKENS: &[&str] = &["Mutex", "RwLock"];
@@ -321,4 +322,11 @@ fn a_forbidden_token_fails_naming_file_line_and_home() {
     assert!(errors[1].ends_with("belong in `canvelis_core`"), "{}", errors[1]);
     assert_eq!(source_errors("canvas_editor", "x.rs", source).len(), 2, "the editor may hold locks");
     assert!(source_errors("canvas_mesh", "x.rs", source).is_empty(), "the mesh producer is not scanned");
+}
+
+#[test]
+fn extensions_can_only_request_host_operations() {
+    let manifest = "[dependencies]\ncanvas_model = {}\ncanvas_editor = {}\nflutter_rust_bridge = {}";
+    assert_eq!(edge_errors("canvas_extensions", "Cargo.toml", manifest).len(), 3);
+    assert_eq!(source_errors("canvas_extensions", "lib.rs", "use std::{fs, net, process};").len(), 3);
 }

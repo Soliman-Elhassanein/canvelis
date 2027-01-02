@@ -5,7 +5,7 @@ import 'dart:io';
 import 'answer.dart';
 import 'chat.dart';
 import 'chat_media.dart';
-import 'map_request.dart';
+import 'chat_tools.dart';
 import 'reference_read.dart';
 import 'reference_turn.dart';
 import 'service.dart';
@@ -26,17 +26,19 @@ class AiClient {
     String key = '',
     String? address,
     ReferenceRequest? references,
-    MapRequest? map,
+    ChatTool? tool,
+    Future<bool> Function()? sameAccount,
     WritingRequest? writing,
     ChatMedia? media,
     bool Function()? guard,
   }) {
-    if (guard != null && (references != null || media != null || map != null || writing != null)) {
+    if (guard != null && (references != null || media != null || tool != null || writing != null)) {
       return Stream.error(AiFault.referenceChanged);
     }
-    if (references != null || media != null || map != null ||
+    if (references != null || media != null || tool != null ||
         writing != null && ReferenceTurn.supports(request.service, request.model)) {
-      return _scoped(request, key, address, references: references, media: media, map: map, writing: writing);
+      return _scoped(request, key, address,
+          references: references, media: media, tool: tool, writing: writing, sameAccount: sameAccount);
     }
     if (writing != null) {
       request = ChatRequest(request.question, service: request.service, model: request.model,
@@ -118,7 +120,8 @@ class AiClient {
     String key,
     String? address, {
     ReferenceRequest? references,
-    MapRequest? map,
+    ChatTool? tool,
+    Future<bool> Function()? sameAccount,
     WritingRequest? writing,
     ChatMedia? media,
     VisualTransaction? transaction,
@@ -166,11 +169,22 @@ class AiClient {
       };
       try {
         final endpoint = address ?? request.service.address;
-        final turn = ReferenceTurn(request, references, key, edit: edit, media: media, map: map, writing: writing);
+        final turn = ReferenceTurn(request, references, key, edit: edit, media: media, tool: tool, writing: writing);
         if (key.trim().isEmpty) throw AiFault.wrongKey;
         bool stopped() => cancelled.isCompleted || elapsed.elapsed >= chatDeadline;
+        final catalog = request.service == AiService.openRouter && tool != null;
+        if (catalog) {
+          await _requireTools(client, key, endpoint, request.model, () => stopped() || !turn.valid);
+        }
+        var recheckAccount = catalog;
         var remaining = 128 * 1024;
         while (!stopped()) {
+          if (!turn.valid) throw AiFault.referenceChanged;
+          if (recheckAccount && sameAccount != null && !await sameAccount()) {
+            throw AiFault.referenceChanged;
+          }
+          recheckAccount = tool != null;
+          if (stopped()) break;
           final body = turn.body();
           final response = await _open(
             client,
@@ -227,7 +241,7 @@ class AiClient {
       } catch (error) {
         if (controller.hasListener && !controller.isClosed) {
           final stale = (error == AiFault.timeout || error is TimeoutException || error is SocketException) &&
-              !(edit?.valid ?? references?.valid ?? map?.current() ?? writing?.current() ?? true);
+              !(edit?.valid ?? references?.valid ?? tool?.current() ?? writing?.current() ?? true);
           revoke();
           controller.addError(stale ? AiFault.referenceChanged : _fault(error));
         }
@@ -352,6 +366,29 @@ class AiClient {
         error = false;
         data.clear();
       }
+    }
+  }
+
+  Future<void> _requireTools(
+    HttpClient client, String key, String endpoint, String model, bool Function() cancelled,
+  ) async {
+    try {
+      final response = await _open(client, AiService.openRouter, key, endpoint, null, cancelled: cancelled);
+      final chunks = _bounded(response, 4 << 20).timeout(timeout).map((bytes) {
+        if (cancelled()) throw AiFault.timeout;
+        return bytes;
+      });
+      final data = decodeScopedObject(await utf8.decoder.bind(chunks).join());
+      if (data['data'] is! List) throw AiFault.referenceUnavailable;
+      final models = (data['data'] as List).whereType<Map>().where((entry) => entry['id'] == model);
+      if (models.length != 1) throw AiFault.referenceUnavailable;
+      final parameters = models.single['supported_parameters'];
+      if (parameters is! List || !parameters.contains('tools')) throw AiFault.referenceUnavailable;
+    } on FormatException {
+      throw AiFault.referenceUnavailable;
+    } on AiFault catch (fault) {
+      if (fault == AiFault.tooLarge || fault == AiFault.malformed) throw AiFault.referenceUnavailable;
+      rethrow;
     }
   }
 

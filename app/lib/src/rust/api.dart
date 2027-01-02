@@ -11,9 +11,9 @@ import 'preview.dart';
 import 'scene.dart';
 import 'stroke.dart';
 
-// These functions are ignored because they are not marked as `pub`: `checked_branch`, `checked_map`, `checked`, `commit_map`, `displayed_frame_revision`, `displayed_session`, `displays`, `document_bytes`, `edit_history`, `export_snapshot_of`, `frames`, `map_landing`, `matches`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `start_recording_clock`, `take_map_turn`, `update_brush`, `web_picture`, `with_assistant_frame`
+// These functions are ignored because they are not marked as `pub`: `checked_branch`, `checked_map`, `checked`, `commit_map`, `displayed_frame_revision`, `displayed_session`, `displays`, `document_bytes`, `edit_history`, `export_snapshot_of`, `frames`, `map_landing`, `matches`, `new_map`, `on_frame_path`, `pdf_link`, `presentation_history_epoch`, `rename_out`, `search_sources`, `session`, `start_recording_clock`, `take_map_turn`, `update_brush`, `web_picture`, `with_assistant_frame`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DisplayedFrame`, `MapTurnState`, `MapWrite`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 AddTicket beginAddImages({(double, double)? at}) =>
     RustLib.instance.api.crateApiBeginAddImages(at: at);
@@ -1119,10 +1119,12 @@ int? addMindMap({
   required BigInt revision,
   required String name,
   (double, double)? at,
+  MapLayout? layout,
 }) => RustLib.instance.api.crateApiAddMindMap(
   revision: revision,
   name: name,
   at: at,
+  layout: layout,
 );
 
 int? addAnswerText({
@@ -1216,6 +1218,7 @@ MapCheck checkMap({
   required int root,
   required String changes,
   required MapSpace space,
+  MapLayout? layout,
 }) => RustLib.instance.api.crateApiCheckMap(
   generation: generation,
   id: id,
@@ -1223,6 +1226,7 @@ MapCheck checkMap({
   root: root,
   changes: changes,
   space: space,
+  layout: layout,
 );
 
 MapCheck checkMapBranch({
@@ -1295,6 +1299,44 @@ int? eraseMindMap({
   scale: scale,
   path: path,
 );
+
+Future<LuaManifest> luaInspect({required String folder}) =>
+    RustLib.instance.api.crateApiLuaInspect(folder: folder);
+
+Future<LuaOffer> luaLoad({required String folder, required String digest}) =>
+    RustLib.instance.api.crateApiLuaLoad(folder: folder, digest: digest);
+
+Future<LuaRequest?> luaStart({
+  required int handle,
+  required int call,
+  required String name,
+  required bool event,
+}) => RustLib.instance.api.crateApiLuaStart(
+  handle: handle,
+  call: call,
+  name: name,
+  event: event,
+);
+
+Future<LuaRequest?> luaAnswer({
+  required int handle,
+  required int request,
+  required String status,
+  String? value,
+  String? problem,
+}) => RustLib.instance.api.crateApiLuaAnswer(
+  handle: handle,
+  request: request,
+  status: status,
+  value: value,
+  problem: problem,
+);
+
+void luaCancel({required int handle, required int call}) =>
+    RustLib.instance.api.crateApiLuaCancel(handle: handle, call: call);
+
+void luaClose({required int handle}) =>
+    RustLib.instance.api.crateApiLuaClose(handle: handle);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AddTicket>>
 abstract class AddTicket implements RustOpaqueInterface {}
@@ -2151,6 +2193,221 @@ class LoadedCanvas {
           message == other.message;
 }
 
+class LuaCommand {
+  final String id;
+  final String title;
+  final List<String> menus;
+  final String? shortcut;
+
+  const LuaCommand({
+    required this.id,
+    required this.title,
+    required this.menus,
+    this.shortcut,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ title.hashCode ^ menus.hashCode ^ shortcut.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LuaCommand &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          menus == other.menus &&
+          shortcut == other.shortcut;
+}
+
+class LuaControl {
+  final String kind;
+  final String label;
+  final String? command;
+  final String? preference;
+  final List<(String, String)> options;
+  final String? initial;
+  final String? scope;
+
+  const LuaControl({
+    required this.kind,
+    required this.label,
+    this.command,
+    this.preference,
+    required this.options,
+    this.initial,
+    this.scope,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      label.hashCode ^
+      command.hashCode ^
+      preference.hashCode ^
+      options.hashCode ^
+      initial.hashCode ^
+      scope.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LuaControl &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          label == other.label &&
+          command == other.command &&
+          preference == other.preference &&
+          options == other.options &&
+          initial == other.initial &&
+          scope == other.scope;
+}
+
+class LuaFailure implements FrbException {
+  final String problem;
+  final String message;
+
+  const LuaFailure({required this.problem, required this.message});
+
+  @override
+  int get hashCode => problem.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LuaFailure &&
+          runtimeType == other.runtimeType &&
+          problem == other.problem &&
+          message == other.message;
+}
+
+class LuaManifest {
+  final String id;
+  final String name;
+  final String version;
+  final int api;
+  final String entry;
+  final List<String> permissions;
+  final String digest;
+
+  const LuaManifest({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.api,
+    required this.entry,
+    required this.permissions,
+    required this.digest,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      api.hashCode ^
+      entry.hashCode ^
+      permissions.hashCode ^
+      digest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LuaManifest &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          version == other.version &&
+          api == other.api &&
+          entry == other.entry &&
+          permissions == other.permissions &&
+          digest == other.digest;
+}
+
+class LuaOffer {
+  final int handle;
+  final List<LuaCommand> commands;
+  final List<LuaPanel> panels;
+  final List<String> events;
+  final List<(String, String)> defaults;
+
+  const LuaOffer({
+    required this.handle,
+    required this.commands,
+    required this.panels,
+    required this.events,
+    required this.defaults,
+  });
+
+  @override
+  int get hashCode =>
+      handle.hashCode ^
+      commands.hashCode ^
+      panels.hashCode ^
+      events.hashCode ^
+      defaults.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LuaOffer &&
+          runtimeType == other.runtimeType &&
+          handle == other.handle &&
+          commands == other.commands &&
+          panels == other.panels &&
+          events == other.events &&
+          defaults == other.defaults;
+}
+
+class LuaPanel {
+  final String id;
+  final String title;
+  final List<LuaControl> controls;
+
+  const LuaPanel({
+    required this.id,
+    required this.title,
+    required this.controls,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ title.hashCode ^ controls.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LuaPanel &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          controls == other.controls;
+}
+
+class LuaRequest {
+  final int id;
+  final String operation;
+  final String input;
+
+  const LuaRequest({
+    required this.id,
+    required this.operation,
+    required this.input,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ operation.hashCode ^ input.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LuaRequest &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          operation == other.operation &&
+          input == other.input;
+}
+
 enum MapBranchAction { move, before, after, reparent, collapse, expand }
 
 class MapBranchStep {
@@ -2439,17 +2696,41 @@ class MapPreviewTopic {
   final (double, double, double, double) rect;
   final int? parent;
   final bool collapsed;
+  final int depth;
+  final int primary;
+  final (double, double) headingAt;
+  final double headingSize;
+  final bool centered;
+  final ((double, double), (double, double))? connector;
+  final int items;
 
   const MapPreviewTopic({
     required this.heading,
     required this.rect,
     this.parent,
     required this.collapsed,
+    required this.depth,
+    required this.primary,
+    required this.headingAt,
+    required this.headingSize,
+    required this.centered,
+    this.connector,
+    required this.items,
   });
 
   @override
   int get hashCode =>
-      heading.hashCode ^ rect.hashCode ^ parent.hashCode ^ collapsed.hashCode;
+      heading.hashCode ^
+      rect.hashCode ^
+      parent.hashCode ^
+      collapsed.hashCode ^
+      depth.hashCode ^
+      primary.hashCode ^
+      headingAt.hashCode ^
+      headingSize.hashCode ^
+      centered.hashCode ^
+      connector.hashCode ^
+      items.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2459,7 +2740,14 @@ class MapPreviewTopic {
           heading == other.heading &&
           rect == other.rect &&
           parent == other.parent &&
-          collapsed == other.collapsed;
+          collapsed == other.collapsed &&
+          depth == other.depth &&
+          primary == other.primary &&
+          headingAt == other.headingAt &&
+          headingSize == other.headingSize &&
+          centered == other.centered &&
+          connector == other.connector &&
+          items == other.items;
 }
 
 enum MapProblem {
