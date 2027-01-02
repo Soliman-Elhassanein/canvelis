@@ -525,7 +525,10 @@ void main() {
     final landing = preview((area: area, panels: const [panel])).value!.landing!;
     expect(overlap(landing.rect, panel), isFalse);
     const phone = (area: (0.0, 0.0, 375.0, 812.0), panels: <MapRect>[]);
-    await refuses(() => preview(phone), MapStatus.noRoom);
+    final narrow = preview(phone).value!.landing!;
+    expect((narrow.rect.$3, narrow.rect.$4), (landing.rect.$3, landing.rect.$4));
+    expect(narrow.rect.$3, greaterThan(phone.area.$3));
+    await refuses(() => preview((area: phone.area, panels: [phone.area])), MapStatus.noRoom);
     final chosen = preview(phone, at: (187, 400)).value!.landing!;
     expect((chosen.rect.$3, chosen.rect.$4), (landing.rect.$3, landing.rect.$4));
     final first = session.grant({MapGrant.create}).preview(_journey).value!;
