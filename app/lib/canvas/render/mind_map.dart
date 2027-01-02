@@ -159,6 +159,7 @@ Iterable<MapLayer> mapLayers(
   Rect? visible,
   HighlighterOverlap overlap = HighlighterOverlap.blend,
   Map<int, MapLook>? shownAs,
+  Rect Function(MapTopicOut) headingBox = mapHeadingBox,
 }) sync* {
   final bounds = mapRect(map.bounds);
   final origin = -bounds.topLeft;
@@ -188,7 +189,7 @@ Iterable<MapLayer> mapLayers(
       (box: card.deflate(look.stroke / 2), line: const [], color: look.line, stroke: look.stroke),
     ]);
     if (visible != null && !visible.overlaps(box)) continue;
-    final heading = topic.heading.isEmpty ? Rect.zero : mapHeadingBox(topic).shift(box.topLeft);
+    final heading = topic.heading.isEmpty ? Rect.zero : headingBox(topic).shift(box.topLeft);
     final clip = Rect.fromLTRB(heading.left, heading.top, heading.right, box.bottom);
     if (!heading.isEmpty && !clip.isEmpty) {
       yield MapLabel(

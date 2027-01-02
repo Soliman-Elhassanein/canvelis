@@ -52,12 +52,18 @@ class TextWordOut {
 typedef TextBoxOut = ({String plain, List<TextShape> shapes, List<TextWordOut> words, List<({int assetId, Rect place})> images});
 typedef TextBoxKey = ({int stamp, double width, String text, bool page, ({bool heading, double size, Color ink, bool centered})? label, BigInt? samples});
 
+typedef MapHeadingKey = (String, double, bool, (double, double), Size, bool);
+
+MapHeadingKey _headingKey(core.MapTopicOut topic) =>
+    (topic.heading, topic.headingSize, topic.centered, topic.headingAt, mapRect(topic.rect).size, topic.items.isEmpty);
+
 class ExportTexts {
-  const ExportTexts({this.boxes = const {}, this.fonts = const [], this.pictures = const []});
+  const ExportTexts({this.boxes = const {}, this.fonts = const [], this.pictures = const [], this.headings = const {}});
 
   final Map<TextBoxKey, TextBoxOut> boxes;
   final List<FontPart> fonts;
   final List<ExportImage> pictures;
+  final Map<MapHeadingKey, Rect> headings;
 
   static TextBoxKey _keyOf(ExportEmbed embed) => embed.sound != null
       ? (stamp: 0, width: embed.pageWidth, text: embed.sound!.$1, page: false, samples: embed.sound!.$2, label: null)
@@ -75,7 +81,8 @@ class ExportTexts {
     final scale = rect.width / map.bounds.$3;
     if (!scale.isFinite || scale <= 0) return;
     final area = (visible.topLeft - rect.topLeft) / scale & (visible.size / scale);
-    for (final layer in mapLayers(map, visible: area, overlap: overlap)) {
+    Rect headingBox(core.MapTopicOut topic) => headings[_headingKey(topic)] ?? mapHeadingBox(topic);
+    for (final layer in mapLayers(map, visible: area, overlap: overlap, headingBox: headingBox)) {
       final target = (rect.topLeft + layer.clip.topLeft * scale) & (layer.clip.size * scale);
       final clip = target.intersect(visible);
       if (clip.isEmpty) continue;
@@ -128,20 +135,22 @@ String fine(double value) {
 
 Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines}) async {
   final embeds = <TextBoxKey, ({ExportEmbed embed, double scale})>{};
+  final headings = <MapHeadingKey, Rect>{};
+  Rect measure(core.MapTopicOut topic) => headings.putIfAbsent(_headingKey(topic), () => mapHeadingBox(topic));
   for (final embed in geometry.pages.expand((page) => page.embeds)) {
     final scale = (embed.right - embed.left) / embed.pageWidth;
     void keep(TextBoxKey key) {
       if (!embeds.containsKey(key) || embeds[key]!.scale < scale) embeds[key] = (embed: embed, scale: scale);
     }
     if (embed.mindMap case final map?) {
-      for (final label in mapLayers(map).whereType<MapLabel>()) {
+      for (final label in mapLayers(map, headingBox: measure).whereType<MapLabel>()) {
         keep(ExportTexts._label(label));
       }
     } else if (embed.text != null || embed.page != null || embed.sound != null) {
       keep(ExportTexts._keyOf(embed));
     }
   }
-  if (embeds.isEmpty) return const ExportTexts();
+  if (embeds.isEmpty) return ExportTexts(headings: headings);
   final imgById = {for (final image in geometry.images) image.assetId: image};
   final watch = Stopwatch()..start();
   final labels = <TextBlock>[];
@@ -232,7 +241,7 @@ Future<ExportTexts> exportTexts(ExportGeometry geometry, {required bool outlines
         word.picture = (id: id, place: Rect.fromLTWH(area.left, area.top, width / ratio, height / ratio));
       }
     }
-    return ExportTexts(boxes: boxes, fonts: shaped.fonts, pictures: pictures);
+    return ExportTexts(boxes: boxes, fonts: shaped.fonts, pictures: pictures, headings: headings);
   } finally {
     for (final label in labels) {
       label.painter.dispose();
